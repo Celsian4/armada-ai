@@ -244,7 +244,8 @@ def test_reshuffle_when_deck_empty(stub_flow):
 def test_reshuffle_supplied_outcome_must_be_a_permutation_of_the_discards(stub_flow):
     g = deck_game(stub_flow, [], ["x", "y"], ["z"], [DealCards(0, 1, True)])
     pending = g.current()
-    for bad in (("x", "y"), ("x", "x", "z"), ("x", "y", "z", "w"), "xyz", ["z", "y", "x"]):
+    for bad in (("x", "y"), ("x", "x", "z"), ("x", "y", "z", "w"), "xyz", ["z", "y", "x"], (1, "x", "y"),
+                ((), "x", "y")):
         with pytest.raises(ValueError):
             g.resolve_chance(bad)
         assert g.current() == pending  # still waiting on the reshuffle, nothing changed

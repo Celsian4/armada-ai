@@ -44,8 +44,9 @@ class Step:
     ``run`` either changes state (optionally pushing child steps onto ``g.stack``) and returns
     None, or returns a Decision/Chance to ask. A step that returns a Decision/Chance must NOT
     also push children: it stays on top as the pending step, and ``answer`` (which runs after
-    the step is popped) is where it changes state and pushes any follow-up steps. ``answer`` may
-    reject a payload by raising ValueError before changing anything; the step then stays pending.
+    the step is popped) is where it changes state and pushes any follow-up steps. A step asking a
+    Chance with unlisted outcomes (``outcomes=None``) implements ``validate`` to reject a supplied
+    outcome; ``Game.resolve_chance`` calls it before the step is popped or answered.
     """
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
@@ -53,3 +54,6 @@ class Step:
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
         raise NotImplementedError(f"{type(self).__name__} asks nothing")
+
+    def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        """Raise ValueError if ``payload`` is not a possible outcome of this step's unlisted Chance."""

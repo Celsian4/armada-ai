@@ -75,14 +75,8 @@ class Game:
 
     def _answer(self, payload: Hashable) -> None:
         step = self.state.stack.pop()
-        pending, self._pending = self._pending, None
-        try:
-            step.answer(self.state, self.ctx, payload)
-        except ValueError:
-            # A step that rejects a payload does so before changing anything; it stays pending.
-            self.state.stack.append(step)
-            self._pending = pending
-            raise
+        self._pending = None
+        step.answer(self.state, self.ctx, payload)
         self.state.history.append(payload)
 
     def apply(self, payload: Hashable) -> None:
@@ -105,4 +99,7 @@ class Game:
             outcome = self.ctx.samplers[pending.sampler](self.state, self.state.rng)
         elif pending.outcomes is not None and outcome not in pending.outcomes:
             raise ValueError(f"outcome {outcome!r} not possible for {pending.kind}")
+        else:
+            # Unlisted outcomes: the pending step checks a supplied outcome before anything changes.
+            self.state.stack[-1].validate(self.state, self.ctx, outcome)
         self._answer(outcome)

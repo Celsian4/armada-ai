@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Hashable
 from dataclasses import dataclass
 from random import Random
@@ -53,11 +54,15 @@ class ReshuffleDeck(Step):
         refill(g, self.deck_index)
         return Chance(RESHUFFLE, None, RESHUFFLE)
 
-    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+    def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
         deck = g.decks[self.deck_index]
-        # Checked before any change, so a rejected outcome leaves the reshuffle pending.
-        if not isinstance(payload, tuple) or sorted(payload) != _discards(deck):
+        if (not isinstance(payload, tuple) or not all(isinstance(c, str) for c in payload)
+                or Counter(payload) != Counter(_discards(deck))):
             raise ValueError(f"reshuffle outcome {payload!r} is not an ordering of the discard pile")
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        self.validate(g, ctx, payload)
+        deck = g.decks[self.deck_index]
         deck.draw[:] = payload
         deck.discard_faceup.clear()
         deck.discard_facedown.clear()

@@ -197,3 +197,50 @@ def test_clone_mid_chance_has_independent_rng_and_stack():
     g.resolve_chance()
     assert len(g.state.history) == 2 and len(c.state.history) == 1
     assert len(c.state.stack) == 1 and g.state.stack == []
+
+
+@dataclass(frozen=True)
+class EvenRoll(Step):
+    """A chance with unlisted outcomes that accepts only even numbers."""
+
+    def run(self, g, ctx):
+        return Chance("die", None, "die")
+
+    def validate(self, g, ctx, outcome):
+        if not isinstance(outcome, int) or outcome % 2:
+            raise ValueError(f"odd outcome {outcome!r}")
+
+    def answer(self, g, ctx, outcome):
+        _log(g, ("rolled", outcome))
+
+
+@dataclass(frozen=True)
+class Breaks(Step):
+    """Changes state, pushes a child, then fails: a bug, not a rejection."""
+
+    def run(self, g, ctx):
+        return Chance("die", None, "die")
+
+    def answer(self, g, ctx, outcome):
+        _log(g, ("half-done", outcome))
+        g.stack.append(Note("child"))
+        raise ValueError("broken after changing state")
+
+
+def test_validate_rejects_a_supplied_outcome_before_anything_changes():
+    g = make_game([EvenRoll()])
+    pending = g.current()
+    with pytest.raises(ValueError, match="odd"):
+        g.resolve_chance(3)
+    assert g.current() == pending and g.state.history == [] and "log" not in g.state.bindings
+    g.resolve_chance(4)
+    assert g.state.history == [4] and g.state.bindings["log"] == (("rolled", 4),)
+
+
+def test_an_answer_failing_after_changing_state_is_not_requeued():
+    g = make_game([Breaks()])
+    g.current()
+    with pytest.raises(ValueError, match="broken"):
+        g.resolve_chance(1)
+    assert g.state.stack == [Note("child")]  # the failed step is gone, not put back over its child
+    assert g.state.history == []
