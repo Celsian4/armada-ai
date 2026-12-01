@@ -28,4 +28,6 @@ def enter(ctx: EngineContext, slot: str, **args: Any) -> Step:
 
 
 # Registers the built-in modules; they import ``enter`` from here, so this comes last.
-from armada.rules.flow import command_phase, end, round, ship_phase, squadron_phase, status_phase  # noqa: F401
+from armada.rules.flow import (  # noqa: F401
+    activation, command_phase, end, round, ship_phase, squadron_phase, status_phase,
+)

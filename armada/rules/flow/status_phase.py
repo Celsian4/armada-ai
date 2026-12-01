@@ -19,7 +19,8 @@ PHASE = "status"
 
 @dataclass(frozen=True)
 class ReadyShips(Step):
-    """Ready exhausted defense tokens (discarded ones stay discarded) and clear each ship's activation.
+    """Ready exhausted defense tokens (discarded ones stay discarded), clear each ship's activation and the
+    commands it resolved this round.
 
     The first player then flips the initiative token; slice 1 has no squadrons, so the token's side needs
     no state yet.
@@ -29,6 +30,7 @@ class ReadyShips(Step):
         for s in g.ships:
             s.tokens = [(t, "ready" if state == "exhausted" else state) for t, state in s.tokens]
             s.activated = False
+            s.resolved_commands = []
         return None
 
 

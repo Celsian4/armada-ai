@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from armada.rules import registry
 from armada.rules.blocks import Bindings, RunBlocks, holds
+from armada.rules.flow.activation import COMMAND, command_steps
 from armada.rules.windows import MomentEntry
 
 if TYPE_CHECKING:
@@ -24,8 +25,8 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
     """For each gatherer kind (sorted), the gathered objects' entries at ``moment`` whose ``if`` holds.
 
     An object with no entry at this moment contributes nothing. An entry runs its ``cost`` then its
-    ``steps`` (one RunBlocks carries names chosen while paying into the steps). Command halves
-    (``dial``/``token``/``then``) are run by the command flow, not here.
+    ``steps`` (one RunBlocks carries names chosen while paying into the steps). A command entry's step is
+    the command flow's ``ResolveCommand``, which runs its halves (``dial``/``token``/``then``).
     """
     bound = tuple(sorted(bindings))
     env = dict(bound)
@@ -42,6 +43,8 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
             if t.condition is not None and not holds(t.condition, g, ctx, env):
                 continue
             entry_key: Hashable = (t.id, key)
+            steps = (command_steps(key, bound) if kind == COMMAND
+                     else (RunBlocks(t.id, "cost" if t.cost else "steps", 0, bound),))
             out.append(MomentEntry(key=entry_key, owner=owner, optional=t.optional, limit=t.limit, label=t.id,
-                                   steps=(RunBlocks(t.id, "cost" if t.cost else "steps", 0, bound),)))
+                                   steps=steps))
     return tuple(out)

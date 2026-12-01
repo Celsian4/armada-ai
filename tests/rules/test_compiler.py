@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -59,9 +60,13 @@ def toy_blocks(scratch_registry):
 
 
 def raw_with(tmp_path: Path, rules: str, flow: str = "[]"):
+    """An overlay of the base ruleset whose only rule entries are ``rules`` (the base's own are removed)."""
     folder = tmp_path / "t"
     folder.mkdir(exist_ok=True)
-    (folder / "ruleset.toml").write_text(f'id = "t"\nextends = "amg-1.6.0"\nrules = ["r.toml"]\nflow = {flow}\n')
+    base = load_raw_ruleset("amg-1.6.0").rules
+    remove = json.dumps([f"{kind}.{name}" for kind in sorted(base) for name in sorted(base[kind])])
+    (folder / "ruleset.toml").write_text(
+        f'id = "t"\nextends = "amg-1.6.0"\nrules = ["r.toml"]\nflow = {flow}\nremove = {remove}\n')
     (folder / "r.toml").write_text(rules)
     return load_raw_ruleset(folder)
 
