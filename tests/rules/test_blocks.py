@@ -12,10 +12,35 @@ from armada.rules.blocks import AttackState, RunBlocks, dice_samplers, run_defer
 from armada.rules.entries import entries_for
 from armada.rules.registry import ParamType
 from armada.rules.windows import DONE, MomentEntry, OpenMoment
+from armada.rulesets.data import dice_spec, game_rules
+from armada.rulesets.loader import RulesetError, load_raw_ruleset
 from tests.rules.helpers import bare_state, compile_with_stub_flow
 from tests.rules.test_compiler import SPEC_EXAMPLES, raw_with
 
-CR90 = load_ship_card("cr90-corvette-a")  # shields front 2, right 2, rear 1, left 2; engineering 2
+# A test-owned ship card, so expectations below follow from these values, not from vendored card data.
+TOY = replace(load_ship_card("cr90-corvette-a"), ship_id="toy-ship", engineering=2,
+              shields={"front": 2, "right": 2, "rear": 1, "left": 2},
+              speed_chart={1: (2,), 2: (1, 2), 3: (0, 1, 2), 4: (0, 1, 1, 2)})
+# Ruleset data (dice faces, hull zone order, minimum speed): expectations derive from these, never restate them.
+_BASE = load_raw_ruleset("amg-1.6.0")
+RULES = game_rules(_BASE)
+DICE = dice_spec(_BASE).dice
+
+
+def in_zone_order(*zones):
+    """``zones`` in the ruleset's hull zone order (the canonical option order)."""
+    return tuple(z for z in RULES.hull_zones if z in zones)
+
+
+def in_dice_order(*colors):
+    return tuple(c for c in DICE if c in colors)
+
+
+def faces(color):
+    """The distinct faces of a die, as a Chance lists them."""
+    return tuple(sorted(set(DICE[color].faces)))
+
+
 SLICE_1 = ("choose", "if", "at", "change_speed", "add_yaw", "add_dice", "reroll_die", "cancel_die", "halve_damage",
            "redirect_damage", "suffer_damage", "deal_damage_card", "discard_damage_card", "gain_points",
            "spend_points", "move_shield", "recover_shield")
@@ -27,8 +52,8 @@ SHIP = (("owner", 0), ("ship", 1))
 
 
 def ship(uid=1, owner=0, speed=2, shields=None, faceup=(), facedown=()):
-    return ShipState(uid=uid, owner=owner, card_id=CR90.ship_id, pose=Pose(0.0, 0.0, 0.0), speed=speed,
-                     shields=dict(shields or CR90.shields), tokens=[], dials=[], revealed_dial=None,
+    return ShipState(uid=uid, owner=owner, card_id=TOY.ship_id, pose=Pose(0.0, 0.0, 0.0), speed=speed,
+                     shields=dict(shields or TOY.shields), tokens=[], dials=[], revealed_dial=None,
                      command_tokens=[], faceup=list(faceup), facedown=list(facedown), resolved_commands=[],
                      activated=False, destroyed=False)
 
@@ -45,7 +70,7 @@ def compiled(tmp_path, rules):
 
 def game(tmp_path, rules, *, stack=(), ships=None, atk=None, draw=("a", "b", "c"), bindings=None):
     rs = compiled(tmp_path, rules)
-    ctx = EngineContext(ruleset=rs, cards={CR90.ship_id: CR90}, samplers=dice_samplers(rs.dice),
+    ctx = EngineContext(ruleset=rs, cards={TOY.ship_id: TOY}, samplers=dice_samplers(rs.dice),
                         entries_for=entries_for)
     b = dict(bindings or {})
     if atk is not None:
@@ -97,7 +122,7 @@ def test_hull_zones_are_data(tmp_path):
 def test_dice_samplers_draw_faces_from_game_rng(tmp_path):
     rs = compiled(tmp_path, "")
     samplers = dice_samplers(rs.dice)
-    assert sorted(samplers) == ["die:black", "die:blue", "die:red"]
+    assert sorted(samplers) == sorted(f"die:{c}" for c in rs.dice.dice)
     gm = game(tmp_path, "")
     faces = {samplers["die:red"](gm.state, gm.state.rng) for _ in range(200)}
     assert faces == set(rs.dice.dice["red"].faces)
@@ -111,7 +136,7 @@ def test_choose_adjacent_hull_zone_from_front(tmp_path):
     d = gm.current()
     assert isinstance(d, Decision) and d.kind == "block_choice" and d.player == 1
     assert set(payloads(d)) == {"left", "right"}
-    assert payloads(d) == ("right", "left")  # data order
+    assert payloads(d) == in_zone_order("left", "right")
 
 
 def test_choose_continues_with_saved_name_across_decision(tmp_path):
@@ -119,7 +144,7 @@ def test_choose_continues_with_saved_name_across_decision(tmp_path):
              '{ suffer_damage = { zone = "zone", amount = 2 } }')
     gm = run("obstacle", "ship.overlaps_obstacle", steps, OBSTACLE, tmp_path)
     d = gm.current()
-    assert (d.player, payloads(d)) == (0, ("front", "right", "rear", "left"))
+    assert (d.player, payloads(d)) == (0, RULES.hull_zones)
     gm.apply("rear")
     assert gm.current() is None
     s = the_ship(gm)
@@ -146,7 +171,7 @@ def test_choose_attack_die_skips_locked_and_color_in_pool(tmp_path):
     d = gm.current()
     assert (d.player, payloads(d)) == (0, (0, 2))
     gm.apply(2)
-    assert payloads(gm.current()) == ("black", "red")  # dice data order
+    assert payloads(gm.current()) == in_dice_order("black", "red")
 
 
 def test_choose_damage_card_and_joint(tmp_path):
@@ -199,7 +224,11 @@ def test_at_outside_an_attack_raises(tmp_path):
 
 # ---- ship blocks ----
 
-@pytest.mark.parametrize(("speed", "options"), [(2, (1, 2, 3)), (4, (3, 4)), (1, (0, 1, 2))])
+@pytest.mark.parametrize(("speed", "options"), [
+    (2, (1, 2, 3)),
+    (4, (3, 4)),  # 4 is the toy chart's top speed
+    (RULES.min_speed, (RULES.min_speed, RULES.min_speed + 1)),  # never below the ruleset's minimum
+])
 def test_change_speed_offers_speeds_within_by_on_the_chart(tmp_path, speed, options):
     gm = run("command", "activation.after_reveal", "{ change_speed = 1 }", SHIP, tmp_path, ships=[ship(speed=speed)])
     d = gm.current()
@@ -220,13 +249,14 @@ def test_add_dice_rolls_one_chance_per_die(tmp_path):
     gm = run("defense_token", "attack.resolve_attack_effects", '{ add_dice = { count = 2, color = "blue" } }',
              ATTACK, tmp_path, atk=attack(pool=(("red", "hit"),)))
     c = gm.current()
-    assert isinstance(c, Chance) and c.sampler == "die:blue" and c.outcomes == ("accuracy", "crit", "hit")
-    gm.resolve_chance("crit")
+    assert isinstance(c, Chance) and c.sampler == "die:blue" and c.outcomes == faces("blue")
+    face = faces("blue")[-1]
+    gm.resolve_chance(face)
     assert isinstance(gm.current(), Chance)
     gm.resolve_chance()
     assert gm.current() is None
     pool = gm.state.bindings["attack"].pool
-    assert pool[:2] == (("red", "hit"), ("blue", "crit")) and pool[2][0] == "blue" and len(pool) == 3
+    assert pool[:2] == (("red", "hit"), ("blue", face)) and pool[2][0] == "blue" and len(pool) == 3
 
 
 def test_add_dice_of_a_chosen_color(tmp_path):
@@ -237,8 +267,8 @@ def test_add_dice_of_a_chosen_color(tmp_path):
     gm.current()
     gm.apply("black")
     assert gm.current().sampler == "die:black"
-    gm.resolve_chance("hit_crit")
-    assert gm.state.bindings["attack"].pool[-1] == ("black", "hit_crit")
+    gm.resolve_chance(faces("black")[-1])
+    assert gm.state.bindings["attack"].pool[-1] == ("black", faces("black")[-1])
 
 
 def test_reroll_die_replaces_the_face(tmp_path):
@@ -249,8 +279,8 @@ def test_reroll_die_replaces_the_face(tmp_path):
     assert (d.player, payloads(d)) == (1, (1, 2))
     gm.apply(1)
     assert gm.current().sampler == "die:blue"
-    gm.resolve_chance("accuracy")
-    assert gm.state.bindings["attack"].pool == (("red", "hit"), ("blue", "accuracy"), ("black", "hit"))
+    gm.resolve_chance(faces("blue")[0])
+    assert gm.state.bindings["attack"].pool == (("red", "hit"), ("blue", faces("blue")[0]), ("black", "hit"))
 
 
 def test_cancel_die_removes_it_and_shifts_locks(tmp_path):
@@ -283,7 +313,7 @@ def test_halve_damage(tmp_path, rounding, damage):
 
 
 @pytest.mark.parametrize(("damage", "redirects", "options"), [
-    (5, (), (0, 1, 2)),  # capped by the left zone's 2 shields
+    (5, (), (0, 1, 2)),  # capped by the toy card's 2 left shields
     (1, (), (0, 1)),  # capped by the damage
     (2, (("right", 1),), (0, 1)),  # capped by the damage not yet redirected
 ])
@@ -350,7 +380,7 @@ def test_gain_points_from_repair(tmp_path, half, points):
 
 def test_spend_points_offers_affordable_items_and_loops_until_done(tmp_path):
     gm = game(tmp_path, SPEC_EXAMPLES, stack=[RunBlocks("command.repair", "then", 0, SHIP)],
-              ships=[ship(shields={**CR90.shields, "left": 1}, facedown=["y"])], bindings={("points", "repair"): 3})
+              ships=[ship(shields={**TOY.shields, "left": 1}, facedown=["y"])], bindings={("points", "repair"): 3})
     d = gm.current()
     assert (d.kind, d.player) == ("spend_points", 0)
     assert payloads(d) == ((1, "move_shield"), (2, "recover_shield"), (3, "discard_damage_card"), DONE)
@@ -364,7 +394,7 @@ def test_spend_points_offers_affordable_items_and_loops_until_done(tmp_path):
 
 def test_spend_points_stops_when_nothing_is_affordable(tmp_path):
     gm = game(tmp_path, SPEC_EXAMPLES, stack=[RunBlocks("command.repair", "then", 0, SHIP)],
-              ships=[ship(shields={**CR90.shields, "rear": 0})], bindings={("points", "repair"): 1})
+              ships=[ship(shields={**TOY.shields, "rear": 0})], bindings={("points", "repair"): 1})
     assert payloads(gm.current()) == ((1, "move_shield"), DONE)
     gm.apply((1, "move_shield"))
     gm.current()
@@ -378,7 +408,7 @@ def test_move_shield_from_then_to_an_adjacent_zone_below_max(tmp_path):
     gm = run("command", "activation.after_reveal", "{ move_shield = {} }", SHIP, tmp_path,
              ships=[ship(shields={"front": 2, "right": 2, "rear": 0, "left": 1})])
     d = gm.current()
-    assert (d.kind, d.player, payloads(d)) == ("block_choice", 0, ("front", "right", "left"))
+    assert (d.kind, d.player, payloads(d)) == ("block_choice", 0, in_zone_order("front", "right", "left"))
     gm.apply("front")  # right is at max, so left is the only place to move it to
     assert gm.current() is None
     assert the_ship(gm).shields == {"front": 1, "right": 2, "rear": 0, "left": 2}
@@ -387,7 +417,7 @@ def test_move_shield_from_then_to_an_adjacent_zone_below_max(tmp_path):
 def test_recover_shield_offers_zones_below_max(tmp_path):
     gm = run("command", "activation.after_reveal", "{ recover_shield = {} }", SHIP, tmp_path,
              ships=[ship(shields={"front": 1, "right": 2, "rear": 0, "left": 2})])
-    assert payloads(gm.current()) == ("front", "rear")
+    assert payloads(gm.current()) == in_zone_order("front", "rear")
     gm.apply("rear")
     assert gm.current() is None and the_ship(gm).shields["rear"] == 1
 
@@ -474,7 +504,7 @@ def test_resolve_seq_paths(tmp_path):
 
 
 def test_bool_param_is_checked(tmp_path):
-    from armada.rulesets.loader import RulesetError
+    bad = entry("obstacle", "ship.overlaps_obstacle", "{ deal_damage_card = { faceup = 1, count = 1 } }")
     with pytest.raises(RulesetError) as e:
-        compiled(tmp_path, entry("obstacle", "ship.overlaps_obstacle", "{ deal_damage_card = { faceup = 1, count = 1 } }"))
+        compiled(tmp_path, bad)
     assert (e.value.entry, e.value.field) == ("obstacle.t", "steps[0].faceup")
