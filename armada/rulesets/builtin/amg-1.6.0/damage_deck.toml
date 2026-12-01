@@ -1,0 +1,3 @@
+[damage_deck]
+# Path relative to the repository root.
+source = "vendor/star-wars-armada-data/data/damage-card-core.json"

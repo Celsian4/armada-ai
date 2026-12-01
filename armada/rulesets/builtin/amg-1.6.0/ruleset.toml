@@ -1,0 +1,9 @@
+id = "amg-1.6.0"
+title = "Rules Reference 1.6.0 with Errata 5.5"
+data = ["game.toml", "dice.toml", "scoring.toml", "damage_deck.toml"]
+rules = ["commands.toml", "defense_tokens.toml", "obstacles.toml"]
+flow = [
+  "round.standard", "command_phase.standard", "ship_phase.standard", "squadron_phase.none",
+  "status_phase.standard", "activation.ship", "attack.ship_vs_ship", "maneuver.standard",
+  "damage.standard", "end.standard",
+]
