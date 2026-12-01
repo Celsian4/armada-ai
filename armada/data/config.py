@@ -43,6 +43,7 @@ class RangeRuler:
 @dataclass(frozen=True)
 class DistanceBands:
     band_end_mm: tuple[float, ...]
+    deployment_distance: int  # deployment zones reach the end of this distance band from a player's long edge
     obstacle_edge_distance: int  # obstacles are placed beyond this distance band of the table edges
     obstacle_spacing_distance: int  # ... and beyond this band of each other
 
@@ -178,6 +179,7 @@ def load_measurements(path: Path | None = None) -> Measurements:
         ruler=RangeRuler(float(r["close_mm"]), float(r["medium_mm"]), float(r["long_mm"])),
         distance=DistanceBands(
             tuple(float(x) for x in d["band_end_mm"]),
+            int(d["deployment_distance"]),
             int(d["obstacle_edge_distance"]),
             int(d["obstacle_spacing_distance"]),
         ),

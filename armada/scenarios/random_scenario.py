@@ -78,7 +78,7 @@ def _place_ship(card_id: str, player: int, pa: PlayArea, rng: random.Random, m: 
     chart = sorted(load_ship_card(card_id).speed_chart)
     facing = math.pi / 2 if player == 0 else -math.pi / 2
     jitter = math.radians(HEADING_JITTER_DEG)
-    zone_depth = m.distance.band_end_mm[2]  # deployment zones are bounded by distance 3 of the long edge
+    zone_depth = m.distance.band_end_mm[m.distance.deployment_distance - 1]  # the deployment zone's depth
     for _ in range(MAX_PLACEMENT_ATTEMPTS):
         near = rng.uniform(0.0, zone_depth)
         y = near if player == 0 else pa.depth_mm - near
