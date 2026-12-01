@@ -5,11 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from armada.data.cards import ShipCard
 from armada.engine.state import GameState
 from armada.engine.steps import Chance, Decision, RunResult
+
+if TYPE_CHECKING:
+    from armada.engine.observation import Observation
+    from armada.rules.flow.end import GameResult
 
 _EMPTY: Mapping[str, Any] = MappingProxyType({})
 
@@ -46,6 +50,16 @@ class Game:
         g = Game(self.state.clone(), self.ctx, self.auto_single)
         g._pending = self._pending  # frozen, so sharing is safe
         return g
+
+    def result(self) -> GameResult:
+        from armada.rules.flow.end import result  # deferred: the flow modules import the engine
+
+        return result(self.state, self.ctx)
+
+    def observe(self, player: int) -> Observation:
+        from armada.engine.observation import observe  # deferred: observation imports this module
+
+        return observe(self, player)
 
     def is_over(self) -> bool:
         return self.current() is None
