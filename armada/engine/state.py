@@ -6,10 +6,14 @@ import random
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import Obstacle, PlacedShip, ShipShape
+
+if TYPE_CHECKING:
+    from armada.engine.events import Event
+    from armada.engine.steps import Step
 
 TokenState = Literal["ready", "exhausted", "discarded"]
 
@@ -86,10 +90,10 @@ class GameState:
     obstacles: tuple[Obstacle, ...]
     decks: list[DeckState]
     deck_of_player: tuple[int, int]
-    stack: list[Any]  # list[Step] once armada.engine.steps exists (steps are immutable)
+    stack: list[Step]  # steps are immutable, so clones share them
     rng: random.Random
     history: list[Hashable]
-    events: list[Any]  # list[Event] once armada.engine.events exists
+    events: list[Event]
     bindings: dict  # values are treated as immutable
 
     def clone(self) -> GameState:
