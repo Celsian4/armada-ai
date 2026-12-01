@@ -218,7 +218,9 @@ class _Checker:
         return tuple(out)
 
     def choose(self, call: dict, f: str, context: frozenset[str], bound: frozenset[str]) -> tuple[BlockCall, frozenset[str]]:
-        self.keys(call, f, {"choose", "who", "save_as"}, frozenset({"exclude"}))
+        self.keys(call, f, {"choose", "who", "save_as"}, frozenset({"exclude", "optional"}))
+        if not isinstance(call.get("optional", False), bool):
+            raise self.err(f"optional must be true or false, got {call['optional']!r}", f"{f}.optional")
         if not isinstance(call["choose"], str):
             raise self.err("choose names what is chosen, as a string", f"{f}.choose")
         what = CHOICES.get(call["choose"])

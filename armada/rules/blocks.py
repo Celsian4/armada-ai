@@ -245,12 +245,18 @@ def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
 
 # ---- control blocks (compiled specially by the compiler; schemas listed for completeness) ----
 
+# The payload of declining an optional choose.
+CHOOSE_NONE: Hashable = ("none",)
+
+
 @block("choose", {"choose": ParamType.STR, "who": ParamType.NAME, "save_as": ParamType.STR,
-                  "exclude": ParamType.NAME}, frozenset())
+                  "exclude": ParamType.NAME, "optional": ParamType.BOOL}, frozenset())
 class Choose(BlockImpl):
     """Ask ``who`` to choose one of ``choose`` and save it; with nothing to choose, skip the rest of the list.
 
     ``exclude`` (optional) names an earlier choice that is not offered again, such as a die already affected.
+    ``optional = true`` also offers ``CHOOSE_NONE``: declining skips the rest of the list, like nothing to choose,
+    so steps that follow the choice (such as discarding the evade token) run only if something was chosen.
     """
 
     def _options(self, r, g, ctx, args, env) -> tuple[Option, ...]:
@@ -262,6 +268,8 @@ class Choose(BlockImpl):
         options = self._options(r, g, ctx, args, env)
         if not options:
             return None
+        if args.get("optional"):
+            options += (Option(CHOOSE_NONE, "none"),)
         return Decision(_player(g, args.get("who"), env), BLOCK_CHOICE, args.get("choose"), options,
                         context=r.bindings)
 
@@ -269,6 +277,8 @@ class Choose(BlockImpl):
         return Outcome(stop=True)  # ``ask`` found nothing to choose
 
     def answer(self, r, g, ctx, args, env, payload):
+        if payload == CHOOSE_NONE and args.get("optional"):
+            return Outcome(stop=True)
         return Outcome(names=((args.get("save_as"), payload),))
 
 

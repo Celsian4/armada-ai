@@ -22,6 +22,7 @@ from armada.geometry.shapes import PlacedShip, ShipShape
 from armada.geometry.sight import line_of_sight
 from armada.rules import registry
 from armada.rules.attack import ATTACK, attack_state
+from armada.rules.blocks import CHOOSE_NONE
 from armada.rules.conditions import RANGE_BANDS
 from armada.rules.entries import entries_for
 from armada.rules.flow.end import OVER, GameResult, result
@@ -445,17 +446,31 @@ def test_evade_medium_rerolls(flow):
 
 
 def test_evade_larger_attacker_one_more_die_and_discarded(flow):
-    """Against a larger size class attacker, one additional die and the evade token is discarded."""
+    """Against a larger size class attacker, the defender may affect one additional die; if it does, the evade
+    token is discarded."""
     g = start(facing(VICTORY, CR90, "long"))
     sizes = g.ctx.ruleset.rules.size_classes
     assert sizes.index(load_ship_card(VICTORY).size) > sizes.index(load_ship_card(CR90).size)
     faces, evade = _evade_attack(g)
     assert len(faces) > 2
     answer(g, "block_choice", 0)
-    answer(g, "block_choice", 0)
+    p = ask(g, "block_choice")
+    assert payloads(p) == tuple(range(len(faces) - 1)) + (CHOOSE_NONE,)  # the extra die is optional
+    g.apply(0)
     g.current()
     assert len(attack_state(g.state).pool) == len(faces) - 2
     assert _find(g.state, 1).tokens[evade] == ("evade", "discarded")
+
+
+def test_evade_larger_attacker_extra_die_declined_keeps_token(flow):
+    """Declining the additional die affects only the first one, and the token is only exhausted."""
+    g = start(facing(VICTORY, CR90, "long"))
+    faces, evade = _evade_attack(g)
+    answer(g, "block_choice", 0)
+    answer(g, "block_choice", CHOOSE_NONE)
+    g.current()
+    assert len(attack_state(g.state).pool) == len(faces) - 1
+    assert _find(g.state, 1).tokens[evade] == ("evade", "exhausted")
 
 
 def test_evade_larger_attacker_medium_rerolls_a_different_die(flow):
@@ -468,12 +483,22 @@ def test_evade_larger_attacker_medium_rerolls_a_different_die(flow):
     color = attack_state(g.state).pool[0][0]
     g.resolve_chance(face(g, color))
     p = ask(g, "block_choice")
-    assert payloads(p) == tuple(range(1, len(faces)))
+    assert payloads(p) == tuple(range(1, len(faces))) + (CHOOSE_NONE,)
     g.apply(1)
     assert isinstance(g.current(), Chance)
     g.resolve_chance(face(g, attack_state(g.state).pool[1][0]))
     g.current()
     assert _find(g.state, 1).tokens[evade] == ("evade", "discarded")
+
+
+def test_evade_larger_attacker_medium_declined_keeps_token(flow):
+    g = start(facing(VICTORY, CR90, "medium"))
+    faces, evade = _evade_attack(g)
+    answer(g, "block_choice", 0)
+    g.resolve_chance(face(g, attack_state(g.state).pool[0][0]))
+    answer(g, "block_choice", CHOOSE_NONE)
+    assert not isinstance(g.current(), Chance)
+    assert _find(g.state, 1).tokens[evade] == ("evade", "exhausted")
 
 
 def test_evade_with_no_die_to_choose_skips(flow):

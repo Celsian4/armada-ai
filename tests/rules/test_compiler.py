@@ -270,6 +270,8 @@ standing = { cannot = "spend_accuracy" }
     # python entries are not supported yet, whatever their shape
     ('[command.t]\nwhen = "activation.after_reveal"\npython = "m:f"\nsummary = "s"\n', "command.t", "python"),
     ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\npython = "not a ref"\n', "obstacle.t", "python"),
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { choose = "hull_zone", who = "owner", save_as = "z", optional = "yes" } ]\n',
+     "obstacle.t", "steps[0].optional"),
     # entry kinds, choose targets and limits are registered names; a command takes dial, token and then only
     ('[defence_token.t]\nwhen = "attack.end"\n', "defence_token.t", None),
     ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { choose = "hul_zone", who = "owner", save_as = "z" } ]\n',
