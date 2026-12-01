@@ -24,8 +24,9 @@ from typing import TYPE_CHECKING, Any
 
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
-from armada.rules.attack import (  # noqa: F401  (AttackState, dice_samplers re-exported for callers)
-    ATTACK, AttackState, Bindings, RollDie, apply_damage, attack_state, deal_cards, dice_samplers, set_attack,
+from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_samplers re-exported)
+    ATTACK, AttackState, Bindings, DealCards, RollDie, apply_damage, attack_state, deal_cards, dice_samplers,
+    set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
 from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
@@ -371,15 +372,14 @@ class RedirectDamage(BlockImpl):
 @block("suffer_damage", {"zone": ParamType.NAME, "amount": ParamType.VALUE}, frozenset())
 class SufferDamage(BlockImpl):
     def do(self, r, g, ctx, args, env):
-        apply_damage(g, _subject(g, env), env[args.get("zone")], value(args.get("amount"), g, ctx, env))
-        return Outcome()
+        return Outcome(steps=apply_damage(g, _subject(g, env), env[args.get("zone")],
+                                          value(args.get("amount"), g, ctx, env)))
 
 
 @block("deal_damage_card", {"faceup": ParamType.BOOL, "count": ParamType.INT}, frozenset())
 class DealDamageCard(BlockImpl):
     def do(self, r, g, ctx, args, env):
-        deal_cards(g, _subject(g, env), args.get("count"), args.get("faceup"))
-        return Outcome()
+        return Outcome(steps=deal_cards(g, _subject(g, env), args.get("count"), args.get("faceup")))
 
 
 @block("discard_damage_card", {}, frozenset())

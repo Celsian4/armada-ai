@@ -22,6 +22,7 @@ class GameRules:
     size_classes: tuple[str, ...]  # smallest first
     hull_zones: tuple[str, ...]  # cyclic order: each zone is adjacent to its neighbours (wrapping)
     min_speed: int
+    first_player_pass_token_reduction: int  # pass tokens the first player loses when they have fewer ships
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class DiceSpec:
 @dataclass(frozen=True)
 class DamageDeckSpec:
     cards: tuple[str, ...]
+    shared: bool  # one deck for both players; otherwise one deck per player
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ def game_rules(raw: RawRuleset) -> GameRules:
     t = _table(raw, "game", "game.toml")
     return GameRules(int(t["rounds"]), int(t["attacks_per_activation"]), str(t["max_command_tokens"]),
                      tuple(str(n) for n in t["size_classes"]), tuple(str(z) for z in t["hull_zones"]),
-                     int(t["min_speed"]))
+                     int(t["min_speed"]), int(t["first_player_pass_token_reduction"]))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:
@@ -91,7 +93,10 @@ def damage_deck_spec(raw: RawRuleset) -> DamageDeckSpec:
     cards: list[str] = []
     for entry in entries:
         cards.extend([_slug(entry["title"])] * int(entry["amount"]))
-    return DamageDeckSpec(tuple(cards))
+    shared = t.get("shared")
+    if not isinstance(shared, bool):
+        raise RulesetError(f"shared must be true or false, got {shared!r}", file="damage_deck.toml", field="shared")
+    return DamageDeckSpec(tuple(cards), shared)
 
 
 def scoring_spec(raw: RawRuleset) -> ScoringSpec:

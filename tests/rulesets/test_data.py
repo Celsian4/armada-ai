@@ -52,3 +52,8 @@ def test_damage_deck_52_cards_22_types(raw):
     assert len(cards) == 52
     assert len(set(cards)) == 22
     assert "blinded_gunners" in cards
+
+
+def test_damage_deck_is_shared_and_pass_token_reduction_is_data(raw):
+    assert damage_deck_spec(raw).shared is True
+    assert game_rules(raw).first_player_pass_token_reduction == raw.data["game"]["first_player_pass_token_reduction"]

@@ -18,6 +18,7 @@ include = ["armada*"]
 [tool.setuptools.package-data]
 "armada.data" = ["*.toml", "ship_geometry/*.toml"]
 "armada.rulesets" = ["builtin/*/*.toml"]
+"armada.scenarios" = ["*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

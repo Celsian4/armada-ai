@@ -44,7 +44,8 @@ class Step:
     ``run`` either changes state (optionally pushing child steps onto ``g.stack``) and returns
     None, or returns a Decision/Chance to ask. A step that returns a Decision/Chance must NOT
     also push children: it stays on top as the pending step, and ``answer`` (which runs after
-    the step is popped) is where it changes state and pushes any follow-up steps.
+    the step is popped) is where it changes state and pushes any follow-up steps. ``answer`` may
+    reject a payload by raising ValueError before changing anything; the step then stays pending.
     """
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:

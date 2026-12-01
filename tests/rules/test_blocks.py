@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from armada.data.cards import load_ship_card
+from armada.engine.deck import RESHUFFLE, sample_reshuffle
 from armada.engine.game import EngineContext, Game
 from armada.engine.state import DeckState, ShipState
 from armada.engine.steps import Chance, Decision
@@ -68,15 +69,16 @@ def compiled(tmp_path, rules):
     return compile_with_stub_flow(raw_with(tmp_path, rules))
 
 
-def game(tmp_path, rules, *, stack=(), ships=None, atk=None, draw=("a", "b", "c"), bindings=None):
+def game(tmp_path, rules, *, stack=(), ships=None, atk=None, draw=("a", "b", "c"), discards=((), ()), bindings=None):
     rs = compiled(tmp_path, rules)
-    ctx = EngineContext(ruleset=rs, cards={TOY.ship_id: TOY}, samplers=dice_samplers(rs.dice),
-                        entries_for=entries_for)
+    ctx = EngineContext(ruleset=rs, cards={TOY.ship_id: TOY},
+                        samplers={**dice_samplers(rs.dice), RESHUFFLE: sample_reshuffle}, entries_for=entries_for)
     b = dict(bindings or {})
     if atk is not None:
         b["attack"] = atk
     ships = ships if ships is not None else [ship(1, owner=1 if atk else 0), ship(2, owner=0)]
-    g = bare_state(stack=stack, ships=ships, decks=[DeckState(list(draw), [], [])], bindings=b)
+    g = bare_state(stack=stack, ships=ships, decks=[DeckState(list(draw), *map(list, discards))],
+                   bindings=b)
     return Game(g, ctx)
 
 
@@ -352,6 +354,38 @@ def test_deal_from_the_owners_deck(tmp_path):
     gm.state.deck_of_player = (0, 1)
     gm.current()
     assert the_ship(gm).facedown == ["p1"] and gm.state.decks[0].draw == ["a", "b", "c"]
+
+
+def test_deal_damage_card_reshuffles_first_when_the_deck_runs_out(tmp_path):
+    """The rest of the deal and the rest of the block list wait for the reshuffle (Review Focus 4)."""
+    steps = '{ deal_damage_card = { faceup = false, count = 2 } }, { deal_damage_card = { faceup = true, count = 1 } }'
+    gm = run("obstacle", "ship.overlaps_obstacle", steps, OBSTACLE, tmp_path, draw=("a",), discards=(("d",), ("e",)))
+    p = gm.current()
+    assert p.kind == RESHUFFLE and the_ship(gm).facedown == ["a"]
+    gm.resolve_chance(("e", "d"))
+    assert gm.current() is None
+    s = the_ship(gm)
+    assert (s.facedown, s.faceup, gm.state.decks[0]) == (["a", "e"], ["d"], DeckState([], [], []))
+
+
+def test_suffer_damage_reshuffles_then_draws(tmp_path):
+    zone = RULES.hull_zones[0]
+    steps = ('{ choose = "hull_zone", who = "owner", save_as = "zone" }, '
+             f'{{ suffer_damage = {{ zone = "zone", amount = {TOY.shields[zone] + 1} }} }}')
+    gm = run("obstacle", "ship.overlaps_obstacle", steps, OBSTACLE, tmp_path, draw=(), discards=(("d",), ()))
+    gm.current()
+    gm.apply(zone)
+    p = gm.current()
+    assert p.kind == RESHUFFLE and the_ship(gm).shields[zone] == 0
+    gm.resolve_chance()
+    assert gm.current() is None and the_ship(gm).facedown == ["d"]
+
+
+def test_damage_with_no_cards_anywhere_raises(tmp_path):
+    gm = run("obstacle", "ship.overlaps_obstacle", "{ deal_damage_card = { faceup = true, count = 1 } }",
+             OBSTACLE, tmp_path, draw=())
+    with pytest.raises(ValueError, match="no damage cards"):
+        gm.current()
 
 
 @pytest.mark.parametrize(("pick", "faceup", "facedown", "pile"), [

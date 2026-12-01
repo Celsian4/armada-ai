@@ -11,7 +11,9 @@ from functools import partial
 from random import Random
 from typing import TYPE_CHECKING
 
+from armada.engine.deck import draw_card, refill
 from armada.engine.steps import Chance, RunResult, Step
+from armada.rules.conditions import _ship
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -54,21 +56,37 @@ def set_attack(g: GameState, a: AttackState) -> None:
 
 
 # ---- damage helpers (the attack flow reuses these) ----
+# They change state now and return the steps still to run, in order (as ``Outcome.steps``): when the
+# damage deck runs out mid-deal, a reshuffle, then the rest of the deal. The caller pushes them.
 
-def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> None:
-    """Deal ``count`` cards from the top of the ship owner's damage deck."""
-    deck = g.decks[g.deck_of_player[ship.owner]]
-    for _ in range(count):
-        if not deck.draw:
-            raise ValueError("the damage deck is empty (reshuffling is not built yet)")
-        (ship.faceup if faceup else ship.facedown).append(deck.draw.pop(0))
+def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple[Step, ...]:
+    """Deal ``count`` cards from the top of the ship owner's damage deck, reshuffling first if it runs out."""
+    i = g.deck_of_player[ship.owner]
+    for dealt in range(count):
+        if not g.decks[i].draw:
+            return (refill(g, i), DealCards(ship.uid, count - dealt, faceup))
+        (ship.faceup if faceup else ship.facedown).append(draw_card(g, i))
+    return ()
 
 
-def apply_damage(g: GameState, ship: ShipState, zone: str, amount: int) -> None:
+@dataclass(frozen=True)
+class DealCards(Step):
+    """The rest of a deal that waited for a reshuffle."""
+
+    ship: int  # uid
+    count: int
+    faceup: bool
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        g.stack.extend(reversed(deal_cards(g, _ship(g, self.ship), self.count, self.faceup)))
+        return None
+
+
+def apply_damage(g: GameState, ship: ShipState, zone: str, amount: int) -> tuple[Step, ...]:
     """``amount`` damage on ``zone``: shields there first, then face-down damage cards. No destruction check."""
     taken = min(ship.shields[zone], amount)
     ship.shields[zone] -= taken
-    deal_cards(g, ship, amount - taken, faceup=False)
+    return deal_cards(g, ship, amount - taken, faceup=False)
 
 
 # ---- dice ----

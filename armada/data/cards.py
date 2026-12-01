@@ -62,7 +62,8 @@ def load_ship_card(ship_id: str) -> ShipCard:
         speed_chart={
             int(speed): tuple(_YAW_SYMBOLS[s] for s in joints) for speed, joints in card["speed-chart"].items()
         },
-        defense_tokens=tuple(card["defense-tokens"]),
+        # Lower case, as the rules name token types (``defense_token.brace``); the card data capitalises them.
+        defense_tokens=tuple(t.lower() for t in card["defense-tokens"]),
         slots=tuple(card.get("slots", ())),
         points=int(card["points"]),
     )

@@ -28,6 +28,7 @@ class EngineContext:
     samplers: Mapping[str, Callable[..., Hashable]] = _EMPTY
     entries_for: Callable[..., tuple] = field(default=_no_entries)  # (g, ctx, moment, bindings)
     cards: Mapping[str, ShipCard] = _EMPTY
+    play_area: Any = None  # the scenario's PlayArea
 
 
 class Game:
@@ -74,8 +75,14 @@ class Game:
 
     def _answer(self, payload: Hashable) -> None:
         step = self.state.stack.pop()
-        self._pending = None
-        step.answer(self.state, self.ctx, payload)
+        pending, self._pending = self._pending, None
+        try:
+            step.answer(self.state, self.ctx, payload)
+        except ValueError:
+            # A step that rejects a payload does so before changing anything; it stays pending.
+            self.state.stack.append(step)
+            self._pending = pending
+            raise
         self.state.history.append(payload)
 
     def apply(self, payload: Hashable) -> None:
