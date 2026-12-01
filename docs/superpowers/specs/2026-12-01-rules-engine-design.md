@@ -1,6 +1,6 @@
 # Rules engine design
 
-Date: 2026-12-01. Status: draft for Carter's review.
+Date: 2026-12-01. Status: for Carter's review.
 Related: [geometry design](2026-12-01-geometry-design.md), [option 1 vs option 3 comparison](https://claude.ai/artifact/UM9Fxp9SDcSGYpMNdzh4s6).
 
 ## 1. Intent
@@ -61,6 +61,9 @@ huge ships, ignition, and campaign obstacles. The design must leave room for eac
   has ship and squadron cards but no damage cards yet.
 - The dice face counts are not in the Rules Reference. They go in data, marked unconfirmed until Carter checks
   his dice.
+- Rules notes extracted from these sources are in `docs/reference/rules-notes/` (summaries, not
+  verbatim text; check the PDF before writing an entry). The core damage deck JSON comes from rkbodenner
+  `star-wars-armada-data` when slice 2 vendors it.
 - Rules sources: Rules Reference 1.6.0, Errata 5.5 (no core-rule changes and no errata for the starter ships
   were found), Tournament Regulations v4.0 (2025). ARC publishes versioned releases of points changes, card
   errata, rule balance changes and new content; its rules page could not be read, so no ARC data is planned yet.
@@ -512,6 +515,9 @@ Carter decided:
 - adjustable table size;
 - score margin as the reward;
 - face-up damage effects after the first slice.
+
+Carter approved a three-part playback of this design on 2026-12-01, which included the scenario files, the
+tournament overlay and the way decisions are split.
 
 Claude's calls, for Carter to check:
 
