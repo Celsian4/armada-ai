@@ -1,0 +1,281 @@
+"""Scalar 2D geometry on tuples of floats.
+
+Polygons are convex, counter-clockwise tuples of (x, y) points. These functions are kept
+free of NumPy on purpose: for shapes with a handful of corners, plain Python is faster
+than NumPy's per-call overhead, and the code stays easy to compile with Numba later.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import NamedTuple
+
+Point = tuple[float, float]
+Polygon = tuple[Point, ...]
+
+
+class Pose(NamedTuple):
+    """Position (mm) and heading (radians, anticlockwise from +x)."""
+
+    x: float
+    y: float
+    heading: float
+
+    def apply(self, p: Point) -> Point:
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return (self.x + c * p[0] - s * p[1], self.y + s * p[0] + c * p[1])
+
+    def compose(self, local: Pose) -> Pose:
+        """The pose ``local`` (given in this pose's frame) expressed in the world frame."""
+        x, y = self.apply((local.x, local.y))
+        return Pose(x, y, self.heading + local.heading)
+
+    def inverse(self) -> Pose:
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return Pose(-(c * self.x + s * self.y), -(-s * self.x + c * self.y), -self.heading)
+
+
+def transform_polygon(poly: Polygon, pose: Pose) -> Polygon:
+    c, s = math.cos(pose.heading), math.sin(pose.heading)
+    x0, y0 = pose.x, pose.y
+    return tuple((x0 + c * x - s * y, y0 + s * x + c * y) for x, y in poly)
+
+
+def _cross(ox: float, oy: float, ax: float, ay: float, bx: float, by: float) -> float:
+    return (ax - ox) * (by - oy) - (ay - oy) * (bx - ox)
+
+
+def polygon_area(poly: Polygon) -> float:
+    """Signed area (positive for counter-clockwise)."""
+    n = len(poly)
+    total = 0.0
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return total / 2
+
+
+def ensure_ccw(poly: Polygon) -> Polygon:
+    return poly if polygon_area(poly) >= 0 else tuple(reversed(poly))
+
+
+def polygon_centroid(poly: Polygon) -> Point:
+    a = polygon_area(poly)
+    n = len(poly)
+    cx = cy = 0.0
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        f = x1 * y2 - x2 * y1
+        cx += (x1 + x2) * f
+        cy += (y1 + y2) * f
+    return (cx / (6 * a), cy / (6 * a))
+
+
+def closest_point_on_segment(p: Point, a: Point, b: Point) -> Point:
+    ax, ay = a
+    dx, dy = b[0] - ax, b[1] - ay
+    len2 = dx * dx + dy * dy
+    if len2 == 0:
+        return a
+    t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / len2
+    t = 0.0 if t < 0 else 1.0 if t > 1 else t
+    return (ax + t * dx, ay + t * dy)
+
+
+def point_segment_distance(p: Point, a: Point, b: Point) -> float:
+    q = closest_point_on_segment(p, a, b)
+    return math.hypot(p[0] - q[0], p[1] - q[1])
+
+
+def _proper_crossing(a: Point, b: Point, c: Point, d: Point) -> bool:
+    d1 = _cross(a[0], a[1], b[0], b[1], c[0], c[1])
+    d2 = _cross(a[0], a[1], b[0], b[1], d[0], d[1])
+    d3 = _cross(c[0], c[1], d[0], d[1], a[0], a[1])
+    d4 = _cross(c[0], c[1], d[0], d[1], b[0], b[1])
+    return ((d1 > 0) != (d2 > 0)) and d1 != 0 and d2 != 0 and ((d3 > 0) != (d4 > 0)) and d3 != 0 and d4 != 0
+
+
+def segment_segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
+    if _proper_crossing(a, b, c, d):
+        return 0.0
+    return min(
+        point_segment_distance(a, c, d),
+        point_segment_distance(b, c, d),
+        point_segment_distance(c, a, b),
+        point_segment_distance(d, a, b),
+    )
+
+
+def segments_intersect(a: Point, b: Point, c: Point, d: Point, eps: float) -> bool:
+    """True if the segments cross or touch (within ``eps``)."""
+    return segment_segment_distance(a, b, c, d) <= eps
+
+
+def point_in_polygon(p: Point, poly: Polygon, eps: float) -> bool:
+    """True if ``p`` is inside or on the boundary (within ``eps``) of a convex CCW polygon."""
+    n = len(poly)
+    px, py = p
+    for i in range(n):
+        ax, ay = poly[i]
+        bx, by = poly[(i + 1) % n]
+        cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+        if cross < 0 and cross < -eps * math.hypot(bx - ax, by - ay):
+            return False
+    return True
+
+
+def segment_intersects_polygon(a: Point, b: Point, poly: Polygon, eps: float) -> bool:
+    """True if the segment touches or enters the polygon."""
+    if point_in_polygon(a, poly, eps) or point_in_polygon(b, poly, eps):
+        return True
+    n = len(poly)
+    for i in range(n):
+        if segments_intersect(a, b, poly[i], poly[(i + 1) % n], eps):
+            return True
+    return False
+
+
+def _sat_min_overlap(p: Polygon, q: Polygon) -> float:
+    """Smallest projected overlap over all edge normals (negative = separated by that gap)."""
+    best = math.inf
+    for poly in (p, q):
+        n = len(poly)
+        for i in range(n):
+            ax, ay = poly[i]
+            bx, by = poly[(i + 1) % n]
+            nx, ny = ay - by, bx - ax
+            length = math.hypot(nx, ny)
+            if length == 0:
+                continue
+            nx /= length
+            ny /= length
+            pmin = pmax = p[0][0] * nx + p[0][1] * ny
+            for x, y in p:
+                v = x * nx + y * ny
+                pmin = v if v < pmin else pmin
+                pmax = v if v > pmax else pmax
+            qmin = qmax = q[0][0] * nx + q[0][1] * ny
+            for x, y in q:
+                v = x * nx + y * ny
+                qmin = v if v < qmin else qmin
+                qmax = v if v > qmax else qmax
+            overlap = min(pmax, qmax) - max(pmin, qmin)
+            if overlap < best:
+                best = overlap
+    return best
+
+
+def polygons_overlap(p: Polygon, q: Polygon, eps: float) -> bool:
+    """True if the interiors overlap. Touching edges or corners is not overlapping."""
+    return _sat_min_overlap(p, q) > eps
+
+
+def polygons_touch_or_overlap(p: Polygon, q: Polygon, eps: float) -> bool:
+    return _sat_min_overlap(p, q) >= -eps
+
+
+def closest_points(p: Polygon, q: Polygon) -> tuple[Point, Point, float]:
+    """Closest pair of points between two convex polygons and their distance (0 if they meet)."""
+    if _sat_min_overlap(p, q) >= 0:
+        # They meet; return a shared point: a vertex of one inside the other, else an edge crossing.
+        for v in p:
+            if point_in_polygon(v, q, 0.0):
+                return v, v, 0.0
+        for v in q:
+            if point_in_polygon(v, p, 0.0):
+                return v, v, 0.0
+    best = (p[0], q[0], math.inf)
+    np_, nq = len(p), len(q)
+    for i in range(np_):
+        a, b = p[i], p[(i + 1) % np_]
+        for j in range(nq):
+            c, d = q[j], q[(j + 1) % nq]
+            if _proper_crossing(a, b, c, d):
+                x = _line_intersection(a, b, c, d)
+                return x, x, 0.0
+            for src, s0, s1, flip in ((a, c, d, False), (b, c, d, False), (c, a, b, True), (d, a, b, True)):
+                cp = closest_point_on_segment(src, s0, s1)
+                dist = math.hypot(src[0] - cp[0], src[1] - cp[1])
+                if dist < best[2]:
+                    best = (cp, src, dist) if flip else (src, cp, dist)
+    return best
+
+
+def _line_intersection(a: Point, b: Point, c: Point, d: Point) -> Point:
+    rx, ry = b[0] - a[0], b[1] - a[1]
+    sx, sy = d[0] - c[0], d[1] - c[1]
+    denom = rx * sy - ry * sx
+    t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / denom
+    return (a[0] + t * rx, a[1] + t * ry)
+
+
+def polygon_distance(p: Polygon, q: Polygon) -> float:
+    return closest_points(p, q)[2]
+
+
+def point_polygon_distance(pt: Point, poly: Polygon) -> float:
+    if point_in_polygon(pt, poly, 0.0):
+        return 0.0
+    n = len(poly)
+    return min(point_segment_distance(pt, poly[i], poly[(i + 1) % n]) for i in range(n))
+
+
+def clip_polygon_halfplane(poly: Polygon, origin: Point, direction: Point) -> Polygon:
+    """Keep the part of ``poly`` on the left of the directed line through ``origin``.
+
+    Returns an empty tuple when nothing (or only a line or point) is left.
+    """
+    ox, oy = origin
+    dx, dy = direction
+
+    def side(p: Point) -> float:
+        return dx * (p[1] - oy) - dy * (p[0] - ox)
+
+    out: list[Point] = []
+    n = len(poly)
+    for i in range(n):
+        cur, nxt = poly[i], poly[(i + 1) % n]
+        sc, sn = side(cur), side(nxt)
+        if sc >= 0:
+            out.append(cur)
+        if (sc >= 0) != (sn >= 0):
+            t = sc / (sc - sn)
+            out.append((cur[0] + t * (nxt[0] - cur[0]), cur[1] + t * (nxt[1] - cur[1])))
+    deduped: list[Point] = []
+    for p in out:
+        if not deduped or p != deduped[-1]:
+            deduped.append(p)
+    if len(deduped) > 1 and deduped[0] == deduped[-1]:
+        deduped.pop()
+    if len(deduped) < 3 or polygon_area(tuple(deduped)) <= 0:
+        return ()
+    return tuple(deduped)
+
+
+def clip_polygon_halfplanes(poly: Polygon, halfplanes: tuple[tuple[Point, Point], ...]) -> Polygon:
+    for origin, direction in halfplanes:
+        poly = clip_polygon_halfplane(poly, origin, direction)
+        if not poly:
+            return ()
+    return poly
+
+
+def circle_polygon_distance(centre: Point, radius: float, poly: Polygon) -> float:
+    return max(0.0, point_polygon_distance(centre, poly) - radius)
+
+
+def circle_overlaps_polygon(centre: Point, radius: float, poly: Polygon, eps: float) -> bool:
+    """True if the disc's interior overlaps the polygon (touching is not overlapping)."""
+    return point_polygon_distance(centre, poly) < radius - eps
+
+
+def circle_touches_polygon(centre: Point, radius: float, poly: Polygon, eps: float) -> bool:
+    return point_polygon_distance(centre, poly) <= radius + eps
+
+
+def regular_polygon(centre: Point, radius: float, sides: int) -> Polygon:
+    cx, cy = centre
+    step = 2 * math.pi / sides
+    return tuple((cx + radius * math.cos(i * step), cy + radius * math.sin(i * step)) for i in range(sides))
