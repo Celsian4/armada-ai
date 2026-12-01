@@ -276,3 +276,18 @@ def test_base_ruleset_compiles(scratch_registry):
     assert load_ruleset("amg-1.6.0") is out  # cached by content hash
     compiler.clear_cache()
     assert load_ruleset("amg-1.6.0") is not out
+
+
+def test_cache_keeps_overlay_identity(scratch_registry, tmp_path):
+    raw = load_raw_ruleset("amg-1.6.0")
+    for name in raw.flow:
+        registry.flow_module(name)(lambda ctx, name=name: registry.FlowModule(name))
+    a = load_ruleset("amg-1.6.0")
+    folder = tmp_path / "scen"
+    folder.mkdir()
+    (folder / "ruleset.toml").write_text('id = "scen"\nextends = "amg-1.6.0"\n')
+    b = load_ruleset(folder)
+    assert b is not a
+    assert b.raw.id == "scen"
+    assert b.raw.chain == ("amg-1.6.0", "scen")
+    assert load_ruleset(folder) is b

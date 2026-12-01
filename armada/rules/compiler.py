@@ -304,7 +304,8 @@ def compile_ruleset(raw: RawRuleset) -> CompiledRuleset:
     )
 
 
-# Compiled rulesets by content. The key also holds the flow, the python dirs and every registered
+# Compiled rulesets by content and identity (id, chain, sources), so an overlay that changes nothing
+# still gets its own raw. The key also holds the flow, the python dirs and every registered
 # name, so a registry change in a test cannot hand back a stale compile; ``clear_cache`` empties it
 # (the tests' ``scratch_registry`` fixture calls it on entry and exit).
 _CACHE: dict[tuple, CompiledRuleset] = {}
@@ -318,7 +319,7 @@ def load_ruleset(ref: Any, **kw: Any) -> CompiledRuleset:
     """Load ``ref`` (see ``load_raw_ruleset``) and compile it, reusing an earlier compile of the same content."""
     raw = load_raw_ruleset(ref, **kw)
     names = tuple(tuple(sorted(reg)) for _, reg in sorted(ALL.items()))
-    key = (raw.content_hash, raw.flow, raw.python_dirs, names)
+    key = (raw.id, raw.chain, raw.content_hash, raw.flow, raw.python_dirs, tuple(raw.sources.items()), names)
     if key not in _CACHE:
         _CACHE[key] = compile_ruleset(raw)
     return _CACHE[key]
