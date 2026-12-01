@@ -43,6 +43,8 @@ class RangeRuler:
 @dataclass(frozen=True)
 class DistanceBands:
     band_end_mm: tuple[float, ...]
+    obstacle_edge_distance: int  # obstacles are placed beyond this distance band of the table edges
+    obstacle_spacing_distance: int  # ... and beyond this band of each other
 
 
 @dataclass(frozen=True)
@@ -174,7 +176,11 @@ def load_measurements(path: Path | None = None) -> Measurements:
         raise ValueError(f"unknown final_heading {t['final_heading']!r}")
     return Measurements(
         ruler=RangeRuler(float(r["close_mm"]), float(r["medium_mm"]), float(r["long_mm"])),
-        distance=DistanceBands(tuple(float(x) for x in d["band_end_mm"])),
+        distance=DistanceBands(
+            tuple(float(x) for x in d["band_end_mm"]),
+            int(d["obstacle_edge_distance"]),
+            int(d["obstacle_spacing_distance"]),
+        ),
         bases={
             size: BaseSize(float(b["width_mm"]), float(b["length_mm"]), float(b["token_inset_mm"]))
             for size, b in raw["bases"].items()

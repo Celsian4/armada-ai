@@ -19,6 +19,8 @@ long_mm = 304.8           # the ruler is 1 ft long (RRG p.15); band end position
 [distance]
 confirmed = false
 band_end_mm = [76.5, 124.5, 185.5, 245.0, 304.8]   # placeholders, distance 1..5
+obstacle_edge_distance = 3      # setup: obstacles go beyond this distance band from the table edges (RRG p.16)
+obstacle_spacing_distance = 1   # setup: obstacles go beyond this distance band from each other (RRG p.16)
 
 [bases.small]
 confirmed = false
