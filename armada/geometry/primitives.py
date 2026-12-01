@@ -293,3 +293,33 @@ def closest_point_on_polygon(pt: Point, poly: Polygon) -> Point:
         if d < best_d:
             best, best_d = q, d
     return best
+
+
+def segment_length_inside(a: Point, b: Point, poly: Polygon) -> float:
+    """Length of the part of segment a-b inside a convex CCW polygon (Cyrus-Beck clipping)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t0, t1 = 0.0, 1.0
+    n = len(poly)
+    for i in range(n):
+        px, py = poly[i]
+        qx, qy = poly[(i + 1) % n]
+        ex, ey = qx - px, qy - py
+        # inside means cross(edge, point - p) >= 0
+        num = ex * (a[1] - py) - ey * (a[0] - px)
+        den = ex * dy - ey * dx
+        if den == 0:
+            if num < 0:
+                return 0.0
+            continue
+        t = -num / den
+        if den > 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return 0.0
+    return (t1 - t0) * math.hypot(dx, dy)
+
+
+def segment_circle_distance(a: Point, b: Point, centre: Point) -> float:
+    return point_segment_distance(centre, a, b)
