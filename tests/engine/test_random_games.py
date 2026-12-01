@@ -13,6 +13,7 @@ from armada.engine.steps import Chance
 from armada.rules.compiler import load_ruleset
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
+from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
 from armada.seats.random_seat import RandomSeat
 
 RS = "amg-1.6.0"
@@ -34,7 +35,7 @@ def snapshot(g):
     return fields
 
 
-def check_state(g, ctx, activations, seen_round):
+def check_state(g, ctx, tracker):
     s = g.state
     assert s.round <= ctx.ruleset.rules.rounds
     commands = set(ctx.ruleset.rules.commands)
@@ -48,16 +49,9 @@ def check_state(g, ctx, activations, seen_round):
         assert all(state in TOKEN_STATES for _, state in ship.tokens)
         assert len(ship.dials) <= card.command
         assert set(ship.dials) <= commands
-    # No ship activates twice in a round: count False -> True transitions of ``activated``.
-    if s.round != seen_round[0]:
-        seen_round[0] = s.round
-        activations.clear()
-    for ship in s.ships:
-        was = activations.get(ship.uid, False)
-        if ship.activated and not was:
-            activations[ship.uid] = True
-        elif was:
-            assert ship.activated, f"ship {ship.uid} activated again in round {s.round}"
+        if ship.destroyed:
+            assert not ship.dials and not ship.command_tokens, ship.uid
+    tracker.check(s)
     # clone equals original, and its pending question matches
     c = g.clone()
     assert snapshot(c) == snapshot(g)
@@ -66,17 +60,49 @@ def check_state(g, ctx, activations, seen_round):
         g.observe(player)
 
 
+class ActivationTracker:
+    """Counts activations independently of ``ship.activated``: each ``activate_ship`` answer that names a ship
+    is one activation start. Per round, no ship starts twice; the ships flagged activated never shrink and are
+    the ships that started, less those destroyed during their own activation (never marked) and the one in progress."""
+
+    def __init__(self):
+        self.round = None
+        self.starts = {}
+        self.flagged = 0
+
+    def note_answer(self, g, pending, payload):
+        if pending.kind == ACTIVATE_SHIP and payload != PASS:
+            uid = payload[1]
+            self.starts[uid] = self.starts.get(uid, 0) + 1
+            assert self.starts[uid] == 1, f"ship {uid} started a second activation in round {g.state.round}"
+
+    def check(self, s):
+        if s.round != self.round:  # a new round: the status phase cleared the flags
+            self.round, self.flagged = s.round, 0
+            self.starts = {}
+            return
+        flagged = {x.uid for x in s.ships if x.activated}
+        assert len(flagged) >= self.flagged, "activated flags were cleared within a round"
+        self.flagged = len(flagged)
+        assert flagged <= set(self.starts)
+        # Started but not flagged: ships destroyed in their own activation, plus the one activation in progress.
+        pending = {uid for uid in set(self.starts) - flagged if not s.ships[uid].destroyed}
+        assert len(pending) <= 1, pending
+
 def play_checked(seed):
     s = random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
-    g = new_game(RULESET, s, seed)
+    g = new_game(RULESET, s, seed, auto_single=False)  # every answer reaches the tracker
     seats = (RandomSeat(seed), RandomSeat(seed + 1))
-    activations, seen_round = {}, [0]
+    tracker = ActivationTracker()
+    check_state(g, g.ctx, tracker)
     while (pending := g.current()) is not None:
         if isinstance(pending, Chance):
             g.resolve_chance()
         else:
-            g.apply(seats[pending.player].choose(g.observe(pending.player), pending))
-        check_state(g, g.ctx, activations, seen_round)
+            payload = seats[pending.player].choose(g.observe(pending.player), pending)
+            tracker.note_answer(g, pending, payload)
+            g.apply(payload)
+        check_state(g, g.ctx, tracker)
     ctx = g.ctx
     score = [sum(ctx.cards[x.card_id].points for x in g.state.ships if x.destroyed and x.owner != p) for p in (0, 1)]
     r = g.result()
@@ -102,3 +128,14 @@ def test_game_invariants(seed):
 @SLOW
 def test_game_invariants_many(seed):
     play_checked(seed)
+
+
+def test_tracker_catches_a_second_activation_with_the_flag_still_set():
+    class P:
+        kind = ACTIVATE_SHIP
+
+    g = new_game(RULESET, random_scenario(RS, FLEETS, PA, random.Random(0), KINDS), 0)
+    t = ActivationTracker()
+    t.note_answer(g, P, ("ship", 0))
+    with pytest.raises(AssertionError, match="second activation"):
+        t.note_answer(g, P, ("ship", 0))

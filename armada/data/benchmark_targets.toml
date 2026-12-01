@@ -9,8 +9,8 @@ line_of_sight = 50.0          # with 10 other ships and 6 obstacles
 final_pose = 20.0             # one maneuver
 all_poses_one_speed = 2000.0  # every course at one speed, batched
 all_attack_options = 2000.0   # one ship's 4 zones against 6 enemy ships: arc, range, LOS
-# Engine targets, measured 2026-12-01 on a cloud container (one core) as mean x 1.5: game_clone 30.3 us,
+# Engine targets, measured 2026-12-01 on a cloud container (one core) as mean x 1.5: game_clone 31.6 us (state after 40 answers, game not over),
 # decision 231 us (one answered decision incl. the seat's choice and observe, clone amortised), random_game 21581 us.
-game_clone = 45.5       # Game.clone() mid-game
+game_clone = 47.5       # Game.clone() of a genuine mid-game state (40 answers in, game still running)
 decision = 346.0        # one random-seat answer, including observe
 random_game = 32372.0   # one whole random-vs-random game (random scenario, ~60-90 answers), including setup

@@ -52,7 +52,7 @@ def _play(g, seed):
     return n
 
 
-def _midgame(seed=0, answers=200):
+def _midgame(seed=0, answers=40):
     g = _new(seed)
     seats = (RandomSeat(seed), RandomSeat(seed + 1))
     for _ in range(answers):
@@ -67,8 +67,8 @@ def _midgame(seed=0, answers=200):
 
 
 def test_bench_game_clone(benchmark):
-    g = _midgame()
-    g.current()
+    g = _midgame(answers=40)
+    assert g.current() is not None  # a genuine mid-game state, not a finished game
     benchmark(g.clone)
     check(benchmark, "game_clone")
 
