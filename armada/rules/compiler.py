@@ -13,12 +13,15 @@ frozen condition or value back into the plain shape the evaluators in ``conditio
 
 from __future__ import annotations
 
-import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from armada.rules.conditions import check_condition, check_param
-from armada.rules.registry import ALL, BLOCKS, FLOW_MODULES, MOMENTS, ParamType
+from armada.rules.registry import (
+    ALL, BLOCKS, CHOICES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, ParamType, in_attack, unmet,
+)
 from armada.rulesets.data import (
     DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
 )
@@ -29,9 +32,10 @@ from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
 OPTIONAL_DEFAULT = {"defense_token": True, "command": False, "obstacle": False}
 ENTRY_KEYS = frozenset({"when", "if", "optional", "cost", "steps", "limit", "python", "summary", "standing"})
 COMMAND_KEYS = frozenset({"dial", "token", "then"})
+# A command entry runs its dial, token and then halves (activation's ResolveCommand); never cost or steps.
+COMMAND_ENTRY_KEYS = (ENTRY_KEYS - {"cost", "steps"}) | COMMAND_KEYS
 STEP_KEYS = ("cost", "steps", "dial", "token", "then")
 CONTROL_BLOCKS = ("choose", "if", "at")
-PYTHON_REF = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
 
 
 class Table(tuple):
@@ -86,7 +90,7 @@ class EntryTemplate:
     token: tuple
     then: tuple
     limit: str | None
-    python: str | None
+    python: str | None  # always None: python entries are not supported yet (compile_entry rejects them)
     summary: str | None
     standing: object | None
 
@@ -94,7 +98,7 @@ class EntryTemplate:
 @dataclass(frozen=True)
 class CompiledRuleset:
     raw: RawRuleset
-    entries: dict[str, EntryTemplate]
+    entries: Mapping[str, EntryTemplate]  # read-only, by entry id in sorted order
     flow: tuple[str, ...]
     rules: GameRules
     dice: DiceSpec
@@ -108,8 +112,8 @@ class CompiledRuleset:
 class _Checker:
     """Checks one entry; every error names its file, entry and field."""
 
-    def __init__(self, file: str | None, entry: str):
-        self.file, self.entry = file, entry
+    def __init__(self, file: str | None, entry: str, when: str | None = None):
+        self.file, self.entry, self.when = file, entry, when
 
     def err(self, message: str, field: str | None) -> RulesetError:
         return RulesetError(message, file=self.file, entry=self.entry, field=field)
@@ -129,7 +133,7 @@ class _Checker:
             raise self.err(f"missing key {missing[0]!r}", f"{f}.{missing[0]}")
 
     def condition(self, spec: Any, f: str, names: frozenset[str]) -> Table:
-        missing = sorted(self.static(check_condition, spec, f) - names)
+        missing = unmet(self.static(check_condition, spec, f), names)
         if missing:
             raise self.err(f"condition reads {missing}, not available here", f)
         return freeze(spec)
@@ -163,7 +167,7 @@ class _Checker:
         spec = BLOCKS.get(name)
         if spec is None:
             raise self.err(f"unknown block {name!r}", f)
-        missing = sorted(spec.needs - names)
+        missing = unmet(spec.needs, names)
         if missing:
             raise self.err(f"block {name!r} needs {missing}, not available here", f)
         if not isinstance(arg, dict):
@@ -189,7 +193,10 @@ class _Checker:
             return self.condition(value, f, names)
         if ptype is ParamType.NAME and isinstance(value, str) and value not in names:
             raise self.err(f"name {value!r} is not bound here (bound: {sorted(names)})", f)
-        self.static(check_param, ptype, value, f)
+        reads = self.static(check_param, ptype, value, f)
+        missing = unmet(reads, names) if ptype is ParamType.VALUE else []
+        if missing:
+            raise self.err(f"value reads {missing}, not available here", f)
         return freeze(value)
 
     def menu(self, options: Any, f: str, names: frozenset[str]) -> tuple:
@@ -214,6 +221,12 @@ class _Checker:
         self.keys(call, f, {"choose", "who", "save_as"}, frozenset({"exclude"}))
         if not isinstance(call["choose"], str):
             raise self.err("choose names what is chosen, as a string", f"{f}.choose")
+        what = CHOICES.get(call["choose"])
+        if what is None:
+            raise self.err(f"cannot choose {call['choose']!r}; choices are {sorted(CHOICES)}", f"{f}.choose")
+        missing = unmet(what.needs, context | bound)
+        if missing:
+            raise self.err(f"choose {what.name!r} needs {missing}, not available here", f"{f}.choose")
         if not isinstance(call["who"], str) or call["who"] not in context | bound:
             raise self.err(f"who {call['who']!r} is not bound here (bound: {sorted(context | bound)})", f"{f}.who")
         if "exclude" in call and (not isinstance(call["exclude"], str) or call["exclude"] not in context | bound):
@@ -236,6 +249,11 @@ class _Checker:
         later = MOMENTS.get(call["at"]) if isinstance(call["at"], str) else None
         if later is None:
             raise self.err(f"unknown moment {call['at']!r}", f"{f}.at")
+        if not in_attack(later.name):
+            raise self.err(f"'at' defers within an attack; {later.name!r} is not an attack moment", f"{f}.at")
+        if self.when is None or not in_attack(self.when):
+            raise self.err(f"'at' defers within an attack; the entry's moment {self.when!r} is not an attack moment",
+                           f"{f}.at")
         clash = sorted(later.context & bound)
         if clash:
             raise self.err(f"save_as names {clash} clash with moment {later.name!r}", f"{f}.at")
@@ -252,13 +270,18 @@ def _optional_str(c: _Checker, body: dict, key: str) -> str | None:
 
 def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTemplate:
     c = _Checker(file, f"{kind}.{name}")
+    if kind not in ENTRY_KINDS:
+        raise c.err(f"unknown entry kind {kind!r}; kinds are {sorted(ENTRY_KINDS)}", None)
     if not isinstance(body, dict):
         raise c.err(f"an entry is a table, got {body!r}", None)
-    allowed = ENTRY_KEYS | (COMMAND_KEYS if kind == "command" else frozenset())
+    allowed = COMMAND_ENTRY_KEYS if kind == "command" else ENTRY_KEYS
     for key in body:
         if key not in allowed:
             raise c.err(f"unknown key {key!r} for a {kind} entry", key)
+    if "python" in body:  # the escape hatch (spec 12.1) is a later task
+        raise c.err("python entries are not supported yet", "python")
     when = _optional_str(c, body, "when")
+    c.when = when
     if when is None and "standing" not in body:
         raise c.err("an entry needs 'when' (or 'standing')", "when")
     if when is not None and when not in MOMENTS:
@@ -266,14 +289,9 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     optional = body.get("optional", OPTIONAL_DEFAULT.get(kind, False))
     if not isinstance(optional, bool):
         raise c.err(f"optional must be true or false, got {optional!r}", "optional")
-    limit, python, summary = (_optional_str(c, body, k) for k in ("limit", "python", "summary"))
-    if python is not None:
-        if not PYTHON_REF.match(python):
-            raise c.err(f"python must be 'module:function', got {python!r}", "python")
-        if any(k in body for k in STEP_KEYS[1:]):
-            raise c.err("python and steps cannot be combined", "python")
-        if summary is None:
-            raise c.err("summary is required with python", "summary")
+    limit, summary = (_optional_str(c, body, k) for k in ("limit", "summary"))
+    if limit is not None and limit not in LIMITS:
+        raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
     standing = body.get("standing")
     if standing is not None and not isinstance(standing, dict):
         raise c.err(f"standing must be a table, got {standing!r}", "standing")
@@ -285,7 +303,7 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     halves = {k: c.steps(body.get(k, []), k, context, frozenset())[0] for k in COMMAND_KEYS}
     return EntryTemplate(
         id=c.entry, kind=kind, when=when, condition=condition, optional=optional, cost=cost, steps=steps,
-        dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=python,
+        dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=None,
         summary=summary, standing=freeze(standing),
     )
 
@@ -303,7 +321,7 @@ def compile_ruleset(raw: RawRuleset) -> CompiledRuleset:
             entry_id = f"{kind}.{name}"
             entries[entry_id] = compile_entry(kind, name, table[name], raw.sources.get(entry_id))
     return CompiledRuleset(
-        raw=raw, entries=dict(sorted(entries.items())), flow=raw.flow, rules=game_rules(raw),
+        raw=raw, entries=MappingProxyType(dict(sorted(entries.items()))), flow=raw.flow, rules=game_rules(raw),
         dice=dice_spec(raw), deck=damage_deck_spec(raw), scoring=scoring_spec(raw),
     )
 

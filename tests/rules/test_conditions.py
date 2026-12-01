@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from armada.data.cards import load_ship_card
@@ -151,3 +153,15 @@ def test_registered_at_import_and_isolated_safe():
         registry.condition("toy")(lambda g, ctx, b, arg: True)
     assert "toy" not in registry.CONDITIONS
     assert conditions.eval_condition is eval_condition
+
+
+def test_unbound_range_and_unknown_size_raise_ruleset_error():
+    g, ctx = _world([(SMALL, _ship(1, SMALL)), (SMALL, _ship(2, SMALL))])
+    with pytest.raises(RulesetError) as e:
+        eval_condition({"range": "long"}, g, ctx, {})
+    assert e.value.field == "if"
+    odd = replace(SMALL, ship_id="odd-size", size="huge")
+    g, ctx = _world([(SMALL, _ship(1, SMALL)), (odd, _ship(2, odd))])
+    with pytest.raises(RulesetError) as e:
+        eval_condition({"attacker_size": "larger"}, g, ctx, {"attacker": 2, "defender": 1})
+    assert (e.value.file, e.value.field) == ("game.toml", "size_classes")

@@ -236,7 +236,7 @@ def test_choose_exclude_must_be_bound(tmp_path):
 def test_choose_damage_card_and_joint(tmp_path):
     steps = ('{ choose = "damage_card", who = "owner", save_as = "card" }, '
              '{ choose = "joint", who = "owner", save_as = "joint" }')
-    gm = run("command", "activation.after_reveal", steps, SHIP, tmp_path,
+    gm = run("obstacle", "activation.after_reveal", steps, SHIP, tmp_path,
              ships=[ship(speed=3, faceup=["x"], facedown=["y", "z"])])
     assert payloads(gm.current()) == (("faceup", 0, "x"), ("facedown", 0), ("facedown", 1))
     gm.apply(("facedown", 1))
@@ -275,8 +275,9 @@ def test_at_defers_with_saved_names_to_later_moment(tmp_path):
 
 
 def test_at_outside_an_attack_raises(tmp_path):
-    gm = run("command", "activation.after_reveal",
-             '{ at = "attack.apply_damage", do = [ { halve_damage = "up" } ] }', SHIP, tmp_path)
+    # The compiler only lets attack-moment entries defer to attack moments; at run time the attack must exist.
+    gm = run("defense_token", "attack.spend_defense_tokens",
+             '{ at = "attack.apply_damage", do = [ { halve_damage = "up" } ] }', ATTACK, tmp_path)
     with pytest.raises(ValueError, match="attack"):
         gm.current()
 
@@ -289,7 +290,7 @@ def test_at_outside_an_attack_raises(tmp_path):
     (RULES.min_speed, (RULES.min_speed, RULES.min_speed + 1)),  # never below the ruleset's minimum
 ])
 def test_change_speed_offers_speeds_within_by_on_the_chart(tmp_path, speed, options):
-    gm = run("command", "activation.after_reveal", "{ change_speed = 1 }", SHIP, tmp_path, ships=[ship(speed=speed)])
+    gm = run("obstacle", "activation.after_reveal", "{ change_speed = 1 }", SHIP, tmp_path, ships=[ship(speed=speed)])
     d = gm.current()
     assert (d.kind, d.player, payloads(d)) == ("change_speed", 0, options)
     gm.apply(options[-1])
@@ -297,7 +298,7 @@ def test_change_speed_offers_speeds_within_by_on_the_chart(tmp_path, speed, opti
 
 
 def test_add_yaw_accumulates_for_the_maneuver(tmp_path):
-    gm = run("command", "activation.after_reveal", "{ add_yaw = 1 }, { add_yaw = 1 }", SHIP, tmp_path)
+    gm = run("obstacle", "activation.after_reveal", "{ add_yaw = 1 }, { add_yaw = 1 }", SHIP, tmp_path)
     assert gm.current() is None
     assert gm.state.bindings[("added_yaw", 1)] == 2
 
@@ -459,7 +460,7 @@ def test_damage_with_no_cards_anywhere_raises(tmp_path):
     (("facedown", 1), ["x"], ["y"], ("discard_facedown", ["z"])),
 ])
 def test_discard_damage_card(tmp_path, pick, faceup, facedown, pile):
-    gm = run("command", "activation.after_reveal", "{ discard_damage_card = {} }", SHIP, tmp_path,
+    gm = run("obstacle", "activation.after_reveal", "{ discard_damage_card = {} }", SHIP, tmp_path,
              ships=[ship(faceup=["x"], facedown=["y", "z"])])
     d = gm.current()
     assert (d.player, payloads(d)) == (0, (("faceup", 0, "x"), ("facedown", 0), ("facedown", 1)))
@@ -505,7 +506,7 @@ def test_spend_points_stops_when_nothing_is_affordable(tmp_path):
 
 
 def test_move_shield_from_then_to_an_adjacent_zone_below_max(tmp_path):
-    gm = run("command", "activation.after_reveal", "{ move_shield = {} }", SHIP, tmp_path,
+    gm = run("obstacle", "activation.after_reveal", "{ move_shield = {} }", SHIP, tmp_path,
              ships=[ship(shields={"front": 2, "right": 2, "rear": 0, "left": 1})])
     d = gm.current()
     assert (d.kind, d.player, payloads(d)) == ("block_choice", 0, in_zone_order("front", "right", "left"))
@@ -515,7 +516,7 @@ def test_move_shield_from_then_to_an_adjacent_zone_below_max(tmp_path):
 
 
 def test_recover_shield_offers_zones_below_max(tmp_path):
-    gm = run("command", "activation.after_reveal", "{ recover_shield = {} }", SHIP, tmp_path,
+    gm = run("obstacle", "activation.after_reveal", "{ recover_shield = {} }", SHIP, tmp_path,
              ships=[ship(shields={"front": 1, "right": 2, "rear": 0, "left": 2})])
     assert payloads(gm.current()) == in_zone_order("front", "rear")
     gm.apply("rear")

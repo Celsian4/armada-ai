@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from armada.rules.compiler import EntryTemplate
     from armada.engine.state import GameState, ShipState
 
-COMMAND = "command"  # the entry kind of commands
+COMMAND = registry.entry_kind("command")  # the entry kind of commands
 DIAL_OR_TOKEN = registry.decision_kind("dial_or_token")
 DISCARD_COMMAND_TOKEN = registry.decision_kind("discard_command_token")
 USE_COMMAND = registry.decision_kind("use_command")

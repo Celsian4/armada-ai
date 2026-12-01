@@ -56,7 +56,7 @@ ADD_YAW = registry.decision_kind("add_yaw")
 COURSE = registry.decision_kind("course")
 OVERLAP_CLOSEST = registry.decision_kind("overlap_closest")
 OBSTACLE_ORDER = registry.decision_kind("obstacle_order")
-OBSTACLE = "obstacle"  # the entry kind of obstacles
+OBSTACLE = registry.entry_kind("obstacle")  # the entry kind of obstacles
 SIDES = ("left", "right")  # the sides of the maneuver tool, in option order
 NO_YAW: Hashable = ("none",)
 

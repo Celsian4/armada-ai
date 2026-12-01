@@ -48,8 +48,8 @@ SPEND_DEFENSE_TOKEN = registry.decision_kind("spend_defense_token")
 CRITICAL_EFFECT = registry.decision_kind("critical_effect")
 NO_MORE: Hashable = ("none",)
 STANDARD, NO_CRITICAL = "standard", "none"  # critical_effect payloads
-DEFENSE_TOKEN = "defense_token"  # the entry kind of defense tokens
-ONCE_PER_ATTACK = "once_per_attack"  # the entry limit cleared when an attack ends
+DEFENSE_TOKEN = registry.entry_kind("defense_token")  # the entry kind of defense tokens
+ONCE_PER_ATTACK = registry.limit("once_per_attack")  # the entry limit cleared when an attack ends
 POOL = "pool"  # the "pool" binding's value: blocks read the pool from the attack state
 BLOCKED, OBSTRUCTED = "blocked", "obstructed"  # line of sight statuses: no target; an obstructed attack
 # Defense token states (RRG Defense Tokens): spending a ready token exhausts it; spending an exhausted one discards it.

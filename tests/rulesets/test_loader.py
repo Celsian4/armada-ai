@@ -106,10 +106,49 @@ def test_missing_extends_rejected(tmp_path):
 
 def test_python_dir_needs_permission(tmp_path):
     folder = make(tmp_path, "p", "", **{"python__hook.py": "x = 1\n"})
-    with pytest.raises(RulesetError):
+    with pytest.raises(RulesetError) as e:
         load_raw_ruleset(folder)
-    raw = load_raw_ruleset(folder, allow_python=True)
-    assert raw.python_dirs == (folder / "python",)
+    assert "allow_python" in e.value.message
+
+
+def test_python_dir_not_supported_yet(tmp_path):
+    # Even with permission, python/ code is not loaded yet: fail loudly rather than silently ignore it.
+    folder = make(tmp_path, "p", "", **{"python__hook.py": "x = 1\n"})
+    with pytest.raises(RulesetError) as e:
+        load_raw_ruleset(folder, allow_python=True)
+    assert (e.value.field, "not supported yet" in e.value.message) == ("python", True)
+
+
+@pytest.mark.parametrize(("manifest", "field"), [
+    ('flow = "round.standard"\n', "flow"),
+    ('flow = [1]\n', "flow"),
+    ('remove = "defense_token.brace"\n', "remove"),
+    ('remove = [1]\n', "remove"),
+    ('flow_replace = ["attack.a"]\n', "flow_replace"),
+    ('flow_replace = { "attack.a" = 1 }\n', "flow_replace"),
+    ('flow_add = "attack.z"\n', "flow_add"),
+    ('extends = 1\n', "extends"),
+    ('id = 1\n', "id"),
+    ('title = []\n', "title"),
+])
+def test_manifest_value_types_checked(tmp_path, manifest, field):
+    base(tmp_path)
+    folder = tmp_path / "o"
+    folder.mkdir()
+    head = "" if manifest.startswith("id") else 'id = "o"\n'
+    ext = "" if manifest.startswith("extends") else 'extends = "base"\n'
+    (folder / "ruleset.toml").write_text(head + ext + manifest)
+    with pytest.raises(RulesetError) as e:
+        load_raw_ruleset(folder, search=[tmp_path])
+    assert (e.value.file, e.value.field) == (str(folder / "ruleset.toml"), field), str(e.value)
+
+
+def test_hash_covers_flow(tmp_path):
+    base(tmp_path)
+    folder = make(tmp_path, "o", 'extends = "base"\n')
+    h1 = load_raw_ruleset(folder, search=[tmp_path]).content_hash
+    (folder / "ruleset.toml").write_text('id = "o"\nextends = "base"\nflow_add = ["attack.z"]\n')
+    assert load_raw_ruleset(folder, search=[tmp_path]).content_hash != h1
 
 
 def test_bad_toml_names_file(tmp_path):

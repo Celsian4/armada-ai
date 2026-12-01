@@ -1,8 +1,12 @@
+import copy
+import dataclasses
+import warnings
+
 import pytest
 
 from armada.data.config import UnconfirmedMeasurementWarning
 from armada.rulesets.data import damage_deck_spec, dice_spec, game_rules, scoring_spec
-from armada.rulesets.loader import load_raw_ruleset
+from armada.rulesets.loader import RulesetError, load_raw_ruleset
 
 BASE = "amg-1.6.0"
 
@@ -57,3 +61,52 @@ def test_damage_deck_52_cards_22_types(raw):
 def test_damage_deck_is_shared_and_pass_token_reduction_is_data(raw):
     assert damage_deck_spec(raw).shared is True
     assert game_rules(raw).first_player_pass_token_reduction == raw.data["game"]["first_player_pass_token_reduction"]
+
+
+# ---- bad data fails with a RulesetError naming the file and field ----
+
+def _with(raw, table, **changes):
+    """``raw`` with ``changes`` applied to data table ``table`` (a value of ``DROP`` removes the key)."""
+    data = copy.deepcopy(raw.data)
+    for key, value in changes.items():
+        if value is DROP:
+            data[table].pop(key)
+        else:
+            data[table][key] = value
+    return dataclasses.replace(raw, data=data)
+
+
+DROP = object()
+
+
+@pytest.mark.parametrize(("table", "changes", "file", "field"), [
+    ("game", {"rounds": DROP}, "game.toml", "rounds"),
+    ("game", {"rounds": "six"}, "game.toml", "rounds"),
+    ("game", {"rounds": True}, "game.toml", "rounds"),
+    ("game", {"hull_zones": "front"}, "game.toml", "hull_zones"),
+    ("game", {"size_classes": [1, 2]}, "game.toml", "size_classes"),
+    ("game", {"commands": DROP}, "game.toml", "commands"),
+    ("dice", {"icons": DROP}, "dice.toml", "icons"),
+    ("dice", {"color": {"red": {"faces": {"hit": "x"}, "max_range": "long"}}}, "dice.toml", "faces"),
+    ("dice", {"color": {"red": {"faces": {"hit": 8}}}}, "dice.toml", "max_range"),
+    ("dice", {"icons": {"hit": {"hit": "one"}}}, "dice.toml", "icons"),
+    ("damage_deck", {"source": DROP}, "damage_deck.toml", "source"),
+    ("scoring", {"tie_winner": DROP}, "scoring.toml", "tie_winner"),
+    ("scoring", {"mov_cap": "lots"}, "scoring.toml", "mov_cap"),
+    ("scoring", {"mov_table": [[0, "x", 1, 1]], "mov_cap": 1}, "scoring.toml", "mov_table"),
+])
+def test_bad_data_raises_ruleset_error(raw, table, changes, file, field):
+    build = {"game": game_rules, "dice": dice_spec, "damage_deck": damage_deck_spec, "scoring": scoring_spec}[table]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UnconfirmedMeasurementWarning)
+        with pytest.raises(RulesetError) as e:
+            build(_with(raw, table, **changes))
+    assert (e.value.file, e.value.field) == (file, field), str(e.value)
+
+
+def test_damage_deck_entries_checked(raw, tmp_path):
+    bad = tmp_path / "deck.json"
+    bad.write_text('[{"title": "Blinded Gunners"}]')
+    with pytest.raises(RulesetError) as e:
+        damage_deck_spec(_with(raw, "damage_deck", source=str(bad)))
+    assert (e.value.file, e.value.field) == ("damage_deck.toml", "source")

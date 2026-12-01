@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from armada.rules import checks
-from armada.rules.registry import CONDITIONS, QUANTITIES, ParamType, condition, quantity
+from armada.rules.registry import CONDITIONS, QUANTITIES, QUANTITY_NEEDS, SUBJECT, ParamType, condition, quantity
 from armada.rulesets.loader import RulesetError
 
 if TYPE_CHECKING:
@@ -91,10 +91,12 @@ def _split(spec: Any, field: str) -> tuple[str, Any]:
 @condition("range", {"range": ParamType.STR}, needs=frozenset({"range"}))
 def _range(g, ctx, bindings, arg) -> bool:
     _check_range(arg, "if")
+    if "range" not in bindings:
+        raise _bad("the range condition reads the attack range; no range is bound here", "if")
     return bindings["range"] in ([arg] if isinstance(arg, str) else arg)
 
 
-@condition("speed", {"speed": ParamType.INT})
+@condition("speed", {"speed": ParamType.INT}, needs=frozenset({SUBJECT}))
 def _speed(g, ctx, bindings, arg) -> bool:
     _check_speed(arg, "if")
     return _subject(g, bindings).speed == arg
@@ -105,12 +107,16 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
     _check_attacker_size(arg, "if")
     order = ctx.ruleset.rules.size_classes  # ctx.ruleset is a CompiledRuleset
     rank = {name: i for i, name in enumerate(order)}
-    a = rank[ctx.cards[_ship(g, bindings["attacker"]).card_id].size]
-    d = rank[ctx.cards[_ship(g, bindings["defender"]).card_id].size]
+    sizes = [ctx.cards[_ship(g, bindings[role]).card_id].size for role in ("attacker", "defender")]
+    for size in sizes:
+        if size not in rank:
+            raise RulesetError(f"ship size {size!r} is not in the ruleset's size_classes {order}",
+                               file="game.toml", entry="game", field="size_classes")
+    a, d = (rank[size] for size in sizes)
     return {"larger": a > d, "smaller": a < d, "same": a == d}[arg]
 
 
-@condition("has_token", {"has_token": ParamType.STR})
+@condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
     return any(t == arg and state != "discarded" for t, state in _subject(g, bindings).tokens)
@@ -166,8 +172,8 @@ def check_param(ptype: ParamType, arg: Any, field: str) -> set[str]:
     if ptype is ParamType.CONDITION:
         return set(check_condition(arg, field))
     if ptype is ParamType.VALUE:
-        check_value(arg, field)
-    elif ptype is ParamType.INT and (isinstance(arg, bool) or not isinstance(arg, int)):
+        return check_value(arg, field)
+    if ptype is ParamType.INT and (isinstance(arg, bool) or not isinstance(arg, int)):
         raise _bad(f"expected an integer, got {arg!r}", field)
     elif ptype is ParamType.BOOL and not isinstance(arg, bool):
         raise _bad(f"expected true or false, got {arg!r}", field)
@@ -185,22 +191,28 @@ def _stat_quantity(stat_name: str):
 
 
 for _name in ("engineering", "command", "squadron"):
-    quantity(_name, _stat_quantity(_name))
-quantity("speed", lambda g, ctx, bindings: _subject(g, bindings).speed)
+    quantity(_name, _stat_quantity(_name), needs=frozenset({SUBJECT}))
+quantity("speed", lambda g, ctx, bindings: _subject(g, bindings).speed, needs=frozenset({SUBJECT}))
 
 
-def check_value(spec: Any, field: str = "value") -> None:
-    """Check a value's shape without a game: a number, a registered quantity or a half table."""
+def check_value(spec: Any, field: str = "value") -> set[str]:
+    """Check a value's shape without a game: a number, a registered quantity or a half table.
+
+    Return the context names it reads (a quantity's needs; ``registry.SUBJECT`` for one about the ship).
+    """
     if isinstance(spec, bool) or not isinstance(spec, (int, str, dict)):
         raise _bad(f"a value is a number, a named quantity or a half table, got {spec!r}", field)
-    if isinstance(spec, str) and spec not in QUANTITIES:
-        raise _bad(f"unknown quantity {spec!r}", field)
+    if isinstance(spec, str):
+        if spec not in QUANTITIES:
+            raise _bad(f"unknown quantity {spec!r}", field)
+        return set(QUANTITY_NEEDS.get(spec, ()))
     if isinstance(spec, dict):
         if set(spec) != {"half", "round"}:
             raise _bad(f"a half value needs exactly 'half' and 'round', got {sorted(spec)}", field)
         if spec["round"] not in ROUNDINGS:
             raise _bad(f"round must be one of {ROUNDINGS}, got {spec['round']!r}", field)
-        check_value(spec["half"], f"{field}.half")
+        return check_value(spec["half"], f"{field}.half")
+    return set()
 
 
 def eval_value(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> int:

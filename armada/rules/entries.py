@@ -40,8 +40,6 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
             t = ctx.ruleset.entries.get(f"{kind}.{key[0]}")
             if t is None or t.when != moment:
                 continue
-            if t.python is not None:
-                raise NotImplementedError(f"{t.id}: python entries are not run yet")
             if t.condition is not None and not holds(t.condition, g, ctx, env):
                 continue
             entry_key: Hashable = (t.id, key)

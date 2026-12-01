@@ -19,7 +19,7 @@ here with ``dice_samplers``). Command points live in ``g.bindings[("points", poo
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -217,15 +217,30 @@ def _colors_in_pool(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option
     return tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in colors)
 
 
-# What ``choose`` can choose: (g, ctx, env) -> options in canonical order.
-CHOICES: dict[str, Callable[..., tuple[Option, ...]]] = {
-    "attack_die": _attack_dice,
-    "color_in_pool": _colors_in_pool,
-    "hull_zone": lambda g, ctx, env: _zones(ctx.ruleset.rules.hull_zones),
-    "adjacent_hull_zone": lambda g, ctx, env: _zones(_adjacent(ctx.ruleset.rules.hull_zones, env["defending_zone"])),
-    "damage_card": lambda g, ctx, env: _card_options(_subject(g, env)),
-    "joint": lambda g, ctx, env: tuple(Option(i, f"joint {i + 1}") for i in range(_subject(g, env).speed)),
-}
+# What ``choose`` can choose (``registry.CHOICES``): (g, ctx, env) -> options in canonical order, with the
+# context names each reads, so the compiler can check a choose where it is written.
+registry.choice("attack_die", frozenset({"pool"}))(_attack_dice)
+registry.choice("color_in_pool", frozenset({"pool"}))(_colors_in_pool)
+
+
+@registry.choice("hull_zone")
+def _hull_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _zones(ctx.ruleset.rules.hull_zones)
+
+
+@registry.choice("adjacent_hull_zone", frozenset({"defending_zone"}))
+def _adjacent_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _zones(_adjacent(ctx.ruleset.rules.hull_zones, env["defending_zone"]))
+
+
+@registry.choice("damage_card", frozenset({registry.SUBJECT}))
+def _damage_cards(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _card_options(_subject(g, env))
+
+
+@registry.choice("joint", frozenset({registry.SUBJECT}))
+def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return tuple(Option(i, f"joint {i + 1}") for i in range(_subject(g, env).speed))
 
 
 # ---- control blocks (compiled specially by the compiler; schemas listed for completeness) ----
@@ -239,10 +254,7 @@ class Choose(BlockImpl):
     """
 
     def _options(self, r, g, ctx, args, env) -> tuple[Option, ...]:
-        what = args.get("choose")
-        if what not in CHOICES:
-            raise ValueError(f"{r.entry_id}: cannot choose {what!r}; choices are {sorted(CHOICES)}")
-        options = CHOICES[what](g, ctx, env)
+        options = registry.CHOICES[args.get("choose")].fn(g, ctx, env)  # the compiler checked the name
         exclude = args.get("exclude")
         return options if exclude is None else tuple(o for o in options if o.payload != env[exclude])
 
@@ -274,7 +286,7 @@ class At(BlockImpl):
     def do(self, r, g, ctx, args, env):
         moment = args.get("at")
         a = g.bindings.get(ATTACK)
-        if a is None or not moment.startswith("attack."):
+        if a is None or not registry.in_attack(moment):
             raise ValueError(f"{r.entry_id}: 'at' {moment!r} defers within an attack; no attack is in progress "
                              "or the moment is not an attack moment")
         set_attack(g, replace(a, deferred=a.deferred + ((moment, r.entry_id, f"{r.here}.do", r.bindings),)))
@@ -391,7 +403,7 @@ class RedirectDamage(BlockImpl):
 
 # Damage goes through the ruleset's damage flow module (shields, cards, destruction), reached by slot.
 
-@block("suffer_damage", {"zone": ParamType.NAME, "amount": ParamType.VALUE}, frozenset())
+@block("suffer_damage", {"zone": ParamType.NAME, "amount": ParamType.VALUE}, frozenset({registry.SUBJECT}))
 class SufferDamage(BlockImpl):
     def do(self, r, g, ctx, args, env):
         step = registry.enter(ctx, "damage", ship=_subject(g, env).uid, amount=value(args.get("amount"), g, ctx, env),
@@ -399,7 +411,7 @@ class SufferDamage(BlockImpl):
         return Outcome(steps=(step,))
 
 
-@block("deal_damage_card", {"faceup": ParamType.BOOL, "count": ParamType.INT}, frozenset())
+@block("deal_damage_card", {"faceup": ParamType.BOOL, "count": ParamType.INT}, frozenset({registry.SUBJECT}))
 class DealDamageCard(BlockImpl):
     def do(self, r, g, ctx, args, env):
         count = args.get("count")
@@ -420,7 +432,7 @@ class DiscardSpentToken(BlockImpl):
         return Outcome()
 
 
-@block("discard_damage_card", {}, frozenset())
+@block("discard_damage_card", {}, frozenset({registry.SUBJECT}))
 class DiscardDamageCard(BlockImpl):
     def ask(self, r, g, ctx, args, env):
         s = _subject(g, env)

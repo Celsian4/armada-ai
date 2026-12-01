@@ -69,12 +69,41 @@ class ConditionSpec:
     needs: frozenset[str]
 
 
+@dataclass(frozen=True)
+class ChoiceSpec:
+    """What ``choose`` can choose: ``fn(g, ctx, env)`` gives the options in canonical order."""
+
+    name: str
+    fn: Callable[..., tuple]
+    needs: frozenset[str]
+
+
+# A need met by a ``ship`` or a ``defender`` binding: the ship that blocks, conditions and quantities about
+# "the ship" read (the ``ship`` binding if bound, else ``defender``).
+SUBJECT = "subject"
+SUBJECT_ROLES = ("ship", "defender")
+
+
+def unmet(needs: frozenset[str] | set[str], names: frozenset[str] | set[str]) -> list[str]:
+    """The needs that ``names`` does not meet, sorted; ``SUBJECT`` is met by any of ``SUBJECT_ROLES``."""
+    out = {n for n in needs if n != SUBJECT and n not in names}
+    if SUBJECT in needs and not any(r in names for r in SUBJECT_ROLES):
+        out.add(" or ".join(SUBJECT_ROLES))
+    return sorted(out)
+
+
 MOMENTS: dict[str, MomentSpec] = {}
 FLOW_MODULES: dict[str, Callable[[Any], FlowModule]] = {}
 BLOCKS: dict[str, BlockSpec] = {}
 CONDITIONS: dict[str, ConditionSpec] = {}
 QUANTITIES: dict[str, Callable[..., int]] = {}
+QUANTITY_NEEDS: dict[str, frozenset[str]] = {}  # quantity name -> the context names it reads
 DECISION_KINDS: dict[str, str] = {}
+CHOICES: dict[str, ChoiceSpec] = {}
+# Entry kinds the engine looks up (``[defense_token.brace]`` is of kind defense_token); the compiler rejects others.
+ENTRY_KINDS: dict[str, str] = {}
+# Entry limits a flow clears (such as once_per_attack); the compiler rejects others.
+LIMITS: dict[str, str] = {}
 # Entry kind -> gatherer (g, ctx, moment, bindings) -> ((owner, object_key), ...): the objects of that kind
 # present at a moment. ``object_key`` is a tuple whose first item names the entry within the kind.
 GATHERERS: dict[str, Callable[..., tuple]] = {}
@@ -88,7 +117,11 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "block": BLOCKS,
     "condition": CONDITIONS,
     "quantity": QUANTITIES,
+    "quantity needs": QUANTITY_NEEDS,
     "decision kind": DECISION_KINDS,
+    "choice": CHOICES,
+    "entry kind": ENTRY_KINDS,
+    "limit": LIMITS,
     "entry gatherer": GATHERERS,
     "entry step builder": ENTRY_STEPS,
 })
@@ -130,9 +163,27 @@ def condition(
     return register
 
 
-def quantity(name: str, fn: Callable[..., int]) -> Callable[..., int]:
+def quantity(name: str, fn: Callable[..., int], needs: frozenset[str] = frozenset()) -> Callable[..., int]:
     _add("quantity", name, fn)
+    QUANTITY_NEEDS[name] = frozenset(needs)
     return fn
+
+
+def choice(name: str, needs: frozenset[str] = frozenset()) -> Callable[[Callable[..., tuple]], Callable[..., tuple]]:
+    def register(fn: Callable[..., tuple]) -> Callable[..., tuple]:
+        _add("choice", name, ChoiceSpec(name, fn, frozenset(needs)))
+        return fn
+    return register
+
+
+def entry_kind(name: str) -> str:
+    _add("entry kind", name, name)
+    return name
+
+
+def limit(name: str) -> str:
+    _add("limit", name, name)
+    return name
 
 
 def decision_kind(name: str) -> str:
@@ -187,6 +238,14 @@ def moment_spec(name: str) -> MomentSpec:
         return MOMENTS[name]
     except KeyError:
         raise ValueError(f"unknown moment {name!r}") from None
+
+
+# Slice 1: ``at`` defers within the current attack, so both the entry's moment and the later one are attack moments.
+ATTACK_SCOPE = "attack."
+
+
+def in_attack(moment_name: str) -> bool:
+    return moment_name.startswith(ATTACK_SCOPE)
 
 
 def check_bindings(name: str, bindings: tuple[tuple[str, Hashable], ...]) -> None:

@@ -43,7 +43,7 @@ class RawRuleset:
     data: dict
     rules: dict
     flow: tuple[str, ...]
-    python_dirs: tuple[Path, ...]
+    python_dirs: tuple[Path, ...]  # always empty: a python/ folder fails to load until it is supported
     content_hash: str
     sources: dict[str, str] = dc_field(default_factory=dict)  # "kind.name" -> rules file (last layer) defining it
 
@@ -70,6 +70,33 @@ def _read_toml(path: Path) -> dict:
         raise RulesetError(f"invalid TOML: {e}", file=str(path)) from e
     except OSError as e:
         raise RulesetError(f"cannot read file: {e}", file=str(path)) from e
+
+
+def _is_str_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+# Manifest key -> (check, what it must be). ``data`` and ``rules`` are checked where their files are listed.
+_MANIFEST_TYPES = {
+    "id": (lambda v: isinstance(v, str), "a string"),
+    "title": (lambda v: isinstance(v, str), "a string"),
+    "extends": (lambda v: isinstance(v, str), "a ruleset id (a string)"),
+    "flow": (_is_str_list, "a list of flow module names"),
+    "flow_add": (_is_str_list, "a list of flow module names"),
+    "remove": (_is_str_list, 'a list of entry ids such as "defense_token.brace"'),
+    "flow_replace": (lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
+                     'a table of flow module names, old = "new"'),
+}
+
+
+def _check_manifest(manifest: dict, manifest_path: Path) -> None:
+    for key, value in manifest.items():
+        if key not in MANIFEST_KEYS:
+            raise RulesetError(f"unknown manifest key {key!r}", file=str(manifest_path), field=key)
+        if key in _MANIFEST_TYPES:
+            ok, what = _MANIFEST_TYPES[key]
+            if not ok(value):
+                raise RulesetError(f"{key} must be {what}, got {value!r}", file=str(manifest_path), field=key)
 
 
 def _is_ruleset_dir(p: Path) -> bool:
@@ -146,9 +173,7 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
     while True:
         manifest_path = folder / MANIFEST_NAME
         manifest = _read_toml(manifest_path)
-        for key in manifest:
-            if key not in MANIFEST_KEYS:
-                raise RulesetError(f"unknown manifest key {key!r}", file=str(manifest_path), field=key)
+        _check_manifest(manifest, manifest_path)
         rid = manifest.get("id", folder.name)
         if rid in seen:
             raise RulesetError(
@@ -186,9 +211,11 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
                 raise RulesetError(
                     "ruleset contains python/ code; pass allow_python=True to load it", file=str(py), field="python"
                 )
-            python_dirs.append(py)
+            # The python/ escape hatch (spec 11, 12.1) is a later task: fail rather than silently skip the code.
+            raise RulesetError("python/ code in rulesets is not supported yet", file=str(py), field="python")
 
-    digest = hashlib.sha256(json.dumps({"data": data, "rules": rules}, sort_keys=True, default=str).encode()).hexdigest()
+    content = {"data": data, "rules": rules, "flow": list(flow)}
+    digest = hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
     return RawRuleset(
         id=seen[0],
         chain=tuple(reversed(seen)),

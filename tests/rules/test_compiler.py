@@ -55,6 +55,14 @@ def toy_blocks(scratch_registry):
     reg("toy_when", {"check": ParamType.CONDITION})
     for name in ("move_shield", "recover_shield", "discard_damage_card"):
         reg(name, {}, ["ship"])
+    # Toy entry kinds, choose targets and limits too (damage_card stands for a kind with standing entries).
+    for table in (registry.ENTRY_KINDS, registry.CHOICES, registry.LIMITS):
+        table.clear()
+    for kind in ("defense_token", "command", "obstacle", "damage_card"):
+        registry.entry_kind(kind)
+    registry.choice("hull_zone")(lambda g, ctx, env: ())
+    registry.choice("adjacent_hull_zone", frozenset({"defending_zone"}))(lambda g, ctx, env: ())
+    registry.limit("once_per_attack")
     compiler.clear_cache()
     yield registry
 
@@ -138,6 +146,14 @@ steps = []
     assert out.entries["damage_card.toy"].optional is False
 
 
+def test_compiled_entries_are_read_only(toy_blocks, tmp_path):
+    out = compile_ruleset(raw_with(tmp_path, SPEC_EXAMPLES))
+    with pytest.raises(TypeError):
+        out.entries["obstacle.extra"] = out.entries["obstacle.debris"]
+    with pytest.raises(TypeError):
+        del out.entries["obstacle.debris"]
+
+
 def test_scalar_binds_single_param(toy_blocks, tmp_path):
     rules = '[defense_token.t]\nwhen = "attack.damage_totaled"\nsteps = [ { halve_damage = "up" } ]\n'
     out = compile_ruleset(raw_with(tmp_path, rules))
@@ -162,25 +178,19 @@ limit = "once_per_attack"
 
 def test_at_resolves_names_against_later_moment(toy_blocks, tmp_path):
     rules = """
-[command.t]
-when = "activation.after_reveal"
+[defense_token.t]
+when = "attack.declared"
 steps = [ { at = "attack.apply_damage", do = [ { redirect_damage = { to = "defending_zone" } } ] } ]
 """
     compile_ruleset(raw_with(tmp_path, rules))
 
 
-def test_python_entry_and_standing(toy_blocks, tmp_path):
+def test_standing_entry(toy_blocks, tmp_path):
     rules = """
-[command.t]
-when = "activation.after_reveal"
-python = "my_rules.hooks:repair"
-summary = "activation.after_reveal: gain_points, spend_points"
 [damage_card.t]
 standing = { cannot = "spend_accuracy" }
 """
     out = compile_ruleset(raw_with(tmp_path, rules))
-    assert out.entries["command.t"].python == "my_rules.hooks:repair"
-    assert out.entries["command.t"].steps == ()
     assert out.entries["damage_card.t"].standing == Table((("cannot", "spend_accuracy"),))
     assert out.entries["damage_card.t"].when is None
 
@@ -246,8 +256,8 @@ standing = { cannot = "spend_accuracy" }
     ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { choose = "hull_zone", who = "owner", save_as = "z", x = 1 } ]\n',
      "obstacle.t", "steps[0].x"),
     ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { at = "attack.nope", do = [] } ]\n', "obstacle.t", "steps[0].at"),
-    ('[command.t]\nwhen = "activation.after_reveal"\nsteps = [ { at = "attack.apply_damage", do = [ { redirect_damage = "obstacle" } ] } ]\n',
-     "command.t", "steps[0].do[0].to"),
+    ('[defense_token.t]\nwhen = "attack.declared"\nsteps = [ { at = "attack.apply_damage", do = [ { redirect_damage = "obstacle" } ] } ]\n',
+     "defense_token.t", "steps[0].do[0].to"),
     ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { if = { speed = 1 }, then = [ { choose = "hull_zone", who = "owner", save_as = "z" } ] }, { suffer_damage = { zone = "z", amount = 1 } } ]\n',
      "obstacle.t", "steps[1].zone"),  # names bound inside a branch do not leak
     # commands
@@ -257,9 +267,21 @@ standing = { cannot = "spend_accuracy" }
      "command.t", "then[0].menu[0].cost"),
     ('[command.t]\nwhen = "activation.after_reveal"\ndial = [ { gain_points = { pool = "repair", amount = "nope" } } ]\n',
      "command.t", "dial[0].amount"),
-    ('[command.t]\nwhen = "activation.after_reveal"\npython = "m:f"\nsummary = "s"\nsteps = []\n', "command.t", "python"),
-    ('[command.t]\nwhen = "activation.after_reveal"\npython = "m:f"\n', "command.t", "summary"),
-    ('[command.t]\nwhen = "activation.after_reveal"\npython = "not a ref"\nsummary = "s"\n', "command.t", "python"),
+    # python entries are not supported yet, whatever their shape
+    ('[command.t]\nwhen = "activation.after_reveal"\npython = "m:f"\nsummary = "s"\n', "command.t", "python"),
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\npython = "not a ref"\n', "obstacle.t", "python"),
+    # entry kinds, choose targets and limits are registered names; a command takes dial, token and then only
+    ('[defence_token.t]\nwhen = "attack.end"\n', "defence_token.t", None),
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { choose = "hul_zone", who = "owner", save_as = "z" } ]\n',
+     "obstacle.t", "steps[0].choose"),
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { choose = "adjacent_hull_zone", who = "owner", save_as = "z" } ]\n',
+     "obstacle.t", "steps[0].choose"),
+    ('[defense_token.t]\nwhen = "attack.end"\nlimit = "once_per_atack"\n', "defense_token.t", "limit"),
+    ('[command.t]\nwhen = "activation.after_reveal"\nsteps = []\n', "command.t", "steps"),
+    ('[command.t]\nwhen = "activation.after_reveal"\ncost = []\n', "command.t", "cost"),
+    # at defers within an attack: from an attack moment, to an attack moment
+    ('[defense_token.t]\nwhen = "attack.declared"\nsteps = [ { at = "round.end", do = [] } ]\n', "defense_token.t", "steps[0].at"),
+    ('[command.t]\nwhen = "activation.after_reveal"\nthen = [ { at = "attack.end", do = [] } ]\n', "command.t", "then[0].at"),
     ('[damage_card.t]\nstanding = "cannot"\n', "damage_card.t", "standing"),
 ])
 def test_errors_name_file_entry_field(toy_blocks, tmp_path, rules, entry, field):
