@@ -1,4 +1,5 @@
-"""end.standard: end the game after the last round or when a fleet is destroyed, and score it (spec 8.5)."""
+"""end.standard: end the game after the last round or when a fleet is destroyed, and score it (spec 8.5; RRG
+Winning and Losing)."""
 
 from __future__ import annotations
 
@@ -69,11 +70,19 @@ def _tie_winner(g: GameState, rule: str) -> int:
 
 
 def result(g: GameState, ctx: EngineContext) -> GameResult:
-    """Each player scores the fleet points of destroyed enemy ships; the higher score wins, and a tie goes
-    to the player the ruleset's scoring names. The margin is the difference in scores."""
+    """Each player scores the fleet points of destroyed enemy ships; the margin is the difference in scores.
+
+    When one fleet is destroyed and the other is not, the player with ships remaining wins (RRG Winning and
+    Losing). Otherwise (after the last round, or both fleets destroyed at once) the higher score wins, and a
+    tie goes to the player the ruleset's scoring names.
+    """
     score = [sum(ctx.cards[s.card_id].points for s in g.ships if s.destroyed and s.owner != p) for p in (0, 1)]
     a, b = score
-    winner = 0 if a > b else 1 if b > a else _tie_winner(g, ctx.ruleset.scoring.tie_winner)
+    remaining = [any(s.owner == p and not s.destroyed for s in g.ships) for p in (0, 1)]
+    if remaining[0] != remaining[1]:
+        winner = 0 if remaining[0] else 1
+    else:
+        winner = 0 if a > b else 1 if b > a else _tie_winner(g, ctx.ruleset.scoring.tie_winner)
     return GameResult((a, b), winner, abs(a - b))
 
 

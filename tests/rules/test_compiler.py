@@ -103,7 +103,8 @@ def test_spec_examples_compile_with_default_optional(toy_blocks, tmp_path):
     out = compile_ruleset(raw_with(tmp_path, SPEC_EXAMPLES))
     assert out.entries["defense_token.brace"].optional is True
     assert out.entries["defense_token.redirect"].optional is True
-    assert out.entries["command.repair"].optional is True
+    # A command resolves through use_command, which offers not now itself: the window never asks again.
+    assert out.entries["command.repair"].optional is False
     brace = out.entries["defense_token.brace"]
     (at,) = brace.steps
     assert at.name == "at"

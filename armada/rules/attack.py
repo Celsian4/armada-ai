@@ -1,4 +1,4 @@
-"""The attack state blocks touch, dice rolling and damage helpers the attack flow reuses.
+"""The attack state blocks touch, dice rolling and the damage card helpers the damage flow reuses.
 
 The current attack lives in ``g.bindings["attack"]`` as a frozen ``AttackState``, replaced on change.
 """
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 Bindings = tuple[tuple[str, Hashable], ...]
 ROLL_DIE = "roll_die"  # chance kind
+ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool rolled at once
 ATTACK = "attack"  # g.bindings key of the current AttackState
 
 
@@ -42,6 +43,10 @@ class AttackState:
     redirects: tuple[tuple[str, int], ...]  # (hull zone, damage suffered on its shields)
     # (moment, entry_id, seq, bindings): steps ``at`` deferred to a later moment, with the names saved so far
     deferred: tuple[tuple[str, str, str, Bindings], ...]
+    spent_dice: tuple[int, ...] = ()  # pool indexes of dice spent (accuracy): no longer choosable or counted
+    locked_tokens: tuple[int, ...] = ()  # defender token indexes that cannot be spent this attack (accuracy)
+    spent_tokens: tuple[int, ...] = ()  # defender token indexes spent this attack, in order
+    critical: str | None = None  # the critical effect the attacker resolves, if any
 
 
 def attack_state(g: GameState) -> AttackState:
@@ -55,7 +60,7 @@ def set_attack(g: GameState, a: AttackState) -> None:
     g.bindings[ATTACK] = a
 
 
-# ---- damage helpers (the attack flow reuses these) ----
+# ---- damage card helpers (the damage flow, armada.rules.flow.damage, builds on these) ----
 # They change state now and return the steps still to run, in order (as ``Outcome.steps``): when the
 # damage deck runs out mid-deal, a reshuffle, then the rest of the deal. The caller pushes them.
 
@@ -82,22 +87,47 @@ class DealCards(Step):
         return None
 
 
-def apply_damage(g: GameState, ship: ShipState, zone: str, amount: int) -> tuple[Step, ...]:
-    """``amount`` damage on ``zone``: shields there first, then face-down damage cards. No destruction check."""
-    taken = min(ship.shields[zone], amount)
-    ship.shields[zone] -= taken
-    return deal_cards(g, ship, amount - taken, faceup=False)
-
-
 # ---- dice ----
 
 def _roll(faces: tuple[str, ...], g: GameState, rng: Random) -> str:
     return rng.choice(faces)
 
 
+def _roll_pool(faces: dict[str, tuple[str, ...]], g: GameState, rng: Random) -> tuple[str, ...]:
+    """Sampler for ``ROLL``: the pending ``RollPool`` (top of the stack) names the dice, rolled in pool order."""
+    step = g.stack[-1] if g.stack else None
+    if not isinstance(step, RollPool):
+        raise ValueError(f"no attack roll is pending (top of stack: {step!r})")
+    return tuple(_roll(faces[color], g, rng) for color in step.colors)
+
+
 def dice_samplers(dice: DiceSpec) -> dict[str, Callable[..., Hashable]]:
-    """Samplers ``"die:<color>"`` for EngineContext.samplers: a face drawn from the die's expanded faces."""
-    return {f"die:{color}": partial(_roll, spec.faces) for color, spec in dice.dice.items()}
+    """Samplers for EngineContext.samplers: ``"die:<color>"`` draws a face from the die's expanded faces, and
+    ``ROLL`` rolls the pending attack pool."""
+    out: dict[str, Callable[..., Hashable]] = {f"die:{c}": partial(_roll, spec.faces) for c, spec in dice.dice.items()}
+    out[ROLL] = partial(_roll_pool, {c: spec.faces for c, spec in dice.dice.items()})
+    return out
+
+
+@dataclass(frozen=True)
+class RollPool(Step):
+    """Roll the attack pool's dice, ``colors`` in pool order, as one chance event; its outcome is their faces."""
+
+    colors: tuple[str, ...]
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        attack_state(g)
+        return Chance(ROLL, None, ROLL)
+
+    def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        dice = ctx.ruleset.dice.dice
+        if (not isinstance(payload, tuple) or len(payload) != len(self.colors)
+                or any(f not in dice[c].faces for c, f in zip(self.colors, payload))):
+            raise ValueError(f"roll outcome {payload!r} is not a face of each of {self.colors}")
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        self.validate(g, ctx, payload)
+        set_attack(g, replace(attack_state(g), pool=tuple(zip(self.colors, payload))))
 
 
 @dataclass(frozen=True)

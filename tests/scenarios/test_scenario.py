@@ -13,7 +13,7 @@ from armada.geometry.overlap import components_overlap, in_deployment_zone, insi
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import Obstacle, PlacedShip
 from armada.rules import registry
-from armada.rules.attack import DealCards
+from armada.rules.attack import ROLL, DealCards
 from armada.rules.compiler import load_ruleset
 from armada.rules.entries import entries_for
 from armada.rulesets.loader import RulesetError
@@ -201,7 +201,7 @@ def test_build_context(stub_flow):
     assert ctx.measurements == load_measurements()
     assert sorted(ctx.shapes) == ids == sorted(ctx.cards)
     assert all(ctx.cards[i] == load_ship_card(i) and ctx.shapes[i].ship_id == i for i in ids)
-    assert set(ctx.samplers) == {f"die:{c}" for c in rs.dice.dice} | {RESHUFFLE}
+    assert set(ctx.samplers) == {f"die:{c}" for c in rs.dice.dice} | {ROLL, RESHUFFLE}
     assert ctx.entries_for is entries_for
     assert {"suffer_damage", "deal_damage_card", "choose"} <= set(registry.BLOCKS)
     assert new_game(rs, s, seed=1).ctx.shapes.keys() == ctx.shapes.keys()

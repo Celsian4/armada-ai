@@ -26,6 +26,7 @@ from armada.rules.windows import OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
+    from armada.rules.compiler import EntryTemplate
     from armada.engine.state import GameState, ShipState
 
 COMMAND = "command"  # the entry kind of commands
@@ -99,7 +100,8 @@ class ResolveCommand(Step):
         g.stack.extend(reversed([RunBlocks(entry_id, s, 0, self.bindings) for s in seqs]))
 
 
-def command_steps(key: tuple, bindings: Bindings) -> tuple[Step, ...]:
+@registry.entry_steps(COMMAND)
+def command_steps(t: EntryTemplate, key: tuple, bindings: Bindings) -> tuple[Step, ...]:
     """The steps of a gathered command entry (``key`` is ``(command, ship_uid)``)."""
     command, uid = key
     return (ResolveCommand(command, uid, bindings),)

@@ -24,8 +24,9 @@ from armada.rulesets.data import (
 )
 from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
 
-# Whether a player may decline an entry, per entry kind, unless the entry sets ``optional``.
-OPTIONAL_DEFAULT = {"defense_token": True, "command": True, "obstacle": False}
+# Whether a player may decline an entry, per entry kind, unless the entry sets ``optional``. Commands are not
+# optional in the window: their step (use_command) offers "not now" itself.
+OPTIONAL_DEFAULT = {"defense_token": True, "command": False, "obstacle": False}
 ENTRY_KEYS = frozenset({"when", "if", "optional", "cost", "steps", "limit", "python", "summary", "standing"})
 COMMAND_KEYS = frozenset({"dial", "token", "then"})
 STEP_KEYS = ("cost", "steps", "dial", "token", "then")

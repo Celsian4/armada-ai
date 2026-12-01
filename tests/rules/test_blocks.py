@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 import pytest
@@ -9,6 +10,7 @@ from armada.engine.state import DeckState, ShipState
 from armada.engine.steps import Chance, Decision
 from armada.geometry.primitives import Pose
 from armada.rules import blocks, registry
+from armada.rules.attack import ROLL, RollPool
 from armada.rules.blocks import AttackState, RunBlocks, dice_samplers, run_deferred
 from armada.rules.entries import entries_for
 from armada.rules.registry import ParamType
@@ -66,7 +68,8 @@ def attack(**kw):
 
 
 def compiled(tmp_path, rules):
-    return compile_with_stub_flow(raw_with(tmp_path, rules))
+    """The rules compiled with the base ruleset's flow, so damage blocks reach the damage module by slot."""
+    return compile_with_stub_flow(raw_with(tmp_path, rules, flow=json.dumps(list(_BASE.flow))))
 
 
 def game(tmp_path, rules, *, stack=(), ships=None, atk=None, draw=("a", "b", "c"), discards=((), ()), bindings=None):
@@ -124,10 +127,29 @@ def test_hull_zones_are_data(tmp_path):
 def test_dice_samplers_draw_faces_from_game_rng(tmp_path):
     rs = compiled(tmp_path, "")
     samplers = dice_samplers(rs.dice)
-    assert sorted(samplers) == sorted(f"die:{c}" for c in rs.dice.dice)
+    assert sorted(samplers) == sorted([f"die:{c}" for c in rs.dice.dice] + [ROLL])
     gm = game(tmp_path, "")
     faces = {samplers["die:red"](gm.state, gm.state.rng) for _ in range(200)}
     assert faces == set(rs.dice.dice["red"].faces)
+
+
+def test_roll_sampler_rolls_the_pending_pool_in_order(tmp_path):
+    colors = tuple(DICE)
+    gm = game(tmp_path, "", stack=[RollPool(colors)], atk=attack())
+    p = gm.current()
+    assert (p.kind, p.outcomes, p.sampler) == (ROLL, None, ROLL)
+    gm.resolve_chance()
+    pool = gm.state.bindings["attack"].pool
+    assert tuple(c for c, _ in pool) == colors and all(f in DICE[c].faces for c, f in pool)
+    with pytest.raises(ValueError, match="no attack roll"):
+        dice_samplers(gm.ctx.ruleset.dice)[ROLL](gm.state, gm.state.rng)
+
+
+def test_roll_outcome_must_be_a_face_of_each_die(tmp_path):
+    gm = game(tmp_path, "", stack=[RollPool(("red",))], atk=attack())
+    gm.current()
+    with pytest.raises(ValueError, match="roll outcome"):
+        gm.resolve_chance((faces("blue")[0], faces("blue")[0]))
 
 
 # ---- choose ----
@@ -174,6 +196,24 @@ def test_choose_attack_die_skips_locked_and_color_in_pool(tmp_path):
     assert (d.player, payloads(d)) == (0, (0, 2))
     gm.apply(2)
     assert payloads(gm.current()) == in_dice_order("black", "red")
+
+
+def test_choose_with_nothing_to_choose_skips_the_rest_of_its_list(tmp_path):
+    """Review Focus 2: no decision without options. The rest of the branch is skipped; the outer list goes on."""
+    steps = ('{ if = { range = "long" }, then = [ { choose = "attack_die", who = "defender", save_as = "die" }, '
+             '{ cancel_die = "die" }, { halve_damage = "up" } ] }, { halve_damage = "down" }')
+    gm = run("defense_token", "attack.spend_defense_tokens", steps, ATTACK, tmp_path,
+             atk=attack(pool=(("red", "hit"),), locked=(0,), damage=5))
+    assert gm.current() is None
+    a = gm.state.bindings["attack"]
+    assert (a.pool, a.damage) == ((("red", "hit"),), 2)  # only the outer halve_damage (down) ran
+
+
+def test_choose_attack_die_skips_spent_accuracy_dice(tmp_path):
+    gm = run("defense_token", "attack.spend_defense_tokens",
+             '{ choose = "attack_die", who = "defender", save_as = "die" }', ATTACK, tmp_path,
+             atk=attack(pool=(("red", "accuracy"), ("red", "hit"), ("red", "hit")), spent_dice=(0,)))
+    assert payloads(gm.current()) == (1, 2)
 
 
 def test_choose_damage_card_and_joint(tmp_path):
@@ -296,6 +336,14 @@ def test_cancel_die_removes_it_and_shifts_locks(tmp_path):
     assert (a.pool, a.locked) == ((("blue", "crit"), ("black", "hit")), (1,))
 
 
+def test_cancel_die_shifts_spent_dice(tmp_path):
+    steps = '{ choose = "attack_die", who = "defender", save_as = "die" }, { cancel_die = "die" }'
+    gm = run("defense_token", "attack.spend_defense_tokens", steps, ATTACK, tmp_path,
+             atk=attack(pool=(("red", "hit"), ("blue", "accuracy")), spent_dice=(1,)))
+    assert gm.current() is None  # the only choosable die (0) is chosen automatically
+    assert gm.state.bindings["attack"].spent_dice == (0,)
+
+
 def test_locked_die_cannot_be_rerolled(tmp_path):
     gm = game(tmp_path, entry("defense_token", "attack.spend_defense_tokens", '{ reroll_die = "defending_zone" }'),
               atk=attack(pool=(("red", "hit"),), locked=(0,)),
@@ -318,6 +366,7 @@ def test_halve_damage(tmp_path, rounding, damage):
     (5, (), (0, 1, 2)),  # capped by the toy card's 2 left shields
     (1, (), (0, 1)),  # capped by the damage
     (2, (("right", 1),), (0, 1)),  # capped by the damage not yet redirected
+    (5, (("left", 1),), (0, 1)),  # capped by the left shields less the damage already redirected there
 ])
 def test_redirect_damage_caps_at_shields_and_remaining_damage(tmp_path, damage, redirects, options):
     steps = ('{ choose = "adjacent_hull_zone", who = "defender", save_as = "zone" }, '
@@ -506,6 +555,27 @@ def test_entries_for_builds_moment_entries_and_respects_if(tmp_path, gatherer):
 def test_entries_for_unregistered_kind_gives_nothing(tmp_path, scratch_registry):
     gm = game(tmp_path, GATHER_RULES)
     assert entries_for(gm.state, gm.ctx, "ship.overlaps_obstacle", OBSTACLE) == ()
+
+
+def test_entries_for_uses_the_kinds_step_builder(tmp_path, gatherer):
+    """An entry kind may register how its entries become steps; others run their blocks (RunBlocks)."""
+    gatherer.extend([(0, ("debris", 7))])
+    gm = game(tmp_path, GATHER_RULES)
+    built = []
+
+    @registry.entry_steps("obstacle")
+    def build(t, key, bindings):
+        built.append((t.id, key, bindings))
+        return (RunBlocks(t.id, "steps", 1, bindings),)
+
+    (e,) = entries_for(gm.state, gm.ctx, "ship.overlaps_obstacle", OBSTACLE)
+    assert built == [("obstacle.debris", ("debris", 7), OBSTACLE)]
+    assert e.steps == (RunBlocks("obstacle.debris", "steps", 1, OBSTACLE),)
+
+
+def test_commands_register_their_step_builder():
+    from armada.rules.flow import activation
+    assert registry.ENTRY_STEPS[activation.COMMAND] is activation.command_steps
 
 
 def test_open_moment_runs_gathered_entry_and_cost_names_carry_into_steps(tmp_path, gatherer):

@@ -18,6 +18,12 @@ def may_spend_accuracy(g: GameState, ctx: EngineContext, ship: ShipState) -> boo
     return True
 
 
+def may_spend_defense_tokens(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
+    """RRG Defense Tokens: a ship at speed 0 cannot spend defense tokens."""
+    # Slice-2 hook: false when a standing entry on this ship says { cannot = "spend_defense_tokens" }.
+    return ship.speed != 0
+
+
 def may_recover_shields(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
     # Slice-2 hook: false when a standing entry on this ship says { cannot = "recover_shields" }.
     return True

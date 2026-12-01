@@ -78,6 +78,9 @@ DECISION_KINDS: dict[str, str] = {}
 # Entry kind -> gatherer (g, ctx, moment, bindings) -> ((owner, object_key), ...): the objects of that kind
 # present at a moment. ``object_key`` is a tuple whose first item names the entry within the kind.
 GATHERERS: dict[str, Callable[..., tuple]] = {}
+# Entry kind -> step builder (template, object_key, bindings) -> steps: how a gathered entry of that kind runs.
+# A kind with no builder runs its blocks (``entries.entries_for`` builds a RunBlocks).
+ENTRY_STEPS: dict[str, Callable[..., tuple]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -87,6 +90,7 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "quantity": QUANTITIES,
     "decision kind": DECISION_KINDS,
     "entry gatherer": GATHERERS,
+    "entry step builder": ENTRY_STEPS,
 })
 
 
@@ -141,6 +145,29 @@ def entry_gatherer(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., 
         _add("entry gatherer", kind, fn)
         return fn
     return register
+
+
+def entry_steps(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., tuple]]:
+    def register(fn: Callable[..., tuple]) -> Callable[..., tuple]:
+        _add("entry step builder", kind, fn)
+        return fn
+    return register
+
+
+def enter(ctx: Any, slot: str, **args: Any) -> Step:
+    """The step that begins the ruleset's flow module for ``slot``, given that module's keyword arguments.
+
+    A flow module's name is ``"<slot>.<variant>"``; the ruleset's flow list decides which variant fills a slot.
+    Flow modules (``armada.rules.flow.enter``) and blocks reach each other this way, never by name.
+    """
+    names = [n for n in ctx.ruleset.flow if n.startswith(slot + ".")]
+    if len(names) != 1:
+        found = "no module" if not names else f"several modules ({', '.join(names)})"
+        raise ValueError(f"flow slot {slot!r}: the ruleset lists {found}; it must list exactly one")
+    module = FLOW_MODULES[names[0]](ctx)
+    if module.begin is None:
+        raise ValueError(f"flow module {names[0]!r} cannot be entered: it has no begin step")
+    return module.begin(**args)
 
 
 @contextmanager

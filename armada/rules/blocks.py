@@ -4,7 +4,8 @@ A compiled entry holds step lists of ``BlockCall``s. ``RunBlocks(entry_id, seq, 
 at position ``pc`` of the list that the path ``seq`` names in the entry's template (``"steps"``,
 ``"then[0].menu[2].do"``, ``"steps[1].do"``; see ``resolve_seq``), one block per step. A block that finishes
 pushes the rest of the list (``pc + 1``) beneath its own follow-up steps; a block that asks returns its
-Decision or Chance, and its answer pushes the rest with any name it saved added to the bindings.
+Decision or Chance, and its answer pushes the rest with any name it saved added to the bindings. A ``choose``
+with nothing to choose asks nothing and skips the rest of its list (no decision is ever empty).
 
 Blocks are stateless classes registered with ``@block``. Each may implement ``ask`` (pure: a Decision or
 Chance, or None), ``do`` (when ``ask`` gave None) and ``answer``; ``do`` and ``answer`` change state and return
@@ -25,8 +26,7 @@ from typing import TYPE_CHECKING, Any
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_samplers re-exported)
-    ATTACK, AttackState, Bindings, DealCards, RollDie, apply_damage, attack_state, deal_cards, dice_samplers,
-    set_attack,
+    ATTACK, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
 from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
@@ -91,6 +91,7 @@ class Outcome:
     names: Bindings = ()  # names bound for the rest of the list
     steps: tuple[Step, ...] = ()  # run before the rest of the list
     repeat: bool = False  # run the same block again (after ``steps``) instead of going on
+    stop: bool = False  # skip the rest of this block list (and the steps a cost would lead to)
 
 
 class BlockImpl:
@@ -130,7 +131,7 @@ class RunBlocks(Step):
         return None
 
     def _follow(self, g: GameState, n: int, out: Outcome) -> None:
-        after = self if out.repeat else self._next(n, bind(self.bindings, out.names))
+        after = None if out.stop else self if out.repeat else self._next(n, bind(self.bindings, out.names))
         if after is not None:
             g.stack.append(after)
         g.stack.extend(reversed(out.steps))
@@ -207,7 +208,8 @@ def _zones(zones: tuple[str, ...]) -> tuple[Option, ...]:
 
 def _attack_dice(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     a = attack_state(g)
-    return tuple(Option(i, f"{c} {f}") for i, (c, f) in enumerate(a.pool) if i not in a.locked)
+    return tuple(Option(i, f"{c} {f}") for i, (c, f) in enumerate(a.pool)
+                 if i not in a.locked and i not in a.spent_dice)
 
 
 def _colors_in_pool(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
@@ -230,14 +232,23 @@ CHOICES: dict[str, Callable[..., tuple[Option, ...]]] = {
 
 @block("choose", {"choose": ParamType.STR, "who": ParamType.NAME, "save_as": ParamType.STR}, frozenset())
 class Choose(BlockImpl):
-    def ask(self, r, g, ctx, args, env):
+    """Ask ``who`` to choose one of ``choose`` and save it; with nothing to choose, skip the rest of the list."""
+
+    def _options(self, r, g, ctx, args, env) -> tuple[Option, ...]:
         what = args.get("choose")
         if what not in CHOICES:
             raise ValueError(f"{r.entry_id}: cannot choose {what!r}; choices are {sorted(CHOICES)}")
-        options = CHOICES[what](g, ctx, env)
+        return CHOICES[what](g, ctx, env)
+
+    def ask(self, r, g, ctx, args, env):
+        options = self._options(r, g, ctx, args, env)
         if not options:
-            raise ValueError(f"{r.entry_id}: nothing to choose for {what!r}")
-        return Decision(_player(g, args.get("who"), env), BLOCK_CHOICE, what, options, context=r.bindings)
+            return None
+        return Decision(_player(g, args.get("who"), env), BLOCK_CHOICE, args.get("choose"), options,
+                        context=r.bindings)
+
+    def do(self, r, g, ctx, args, env):
+        return Outcome(stop=True)  # ``ask`` found nothing to choose
 
     def answer(self, r, g, ctx, args, env, payload):
         return Outcome(names=((args.get("save_as"), payload),))
@@ -329,7 +340,8 @@ class CancelDie(BlockImpl):
     def do(self, r, g, ctx, args, env):
         i = env[args.get("die")]
         a = _unlocked(g, i)
-        set_attack(g, replace(a, pool=a.pool[:i] + a.pool[i + 1:], locked=tuple(j - (j > i) for j in a.locked)))
+        set_attack(g, replace(a, pool=a.pool[:i] + a.pool[i + 1:], locked=tuple(j - (j > i) for j in a.locked),
+                              spent_dice=tuple(j - (j > i) for j in a.spent_dice)))
         return Outcome()
 
 
@@ -352,14 +364,16 @@ class HalveDamage(BlockImpl):
 
 @block("redirect_damage", {"to": ParamType.NAME}, frozenset({"defender"}))
 class RedirectDamage(BlockImpl):
-    """The defender picks how much damage to suffer on the ``to`` zone's shields (up to those shields)."""
+    """The defender picks how much damage to suffer on the ``to`` zone's shields: up to the damage not yet
+    redirected and to that zone's shields less the damage already redirected there."""
 
     def ask(self, r, g, ctx, args, env):
         a = _damage(g)
         zone = env[args.get("to")]
         d = _ship(g, a.defender)
         remaining = max(0, a.damage - sum(n for _, n in a.redirects))
-        options = tuple(Option(n, str(n)) for n in range(min(remaining, d.shields[zone]) + 1))
+        shields = max(0, d.shields[zone] - sum(n for z, n in a.redirects if z == zone))
+        options = tuple(Option(n, str(n)) for n in range(min(remaining, shields) + 1))
         return Decision(d.owner, REDIRECT_AMOUNT, f"redirect to {zone}", options, context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
@@ -369,17 +383,35 @@ class RedirectDamage(BlockImpl):
         return Outcome()
 
 
+# Damage goes through the ruleset's damage flow module (shields, cards, destruction), reached by slot.
+
 @block("suffer_damage", {"zone": ParamType.NAME, "amount": ParamType.VALUE}, frozenset())
 class SufferDamage(BlockImpl):
     def do(self, r, g, ctx, args, env):
-        return Outcome(steps=apply_damage(g, _subject(g, env), env[args.get("zone")],
-                                          value(args.get("amount"), g, ctx, env)))
+        step = registry.enter(ctx, "damage", ship=_subject(g, env).uid, amount=value(args.get("amount"), g, ctx, env),
+                              zone=env[args.get("zone")])
+        return Outcome(steps=(step,))
 
 
 @block("deal_damage_card", {"faceup": ParamType.BOOL, "count": ParamType.INT}, frozenset())
 class DealDamageCard(BlockImpl):
     def do(self, r, g, ctx, args, env):
-        return Outcome(steps=deal_cards(g, _subject(g, env), args.get("count"), args.get("faceup")))
+        count = args.get("count")
+        step = registry.enter(ctx, "damage", ship=_subject(g, env).uid, amount=count,
+                              faceup=count if args.get("faceup") else 0)
+        return Outcome(steps=(step,))
+
+
+@block("discard_spent_token", {"type": ParamType.STR}, frozenset({"defender"}))
+class DiscardSpentToken(BlockImpl):
+    """Discard the defender's token of ``type`` spent in this attack (such as evade against a larger attacker)."""
+
+    def do(self, r, g, ctx, args, env):
+        d = _ship(g, attack_state(g).defender)
+        for i in attack_state(g).spent_tokens:
+            if d.tokens[i][0] == args.get("type"):
+                d.tokens[i] = (d.tokens[i][0], "discarded")
+        return Outcome()
 
 
 @block("discard_damage_card", {}, frozenset())
