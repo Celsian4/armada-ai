@@ -6,6 +6,7 @@ from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.windows import OpenMoment
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 
 PHASE = "command"
 SET_DIAL = registry.decision_kind("set_dial")
+DIAL_SET = "dial_set"  # event kind: the command is visible to the dial's owner only
 
 
 def _needs_dial(g: GameState, ctx: EngineContext, player: int) -> ShipState | None:
@@ -31,7 +33,8 @@ class SetDials(Step):
     """Ask ``player`` for one dial at a time until each of their ships has its command value of dials.
 
     New dials go under the stack (``dials[0]`` is the top). The decision is hidden from the opponent, so
-    answering one player after the other is equivalent to setting dials at the same time.
+    answering one player after the other is equivalent to setting dials at the same time; the opponent's
+    event log shows only that a dial was set on the ship.
     """
 
     player: int
@@ -48,6 +51,7 @@ class SetDials(Step):
         ship = _needs_dial(g, ctx, self.player)
         assert ship is not None
         ship.dials.append(str(payload))
+        g.events.append(Event(DIAL_SET, (self.player,), (ship.uid, str(payload)), redacted=(ship.uid,)))
         g.stack.append(self)
 
 

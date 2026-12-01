@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from random import Random
 from typing import TYPE_CHECKING
 
+from armada.engine.events import Event
 from armada.engine.steps import Chance, RunResult, Step
 
 if TYPE_CHECKING:
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from armada.engine.state import DeckState, GameState
 
 RESHUFFLE = "reshuffle"  # chance kind, and the key of its sampler in EngineContext.samplers
+DECK_RESHUFFLED = "deck_reshuffled"  # event kind: public, naming the deck but never the new order
 
 
 def draw_card(g: GameState, deck_index: int) -> str:
@@ -66,6 +68,7 @@ class ReshuffleDeck(Step):
         deck.draw[:] = payload
         deck.discard_faceup.clear()
         deck.discard_facedown.clear()
+        g.events.append(Event(DECK_RESHUFFLED, tuple(range(len(g.players))), (self.deck_index,)))
 
 
 def sample_reshuffle(g: GameState, rng: Random) -> tuple[str, ...]:

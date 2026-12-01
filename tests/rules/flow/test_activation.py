@@ -14,6 +14,7 @@ from armada.engine.steps import Chance, Decision, Option, Step
 from armada.rules import checks
 from armada.rules.attack import ATTACK, AttackState, attack_state
 from armada.rules.entries import entries_for
+from armada.rules.flow.activation import DIAL_REVEALED
 from armada.rules.registry import FlowModule
 from armada.rules.windows import DONE, OpenMoment
 from armada.rulesets.loader import load_raw_ruleset
@@ -176,7 +177,7 @@ def test_activation_steps_in_order(flow):
     opened = []
 
     def record(state, ctx, moment, bindings):
-        entry = (moment, ship.revealed_dial, len(state.events))
+        entry = (moment, ship.revealed_dial, sum(e.kind == DIAL_REVEALED for e in state.events))
         if moment != "ship_phase.start" and (not opened or opened[-1][0] != moment):
             opened.append(entry)
         return entries_for(state, ctx, moment, bindings)

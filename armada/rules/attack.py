@@ -12,6 +12,7 @@ from random import Random
 from typing import TYPE_CHECKING
 
 from armada.engine.deck import draw_card, refill
+from armada.engine.events import Event
 from armada.engine.steps import Chance, RunResult, Step
 from armada.rules.conditions import _ship
 
@@ -24,6 +25,8 @@ Bindings = tuple[tuple[str, Hashable], ...]
 ROLL_DIE = "roll_die"  # chance kind
 ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool rolled at once
 ATTACK = "attack"  # g.bindings key of the current AttackState
+DAMAGE_CARD_DEALT = "damage_card_dealt"  # event kind
+FACEUP, FACEDOWN = "faceup", "facedown"
 
 
 # ---- attack state ----
@@ -65,12 +68,23 @@ def set_attack(g: GameState, a: AttackState) -> None:
 # damage deck runs out mid-deal, a reshuffle, then the rest of the deal. The caller pushes them.
 
 def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple[Step, ...]:
-    """Deal ``count`` cards from the top of the ship owner's damage deck, reshuffling first if it runs out."""
+    """Deal ``count`` cards from the top of the ship owner's damage deck, reshuffling first if it runs out.
+
+    Each card logs a ``DAMAGE_CARD_DEALT`` event: a face-up card is public; a face-down card is visible to no
+    one, everyone (its owner too) seeing only that the ship was dealt a face-down card.
+    """
     i = g.deck_of_player[ship.owner]
+    everyone = tuple(range(len(g.players)))
     for dealt in range(count):
         if not g.decks[i].draw:
             return (refill(g, i), DealCards(ship.uid, count - dealt, faceup))
-        (ship.faceup if faceup else ship.facedown).append(draw_card(g, i))
+        card = draw_card(g, i)
+        if faceup:
+            ship.faceup.append(card)
+            g.events.append(Event(DAMAGE_CARD_DEALT, everyone, (ship.uid, FACEUP, card)))
+        else:
+            ship.facedown.append(card)
+            g.events.append(Event(DAMAGE_CARD_DEALT, (), (ship.uid, FACEDOWN, card), (ship.uid, FACEDOWN)))
     return ()
 
 
