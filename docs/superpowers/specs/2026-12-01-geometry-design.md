@@ -157,7 +157,7 @@ How:
 armada/
   data/
     measurements.toml
-    ship_geometry/victory-ii-star-destroyer.toml, cr90-corvette-a.toml, nebulon-b-escort-frigate.toml
+    ship_geometry/victory-ii-class-star-destroyer.toml, cr90-corvette-a.toml, nebulon-b-escort-frigate.toml
     config.py            # loads TOML into frozen dataclasses, warns on unconfirmed values
   geometry/
     primitives.py        # Pose, transforms, segment/polygon distance, intersection, clipping (scalar)

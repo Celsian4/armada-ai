@@ -1,0 +1,23 @@
+# Obstacle outlines in the obstacle's own frame (mm, centred on the token).
+# Each obstacle is one or more convex polygons, or a circle (radius_mm).
+# All placeholders until measured from the real tokens.
+
+[station]
+confirmed = false
+kind = "station"
+radius_mm = 40.0
+
+[asteroid_field_1]
+confirmed = false
+kind = "asteroid"
+pieces = [
+  [[-60.0, -30.0], [40.0, -45.0], [60.0, 10.0], [-20.0, 40.0], [-65.0, 10.0]],
+]
+
+[debris_field_1]
+confirmed = false
+kind = "debris"
+pieces = [
+  [[-50.0, -25.0], [0.0, -35.0], [10.0, 20.0], [-45.0, 25.0]],
+  [[0.0, -35.0], [50.0, -20.0], [45.0, 25.0], [10.0, 20.0]],
+]

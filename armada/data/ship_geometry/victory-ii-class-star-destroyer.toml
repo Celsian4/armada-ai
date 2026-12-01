@@ -1,0 +1,23 @@
+# Ship token geometry. Points are fractions of the printed token:
+#   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
+# Arc lines run from an inner point (front or rear) out to a point on the token edge.
+# Placeholder values, identical for every ship until each token is measured.
+ship_id = "victory-ii-class-star-destroyer"
+base_size = "medium"
+confirmed = false
+
+[inner_points]
+front = [0.7, 0.5]
+rear = [0.3, 0.5]
+
+[arc_points]
+front_left = [0.8, 1.0]
+front_right = [0.8, 0.0]
+rear_left = [0.2, 1.0]
+rear_right = [0.2, 0.0]
+
+[targeting_points]
+front = [0.88, 0.5]
+left = [0.5, 0.85]
+right = [0.5, 0.15]
+rear = [0.12, 0.5]
