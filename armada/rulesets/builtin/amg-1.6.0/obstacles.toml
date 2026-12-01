@@ -1,0 +1,20 @@
+# Obstacles (RRG Obstacles p.12, Overlapping p.14; spec 8.4, 12.4). After a ship executes a maneuver, each obstacle
+# its base overlaps resolves at ship.overlaps_obstacle (several: in the order the ship's owner chooses). The entry is
+# named by the obstacle's kind in armada/data/obstacles.toml. Squadron effects wait for squadrons.
+
+[obstacle.asteroid]
+# The ship is dealt one face-up damage card.
+when  = "ship.overlaps_obstacle"
+steps = [ { deal_damage_card = { faceup = true, count = 1 } } ]
+
+[obstacle.debris]
+# The ship suffers two damage on one hull zone of its owner's choice.
+when  = "ship.overlaps_obstacle"
+steps = [ { choose = "hull_zone", who = "owner", save_as = "zone" },
+          { suffer_damage = { zone = "zone", amount = 2 } } ]
+
+[obstacle.station]
+# The ship may discard one face-up or face-down damage card.
+when     = "ship.overlaps_obstacle"
+optional = true
+steps    = [ { discard_damage_card = {} } ]

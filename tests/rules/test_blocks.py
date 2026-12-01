@@ -546,7 +546,9 @@ when = "ship.overlaps_ship"
 
 @pytest.fixture
 def gatherer(scratch_registry):
+    """A toy gatherer in place of the real obstacle one (the scratch registry restores it)."""
     found = []
+    scratch_registry.GATHERERS.pop("obstacle", None)
 
     @registry.entry_gatherer("obstacle")
     def gather(g, ctx, moment, bindings):
@@ -570,6 +572,7 @@ def test_entries_for_builds_moment_entries_and_respects_if(tmp_path, gatherer):
 
 
 def test_entries_for_unregistered_kind_gives_nothing(tmp_path, scratch_registry):
+    scratch_registry.GATHERERS.pop("obstacle", None)
     gm = game(tmp_path, GATHER_RULES)
     assert entries_for(gm.state, gm.ctx, "ship.overlaps_obstacle", OBSTACLE) == ()
 

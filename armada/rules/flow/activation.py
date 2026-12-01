@@ -168,14 +168,18 @@ class RevealDial(Step):
 
 @dataclass(frozen=True)
 class EndActivation(Step):
-    """Discard an unspent dial, mark the ship activated and forget the activation's command points and yaw."""
+    """Discard an unspent dial, mark the ship activated and forget the activation's command points and yaw.
+
+    A ship destroyed during its activation is not marked: only the activation's points and yaw are forgotten.
+    """
 
     ship: int
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         ship = _ship(g, self.ship)
-        ship.revealed_dial = None
-        ship.activated = True
+        if not ship.destroyed:
+            ship.revealed_dial = None
+            ship.activated = True
         for k in [k for k in g.bindings if isinstance(k, tuple) and len(k) == 2
                   and (k[0] == "points" or k == ("added_yaw", ship.uid))]:
             del g.bindings[k]

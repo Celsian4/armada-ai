@@ -24,6 +24,7 @@ class GameRules:
     min_speed: int
     first_player_pass_token_reduction: int  # pass tokens the first player loses when they have fewer ships
     commands: tuple[str, ...]  # the commands a dial can be set to, in Rules Reference order
+    overlap_damage_cards: int  # face-down cards dealt to a ship that overlapped another, and to the closest one
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def game_rules(raw: RawRuleset) -> GameRules:
     return GameRules(int(t["rounds"]), int(t["attacks_per_activation"]), str(t["max_command_tokens"]),
                      tuple(str(n) for n in t["size_classes"]), tuple(str(z) for z in t["hull_zones"]),
                      int(t["min_speed"]), int(t["first_player_pass_token_reduction"]),
-                     tuple(str(c) for c in t["commands"]))
+                     tuple(str(c) for c in t["commands"]), int(t["overlap_damage_cards"]))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:
