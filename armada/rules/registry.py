@@ -28,6 +28,7 @@ class ParamType(enum.Enum):
     VALUE = "value"  # a number, a named quantity or { half = <value>, round = ... } (spec 12.3)
     CONDITION = "condition"  # a condition table (spec 12.3)
     STEPS = "steps"  # a list of block calls
+    MENU = "menu"  # a list of options { cost = <int>, do = <block name> | [block calls] }
 
 
 @dataclass(frozen=True)

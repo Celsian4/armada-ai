@@ -49,27 +49,61 @@ def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
     return _ship(g, bindings[key])
 
 
+# ---- argument checks, shared by the evaluators and the compiler's static check ----
+
+def _check_range(arg: Any, field: str) -> None:
+    names = [arg] if isinstance(arg, str) else arg
+    if not isinstance(names, list) or not names or any(n not in RANGE_BANDS for n in names):
+        raise _bad(f"range must be one of {RANGE_BANDS} or a list of them, got {arg!r}", field)
+
+
+def _check_speed(arg: Any, field: str) -> None:
+    if isinstance(arg, bool) or not isinstance(arg, int):
+        raise _bad(f"speed must be an integer, got {arg!r}", field)
+
+
+def _check_attacker_size(arg: Any, field: str) -> None:
+    if arg not in SIZE_RELATIONS:
+        raise _bad(f"attacker_size must be one of {SIZE_RELATIONS}, got {arg!r}", field)
+
+
+def _check_has_token(arg: Any, field: str) -> None:
+    if not isinstance(arg, str):
+        raise _bad(f"has_token must be a token type, got {arg!r}", field)
+
+
+def _subconditions(arg: Any, name: str, field: str = "if") -> list:
+    if not isinstance(arg, list) or not arg:
+        raise _bad(f"{name} needs a non-empty list of conditions", field)
+    return arg
+
+
+def _split(spec: Any, field: str) -> tuple[str, Any]:
+    if not isinstance(spec, dict) or len(spec) != 1:
+        raise _bad(f"a condition is a table with exactly one key, got {spec!r}", field)
+    ((name, arg),) = spec.items()
+    if name not in CONDITIONS:
+        raise _bad(f"unknown condition {name!r}", field)
+    return name, arg
+
+
 # ---- conditions: fn(g, ctx, bindings, arg) -> bool ----
 
 @condition("range", {"range": ParamType.STR}, needs=frozenset({"range"}))
 def _range(g, ctx, bindings, arg) -> bool:
-    names = [arg] if isinstance(arg, str) else arg
-    if not isinstance(names, list) or not names or any(n not in RANGE_BANDS for n in names):
-        raise _bad(f"range must be one of {RANGE_BANDS} or a list of them, got {arg!r}", "if")
-    return bindings["range"] in names
+    _check_range(arg, "if")
+    return bindings["range"] in ([arg] if isinstance(arg, str) else arg)
 
 
 @condition("speed", {"speed": ParamType.INT})
 def _speed(g, ctx, bindings, arg) -> bool:
-    if isinstance(arg, bool) or not isinstance(arg, int):
-        raise _bad(f"speed must be an integer, got {arg!r}", "if")
+    _check_speed(arg, "if")
     return _subject(g, bindings).speed == arg
 
 
 @condition("attacker_size", {"attacker_size": ParamType.STR}, needs=frozenset({"attacker", "defender"}))
 def _attacker_size(g, ctx, bindings, arg) -> bool:
-    if arg not in SIZE_RELATIONS:
-        raise _bad(f"attacker_size must be one of {SIZE_RELATIONS}, got {arg!r}", "if")
+    _check_attacker_size(arg, "if")
     order = game_rules(ctx.ruleset).size_classes
     rank = {name: i for i, name in enumerate(order)}
     a = rank[ctx.cards[_ship(g, bindings["attacker"]).card_id].size]
@@ -79,15 +113,8 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
 
 @condition("has_token", {"has_token": ParamType.STR})
 def _has_token(g, ctx, bindings, arg) -> bool:
-    if not isinstance(arg, str):
-        raise _bad(f"has_token must be a token type, got {arg!r}", "if")
+    _check_has_token(arg, "if")
     return any(t == arg and state != "discarded" for t, state in _subject(g, bindings).tokens)
-
-
-def _subconditions(arg: Any, name: str) -> list:
-    if not isinstance(arg, list) or not arg:
-        raise _bad(f"{name} needs a non-empty list of conditions", "if")
-    return arg
 
 
 @condition("all", {"all": ParamType.CONDITION})
@@ -105,14 +132,47 @@ def _not(g, ctx, bindings, arg) -> bool:
     return not eval_condition(arg, g, ctx, bindings)
 
 
+_ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "attacker_size": _check_attacker_size,
+               "has_token": _check_has_token}
+
+
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:
-    if not isinstance(spec, dict) or len(spec) != 1:
-        raise _bad(f"a condition is a table with exactly one key, got {spec!r}", "if")
-    ((name, arg),) = spec.items()
-    entry = CONDITIONS.get(name)
-    if entry is None:
-        raise _bad(f"unknown condition {name!r}", "if")
-    return entry.fn(g, ctx, bindings, arg)
+    name, arg = _split(spec, "if")
+    return CONDITIONS[name].fn(g, ctx, bindings, arg)
+
+
+def check_condition(spec: Any, field: str = "if") -> frozenset[str]:
+    """Check a condition's shape without a game; return the context names it reads.
+
+    Errors carry ``field`` (or a path under it, such as ``if.all[1]``). Conditions registered
+    outside this module are checked by their parameter type.
+    """
+    name, arg = _split(spec, field)
+    needs = set(CONDITIONS[name].needs)
+    if name in ("all", "any"):
+        for i, sub in enumerate(_subconditions(arg, name, field)):
+            needs |= check_condition(sub, f"{field}.{name}[{i}]")
+    elif name == "not":
+        needs |= check_condition(arg, f"{field}.not")
+    elif name in _ARG_CHECKS:
+        _ARG_CHECKS[name](arg, field)
+    else:
+        for ptype in CONDITIONS[name].params.values():
+            needs |= check_param(ptype, arg, field)
+    return frozenset(needs)
+
+
+def check_param(ptype: ParamType, arg: Any, field: str) -> set[str]:
+    """Check a literal parameter by type; return the context names it reads (a NAME reads itself)."""
+    if ptype is ParamType.CONDITION:
+        return set(check_condition(arg, field))
+    if ptype is ParamType.VALUE:
+        check_value(arg, field)
+    elif ptype is ParamType.INT and (isinstance(arg, bool) or not isinstance(arg, int)):
+        raise _bad(f"expected an integer, got {arg!r}", field)
+    elif ptype in (ParamType.STR, ParamType.NAME) and not isinstance(arg, str):
+        raise _bad(f"expected a string, got {arg!r}", field)
+    return {arg} if ptype is ParamType.NAME else set()
 
 
 # ---- quantities: fn(g, ctx, bindings) -> int ----
@@ -128,21 +188,29 @@ for _name in ("engineering", "command", "squadron"):
 quantity("speed", lambda g, ctx, bindings: _subject(g, bindings).speed)
 
 
+def check_value(spec: Any, field: str = "value") -> None:
+    """Check a value's shape without a game: a number, a registered quantity or a half table."""
+    if isinstance(spec, bool) or not isinstance(spec, (int, str, dict)):
+        raise _bad(f"a value is a number, a named quantity or a half table, got {spec!r}", field)
+    if isinstance(spec, str) and spec not in QUANTITIES:
+        raise _bad(f"unknown quantity {spec!r}", field)
+    if isinstance(spec, dict):
+        if set(spec) != {"half", "round"}:
+            raise _bad(f"a half value needs exactly 'half' and 'round', got {sorted(spec)}", field)
+        if spec["round"] not in ROUNDINGS:
+            raise _bad(f"round must be one of {ROUNDINGS}, got {spec['round']!r}", field)
+        check_value(spec["half"], f"{field}.half")
+
+
 def eval_value(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> int:
-    if isinstance(spec, bool):
-        raise _bad(f"a value is a number, a named quantity or a half table, got {spec!r}", "value")
+    check_value(spec)
+    return _value(spec, g, ctx, bindings)
+
+
+def _value(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> int:
     if isinstance(spec, int):
         return spec
     if isinstance(spec, str):
-        fn = QUANTITIES.get(spec)
-        if fn is None:
-            raise _bad(f"unknown quantity {spec!r}", "value")
-        return fn(g, ctx, bindings)
-    if isinstance(spec, dict):
-        if set(spec) != {"half", "round"}:
-            raise _bad(f"a half value needs exactly 'half' and 'round', got {sorted(spec)}", "value")
-        if spec["round"] not in ROUNDINGS:
-            raise _bad(f"round must be one of {ROUNDINGS}, got {spec['round']!r}", "value")
-        n = eval_value(spec["half"], g, ctx, bindings)
-        return n // 2 if spec["round"] == "down" else (n + 1) // 2
-    raise _bad(f"a value is a number, a named quantity or a half table, got {spec!r}", "value")
+        return QUANTITIES[spec](g, ctx, bindings)
+    n = _value(spec["half"], g, ctx, bindings)
+    return n // 2 if spec["round"] == "down" else (n + 1) // 2

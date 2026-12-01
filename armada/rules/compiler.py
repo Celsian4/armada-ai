@@ -1,0 +1,324 @@
+"""Check a merged ruleset's entries and compile them into immutable templates (spec 12.1, 12.2, 12.6).
+
+An entry is a table such as ``[defense_token.brace]``. The compiler checks its keys, its moment,
+every block, condition and quantity it uses, parameter types, and that every name it reads is in
+its moment's context or was bound earlier by ``save_as``. Errors are ``RulesetError`` naming the
+file, the entry (``"kind.name"``) and the field path (``steps[0].zone``, ``then[0].menu[2].do``).
+
+Control blocks ``choose``, ``if`` and ``at`` are compiled here rather than registered as blocks:
+their shapes are not one-key calls, and they change which names are in scope. Templates hold
+``BlockCall``s and frozen tables (``Table``) so they are immutable and hashable; ``thaw`` turns a
+frozen condition or value back into the plain shape the evaluators in ``conditions`` take.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from armada.rules.conditions import check_condition, check_param
+from armada.rules.registry import ALL, BLOCKS, FLOW_MODULES, MOMENTS, ParamType
+from armada.rulesets.data import (
+    DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
+)
+from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
+
+# Whether a player may decline an entry, per entry kind, unless the entry sets ``optional``.
+OPTIONAL_DEFAULT = {"defense_token": True, "command": True, "obstacle": False}
+ENTRY_KEYS = frozenset({"when", "if", "optional", "cost", "steps", "limit", "python", "summary", "standing"})
+COMMAND_KEYS = frozenset({"dial", "token", "then"})
+STEP_KEYS = ("cost", "steps", "dial", "token", "then")
+CONTROL_BLOCKS = ("choose", "if", "at")
+PYTHON_REF = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
+
+
+class Table(tuple):
+    """A frozen TOML table: ``(key, value)`` pairs in key order."""
+
+    __slots__ = ()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        for k, v in self:
+            if k == key:
+                return v
+        return default
+
+    def __repr__(self) -> str:
+        return f"Table({tuple.__repr__(self)})"
+
+
+def freeze(value: Any) -> Any:
+    """Tables become ``Table``s and arrays tuples, recursively."""
+    if isinstance(value, dict):
+        return Table((k, freeze(value[k])) for k in sorted(value))
+    if isinstance(value, list):
+        return tuple(freeze(v) for v in value)
+    return value
+
+
+def thaw(value: Any) -> Any:
+    """Undo ``freeze`` for conditions and values."""
+    if isinstance(value, Table):
+        return {k: thaw(v) for k, v in value}
+    if isinstance(value, tuple):
+        return [thaw(v) for v in value]
+    return value
+
+
+@dataclass(frozen=True)
+class BlockCall:
+    name: str  # a registered block, or a control block: choose, if, at
+    args: Table  # parameters by name; nested step lists are tuples of BlockCall
+
+
+@dataclass(frozen=True)
+class EntryTemplate:
+    id: str
+    kind: str
+    when: str | None
+    condition: object | None
+    optional: bool
+    cost: tuple
+    steps: tuple
+    dial: tuple
+    token: tuple
+    then: tuple
+    limit: str | None
+    python: str | None
+    summary: str | None
+    standing: object | None
+
+
+@dataclass(frozen=True)
+class CompiledRuleset:
+    raw: RawRuleset
+    entries: dict[str, EntryTemplate]
+    flow: tuple[str, ...]
+    rules: GameRules
+    dice: DiceSpec
+    deck: DamageDeckSpec
+    scoring: ScoringSpec
+
+    def __hash__(self) -> int:  # dict fields make the default hash fail
+        return hash(self.raw)
+
+
+class _Checker:
+    """Checks one entry; every error names its file, entry and field."""
+
+    def __init__(self, file: str | None, entry: str):
+        self.file, self.entry = file, entry
+
+    def err(self, message: str, field: str | None) -> RulesetError:
+        return RulesetError(message, file=self.file, entry=self.entry, field=field)
+
+    def static(self, fn: Any, *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except RulesetError as e:
+            raise self.err(e.message, e.field) from None
+
+    def keys(self, table: dict, f: str, required: set[str], optional: frozenset[str] = frozenset()) -> None:
+        for key in table:
+            if key not in required | optional:
+                raise self.err(f"unknown key {key!r}", f"{f}.{key}")
+        missing = sorted(required - set(table))
+        if missing:
+            raise self.err(f"missing key {missing[0]!r}", f"{f}.{missing[0]}")
+
+    def condition(self, spec: Any, f: str, names: frozenset[str]) -> Table:
+        missing = sorted(self.static(check_condition, spec, f) - names)
+        if missing:
+            raise self.err(f"condition reads {missing}, not available here", f)
+        return freeze(spec)
+
+    def steps(self, calls: Any, f: str, context: frozenset[str], bound: frozenset[str]) -> tuple[tuple, frozenset[str]]:
+        """Check a list of block calls; return them and the names bound (``bound`` plus new ``save_as``)."""
+        if not isinstance(calls, list):
+            raise self.err("expected a list of block calls", f)
+        out = []
+        for i, call in enumerate(calls):
+            compiled, bound = self.call(call, f"{f}[{i}]", context, bound)
+            out.append(compiled)
+        return tuple(out), bound
+
+    def call(self, call: Any, f: str, context: frozenset[str], bound: frozenset[str]) -> tuple[BlockCall, frozenset[str]]:
+        if not isinstance(call, dict) or not call:
+            raise self.err(f"a block call is a one-key table, got {call!r}", f)
+        head = next((k for k in CONTROL_BLOCKS if k in call), None)
+        if head == "choose":
+            return self.choose(call, f, context, bound)
+        if head == "if":
+            return self.if_(call, f, context, bound), bound
+        if head == "at":
+            return self.at(call, f, bound), bound
+        if len(call) != 1:
+            raise self.err(f"a block call has exactly one key, got {sorted(call)}", f)
+        ((name, arg),) = call.items()
+        return self.block(name, arg, f, context | bound), bound
+
+    def block(self, name: str, arg: Any, f: str, names: frozenset[str]) -> BlockCall:
+        spec = BLOCKS.get(name)
+        if spec is None:
+            raise self.err(f"unknown block {name!r}", f)
+        missing = sorted(spec.needs - names)
+        if missing:
+            raise self.err(f"block {name!r} needs {missing}, not available here", f)
+        if not isinstance(arg, dict):
+            if len(spec.params) != 1:
+                raise self.err(f"block {name!r} takes {sorted(spec.params)}; give them as a table", f)
+            arg = {next(iter(spec.params)): arg}
+        for key in arg:
+            if key not in spec.params:
+                raise self.err(f"block {name!r} has no parameter {key!r}", f"{f}.{key}")
+        args = []
+        for key in sorted(spec.params):
+            if key not in arg:
+                raise self.err(f"block {name!r} is missing parameter {key!r}", f"{f}.{key}")
+            args.append((key, self.param(spec.params[key], arg[key], f"{f}.{key}", names)))
+        return BlockCall(name, Table(args))
+
+    def param(self, ptype: ParamType, value: Any, f: str, names: frozenset[str]) -> Any:
+        if ptype is ParamType.STEPS:
+            return self.steps(value, f, names, frozenset())[0]
+        if ptype is ParamType.MENU:
+            return self.menu(value, f, names)
+        if ptype is ParamType.CONDITION:
+            return self.condition(value, f, names)
+        if ptype is ParamType.NAME and isinstance(value, str) and value not in names:
+            raise self.err(f"name {value!r} is not bound here (bound: {sorted(names)})", f)
+        self.static(check_param, ptype, value, f)
+        return freeze(value)
+
+    def menu(self, options: Any, f: str, names: frozenset[str]) -> tuple:
+        if not isinstance(options, list) or not options:
+            raise self.err("a menu is a non-empty list of { cost, do } options", f)
+        out = []
+        for i, option in enumerate(options):
+            g = f"{f}[{i}]"
+            if not isinstance(option, dict):
+                raise self.err("a menu option is a { cost, do } table", g)
+            self.keys(option, g, {"cost", "do"})
+            self.static(check_param, ParamType.INT, option["cost"], f"{g}.cost")
+            do = option["do"]
+            if isinstance(do, str):
+                steps = (self.block(do, {}, f"{g}.do", names),)
+            else:
+                steps = self.steps(do, f"{g}.do", names, frozenset())[0]
+            out.append(Table((("cost", option["cost"]), ("do", steps))))
+        return tuple(out)
+
+    def choose(self, call: dict, f: str, context: frozenset[str], bound: frozenset[str]) -> tuple[BlockCall, frozenset[str]]:
+        self.keys(call, f, {"choose", "who", "save_as"})
+        if not isinstance(call["choose"], str):
+            raise self.err("choose names what is chosen, as a string", f"{f}.choose")
+        if not isinstance(call["who"], str) or call["who"] not in context | bound:
+            raise self.err(f"who {call['who']!r} is not bound here (bound: {sorted(context | bound)})", f"{f}.who")
+        save = call["save_as"]
+        if not isinstance(save, str) or save in context | bound:
+            raise self.err(f"save_as {save!r} must be a new name", f"{f}.save_as")
+        return BlockCall("choose", freeze(call)), bound | {save}
+
+    def if_(self, call: dict, f: str, context: frozenset[str], bound: frozenset[str]) -> BlockCall:
+        self.keys(call, f, {"if", "then"}, frozenset({"else"}))
+        cond = self.condition(call["if"], f"{f}.if", context | bound)
+        then = self.steps(call["then"], f"{f}.then", context, bound)[0]  # names bound in a branch stay there
+        other = self.steps(call.get("else", []), f"{f}.else", context, bound)[0]
+        return BlockCall("if", Table((("else", other), ("if", cond), ("then", then))))
+
+    def at(self, call: dict, f: str, bound: frozenset[str]) -> BlockCall:
+        self.keys(call, f, {"at", "do"})
+        later = MOMENTS.get(call["at"]) if isinstance(call["at"], str) else None
+        if later is None:
+            raise self.err(f"unknown moment {call['at']!r}", f"{f}.at")
+        clash = sorted(later.context & bound)
+        if clash:
+            raise self.err(f"save_as names {clash} clash with moment {later.name!r}", f"{f}.at")
+        do = self.steps(call["do"], f"{f}.do", later.context, bound)[0]
+        return BlockCall("at", Table((("at", later.name), ("do", do))))
+
+
+def _optional_str(c: _Checker, body: dict, key: str) -> str | None:
+    value = body.get(key)
+    if value is not None and not isinstance(value, str):
+        raise c.err(f"{key} must be a string, got {value!r}", key)
+    return value
+
+
+def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTemplate:
+    c = _Checker(file, f"{kind}.{name}")
+    if not isinstance(body, dict):
+        raise c.err(f"an entry is a table, got {body!r}", None)
+    allowed = ENTRY_KEYS | (COMMAND_KEYS if kind == "command" else frozenset())
+    for key in body:
+        if key not in allowed:
+            raise c.err(f"unknown key {key!r} for a {kind} entry", key)
+    when = _optional_str(c, body, "when")
+    if when is None and "standing" not in body:
+        raise c.err("an entry needs 'when' (or 'standing')", "when")
+    if when is not None and when not in MOMENTS:
+        raise c.err(f"unknown moment {when!r}", "when")
+    optional = body.get("optional", OPTIONAL_DEFAULT.get(kind, False))
+    if not isinstance(optional, bool):
+        raise c.err(f"optional must be true or false, got {optional!r}", "optional")
+    limit, python, summary = (_optional_str(c, body, k) for k in ("limit", "python", "summary"))
+    if python is not None:
+        if not PYTHON_REF.match(python):
+            raise c.err(f"python must be 'module:function', got {python!r}", "python")
+        if any(k in body for k in STEP_KEYS[1:]):
+            raise c.err("python and steps cannot be combined", "python")
+        if summary is None:
+            raise c.err("summary is required with python", "summary")
+    standing = body.get("standing")
+    if standing is not None and not isinstance(standing, dict):
+        raise c.err(f"standing must be a table, got {standing!r}", "standing")
+
+    context = MOMENTS[when].context if when else frozenset()
+    condition = c.condition(body["if"], "if", context) if "if" in body else None
+    cost, bound = c.steps(body.get("cost", []), "cost", context, frozenset())
+    steps = c.steps(body.get("steps", []), "steps", context, bound)[0]  # names chosen while paying carry on
+    halves = {k: c.steps(body.get(k, []), k, context, frozenset())[0] for k in COMMAND_KEYS}
+    return EntryTemplate(
+        id=c.entry, kind=kind, when=when, condition=condition, optional=optional, cost=cost, steps=steps,
+        dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=python,
+        summary=summary, standing=freeze(standing),
+    )
+
+
+def compile_ruleset(raw: RawRuleset) -> CompiledRuleset:
+    for name in raw.flow:
+        if name not in FLOW_MODULES:
+            raise RulesetError(f"unknown flow module {name!r}", entry=name, field="flow")
+    entries = {}
+    for kind in sorted(raw.rules):
+        table = raw.rules[kind]
+        if not isinstance(table, dict):
+            raise RulesetError(f"[{kind}] must be a table of entries", entry=kind)
+        for name in sorted(table):
+            entry_id = f"{kind}.{name}"
+            entries[entry_id] = compile_entry(kind, name, table[name], raw.sources.get(entry_id))
+    return CompiledRuleset(
+        raw=raw, entries=dict(sorted(entries.items())), flow=raw.flow, rules=game_rules(raw),
+        dice=dice_spec(raw), deck=damage_deck_spec(raw), scoring=scoring_spec(raw),
+    )
+
+
+# Compiled rulesets by content. The key also holds the flow, the python dirs and every registered
+# name, so a registry change in a test cannot hand back a stale compile; ``clear_cache`` empties it
+# (the tests' ``scratch_registry`` fixture calls it on entry and exit).
+_CACHE: dict[tuple, CompiledRuleset] = {}
+
+
+def clear_cache() -> None:
+    _CACHE.clear()
+
+
+def load_ruleset(ref: Any, **kw: Any) -> CompiledRuleset:
+    """Load ``ref`` (see ``load_raw_ruleset``) and compile it, reusing an earlier compile of the same content."""
+    raw = load_raw_ruleset(ref, **kw)
+    names = tuple(tuple(sorted(reg)) for _, reg in sorted(ALL.items()))
+    key = (raw.content_hash, raw.flow, raw.python_dirs, names)
+    if key not in _CACHE:
+        _CACHE[key] = compile_ruleset(raw)
+    return _CACHE[key]

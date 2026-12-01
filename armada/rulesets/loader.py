@@ -14,6 +14,7 @@ import json
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from pathlib import Path
 
 BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
@@ -44,6 +45,7 @@ class RawRuleset:
     flow: tuple[str, ...]
     python_dirs: tuple[Path, ...]
     content_hash: str
+    sources: dict[str, str] = dc_field(default_factory=dict)  # "kind.name" -> rules file (last layer) defining it
 
     def __hash__(self) -> int:  # dict fields make the default hash fail
         return hash(self.content_hash)
@@ -116,6 +118,13 @@ def _remove_entries(rules: dict, entries: list, manifest_path: Path) -> dict:
     return out
 
 
+def _record_sources(sources: dict[str, str], text: dict, path: Path) -> None:
+    for kind, table in text.items():
+        if isinstance(table, dict):
+            for name in table:
+                sources[f"{kind}.{name}"] = str(path)
+
+
 def _apply_flow(flow: tuple[str, ...], manifest: dict, manifest_path: Path) -> tuple[str, ...]:
     if "flow" in manifest:
         flow = tuple(manifest["flow"])
@@ -156,15 +165,20 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
     rules: dict = {}
     flow: tuple[str, ...] = ()
     python_dirs: list[Path] = []
+    sources: dict[str, str] = {}
     for folder in reversed(folders):  # base first
         manifest = manifests[folder]
         manifest_path = folder / MANIFEST_NAME
         if "remove" in manifest:
             rules = _remove_entries(rules, manifest["remove"], manifest_path)
+            for item in manifest["remove"]:
+                sources.pop(str(item), None)
         for path in _file_list(manifest, "data", folder, manifest_path):
             data = merge(data, _read_toml(path))
         for path in _file_list(manifest, "rules", folder, manifest_path):
-            rules = merge(rules, _read_toml(path))
+            text = _read_toml(path)
+            rules = merge(rules, text)
+            _record_sources(sources, text, path)
         flow = _apply_flow(flow, manifest, manifest_path)
         py = folder / "python"
         if py.is_dir():
@@ -183,4 +197,5 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
         flow=flow,
         python_dirs=tuple(python_dirs),
         content_hash=digest,
+        sources=dict(sorted(sources.items())),
     )

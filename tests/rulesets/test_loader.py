@@ -140,3 +140,18 @@ def test_merge_does_not_mutate():
     out = merge(a, {"t": {"y": 2}})
     assert out == {"t": {"x": 1, "y": 2}}
     assert a == {"t": {"x": 1}}
+
+
+def test_sources_name_the_defining_file(tmp_path):
+    folder = base(tmp_path)
+    o = make(tmp_path, "o", 'extends = "base"\nrules = ["more.toml"]\nremove = ["defense_token.scatter"]\n',
+             **{"more.toml": "[defense_token.brace]\nkind = 3\n[obstacle.debris]\nkind = 4\n"})
+    raw = load_raw_ruleset(o, search=[tmp_path])
+    assert raw.sources == {
+        "defense_token.brace": str((o / "more.toml").resolve()),
+        "obstacle.debris": str((o / "more.toml").resolve()),
+    }
+    assert load_raw_ruleset(folder).sources == {
+        "defense_token.brace": str((folder / "rules.toml").resolve()),
+        "defense_token.scatter": str((folder / "rules.toml").resolve()),
+    }
