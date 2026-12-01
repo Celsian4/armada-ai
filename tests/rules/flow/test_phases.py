@@ -59,11 +59,20 @@ class DestroyingActivation(StubActivation):
                 s.destroyed = True
 
 
+# The modules this task provides; every other flow module of the base ruleset is replaced by a stub.
+UNDER_TEST = frozenset({"round.standard", "command_phase.standard", "ship_phase.standard", "squadron_phase.none",
+                        "status_phase.standard", "end.standard"})
+
+
 def _register_stubs(registry, activation=StubActivation):
-    """Stub each flow module of the base ruleset this task does not provide; activation.ship begins ``activation``."""
+    """Force a stub in place of each base flow module not under test (even one registered for real, such as
+    a later task's activation.ship); activation.* begins ``activation``. The scratch registry restores the
+    real modules afterwards."""
     for name in load_raw_ruleset(BASE).flow:
-        if name in registry.FLOW_MODULES:
+        if name in UNDER_TEST:
+            assert name in registry.FLOW_MODULES, name
             continue
+        registry.FLOW_MODULES.pop(name, None)
         begin = activation if name.startswith("activation.") else None
         registry.flow_module(name)(lambda ctx, name=name, begin=begin: FlowModule(name, begin=begin))
 
@@ -140,10 +149,11 @@ def test_enter_errors_on_missing_or_duplicate_slot(flow, names):
         enter(ctx, "activation", ship=0)
 
 
-def test_enter_errors_when_module_cannot_begin(flow):
-    ctx = EngineContext(ruleset=SimpleNamespace(flow=("damage.standard",)))
-    with pytest.raises(ValueError, match="damage.standard"):
-        enter(ctx, "damage")
+def test_enter_errors_when_module_cannot_begin(scratch_registry):
+    scratch_registry.flow_module("nobegin.x")(lambda ctx: FlowModule("nobegin.x"))
+    ctx = EngineContext(ruleset=SimpleNamespace(flow=("nobegin.x",)))
+    with pytest.raises(ValueError, match="nobegin.x"):
+        enter(ctx, "nobegin")
 
 
 def test_commands_are_data(flow):
