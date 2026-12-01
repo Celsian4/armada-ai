@@ -22,5 +22,6 @@ include = ["armada*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--benchmark-skip"
+addopts = "--benchmark-skip -m 'not slow'"
+markers = ["slow: heavier whole-game variants; run with -m slow"]
 filterwarnings = ["ignore::armada.data.config.UnconfirmedMeasurementWarning"]
