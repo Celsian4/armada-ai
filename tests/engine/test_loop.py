@@ -107,6 +107,14 @@ def test_apply_illegal_raises():
     g.apply(1)
 
 
+def test_apply_records_the_matched_option_payload():
+    # True == 1 in Python: the engine must store and act on the option's own payload, not the caller's value.
+    g = make_game([Ask((1, 2))])
+    g.apply(True)
+    assert [type(p) for p in g.state.history] == [int]
+    assert type(g.state.bindings["log"][0][1]) is int
+
+
 def test_apply_and_resolve_on_wrong_pending_kind():
     g = make_game([Roll()])
     with pytest.raises(ValueError):

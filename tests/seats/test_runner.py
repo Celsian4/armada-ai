@@ -1,8 +1,12 @@
+import dataclasses
+import json
+
 import pytest
 
 from armada.engine.records import GameRecord, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Decision
+from armada.rules.compiler import load_ruleset
 from armada.scenarios.scenario import load_scenario
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import main, play
@@ -97,3 +101,40 @@ def test_cli_main_two_random_seats(tmp_path, capsys):
                  "--record", str(path)]) == 0
     assert "Game over" in capsys.readouterr().out
     assert replay(GameRecord.from_json(path.read_text())).is_over()
+
+
+def _overlay(tmp_path):
+    folder = tmp_path / "my-overlay"
+    folder.mkdir()
+    (folder / "ruleset.toml").write_text('id = "my-overlay"\nextends = "amg-1.6.0"\ndata = ["game.toml"]\n')
+    (folder / "game.toml").write_text("[game]\nrounds = 2\n")
+    return folder
+
+
+@pytest.mark.parametrize("as_compiled", [False, True])
+def test_replay_game_of_a_path_loaded_overlay(tmp_path, as_compiled):
+    folder = _overlay(tmp_path)
+    ruleset = load_ruleset(folder) if as_compiled else str(folder)
+    rec = play(ruleset, "core_learn", [RandomSeat(3), RandomSeat(4)], 3)
+    assert rec.ruleset_id == "my-overlay" and rec.ruleset_ref == str(folder.resolve())
+    again = GameRecord.from_json(rec.to_json())
+    assert again == rec
+    game = replay(again)
+    assert game.is_over() and tuple(game.state.history) == rec.answers and game.result() == rec.result
+
+
+def test_replay_accepts_a_ruleset_override(tmp_path):
+    folder = _overlay(tmp_path)
+    rec = play(folder, "core_learn", [RandomSeat(3), RandomSeat(4)], 3)
+    moved = dataclasses.replace(rec, ruleset_ref=str(tmp_path / "gone"))
+    assert replay(moved, ruleset=load_ruleset(folder)).result() == rec.result
+    assert replay(moved, ruleset=folder).result() == rec.result
+
+
+def test_record_json_without_ref_reads_as_builtin_id():
+    rec = _rec(0)
+    d = json.loads(rec.to_json())
+    del d["ruleset_ref"]
+    old = GameRecord.from_json(json.dumps(d))
+    assert old.ruleset_ref is None
+    assert replay(old).result() == rec.result

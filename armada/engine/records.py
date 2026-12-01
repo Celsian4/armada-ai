@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from collections.abc import Hashable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from armada import __version__
@@ -36,10 +37,14 @@ class GameRecord:
     engine_version: str
     answers: tuple[Hashable, ...]
     result: GameResult
+    # How to load the ruleset again (``RawRuleset.ref``): a builtin id or a folder path. None in records made
+    # before refs were kept: replay then loads ``ruleset_id``.
+    ruleset_ref: str | None = None
 
     def to_json(self) -> str:
         return json.dumps({
-            "ruleset_id": self.ruleset_id, "ruleset_hash": self.ruleset_hash, "scenario": self.scenario,
+            "ruleset_id": self.ruleset_id, "ruleset_ref": self.ruleset_ref, "ruleset_hash": self.ruleset_hash,
+            "scenario": self.scenario,
             "seed": self.seed, "engine_version": self.engine_version, "answers": _encode(self.answers),
             "result": {"scores": list(self.result.scores), "winner": self.result.winner,
                        "margin": self.result.margin,
@@ -53,7 +58,8 @@ class GameRecord:
         r = d["result"]
         return cls(d["ruleset_id"], d["ruleset_hash"], d["scenario"], d["seed"], d["engine_version"],
                    _decode(d["answers"]), GameResult(tuple(r["scores"]), r["winner"], r["margin"],
-                              None if r.get("tournament_points") is None else tuple(r["tournament_points"])))
+                              None if r.get("tournament_points") is None else tuple(r["tournament_points"])),
+                   d.get("ruleset_ref"))
 
 
 def _encode(v: Any) -> Any:
@@ -66,12 +72,20 @@ def _decode(v: Any) -> Any:
 
 def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed: int) -> GameRecord:
     return GameRecord(compiled.raw.id, compiled.raw.content_hash, scenario_name, seed, __version__,
-                      tuple(game.state.history), game.result())
+                      tuple(game.state.history), game.result(), compiled.raw.ref or None)
 
 
-def replay(record: GameRecord, scenario: Scenario | None = None) -> Game:
-    """The finished game of ``record``. ``scenario`` is needed only for a record of an inline scenario."""
-    compiled = load_ruleset(record.ruleset_id)
+def replay(record: GameRecord, scenario: Scenario | None = None,
+           ruleset: CompiledRuleset | str | Path | None = None) -> Game:
+    """The finished game of ``record``. ``scenario`` is needed only for a record of an inline scenario.
+
+    The ruleset is loaded from the record's ref (its id for older records) unless ``ruleset`` (compiled, an id
+    or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match.
+    """
+    if isinstance(ruleset, CompiledRuleset):
+        compiled = ruleset
+    else:
+        compiled = load_ruleset(ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id)
     if compiled.raw.content_hash != record.ruleset_hash:
         raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
                          f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")

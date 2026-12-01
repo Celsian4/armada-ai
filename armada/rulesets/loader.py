@@ -46,6 +46,7 @@ class RawRuleset:
     python_dirs: tuple[Path, ...]  # always empty: a python/ folder fails to load until it is supported
     content_hash: str
     sources: dict[str, str] = dc_field(default_factory=dict)  # "kind.name" -> rules file (last layer) defining it
+    ref: str = ""  # how to load this ruleset again: a builtin's id, otherwise the leaf folder's absolute path
 
     def __hash__(self) -> int:  # dict fields make the default hash fail
         return hash(self.content_hash)
@@ -225,4 +226,5 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
         python_dirs=tuple(python_dirs),
         content_hash=digest,
         sources=dict(sorted(sources.items())),
+        ref=leaf.name if leaf.resolve().parent == BUILTIN_DIR else str(leaf.resolve()),
     )

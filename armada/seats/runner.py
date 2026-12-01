@@ -18,9 +18,13 @@ from armada.seats.terminal import TerminalSeat
 DEFAULT_RULESET = "amg-1.6.0"
 
 
-def play(ruleset: CompiledRuleset | str, scenario: Scenario | str, seats: Sequence[Seat], seed: int) -> GameRecord:
-    """Play ``scenario`` to the end: seats answer decisions (seen through ``observe``), chances use the game rng."""
-    compiled = load_ruleset(ruleset) if isinstance(ruleset, str) else ruleset
+def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats: Sequence[Seat],
+         seed: int) -> GameRecord:
+    """Play ``scenario`` to the end: seats answer decisions (seen through ``observe``), chances use the game rng.
+
+    ``ruleset`` is compiled, a builtin id or a ruleset folder; the record keeps how to load it again.
+    """
+    compiled = load_ruleset(ruleset) if isinstance(ruleset, (str, Path)) else ruleset
     name = scenario if isinstance(scenario, str) else INLINE_SCENARIO
     game = new_game(compiled, load_scenario(scenario) if isinstance(scenario, str) else scenario, seed)
     while (pending := game.current()) is not None:

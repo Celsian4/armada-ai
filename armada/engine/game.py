@@ -99,9 +99,10 @@ class Game:
             raise ValueError("a chance event is pending; use resolve_chance")
         if pending is None:
             raise ValueError("the game is over")
-        if not any(o.payload == payload for o in pending.options):
+        matched = next((o for o in pending.options if o.payload == payload), None)
+        if matched is None:
             raise ValueError(f"illegal payload {payload!r} for {pending.kind}")
-        self._answer(payload)
+        self._answer(matched.payload)  # the option's own payload: True == 1, but the record must hold the 1
 
     def resolve_chance(self, outcome: Hashable | None = None) -> None:
         pending = self.current()
