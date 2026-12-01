@@ -1,0 +1,178 @@
+"""Registries for flow modules, blocks, conditions, named quantities, moments and decision kinds.
+
+Each registry is a module-level dict filled at import time by the modules that define the names
+(flow modules, blocks, conditions). Registering a name twice raises ValueError naming the kind
+and the name. Tests that register toy names wrap them in ``isolated()`` (or use the
+``scratch_registry`` fixture in tests/rules/conftest.py), which restores every registry on exit.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Callable, Hashable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from armada.engine.steps import Step
+
+
+class ParamType(enum.Enum):
+    """Type tags for block and condition parameters; the compiler validates entries against them."""
+
+    INT = "int"  # a literal integer
+    STR = "str"  # a literal string, such as a hull zone or a die color
+    NAME = "name"  # a context name or a name bound earlier by save_as
+    VALUE = "value"  # a number, a named quantity or { half = <value>, round = ... } (spec 12.3)
+    CONDITION = "condition"  # a condition table (spec 12.3)
+    STEPS = "steps"  # a list of block calls
+
+
+@dataclass(frozen=True)
+class MomentSpec:
+    name: str
+    context: frozenset[str]  # the names bound when the moment opens
+
+
+@dataclass(frozen=True)
+class FlowModule:
+    """What a flow module factory returns. Task 9/10 extend it as the flow needs."""
+
+    name: str
+    start: Step | None = None  # the step that begins this module, if it can begin a game
+
+
+@dataclass(frozen=True)
+class BlockSpec:
+    name: str
+    cls: type
+    params: Mapping[str, ParamType]
+    needs: frozenset[str]  # context names the block reads
+
+
+@dataclass(frozen=True)
+class ConditionSpec:
+    name: str
+    fn: Callable[..., bool]
+    params: Mapping[str, ParamType]
+    needs: frozenset[str]
+
+
+MOMENTS: dict[str, MomentSpec] = {}
+FLOW_MODULES: dict[str, Callable[[Any], FlowModule]] = {}
+BLOCKS: dict[str, BlockSpec] = {}
+CONDITIONS: dict[str, ConditionSpec] = {}
+QUANTITIES: dict[str, Callable[..., int]] = {}
+DECISION_KINDS: dict[str, str] = {}
+
+ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
+    "moment": MOMENTS,
+    "flow module": FLOW_MODULES,
+    "block": BLOCKS,
+    "condition": CONDITIONS,
+    "quantity": QUANTITIES,
+    "decision kind": DECISION_KINDS,
+})
+
+
+def _add(kind: str, name: str, item: Any) -> None:
+    reg = ALL[kind]
+    if name in reg:
+        raise ValueError(f"duplicate {kind} {name!r}")
+    reg[name] = item
+
+
+def moment(name: str, *context_names: str) -> MomentSpec:
+    spec = MomentSpec(name, frozenset(context_names))
+    _add("moment", name, spec)
+    return spec
+
+
+def flow_module(name: str) -> Callable[[Callable[[Any], FlowModule]], Callable[[Any], FlowModule]]:
+    def register(factory: Callable[[Any], FlowModule]) -> Callable[[Any], FlowModule]:
+        _add("flow module", name, factory)
+        return factory
+    return register
+
+
+def block(name: str, params: Mapping[str, ParamType], needs: frozenset[str]) -> Callable[[type], type]:
+    def register(cls: type) -> type:
+        _add("block", name, BlockSpec(name, cls, MappingProxyType(dict(params)), frozenset(needs)))
+        return cls
+    return register
+
+
+def condition(
+    name: str, params: Mapping[str, ParamType] | None = None, needs: frozenset[str] = frozenset()
+) -> Callable[[Callable[..., bool]], Callable[..., bool]]:
+    def register(fn: Callable[..., bool]) -> Callable[..., bool]:
+        _add("condition", name, ConditionSpec(name, fn, MappingProxyType(dict(params or {})), frozenset(needs)))
+        return fn
+    return register
+
+
+def quantity(name: str, fn: Callable[..., int]) -> Callable[..., int]:
+    _add("quantity", name, fn)
+    return fn
+
+
+def decision_kind(name: str) -> str:
+    _add("decision kind", name, name)
+    return name
+
+
+@contextmanager
+def isolated() -> Iterator[None]:
+    """Snapshot every registry and restore it on exit, so tests can register toy names."""
+    saved = {kind: dict(reg) for kind, reg in ALL.items()}
+    try:
+        yield
+    finally:
+        for kind, reg in ALL.items():
+            reg.clear()
+            reg.update(saved[kind])
+
+
+def moment_spec(name: str) -> MomentSpec:
+    try:
+        return MOMENTS[name]
+    except KeyError:
+        raise ValueError(f"unknown moment {name!r}") from None
+
+
+def check_bindings(name: str, bindings: tuple[tuple[str, Hashable], ...]) -> None:
+    """Fail loudly unless the bound names are exactly the moment's declared context."""
+    spec = moment_spec(name)
+    names = [n for n, _ in bindings]
+    if len(set(names)) != len(names) or frozenset(names) != spec.context:
+        raise ValueError(
+            f"moment {name!r} binds {sorted(spec.context)}, got {names}"
+        )
+
+
+# Slice-1 moments (spec 12.7) and the names each binds.
+_ACTIVATION = ("ship", "owner")
+_ATTACK = ("attacker", "defender", "attacking_zone", "defending_zone", "pool", "range")
+_MANEUVER = ("ship", "owner")
+_ROUND = ("round",)
+
+moment("command_phase.start", *_ROUND)
+moment("ship_phase.start", *_ROUND)
+moment("activation.start", *_ACTIVATION)
+moment("activation.after_reveal", *_ACTIVATION)
+moment("attack.declared", *_ATTACK)
+moment("attack.dice_rolled", *_ATTACK)
+moment("attack.resolve_attack_effects", *_ATTACK)
+moment("attack.spend_defense_tokens", *_ATTACK)
+moment("attack.resolve_damage", *_ATTACK)
+moment("attack.damage_totaled", *_ATTACK)
+moment("attack.apply_damage", *_ATTACK)
+moment("attack.end", *_ATTACK)
+moment("maneuver.determine_course", *_MANEUVER)
+moment("maneuver.executed", *_MANEUVER)
+moment("ship.overlaps_obstacle", "ship", "owner", "obstacle")
+moment("ship.overlaps_ship", "ship", "owner", "other_ship")
+moment("status_phase.start", *_ROUND)
+moment("round.end", *_ROUND)

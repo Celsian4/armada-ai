@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from armada.data.cards import ShipCard
 from armada.engine.state import GameState
 from armada.engine.steps import Chance, Decision, RunResult
 
@@ -25,7 +26,8 @@ class EngineContext:
     measurements: Any = None
     shapes: Mapping[str, Any] = _EMPTY
     samplers: Mapping[str, Callable[..., Hashable]] = _EMPTY
-    entries_for: Callable[..., tuple] = field(default=_no_entries)
+    entries_for: Callable[..., tuple] = field(default=_no_entries)  # (g, ctx, moment, bindings)
+    cards: Mapping[str, ShipCard] = _EMPTY
 
 
 class Game:
