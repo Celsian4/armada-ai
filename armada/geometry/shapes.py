@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -81,10 +82,12 @@ class ShipShape:
     token: Polygon
     zones: dict[str, Polygon]
     arc_halfplanes: dict[str, tuple[HalfPlane, ...]]
+    arc_halfplanes_loose: dict[str, tuple[HalfPlane, ...]]
     arc_regions: dict[str, Polygon]
     targeting: dict[str, Point]
     length_mm: float
     width_mm: float
+    epsilon_mm: float
 
     @classmethod
     def build(cls, geom: ShipGeometry, m: Measurements) -> ShipShape:
@@ -131,6 +134,13 @@ class ShipShape:
                 planes.append(_halfplane_containing(inner_r, inner_f, centroids[z]))
             halfplanes[z] = tuple(planes)
 
+        def loosen(hp: HalfPlane) -> HalfPlane:
+            (ox, oy), (dx, dy) = hp
+            n = math.hypot(dx, dy)
+            return ((ox + dy / n * m.epsilon_mm, oy - dx / n * m.epsilon_mm), (dx, dy))
+
+        loose = {z: tuple(loosen(hp) for hp in hps) for z, hps in halfplanes.items()}
+
         extent = m.arc_extent_mm
         big = _rect(2 * extent, 2 * extent)
         regions = {z: clip_polygon_halfplanes(big, hp) for z, hp in halfplanes.items()}
@@ -142,11 +152,39 @@ class ShipShape:
             token=token,
             zones=zones,
             arc_halfplanes=halfplanes,
+            arc_halfplanes_loose=loose,
             arc_regions=regions,
             targeting={z: local(p) for z, p in geom.targeting_points.items()},
             length_mm=size.length_mm,
             width_mm=size.width_mm,
+            epsilon_mm=m.epsilon_mm,
         )
+
+
+class _PerZone(Mapping):
+    """A read-only dict keyed by hull zone that computes each entry on first access."""
+
+    __slots__ = ("_fn", "_keys", "_cache")
+
+    def __init__(self, fn, keys):
+        self._fn = fn
+        self._keys = keys
+        self._cache = {}
+
+    def __getitem__(self, zone):
+        try:
+            return self._cache[zone]
+        except KeyError:
+            if zone not in self._keys:
+                raise
+            value = self._cache[zone] = self._fn(zone)
+            return value
+
+    def __iter__(self):
+        return iter(self._keys)
+
+    def __len__(self):
+        return len(self._keys)
 
 
 class PlacedShip:
@@ -162,6 +200,15 @@ class PlacedShip:
         return f"PlacedShip({self.shape.ship_id!r}, {self.pose})"
 
     @cached_property
+    def _cos_sin(self) -> tuple[float, float]:
+        return math.cos(self.pose.heading), math.sin(self.pose.heading)
+
+    def _halfplanes(self, local: tuple[HalfPlane, ...]) -> tuple[HalfPlane, ...]:
+        c, s = self._cos_sin
+        apply = self.pose.apply
+        return tuple((apply(o), (c * d[0] - s * d[1], s * d[0] + c * d[1])) for o, d in local)
+
+    @cached_property
     def base(self) -> Polygon:
         return transform_polygon(self.shape.base, self.pose)
 
@@ -170,24 +217,25 @@ class PlacedShip:
         return transform_polygon(self.shape.token, self.pose)
 
     @cached_property
-    def zones(self) -> dict[str, Polygon]:
-        return {z: transform_polygon(p, self.pose) for z, p in self.shape.zones.items()}
+    def zones(self) -> Mapping[str, Polygon]:
+        return _PerZone(lambda z: transform_polygon(self.shape.zones[z], self.pose), ZONES)
 
     @cached_property
-    def arc_halfplanes(self) -> dict[str, tuple[HalfPlane, ...]]:
-        c, s = math.cos(self.pose.heading), math.sin(self.pose.heading)
-        return {
-            z: tuple((self.pose.apply(o), (c * d[0] - s * d[1], s * d[0] + c * d[1])) for o, d in hps)
-            for z, hps in self.shape.arc_halfplanes.items()
-        }
+    def arc_halfplanes(self) -> Mapping[str, tuple[HalfPlane, ...]]:
+        return _PerZone(lambda z: self._halfplanes(self.shape.arc_halfplanes[z]), ZONES)
 
     @cached_property
-    def arc_regions(self) -> dict[str, Polygon]:
-        return {z: transform_polygon(p, self.pose) for z, p in self.shape.arc_regions.items()}
+    def arc_halfplanes_loose(self) -> Mapping[str, tuple[HalfPlane, ...]]:
+        """Arc half-planes moved outwards by the tolerance, so a target touching a line counts."""
+        return _PerZone(lambda z: self._halfplanes(self.shape.arc_halfplanes_loose[z]), ZONES)
 
     @cached_property
-    def targeting(self) -> dict[str, Point]:
-        return {z: self.pose.apply(p) for z, p in self.shape.targeting.items()}
+    def arc_regions(self) -> Mapping[str, Polygon]:
+        return _PerZone(lambda z: transform_polygon(self.shape.arc_regions[z], self.pose), ZONES)
+
+    @cached_property
+    def targeting(self) -> Mapping[str, Point]:
+        return _PerZone(lambda z: self.pose.apply(self.shape.targeting[z]), ZONES)
 
     @cached_property
     def bounding_radius(self) -> float:

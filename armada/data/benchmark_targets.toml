@@ -1,0 +1,11 @@
+# Speed targets from the geometry design (one CPU core). Benchmarks fail when slower than
+# target x tolerance, but only when ARMADA_ENFORCE_BENCH=1 (shared CI machines vary too much).
+confirmed = true
+tolerance = 1.5
+
+[targets_us]
+arc_and_range = 30.0          # one hull zone pair
+line_of_sight = 50.0          # with 10 other ships and 6 obstacles
+final_pose = 20.0             # one maneuver
+all_poses_one_speed = 2000.0  # every course at one speed, batched
+all_attack_options = 2000.0   # one ship's 4 zones against 6 enemy ships: arc, range, LOS

@@ -8,7 +8,6 @@ from .primitives import (
     closest_point_on_polygon,
     closest_points,
     point_polygon_distance,
-    polygons_touch_or_overlap,
 )
 from .shapes import PlacedShip, PlacedSquadron
 
@@ -24,10 +23,10 @@ def target_polygon(target: Target) -> Polygon:
 
 
 def in_arc(attacker: PlacedShip, zone: str, target: Target, eps: float) -> bool:
-    region = attacker.arc_regions[zone]
     if isinstance(target, PlacedSquadron):
-        return point_polygon_distance(target.centre, region) <= target.radius + eps
-    return polygons_touch_or_overlap(target_polygon(target), region, eps)
+        return point_polygon_distance(target.centre, attacker.arc_regions[zone]) <= target.radius + eps
+    # clip against the arc's half-planes pushed out by eps, so touching an arc line counts
+    return bool(clip_polygon_halfplanes(target_polygon(target), attacker.arc_halfplanes_loose[zone]))
 
 
 def part_in_arc(attacker: PlacedShip, zone: str, target: Target, eps: float) -> Polygon | None:

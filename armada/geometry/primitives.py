@@ -127,14 +127,37 @@ def point_in_polygon(p: Point, poly: Polygon, eps: float) -> bool:
 
 
 def segment_intersects_polygon(a: Point, b: Point, poly: Polygon, eps: float) -> bool:
-    """True if the segment touches or enters the polygon."""
-    if point_in_polygon(a, poly, eps) or point_in_polygon(b, poly, eps):
-        return True
+    """True if the segment touches or enters the polygon (Cyrus-Beck clipping with a tolerance)."""
+    ax, ay = a
+    bx, by = b
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    if max(ax, bx) < min(xs) - eps or min(ax, bx) > max(xs) + eps:
+        return False
+    if max(ay, by) < min(ys) - eps or min(ay, by) > max(ys) + eps:
+        return False
+    dx, dy = bx - ax, by - ay
+    t0, t1 = 0.0, 1.0
     n = len(poly)
     for i in range(n):
-        if segments_intersect(a, b, poly[i], poly[(i + 1) % n], eps):
-            return True
-    return False
+        px, py = poly[i]
+        qx, qy = poly[(i + 1) % n]
+        ex, ey = qx - px, qy - py
+        num = ex * (ay - py) - ey * (ax - px) + eps * math.hypot(ex, ey)
+        den = ex * dy - ey * dx
+        if den == 0:
+            if num < 0:
+                return False
+            continue
+        t = -num / den
+        if den > 0:
+            if t > t0:
+                t0 = t
+        elif t < t1:
+            t1 = t
+        if t0 > t1:
+            return False
+    return True
 
 
 def _sat_min_overlap(p: Polygon, q: Polygon) -> float:
@@ -211,8 +234,60 @@ def _line_intersection(a: Point, b: Point, c: Point, d: Point) -> Point:
     return (a[0] + t * rx, a[1] + t * ry)
 
 
+def _separated(p: Polygon, q: Polygon) -> bool:
+    """True if some edge normal strictly separates the polygons (they neither touch nor overlap)."""
+    for poly in (p, q):
+        n = len(poly)
+        for i in range(n):
+            ax, ay = poly[i]
+            bx, by = poly[(i + 1) % n]
+            nx, ny = ay - by, bx - ax
+            pmin = pmax = p[0][0] * nx + p[0][1] * ny
+            for x, y in p:
+                v = x * nx + y * ny
+                if v < pmin:
+                    pmin = v
+                elif v > pmax:
+                    pmax = v
+            qmin = qmax = q[0][0] * nx + q[0][1] * ny
+            for x, y in q:
+                v = x * nx + y * ny
+                if v < qmin:
+                    qmin = v
+                elif v > qmax:
+                    qmax = v
+            if pmax < qmin or qmax < pmin:
+                return True
+    return False
+
+
+def _min_vertex_edge_d2(p: Polygon, q: Polygon) -> float:
+    """Smallest squared distance from a vertex of ``p`` to an edge of ``q``."""
+    best = math.inf
+    n = len(q)
+    for px, py in p:
+        for i in range(n):
+            ax, ay = q[i]
+            bx, by = q[(i + 1) % n]
+            dx, dy = bx - ax, by - ay
+            len2 = dx * dx + dy * dy
+            t = ((px - ax) * dx + (py - ay) * dy) / len2 if len2 else 0.0
+            if t < 0:
+                t = 0.0
+            elif t > 1:
+                t = 1.0
+            ex, ey = ax + t * dx - px, ay + t * dy - py
+            d2 = ex * ex + ey * ey
+            if d2 < best:
+                best = d2
+    return best
+
+
 def polygon_distance(p: Polygon, q: Polygon) -> float:
-    return closest_points(p, q)[2]
+    """Distance between two convex polygons (0 if they touch or overlap)."""
+    if not _separated(p, q):
+        return 0.0
+    return math.sqrt(min(_min_vertex_edge_d2(p, q), _min_vertex_edge_d2(q, p)))
 
 
 def point_polygon_distance(pt: Point, poly: Polygon) -> float:
@@ -229,29 +304,32 @@ def clip_polygon_halfplane(poly: Polygon, origin: Point, direction: Point) -> Po
     """
     ox, oy = origin
     dx, dy = direction
-
-    def side(p: Point) -> float:
-        return dx * (p[1] - oy) - dy * (p[0] - ox)
-
+    sides = [dx * (y - oy) - dy * (x - ox) for x, y in poly]
+    if min(sides) >= 0:
+        return poly  # wholly inside: nothing to cut
+    if max(sides) <= 0:
+        return ()
     out: list[Point] = []
     n = len(poly)
     for i in range(n):
-        cur, nxt = poly[i], poly[(i + 1) % n]
-        sc, sn = side(cur), side(nxt)
+        cur = poly[i]
+        sc = sides[i]
+        j = i + 1 if i + 1 < n else 0
+        sn = sides[j]
         if sc >= 0:
             out.append(cur)
         if (sc >= 0) != (sn >= 0):
+            nxt = poly[j]
             t = sc / (sc - sn)
-            out.append((cur[0] + t * (nxt[0] - cur[0]), cur[1] + t * (nxt[1] - cur[1])))
-    deduped: list[Point] = []
-    for p in out:
-        if not deduped or p != deduped[-1]:
-            deduped.append(p)
-    if len(deduped) > 1 and deduped[0] == deduped[-1]:
-        deduped.pop()
-    if len(deduped) < 3 or polygon_area(tuple(deduped)) <= 0:
+            p = (cur[0] + t * (nxt[0] - cur[0]), cur[1] + t * (nxt[1] - cur[1]))
+            if not out or p != out[-1]:
+                out.append(p)
+    if len(out) > 1 and out[0] == out[-1]:
+        out.pop()
+    if len(out) < 3:
         return ()
-    return tuple(deduped)
+    result = tuple(out)
+    return result if polygon_area(result) > 0 else ()
 
 
 def clip_polygon_halfplanes(poly: Polygon, halfplanes: tuple[tuple[Point, Point], ...]) -> Polygon:
