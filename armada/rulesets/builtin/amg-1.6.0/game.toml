@@ -7,3 +7,4 @@ hull_zones = ["front", "right", "rear", "left"]  # in cyclic order: neighbours i
 min_speed = 0  # a ship's speed never drops below this; the top speed is the speed chart's highest
 # Pass tokens (RRG p.14): the player with fewer ships gets the difference, less this many if they are the first player.
 first_player_pass_token_reduction = 1
+commands = ["navigate", "squadron", "concentrate_fire", "repair"]  # command dial faces, in Rules Reference order

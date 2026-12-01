@@ -23,6 +23,7 @@ class GameRules:
     hull_zones: tuple[str, ...]  # cyclic order: each zone is adjacent to its neighbours (wrapping)
     min_speed: int
     first_player_pass_token_reduction: int  # pass tokens the first player loses when they have fewer ships
+    commands: tuple[str, ...]  # the commands a dial can be set to, in Rules Reference order
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,8 @@ def game_rules(raw: RawRuleset) -> GameRules:
     t = _table(raw, "game", "game.toml")
     return GameRules(int(t["rounds"]), int(t["attacks_per_activation"]), str(t["max_command_tokens"]),
                      tuple(str(n) for n in t["size_classes"]), tuple(str(z) for z in t["hull_zones"]),
-                     int(t["min_speed"]), int(t["first_player_pass_token_reduction"]))
+                     int(t["min_speed"]), int(t["first_player_pass_token_reduction"]),
+                     tuple(str(c) for c in t["commands"]))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:

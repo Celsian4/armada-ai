@@ -40,10 +40,17 @@ class MomentSpec:
 
 @dataclass(frozen=True)
 class FlowModule:
-    """What a flow module factory returns. Task 9/10 extend it as the flow needs."""
+    """What a flow module factory returns.
+
+    ``start`` is the step that begins a game (only the round module has one). ``begin`` is a plain
+    module-level function (no closure over mutable state) taking the module's keyword arguments and
+    returning a frozen step that runs the module; other modules reach it by slot through
+    ``armada.rules.flow.enter``.
+    """
 
     name: str
-    start: Step | None = None  # the step that begins this module, if it can begin a game
+    start: Step | None = None
+    begin: Callable[..., Step] | None = None
 
 
 @dataclass(frozen=True)

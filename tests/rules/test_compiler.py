@@ -272,7 +272,8 @@ def test_unregistered_flow_name(toy_blocks, tmp_path):
 def test_base_ruleset_compiles(scratch_registry):
     raw = load_raw_ruleset("amg-1.6.0")
     for name in raw.flow:
-        registry.flow_module(name)(lambda ctx, name=name: registry.FlowModule(name))
+        if name not in registry.FLOW_MODULES:  # the built-in modules registered so far stay
+            registry.flow_module(name)(lambda ctx, name=name: registry.FlowModule(name))
     compiler.clear_cache()
     out = load_ruleset("amg-1.6.0")
     assert isinstance(out, CompiledRuleset)
@@ -287,7 +288,8 @@ def test_base_ruleset_compiles(scratch_registry):
 def test_cache_keeps_overlay_identity(scratch_registry, tmp_path):
     raw = load_raw_ruleset("amg-1.6.0")
     for name in raw.flow:
-        registry.flow_module(name)(lambda ctx, name=name: registry.FlowModule(name))
+        if name not in registry.FLOW_MODULES:  # the built-in modules registered so far stay
+            registry.flow_module(name)(lambda ctx, name=name: registry.FlowModule(name))
     a = load_ruleset("amg-1.6.0")
     folder = tmp_path / "scen"
     folder.mkdir()

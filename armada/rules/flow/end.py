@@ -1,0 +1,82 @@
+"""end.standard: end the game after the last round or when a fleet is destroyed, and score it (spec 8.5)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from armada.engine.steps import RunResult, Step
+from armada.rules import registry
+
+if TYPE_CHECKING:
+    from armada.engine.game import EngineContext
+    from armada.engine.state import GameState
+
+OVER = "over"  # the phase once the game has ended
+
+
+@dataclass(frozen=True)
+class GameResult:
+    scores: tuple[int, int]  # by player index
+    winner: int
+    margin: int
+
+
+def end_game(g: GameState) -> None:
+    """End the game now: nothing left on the stack, so ``Game.current()`` returns None."""
+    g.stack.clear()
+    g.phase = OVER
+
+
+def check_fleets(g: GameState) -> bool:
+    """End the game if a player has no ships left; True if it ended.
+
+    Call it right after anything destroys a ship. When it returns True, the stack is empty: the caller
+    must push nothing more and return None.
+    """
+    for player in range(len(g.players)):
+        if not any(s.owner == player and not s.destroyed for s in g.ships):
+            end_game(g)
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class CheckFleets(Step):
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        check_fleets(g)
+        return None
+
+
+@dataclass(frozen=True)
+class EndGame(Step):
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        end_game(g)
+        return None
+
+
+def begin(last_round: bool = False) -> Step:
+    """After the last round, end the game; otherwise check whether a fleet is destroyed."""
+    return EndGame() if last_round else CheckFleets()
+
+
+def _tie_winner(g: GameState, rule: str) -> int:
+    if rule == "first_player":
+        return g.first_player
+    if rule == "second_player":
+        return 1 - g.first_player
+    raise ValueError(f"unknown tie_winner {rule!r}")
+
+
+def result(g: GameState, ctx: EngineContext) -> GameResult:
+    """Each player scores the fleet points of destroyed enemy ships; the higher score wins, and a tie goes
+    to the player the ruleset's scoring names. The margin is the difference in scores."""
+    score = [sum(ctx.cards[s.card_id].points for s in g.ships if s.destroyed and s.owner != p) for p in (0, 1)]
+    a, b = score
+    winner = 0 if a > b else 1 if b > a else _tie_winner(g, ctx.ruleset.scoring.tie_winner)
+    return GameResult((a, b), winner, abs(a - b))
+
+
+@registry.flow_module("end.standard")
+def _module(ctx: EngineContext) -> registry.FlowModule:
+    return registry.FlowModule("end.standard", begin=begin)
