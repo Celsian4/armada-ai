@@ -23,6 +23,7 @@ class ParamType(enum.Enum):
     """Type tags for block and condition parameters; the compiler validates entries against them."""
 
     INT = "int"  # a literal integer
+    BOOL = "bool"  # a literal true or false
     STR = "str"  # a literal string, such as a hull zone or a die color
     NAME = "name"  # a context name or a name bound earlier by save_as
     VALUE = "value"  # a number, a named quantity or { half = <value>, round = ... } (spec 12.3)
@@ -67,6 +68,9 @@ BLOCKS: dict[str, BlockSpec] = {}
 CONDITIONS: dict[str, ConditionSpec] = {}
 QUANTITIES: dict[str, Callable[..., int]] = {}
 DECISION_KINDS: dict[str, str] = {}
+# Entry kind -> gatherer (g, ctx, moment, bindings) -> ((owner, object_key), ...): the objects of that kind
+# present at a moment. ``object_key`` is a tuple whose first item names the entry within the kind.
+GATHERERS: dict[str, Callable[..., tuple]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -75,6 +79,7 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "condition": CONDITIONS,
     "quantity": QUANTITIES,
     "decision kind": DECISION_KINDS,
+    "entry gatherer": GATHERERS,
 })
 
 
@@ -122,6 +127,13 @@ def quantity(name: str, fn: Callable[..., int]) -> Callable[..., int]:
 def decision_kind(name: str) -> str:
     _add("decision kind", name, name)
     return name
+
+
+def entry_gatherer(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., tuple]]:
+    def register(fn: Callable[..., tuple]) -> Callable[..., tuple]:
+        _add("entry gatherer", kind, fn)
+        return fn
+    return register
 
 
 @contextmanager

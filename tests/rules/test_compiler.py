@@ -35,7 +35,13 @@ then  = [ { spend_points = { pool = "repair", menu = [
 
 @pytest.fixture
 def toy_blocks(scratch_registry):
-    """Toy versions of the spec 12.4 blocks (Task 8 registers the real ones)."""
+    """Toy versions of the spec 12.4 blocks, so these tests pin the compiler, not the real blocks' schemas.
+
+    The real blocks (armada.rules.blocks) may already be registered; the scratch registry drops them here
+    and restores them when the test ends.
+    """
+    registry.BLOCKS.clear()
+
     def reg(name, params, needs=()):
         registry.block(name, params, frozenset(needs))(type(name, (), {}))
 

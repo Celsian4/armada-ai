@@ -8,9 +8,10 @@ from armada.rules import conditions, registry
 from armada.rules.conditions import eval_condition, eval_value
 from armada.rulesets.data import game_rules
 from armada.rulesets.loader import RulesetError, load_raw_ruleset
-from tests.rules.helpers import bare_state
+from tests.rules.helpers import bare_state, compile_with_stub_flow
 
 RAW = load_raw_ruleset("amg-1.6.0")
+COMPILED = compile_with_stub_flow(RAW)
 SMALL = load_ship_card("cr90-corvette-a")
 
 
@@ -33,7 +34,7 @@ def _other_size_card(size):
 def _world(cards_and_ships):
     cards = {c.ship_id: c for c, _ in cards_and_ships}
     state = bare_state(ships=[s for _, s in cards_and_ships])
-    return state, EngineContext(ruleset=RAW, cards=cards)
+    return state, EngineContext(ruleset=COMPILED, cards=cards)
 
 
 def test_size_classes_are_data():

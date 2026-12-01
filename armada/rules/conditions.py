@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 
 from armada.rules import checks
 from armada.rules.registry import CONDITIONS, QUANTITIES, ParamType, condition, quantity
-from armada.rulesets.data import game_rules
 from armada.rulesets.loader import RulesetError
 
 if TYPE_CHECKING:
@@ -104,7 +103,7 @@ def _speed(g, ctx, bindings, arg) -> bool:
 @condition("attacker_size", {"attacker_size": ParamType.STR}, needs=frozenset({"attacker", "defender"}))
 def _attacker_size(g, ctx, bindings, arg) -> bool:
     _check_attacker_size(arg, "if")
-    order = game_rules(ctx.ruleset).size_classes
+    order = ctx.ruleset.rules.size_classes  # ctx.ruleset is a CompiledRuleset
     rank = {name: i for i, name in enumerate(order)}
     a = rank[ctx.cards[_ship(g, bindings["attacker"]).card_id].size]
     d = rank[ctx.cards[_ship(g, bindings["defender"]).card_id].size]
@@ -170,6 +169,8 @@ def check_param(ptype: ParamType, arg: Any, field: str) -> set[str]:
         check_value(arg, field)
     elif ptype is ParamType.INT and (isinstance(arg, bool) or not isinstance(arg, int)):
         raise _bad(f"expected an integer, got {arg!r}", field)
+    elif ptype is ParamType.BOOL and not isinstance(arg, bool):
+        raise _bad(f"expected true or false, got {arg!r}", field)
     elif ptype in (ParamType.STR, ParamType.NAME) and not isinstance(arg, str):
         raise _bad(f"expected a string, got {arg!r}", field)
     return {arg} if ptype is ParamType.NAME else set()
