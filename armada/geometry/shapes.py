@@ -222,3 +222,19 @@ class Obstacle:
         pieces = tuple(ensure_ccw(transform_polygon(p, pose)) for p in spec.pieces)
         circle = ((pose.x, pose.y), spec.radius_mm) if spec.radius_mm else None
         return cls(spec.name, spec.kind, pieces, circle)
+
+
+Component = PlacedShip | PlacedSquadron | Obstacle
+Part = tuple[str, Polygon] | tuple[str, Point, float]  # ("poly", polygon) or ("circle", centre, radius)
+
+
+def component_parts(c: Component) -> tuple[Part, ...]:
+    """The solid outline of a component: a ship's whole base, a squadron's base, an obstacle's pieces."""
+    if isinstance(c, PlacedShip):
+        return (("poly", c.base),)
+    if isinstance(c, PlacedSquadron):
+        return (("circle", c.centre, c.radius),)
+    parts: list[Part] = [("poly", p) for p in c.pieces]
+    if c.circle:
+        parts.append(("circle", c.circle[0], c.circle[1]))
+    return tuple(parts)

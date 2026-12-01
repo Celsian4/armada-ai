@@ -279,3 +279,17 @@ def regular_polygon(centre: Point, radius: float, sides: int) -> Polygon:
     cx, cy = centre
     step = 2 * math.pi / sides
     return tuple((cx + radius * math.cos(i * step), cy + radius * math.sin(i * step)) for i in range(sides))
+
+
+def closest_point_on_polygon(pt: Point, poly: Polygon) -> Point:
+    """``pt`` itself if inside the polygon, else the nearest point on its boundary."""
+    if point_in_polygon(pt, poly, 0.0):
+        return pt
+    n = len(poly)
+    best, best_d = poly[0], math.inf
+    for i in range(n):
+        q = closest_point_on_segment(pt, poly[i], poly[(i + 1) % n])
+        d = math.hypot(pt[0] - q[0], pt[1] - q[1])
+        if d < best_d:
+            best, best_d = q, d
+    return best
