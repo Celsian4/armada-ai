@@ -211,11 +211,14 @@ class _Checker:
         return tuple(out)
 
     def choose(self, call: dict, f: str, context: frozenset[str], bound: frozenset[str]) -> tuple[BlockCall, frozenset[str]]:
-        self.keys(call, f, {"choose", "who", "save_as"})
+        self.keys(call, f, {"choose", "who", "save_as"}, frozenset({"exclude"}))
         if not isinstance(call["choose"], str):
             raise self.err("choose names what is chosen, as a string", f"{f}.choose")
         if not isinstance(call["who"], str) or call["who"] not in context | bound:
             raise self.err(f"who {call['who']!r} is not bound here (bound: {sorted(context | bound)})", f"{f}.who")
+        if "exclude" in call and (not isinstance(call["exclude"], str) or call["exclude"] not in context | bound):
+            raise self.err(f"exclude {call['exclude']!r} is not bound here (bound: {sorted(context | bound)})",
+                           f"{f}.exclude")
         save = call["save_as"]
         if not isinstance(save, str) or save in context | bound:
             raise self.err(f"save_as {save!r} must be a new name", f"{f}.save_as")

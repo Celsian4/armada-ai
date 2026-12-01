@@ -458,6 +458,24 @@ def test_evade_larger_attacker_one_more_die_and_discarded(flow):
     assert _find(g.state, 1).tokens[evade] == ("evade", "discarded")
 
 
+def test_evade_larger_attacker_medium_rerolls_a_different_die(flow):
+    """The additional die is another die: the one just rerolled is not offered again."""
+    g = start(facing(VICTORY, CR90, "medium"))
+    faces, evade = _evade_attack(g)
+    p = ask(g, "block_choice")
+    assert payloads(p) == tuple(range(len(faces)))
+    g.apply(0)
+    color = attack_state(g.state).pool[0][0]
+    g.resolve_chance(face(g, color))
+    p = ask(g, "block_choice")
+    assert payloads(p) == tuple(range(1, len(faces)))
+    g.apply(1)
+    assert isinstance(g.current(), Chance)
+    g.resolve_chance(face(g, attack_state(g.state).pool[1][0]))
+    g.current()
+    assert _find(g.state, 1).tokens[evade] == ("evade", "discarded")
+
+
 def test_evade_with_no_die_to_choose_skips(flow):
     """Review Focus 2: every die is a spent accuracy, so evade has nothing to choose and does nothing."""
     g = start(facing(CR90, CR90, "long"))

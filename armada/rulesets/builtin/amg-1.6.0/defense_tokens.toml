@@ -14,7 +14,8 @@ steps = [ { choose = "adjacent_hull_zone", who = "defender", save_as = "zone" },
 # Evade: written from rules notes; verify against RRG PDF.
 # At long range cancel one die (the defender's choice); at medium or close range reroll one die; at extreme range
 # cancel one die and one more. Against a larger size class attacker, one additional die is affected and the evade
-# token is discarded. A die is chosen afresh for each effect; with no die left to choose, that effect is skipped.
+# token is discarded. A die is chosen afresh for each effect (a rerolled die is not offered again: the additional
+# die is another die); with no die left to choose, that effect is skipped.
 [defense_token.evade]
 when  = "attack.spend_defense_tokens"
 steps = [
@@ -25,7 +26,8 @@ steps = [
   { if = { range = ["close", "medium"] }, then = [
       { choose = "attack_die", who = "defender", save_as = "die" }, { reroll_die = { die = "die" } },
       { if = { attacker_size = "larger" }, then = [
-          { choose = "attack_die", who = "defender", save_as = "more" }, { reroll_die = { die = "more" } } ] } ] },
+          { choose = "attack_die", who = "defender", save_as = "more", exclude = "die" },
+          { reroll_die = { die = "more" } } ] } ] },
   { if = { range = "extreme" }, then = [
       { choose = "attack_die", who = "defender", save_as = "die" }, { cancel_die = { die = "die" } },
       { choose = "attack_die", who = "defender", save_as = "second" }, { cancel_die = { die = "second" } },

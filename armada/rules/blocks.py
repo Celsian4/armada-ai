@@ -230,15 +230,21 @@ CHOICES: dict[str, Callable[..., tuple[Option, ...]]] = {
 
 # ---- control blocks (compiled specially by the compiler; schemas listed for completeness) ----
 
-@block("choose", {"choose": ParamType.STR, "who": ParamType.NAME, "save_as": ParamType.STR}, frozenset())
+@block("choose", {"choose": ParamType.STR, "who": ParamType.NAME, "save_as": ParamType.STR,
+                  "exclude": ParamType.NAME}, frozenset())
 class Choose(BlockImpl):
-    """Ask ``who`` to choose one of ``choose`` and save it; with nothing to choose, skip the rest of the list."""
+    """Ask ``who`` to choose one of ``choose`` and save it; with nothing to choose, skip the rest of the list.
+
+    ``exclude`` (optional) names an earlier choice that is not offered again, such as a die already affected.
+    """
 
     def _options(self, r, g, ctx, args, env) -> tuple[Option, ...]:
         what = args.get("choose")
         if what not in CHOICES:
             raise ValueError(f"{r.entry_id}: cannot choose {what!r}; choices are {sorted(CHOICES)}")
-        return CHOICES[what](g, ctx, env)
+        options = CHOICES[what](g, ctx, env)
+        exclude = args.get("exclude")
+        return options if exclude is None else tuple(o for o in options if o.payload != env[exclude])
 
     def ask(self, r, g, ctx, args, env):
         options = self._options(r, g, ctx, args, env)

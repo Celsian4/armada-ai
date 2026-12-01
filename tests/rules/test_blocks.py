@@ -216,6 +216,23 @@ def test_choose_attack_die_skips_spent_accuracy_dice(tmp_path):
     assert payloads(gm.current()) == (1, 2)
 
 
+def test_choose_excludes_a_saved_choice(tmp_path):
+    steps = ('{ choose = "hull_zone", who = "owner", save_as = "a" }, '
+             '{ choose = "hull_zone", who = "owner", save_as = "b", exclude = "a" }')
+    gm = run("obstacle", "ship.overlaps_obstacle", steps, OBSTACLE, tmp_path)
+    first = RULES.hull_zones[0]
+    gm.apply(first)
+    assert payloads(gm.current()) == tuple(z for z in RULES.hull_zones if z != first)
+
+
+def test_choose_exclude_must_be_bound(tmp_path):
+    bad = entry("obstacle", "ship.overlaps_obstacle",
+                '{ choose = "hull_zone", who = "owner", save_as = "b", exclude = "nope" }')
+    with pytest.raises(RulesetError) as e:
+        compiled(tmp_path, bad)
+    assert (e.value.entry, e.value.field) == ("obstacle.t", "steps[0].exclude")
+
+
 def test_choose_damage_card_and_joint(tmp_path):
     steps = ('{ choose = "damage_card", who = "owner", save_as = "card" }, '
              '{ choose = "joint", who = "owner", save_as = "joint" }')
