@@ -2,3 +2,4 @@
 rounds = 6
 attacks_per_activation = 2
 max_command_tokens = "command"  # named quantity: a ship holds at most its command value
+size_classes = ["small", "medium", "large"]  # ship size order, smallest first

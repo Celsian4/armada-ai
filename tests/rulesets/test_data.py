@@ -16,6 +16,7 @@ def test_base_loads(raw):
     g = game_rules(raw)
     assert (g.rounds, g.attacks_per_activation) == (6, 2)
     assert g.max_command_tokens == "command"
+    assert g.size_classes == ("small", "medium", "large")
     assert raw.flow[0] == "round.standard"
     s = scoring_spec(raw)
     assert s.tie_winner == "second_player"

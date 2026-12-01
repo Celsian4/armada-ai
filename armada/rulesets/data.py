@@ -19,6 +19,7 @@ class GameRules:
     rounds: int
     attacks_per_activation: int
     max_command_tokens: str
+    size_classes: tuple[str, ...]  # smallest first
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,8 @@ def _table(raw: RawRuleset, name: str, file: str) -> dict:
 
 def game_rules(raw: RawRuleset) -> GameRules:
     t = _table(raw, "game", "game.toml")
-    return GameRules(int(t["rounds"]), int(t["attacks_per_activation"]), str(t["max_command_tokens"]))
+    return GameRules(int(t["rounds"]), int(t["attacks_per_activation"]), str(t["max_command_tokens"]),
+                     tuple(str(n) for n in t["size_classes"]))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:
