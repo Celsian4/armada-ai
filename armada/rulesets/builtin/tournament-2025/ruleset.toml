@@ -1,0 +1,4 @@
+id = "tournament-2025"
+title = "Tournament Regulations v4.0 over Rules Reference 1.6.0"
+extends = "amg-1.6.0"
+data = ["tournament.toml"]

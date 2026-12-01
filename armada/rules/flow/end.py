@@ -20,7 +20,8 @@ OVER = "over"  # the phase once the game has ended
 class GameResult:
     scores: tuple[int, int]  # by player index
     winner: int
-    margin: int
+    margin: int  # the score difference; in a ruleset with a margin-of-victory table, the capped, floored MoV
+    tournament_points: tuple[int, int] | None = None  # by player index; None without a margin-of-victory table
 
 
 def end_game(g: GameState) -> None:
@@ -69,21 +70,43 @@ def _tie_winner(g: GameState, rule: str) -> int:
     raise ValueError(f"unknown tie_winner {rule!r}")
 
 
+def _tournament_points(spec, winner: int, margin: int) -> tuple[int, int]:
+    for low, high, winner_tp, loser_tp in spec.mov_table:
+        if low <= margin <= high:
+            return (winner_tp, loser_tp) if winner == 0 else (loser_tp, winner_tp)
+    raise ValueError(f"margin of victory {margin} is in no row of the ruleset's table")
+
+
 def result(g: GameState, ctx: EngineContext) -> GameResult:
     """Each player scores the fleet points of destroyed enemy ships; the margin is the difference in scores.
 
     When one fleet is destroyed and the other is not, the player with ships remaining wins (RRG Winning and
     Losing). Otherwise (after the last round, or both fleets destroyed at once) the higher score wins, and a
-    tie goes to the player the ruleset's scoring names.
+    tie goes to the player the ruleset's scoring names. A ruleset may also floor the score against a destroyed
+    fleet, send mutual destruction to a named player with margin 0, and cap and floor the margin and turn it
+    into tournament points (see ``ScoringSpec``).
     """
+    spec = ctx.ruleset.scoring
     score = [sum(ctx.cards[s.card_id].points for s in g.ships if s.destroyed and s.owner != p) for p in (0, 1)]
-    a, b = score
     remaining = [any(s.owner == p and not s.destroyed for s in g.ships) for p in (0, 1)]
-    if remaining[0] != remaining[1]:
+    if spec.fleet_wipe_floor is not None:
+        for p in (0, 1):
+            if not remaining[1 - p]:
+                score[p] = max(score[p], spec.fleet_wipe_floor)
+    a, b = score
+    mutual = spec.mutual_destruction_winner is not None and not remaining[0] and not remaining[1]
+    if mutual:
+        winner = _tie_winner(g, spec.mutual_destruction_winner)
+    elif remaining[0] != remaining[1]:
         winner = 0 if remaining[0] else 1
     else:
-        winner = 0 if a > b else 1 if b > a else _tie_winner(g, ctx.ruleset.scoring.tie_winner)
-    return GameResult((a, b), winner, abs(a - b))
+        winner = 0 if a > b else 1 if b > a else _tie_winner(g, spec.tie_winner)
+    margin = 0 if mutual else abs(a - b)
+    if spec.mov_cap is not None:
+        margin = min(margin, spec.mov_cap)
+    margin = max(margin, spec.mov_floor)
+    points = _tournament_points(spec, winner, margin) if spec.mov_table else None
+    return GameResult((a, b), winner, margin, points)
 
 
 @registry.flow_module("end.standard")

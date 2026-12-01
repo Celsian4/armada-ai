@@ -42,7 +42,9 @@ class GameRecord:
             "ruleset_id": self.ruleset_id, "ruleset_hash": self.ruleset_hash, "scenario": self.scenario,
             "seed": self.seed, "engine_version": self.engine_version, "answers": _encode(self.answers),
             "result": {"scores": list(self.result.scores), "winner": self.result.winner,
-                       "margin": self.result.margin},
+                       "margin": self.result.margin,
+                       "tournament_points": (None if self.result.tournament_points is None
+                                             else list(self.result.tournament_points))},
         })
 
     @classmethod
@@ -50,7 +52,8 @@ class GameRecord:
         d = json.loads(text)
         r = d["result"]
         return cls(d["ruleset_id"], d["ruleset_hash"], d["scenario"], d["seed"], d["engine_version"],
-                   _decode(d["answers"]), GameResult(tuple(r["scores"]), r["winner"], r["margin"]))
+                   _decode(d["answers"]), GameResult(tuple(r["scores"]), r["winner"], r["margin"],
+                              None if r.get("tournament_points") is None else tuple(r["tournament_points"])))
 
 
 def _encode(v: Any) -> Any:

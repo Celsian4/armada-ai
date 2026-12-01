@@ -1,0 +1,17 @@
+# Tournament Regulations v4.0 (effective 2025-01-27). Concession is not modelled (no concede action yet).
+[damage_deck]
+shared = false  # each player has their own damage deck
+
+[scoring]
+tie_winner = "second_player"  # a tie after round 6: the second player wins with margin of victory 0
+mutual_destruction_winner = "second_player"  # both fleets destroyed at once: the second player wins with MoV 0
+mov_cap = 400
+mov_floor = 0
+fleet_wipe_floor = 400  # all ships destroyed: that fleet counts as at least this many points destroyed
+mov_table = [  # [low, high, winner_tp, loser_tp]
+  [0, 59, 6, 5],
+  [60, 139, 7, 4],
+  [140, 219, 8, 3],
+  [220, 299, 9, 2],
+  [300, 400, 10, 1],
+]

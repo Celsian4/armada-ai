@@ -49,7 +49,12 @@ class DamageDeckSpec:
 @dataclass(frozen=True)
 class ScoringSpec:
     tie_winner: str
-    mov_table: tuple[tuple[int, int, int, int], ...]
+    mov_table: tuple[tuple[int, int, int, int], ...]  # (low, high, winner_tp, loser_tp); empty: no tournament points
+    mov_cap: int | None = None  # the margin of victory never exceeds this; None: uncapped
+    mov_floor: int = 0  # ... and never falls below this
+    fleet_wipe_floor: int | None = None  # a fleet with all ships destroyed counts as at least this many points destroyed
+    mutual_destruction_winner: str | None = None  # "first_player"/"second_player" wins with margin 0 when both fleets
+    # are destroyed at once; None: the higher score wins as usual
 
 
 def _table(raw: RawRuleset, name: str, file: str) -> dict:
@@ -105,4 +110,6 @@ def damage_deck_spec(raw: RawRuleset) -> DamageDeckSpec:
 def scoring_spec(raw: RawRuleset) -> ScoringSpec:
     t = _table(raw, "scoring", "scoring.toml")
     rows = tuple((int(a), int(b), int(c), int(d)) for a, b, c, d in t.get("mov_table", ()))
-    return ScoringSpec(str(t["tie_winner"]), rows)
+    cap, wipe, mutual = t.get("mov_cap"), t.get("fleet_wipe_floor"), t.get("mutual_destruction_winner")
+    return ScoringSpec(str(t["tie_winner"]), rows, None if cap is None else int(cap), int(t.get("mov_floor", 0)),
+                       None if wipe is None else int(wipe), None if mutual is None else str(mutual))
