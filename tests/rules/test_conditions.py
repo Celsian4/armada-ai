@@ -1,13 +1,14 @@
 import pytest
 
 from armada.data.cards import load_ship_card
-from armada.engine.game import EngineContext, Game
+from armada.engine.game import EngineContext
 from armada.engine.state import ShipState
 from armada.geometry.primitives import Pose
 from armada.rules import conditions, registry
 from armada.rules.conditions import eval_condition, eval_value
 from armada.rulesets.data import game_rules
 from armada.rulesets.loader import RulesetError, load_raw_ruleset
+from tests.rules.helpers import bare_state
 
 RAW = load_raw_ruleset("amg-1.6.0")
 SMALL = load_ship_card("cr90-corvette-a")
@@ -31,12 +32,8 @@ def _other_size_card(size):
 
 def _world(cards_and_ships):
     cards = {c.ship_id: c for c, _ in cards_and_ships}
-    ships = [s for _, s in cards_and_ships]
-    ctx = EngineContext(ruleset=RAW, cards=cards)
-    from tests.rules.test_windows import make_game
-    g = make_game([], cards=cards)
-    g.state.ships[:] = ships
-    return g.state, ctx
+    state = bare_state(ships=[s for _, s in cards_and_ships])
+    return state, EngineContext(ruleset=RAW, cards=cards)
 
 
 def test_size_classes_are_data():

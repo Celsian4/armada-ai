@@ -1,5 +1,4 @@
 import dataclasses
-import random
 from dataclasses import dataclass
 
 import pytest
@@ -7,11 +6,12 @@ import pytest
 from armada.data.cards import load_ship_card
 from armada.engine.events import Event
 from armada.engine.game import EngineContext, Game
-from armada.engine.state import GameState, ShipState
+from armada.engine.state import ShipState
 from armada.engine.steps import Step
 from armada.geometry.primitives import Pose
 from armada.rules import checks, windows
 from armada.rules.windows import DONE, MomentEntry, OpenMoment
+from tests.rules.helpers import bare_state
 
 ATTACK_BINDINGS = (
     ("attacker", 1), ("defender", 2), ("attacking_zone", "front"),
@@ -43,11 +43,7 @@ def provider(*entries):
 
 
 def make_game(steps, entries=(), *, first_player=0, cards=None):
-    state = GameState(
-        ruleset_id="toy", round=1, phase="toy", first_player=first_player, turn_player=0,
-        players=[], ships=[], obstacles=(), decks=[], deck_of_player=(0, 0),
-        stack=list(reversed(steps)), rng=random.Random(1), history=[], events=[], bindings={},
-    )
+    state = bare_state(stack=steps, first_player=first_player)
     ctx = EngineContext(entries_for=provider(*entries), cards=cards or {})
     return Game.from_state(state, ctx)
 
