@@ -1,0 +1,69 @@
+# Every physical measurement used by the code. All lengths in millimetres, angles in degrees.
+# A table with `confirmed = false` holds placeholder values that must be replaced by
+# measurements of the real components. Sources are noted next to each value.
+
+[tolerance]
+confirmed = true          # a modelling choice, not a physical measurement
+epsilon_mm = 1e-6
+
+[limits]
+confirmed = true          # modelling choice: firing arcs are infinite (RRG p.6); clipped to this square for polygon maths
+arc_extent_mm = 100000.0
+
+[range_ruler]
+confirmed = false
+close_mm = 123.5          # placeholder (community figure)
+medium_mm = 186.5         # placeholder (community figure)
+long_mm = 304.8           # the ruler is 1 ft long (RRG p.15); band end positions unconfirmed
+
+[distance]
+confirmed = false
+band_end_mm = [76.5, 124.5, 185.5, 245.0, 304.8]   # placeholders, distance 1..5
+
+[bases.small]
+confirmed = false
+width_mm = 43.0
+length_mm = 71.0
+token_inset_mm = 2.0
+
+[bases.medium]
+confirmed = false
+width_mm = 63.0
+length_mm = 102.0
+token_inset_mm = 2.0
+
+[bases.large]
+confirmed = false
+width_mm = 77.5
+length_mm = 129.0
+token_inset_mm = 2.0
+
+[squadron_base]
+confirmed = false
+diameter_mm = 38.0
+clip_polygon_sides = 32   # modelling choice: polygon used only when clipping a squadron base to a firing arc
+
+[maneuver_tool]
+confirmed = false
+start_length_mm = 60.0                       # guides at the ship to joint 1
+segment_lengths_mm = [60.0, 60.0, 60.0]      # joint 1->2, 2->3, 3->4
+segment_width_mm = 25.0
+click_deg = 22.5                             # yaw per click
+notch_from_front_mm = 0.0                    # guide position behind the base's front edge
+final_heading = "after_joint"                # "after_joint": the yaw at the final joint turns the ship; "before_joint": it does not
+
+[play_area]
+confirmed = true          # sizes from the Rules Reference p.16
+default = "standard"
+
+[play_area.presets.standard]   # 3 ft x 6 ft, central 3 ft x 4 ft setup area
+width_mm = 1828.8
+depth_mm = 914.4
+setup_margin_x_mm = 304.8
+setup_margin_y_mm = 0.0
+
+[play_area.presets.core]       # 3 ft x 3 ft, whole table is the setup area
+width_mm = 914.4
+depth_mm = 914.4
+setup_margin_x_mm = 0.0
+setup_margin_y_mm = 0.0
