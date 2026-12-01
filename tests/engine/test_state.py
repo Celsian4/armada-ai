@@ -1,3 +1,4 @@
+import copy
 import random
 
 from armada.engine.state import DeckState, GameState, PlayerState, ShipState
@@ -27,7 +28,7 @@ def make_state():
 
 
 def snapshot(s):
-    return (s.ships, s.players, s.decks, s.stack, s.rng.getstate(), s.history, s.events, s.bindings)
+    return copy.deepcopy((s.ships, s.players, s.decks, s.stack, s.rng.getstate(), s.history, s.events, s.bindings))
 
 
 def test_clone_equal():
