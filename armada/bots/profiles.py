@@ -1,0 +1,185 @@
+"""Bot profiles and habit thresholds, loaded from ``armada/data/bots``.
+
+A profile file names its habits file and holds the search settings. Every number a bot uses comes from these files;
+unknown or missing keys raise ``ValueError`` naming the file and key.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+
+from armada.data.config import DATA_DIR
+
+BOTS_DIR = DATA_DIR / "bots"
+CUTOFFS = ("round_end", "game_end")
+
+
+@dataclass(frozen=True)
+class HabitConfig:
+    engage_distance_band: int  # distance band index at or below which an enemy counts as "in range" for dial choice
+    repair_shield_fraction: float
+    edge_margin_mm: float
+    brace_damage_threshold: int
+    token_order: tuple[str, ...]
+    accuracy_order: tuple[str, ...]
+    pass_when_nothing_useful: bool
+    dial_far: str
+    dial_near: str
+    dial_repair: str
+
+    def __hash__(self) -> int:
+        return hash(self.token_order)
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    iterations: int
+    exploration: float
+    temperature: float  # 0 means most-visited
+    playout_policy: str
+    evaluator: str
+    dial_guesser: str
+    cutoff: str  # "round_end" or "game_end"
+    reward_scale: float
+    habit_only: tuple[str, ...]
+    time_cap_s: float | None
+    weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
+
+    def __hash__(self) -> int:  # the weights mapping is not hashable
+        return hash((self.iterations, self.playout_policy, self.evaluator, self.cutoff))
+
+
+@dataclass(frozen=True)
+class BotProfile:
+    name: str
+    search: SearchConfig
+    habits: HabitConfig
+
+
+def _read(path: Path) -> dict:
+    try:
+        with path.open("rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+
+def _check_keys(table: dict, path: Path, where: str, required: set[str], optional: frozenset[str] = frozenset()) -> None:
+    for key in table:
+        if key not in required | optional:
+            raise ValueError(f"{path}: unknown key {where}{key!r}")
+    for key in sorted(required - table.keys()):
+        raise ValueError(f"{path}: missing key {where}{key!r}")
+
+
+def _typed(table: dict, path: Path, key: str, kind: type, where: str = "") -> object:
+    value = table[key]
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) if kind is float else isinstance(value, kind)
+    if kind is int and isinstance(value, bool):
+        ok = False
+    if not ok:
+        raise ValueError(f"{path}: key {where}{key!r} must be {kind.__name__}, got {value!r}")
+    return float(value) if kind is float else value
+
+
+def _strings(table: dict, path: Path, key: str, where: str = "") -> tuple[str, ...]:
+    value = table[key]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError(f"{path}: key {where}{key!r} must be a list of strings, got {value!r}")
+    return tuple(value)
+
+
+def _resolve(name_or_path: str | Path) -> Path:
+    p = Path(name_or_path)
+    if isinstance(name_or_path, str) and p.parent == Path(".") and p.suffix == "":
+        return BOTS_DIR / f"{name_or_path}.toml"
+    return p
+
+
+def load_habits(path: Path | None = None) -> HabitConfig:
+    path = path or BOTS_DIR / "habits.toml"
+    raw = _read(path)
+    fields = {f for f in HabitConfig.__dataclass_fields__}
+    _check_keys(raw, path, "", fields)
+    for key in ("engage_distance_band", "brace_damage_threshold"):
+        _typed(raw, path, key, int)
+    for key in ("repair_shield_fraction", "edge_margin_mm"):
+        _typed(raw, path, key, float)
+    _typed(raw, path, "pass_when_nothing_useful", bool)
+    for key in ("dial_far", "dial_near", "dial_repair"):
+        _typed(raw, path, key, str)
+    if raw["engage_distance_band"] < 0:
+        raise ValueError(f"{path}: key 'engage_distance_band' must be >= 0")
+    if raw["edge_margin_mm"] < 0:
+        raise ValueError(f"{path}: key 'edge_margin_mm' must be >= 0")
+    if raw["brace_damage_threshold"] < 0:
+        raise ValueError(f"{path}: key 'brace_damage_threshold' must be >= 0")
+    if not 0 <= raw["repair_shield_fraction"] <= 1:
+        raise ValueError(f"{path}: key 'repair_shield_fraction' must be between 0 and 1")
+    return HabitConfig(
+        engage_distance_band=raw["engage_distance_band"],
+        repair_shield_fraction=float(raw["repair_shield_fraction"]),
+        edge_margin_mm=float(raw["edge_margin_mm"]),
+        brace_damage_threshold=raw["brace_damage_threshold"],
+        token_order=_strings(raw, path, "token_order"),
+        accuracy_order=_strings(raw, path, "accuracy_order"),
+        pass_when_nothing_useful=raw["pass_when_nothing_useful"],
+        dial_far=raw["dial_far"],
+        dial_near=raw["dial_near"],
+        dial_repair=raw["dial_repair"],
+    )
+
+
+def _load_search(raw: dict, path: Path) -> SearchConfig:
+    fields = set(SearchConfig.__dataclass_fields__)
+    _check_keys(raw, path, "search.", fields - {"time_cap_s"}, frozenset({"time_cap_s"}))
+    _typed(raw, path, "iterations", int, "search.")
+    for key in ("exploration", "temperature", "reward_scale"):
+        _typed(raw, path, key, float, "search.")
+    for key in ("playout_policy", "evaluator", "dial_guesser", "cutoff"):
+        _typed(raw, path, key, str, "search.")
+    if raw["iterations"] < 1:
+        raise ValueError(f"{path}: key 'search.iterations' must be >= 1")
+    if raw["temperature"] < 0:
+        raise ValueError(f"{path}: key 'search.temperature' must be >= 0")
+    if raw["reward_scale"] <= 0:
+        raise ValueError(f"{path}: key 'search.reward_scale' must be > 0")
+    if raw["cutoff"] not in CUTOFFS:
+        raise ValueError(f"{path}: key 'search.cutoff' must be one of {CUTOFFS}, got {raw['cutoff']!r}")
+    time_cap = _typed(raw, path, "time_cap_s", float, "search.") if "time_cap_s" in raw else None
+    if time_cap is not None and time_cap <= 0:
+        raise ValueError(f"{path}: key 'search.time_cap_s' must be > 0")
+    weights = raw["weights"]
+    if not isinstance(weights, dict):
+        raise ValueError(f"{path}: key 'search.weights' must be a table")  # noqa: TRY004
+    for key in weights:
+        _typed(weights, path, key, float, "search.weights.")
+    return SearchConfig(
+        iterations=raw["iterations"],
+        exploration=float(raw["exploration"]),
+        temperature=float(raw["temperature"]),
+        playout_policy=raw["playout_policy"],
+        evaluator=raw["evaluator"],
+        dial_guesser=raw["dial_guesser"],
+        cutoff=raw["cutoff"],
+        reward_scale=float(raw["reward_scale"]),
+        habit_only=_strings(raw, path, "habit_only", "search."),
+        time_cap_s=time_cap,
+        weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
+    )
+
+
+def load_profile(name_or_path: str | Path) -> BotProfile:
+    path = _resolve(name_or_path)
+    raw = _read(path)
+    _check_keys(raw, path, "", {"habits", "search"})
+    _typed(raw, path, "habits", str)
+    if not isinstance(raw["search"], dict):
+        raise ValueError(f"{path}: key 'search' must be a table")  # noqa: TRY004
+    # a bare name resolves beside the profile file, so a copied profile carries its own habits
+    habits_path = path.parent / (raw["habits"] if raw["habits"].endswith(".toml") else f"{raw['habits']}.toml")
+    return BotProfile(name=path.stem, search=_load_search(raw["search"], path), habits=load_habits(habits_path))

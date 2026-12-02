@@ -1,0 +1,20 @@
+# Beginner bot profile: a small-budget ISMCTS search with the habit bot playing games out.
+# Every value is a first guess, to be tuned with the arena and the benchmark.
+
+habits = "habits"                 # habits file, resolved like a profile name
+
+[search]
+iterations = 60                   # search iterations per searched decision
+exploration = 0.7                 # UCB exploration constant
+temperature = 0.5                 # root choice temperature; 0 picks the most visited option
+playout_policy = "habit"
+evaluator = "material"
+dial_guesser = "uniform"
+cutoff = "round_end"              # "round_end" or "game_end"
+reward_scale = 100.0              # divides raw score differences into a bounded reward
+habit_only = []                   # decision kinds answered by the habit policy without search
+# time_cap_s is optional: leave it out for no wall-clock cap
+
+[search.weights]                  # evaluator weights
+damage = 1.0
+shields = 0.25

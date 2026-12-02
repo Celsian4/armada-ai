@@ -1,0 +1,13 @@
+# Habit thresholds and preferences for the habit bot (and the beginner's playouts).
+# Every value is a first guess, to be tuned with the arena and the benchmark.
+
+engage_distance_band = 2          # an enemy at this distance band or closer counts as "in range" for the dial choice
+repair_shield_fraction = 0.34     # repair when a hull zone's shields fall to this fraction of their maximum or lower
+edge_margin_mm = 50.0             # keep a ship's end position at least this far from the table edge
+brace_damage_threshold = 3        # spend a defense token once the incoming damage reaches this much
+token_order = ["brace", "redirect", "evade"]      # defense tokens to spend first, in order
+accuracy_order = ["brace", "redirect", "evade"]   # defense tokens to lock with accuracy results first, in order
+pass_when_nothing_useful = true   # pass the activation instead of choosing a pointless option
+dial_far = "navigate"             # command dial while the closest enemy is out of range
+dial_near = "concentrate_fire"    # command dial once an enemy is in range
+dial_repair = "repair"            # command dial when shields are low
