@@ -261,3 +261,38 @@ def test_page_hover_ghost_previews_and_course_branch_asks(page, server):
     page.click("#branch-ok")
     expect(page.locator("#cursor")).to_have_text(f"{sc['cursor'] + 1} / {sc['cursor'] + 1}")
     assert server.session.record().answers[-1] == ("course", tuple(other["clicks"]), other["side"])
+
+
+def test_banner_says_whose_turn_and_help_toggles(page, server):
+    banner = page.locator("#banner")
+    help_panel = page.locator("#help")
+    expect(help_panel).to_be_visible()  # first load
+    page.click("#help-close")
+    expect(help_panel).to_be_hidden()
+    page.click("#help-toggle")
+    expect(help_panel).to_be_visible()
+    page.click("#help-toggle")
+    expect(help_panel).to_be_hidden()
+
+    _new_game(page, [HUMAN, BOT])
+    expect(banner).to_have_text("Your turn (P0): choose in the Decision box below")
+    expect(page.locator("#decision")).to_have_class("panel your-turn")
+
+    _new_game(page, [BOT, BOT])
+    expect(banner).to_contain_text("Bot's turn (P0, random): press > to step or Play to run")
+    expect(page.locator("#decision")).not_to_have_class("panel your-turn")
+    page.click("#btn-forward")
+    page.click("#btn-back")
+    expect(banner).to_contain_text("Replaying step 0 of 1: press > to continue")
+
+
+def test_layout_holds_after_help_is_dismissed(page):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.click("#help-close")
+    expect(page.locator("#help")).to_be_hidden()
+    viewport_h = page.viewport_size["height"]
+    table = page.locator("#table").bounding_box()
+    bar = page.locator("#bar").bounding_box()
+    assert table["height"] > viewport_h / 2
+    assert bar["y"] + bar["height"] >= viewport_h - 1
+    page.screenshot(path="/tmp/claude-0/-home-user/e999d9cc-c366-52cd-9b23-3e95abbd0e7f/scratchpad/start3.png")

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+import warnings
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 
+from armada.data.config import UnconfirmedMeasurementWarning
 from armada.display.config import load_display_config
 from armada.display.server import (DEFAULT_RULESET, DEFAULT_SCENARIO, DEFAULT_SEED, DEFAULT_SEATS, DisplayServer,
                                    make_server)
@@ -34,10 +36,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     config = load_display_config()
     try:
-        if args.record is not None:
-            session = Session.from_record(GameRecord.from_json(args.record.read_text()), config, args.seats)
-        else:
-            session = Session.new(args.ruleset, args.scenario, args.seed, args.seats or DEFAULT_SEATS, config)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UnconfirmedMeasurementWarning)
+            if args.record is not None:
+                session = Session.from_record(GameRecord.from_json(args.record.read_text()), config, args.seats)
+            else:
+                session = Session.new(args.ruleset, args.scenario, args.seed, args.seats or DEFAULT_SEATS, config)
+        for w in caught:  # anything but the placeholder note keeps its normal warning
+            if not issubclass(w.category, UnconfirmedMeasurementWarning):
+                warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        placeholders = sum(issubclass(w.category, UnconfirmedMeasurementWarning) for w in caught)
+        if placeholders:
+            print(f"note: {placeholders} measurements are placeholders (confirmed = false)", flush=True)
+        warnings.filterwarnings("ignore", category=UnconfirmedMeasurementWarning)  # New game / Load: already noted
     except (ValueError, KeyError, OSError, RulesetError) as e:
         print(f"armada.display: {e}", file=sys.stderr)
         return 2

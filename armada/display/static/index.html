@@ -23,8 +23,21 @@
     <button id="load-go" type="button" disabled>Load</button>
     <button id="save-record" type="button">Save record</button>
   </div>
+  <button id="help-toggle" type="button" title="How to play" aria-expanded="false">?</button>
   <div id="status" role="status"></div>
 </header>
+<section id="help" class="panel" hidden>
+  <button id="help-close" type="button" title="Dismiss">Dismiss</button>
+  <strong>How to play</strong>
+  <ul>
+    <li>The game starts at once, with the seats shown in the top bar. The banner says whose turn it is.</li>
+    <li>Answer prompts in the Decision box (outlined when it is your turn).</li>
+    <li>Moving a ship: use the -/+ buttons for each joint, pick the tool side, then press Confirm course.</li>
+    <li>A bot decides when you press &gt; (one step) or Play (keeps going).</li>
+    <li>New game: pick scenario, seed and seats, then press Start.</li>
+    <li>View as P0, P1 or everything in the bottom bar. Save record and Load keep and reopen a game.</li>
+  </ul>
+</section>
 
 <main id="main">
   <section id="table-wrap">
@@ -43,6 +56,7 @@
   </section>
 
   <aside id="side">
+    <div id="banner" class="panel" data-testid="banner" role="status"></div>
     <div id="summary" class="panel"></div>
     <div id="decision" class="panel"></div>
     <div id="ships" class="panel"></div>

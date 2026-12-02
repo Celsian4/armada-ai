@@ -33,4 +33,4 @@ obstacle_fill_opacity = 0.5
 targeting_radius = 3                # mm
 ship_context_keys = ["ship", "attacker", "defender"]  # decision context keys that name a ship (hover highlight)
 # Panels (CSS values, set as --ui-<key> custom properties)
-ui = { background = "#15191e", panel = "#1f252c", text = "#e6e6e6", muted = "#9aa4ae", border = "#38414b", accent = "#f1c40f", warning = "#e67e22", error = "#e74c3c", font_size = "14px", small_font_size = "12px", sidebar_width = "400px" }
+ui = { background = "#15191e", panel = "#1f252c", text = "#e6e6e6", muted = "#9aa4ae", border = "#38414b", accent = "#f1c40f", your_turn = "#2ecc71", bot_turn = "#2c6fbb", replay_turn = "#e67e22", over_turn = "#9b59b6", warning = "#e67e22", error = "#e74c3c", font_size = "14px", small_font_size = "12px", sidebar_width = "400px" }

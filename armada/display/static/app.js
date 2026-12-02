@@ -395,6 +395,7 @@ function tick() {
 function render() {
   S.highlight = new Set(); // the hovered element is redrawn, so its mouseleave never comes
   renderTable();
+  renderBanner();
   renderSummary();
   renderDecision();
   renderShips();
@@ -593,6 +594,54 @@ function contextShips(pending) {
 }
 
 // ---------- drawing: panels ----------
+
+const HELP_KEY = "armada-display-help-dismissed";
+
+function helpDismissed() {
+  try { return localStorage.getItem(HELP_KEY) === "1"; } catch (e) { return false; }
+}
+
+function setHelp(open, remember) {
+  $("help").hidden = !open;
+  $("help-toggle").setAttribute("aria-expanded", String(open));
+  if (remember) {
+    try { localStorage.setItem(HELP_KEY, open ? "0" : "1"); } catch (e) { /* storage unavailable */ }
+  }
+}
+
+// What happens next, as (text, ui colour key, state name).
+function bannerState(sc) {
+  const p = sc.pending;
+  if (sc.game_over) {
+    const r = sc.result;
+    const text = !r ? "Game over" : r.winner === null ? "Game over: draw" : `Game over: P${r.winner} wins by ${r.margin}`;
+    return [text, "over_turn", "over"];
+  }
+  if (sc.cursor < sc.length) {
+    return [`Replaying step ${sc.cursor} of ${sc.length}: press > to continue`, "replay_turn", "replay"];
+  }
+  if (sc.waiting_for_human) {
+    return [`Your turn (P${p.player}): choose in the Decision box below`, "your_turn", "human"];
+  }
+  if (p && p.type === "decision" && sc.seats[p.player] === HUMAN) {
+    return [`Forced move for you (P${p.player}): press >`, "your_turn", "forced"];
+  }
+  if (p && p.type === "decision") {
+    return [`Bot's turn (P${p.player}, ${sc.seats[p.player]}): press > to step or Play to run`, "bot_turn", "bot"];
+  }
+  if (p) return ["Chance next: press > to resolve it", "bot_turn", "chance"];
+  return ["Nothing pending", "bot_turn", "idle"];
+}
+
+function renderBanner() {
+  const sc = S.scene;
+  const [text, colour, state] = bannerState(sc);
+  const box = $("banner");
+  box.textContent = text;
+  box.dataset.state = state;
+  box.style.setProperty("--banner-colour", `var(--ui-${colour})`);
+  $("decision").classList.toggle("your-turn", state === "human");
+}
 
 function renderSummary() {
   const sc = S.scene;
@@ -809,6 +858,9 @@ function buildStaticControls() {
       applyOverlays();
     } }), ` ${name}`)));
 
+  $("help-toggle").addEventListener("click", () => setHelp($("help").hidden, true));
+  $("help-close").addEventListener("click", () => setHelp(false, true));
+  setHelp(!helpDismissed(), false);
   $("new-form").addEventListener("submit", newGame);
   $("load-file").addEventListener("change", pickRecordFile);
   $("load-go").addEventListener("click", loadRecord);
