@@ -1,6 +1,6 @@
 # Beginner bot design
 
-Date: 2026-12-02. Status: for Carter's review.
+Date: 2026-12-02. Status: approved by Carter 2026-12-02.
 Related: [rules engine design](2026-12-01-rules-engine-design.md) (sections 9 and 10: observations,
 `determinize`, seats).
 
