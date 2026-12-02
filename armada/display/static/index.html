@@ -1,3 +1,73 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Armada display</title></head>
-<body><p>Armada display placeholder.</p></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Armada display</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="header">
+  <form id="new-form" class="group">
+    <strong>New game</strong>
+    <label>scenario <select id="new-scenario"></select></label>
+    <label>ruleset <select id="new-ruleset"></select></label>
+    <label>seed <input id="new-seed" type="number" value="0" step="1"></label>
+    <span id="seat-pickers"></span>
+    <button id="new-start" type="submit">Start</button>
+  </form>
+  <div class="group">
+    <label class="file">Load record <input id="load-file" type="file" accept=".json,application/json"></label>
+    <span id="load-name" class="muted"></span>
+    <button id="load-go" type="button" disabled>Load</button>
+    <button id="save-record" type="button">Save record</button>
+  </div>
+  <div id="status" role="status"></div>
+</header>
+
+<main id="main">
+  <section id="table-wrap">
+    <svg id="table" xmlns="http://www.w3.org/2000/svg">
+      <defs><clipPath id="play-clip" clipPathUnits="userSpaceOnUse"><rect id="play-clip-rect"></rect></clipPath></defs>
+      <!-- world frame: y up, flipped once here; every layer draws received millimetre coordinates -->
+      <g id="world">
+        <g id="layer-area"></g>
+        <g id="layer-obstacles"></g>
+        <g id="layer-ships"></g>
+        <g id="layer-trace"></g>
+        <g id="layer-ghosts"></g>
+        <g id="layer-tool"></g>
+      </g>
+    </svg>
+  </section>
+
+  <aside id="side">
+    <div id="summary" class="panel"></div>
+    <div id="decision" class="panel"></div>
+    <div id="ships" class="panel"></div>
+    <div class="panel">
+      <h3>Event log <span class="muted">(latest first)</span></h3>
+      <ol id="events" reversed></ol>
+    </div>
+  </aside>
+</main>
+
+<footer id="bar">
+  <div class="group">
+    <button id="btn-start" type="button" title="start">|&lt;</button>
+    <button id="btn-back" type="button" title="back one step">&lt;</button>
+    <button id="btn-forward" type="button" title="forward one step">&gt;</button>
+    <button id="btn-end" type="button" title="end of the timeline">&gt;|</button>
+    <button id="btn-play" type="button">Play</button>
+    <label>speed <select id="speed"></select> /s</label>
+    <span>step <span id="cursor" data-testid="cursor"></span></span>
+    <label>round <select id="round-jump"></select></label>
+  </div>
+  <div class="group" id="view-group">view as <span id="view-buttons"></span></div>
+  <div class="group" id="overlay-group">overlays <span id="overlay-boxes"></span></div>
+</footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

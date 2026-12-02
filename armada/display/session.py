@@ -148,6 +148,11 @@ class Session:
         return dict(self._rounds)
 
     @property
+    def recorded_answer(self) -> Hashable | None:
+        """The answer recorded at the cursor, or None at the timeline's end."""
+        return self._answers[self.cursor] if self.cursor < self.length else None
+
+    @property
     def course_log(self) -> dict[int, CourseEntry]:
         return dict(self._course_log)
 

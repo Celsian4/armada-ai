@@ -230,3 +230,22 @@ def test_pending_course_flags_ship(config):
 def test_bad_view_is_an_error(sessions, view):
     with pytest.raises(ValueError):
         scene(sessions[0], view)
+
+
+def test_recorded_option_inside_timeline_only_when_visible(sessions):
+    """Inside the timeline the scene names the option recorded at the cursor (the page confirms a different
+    answer before branching); at the end, at a chance, or for a decision hidden from the viewer it is None."""
+    s = sessions[1]
+    seen = 0
+    for _ in _positions(s):
+        p = s.game.current()
+        for view in VIEWS:
+            out = scene(s, view)
+            pend = out["pending"]
+            if s.cursor == s.length or not isinstance(p, Decision) or pend["options"] is None:
+                assert out["recorded_option"] is None
+                continue
+            recorded = s.recorded_answer
+            assert out["recorded_option"] == next(i for i, o in enumerate(p.options) if o.payload == recorded)
+            seen += 1
+    assert seen

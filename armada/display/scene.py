@@ -31,13 +31,18 @@ ALL: Literal["all"] = "all"
 
 
 def scene(session: Session, view: View) -> dict[str, Any]:
-    """The session's position at its cursor as ``view`` sees it, with the timeline around it."""
+    """The session's position at its cursor as ``view`` sees it, with the timeline around it.
+
+    ``recorded_option`` is the index of the option recorded at the cursor inside the timeline (the page asks
+    before an answer that differs from it discards the later steps); None at the end, at a chance, or when the
+    viewer is not sent the options."""
     out: dict[str, Any] = {
         "view": view, "cursor": session.cursor, "length": session.length,
         "rounds": [[r, i] for r, i in sorted(session.rounds.items())], "seats": list(session.seats),
         "waiting_for_human": session.waiting_for_human(),
     }
     out.update(game_scene(session.game, view, _last_course(session)))
+    out["recorded_option"] = _recorded_option(session, out["pending"])
     return out
 
 
@@ -88,6 +93,15 @@ def _last_course(session: Session) -> CourseEntry | None:
     log = session.course_log
     before = [i for i in log if i < session.cursor]
     return log[max(before)] if before else None
+
+
+def _recorded_option(session: Session, pending: dict[str, Any] | None) -> int | None:
+    """The index of the option recorded at the cursor, when the viewer is sent the options; else None."""
+    p = session.game.current()
+    if session.cursor >= session.length or not isinstance(p, Decision) or not pending or pending["options"] is None:
+        return None
+    recorded = session.recorded_answer
+    return next((i for i, o in enumerate(p.options) if o.payload == recorded), None)
 
 
 def _true_view(s: ShipState) -> ShipView:
