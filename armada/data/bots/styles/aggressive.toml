@@ -1,14 +1,13 @@
-# Aggressive: damage dealt is worth more than damage taken; keeps flying at the enemy instead of stopping.
-# Tuned 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
-# alternating): wins 4-16, mean destroyed 8.8, lost 36.3 (total 45.1), damage dealt 1.95 per game.
+# Aggressive: damage dealt is worth more than damage taken; flies straight at the enemy.
+# Tuned 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against the
+# neutral beginner on core_learn (seed 0, sides alternating): wins 9-11, mean destroyed 27.95, lost 46.65 (total 74.6),
+# damage dealt 3.5 per game (neutral against itself: total 53.25; hyperaggressive: 91.3).
+# Tried on the same seeds: speed and course both searched, 63.5 (39.05 over seeds 20-39, where neutral totals 32.3);
+# that with aggression 0.75, 56.3; with threat weight 4, 54.85; speed by habit too, 92.7 (as hyperaggressive); speed
+# by habit and course searched, 64.45; the Task 6 file (speed and course by habit, never navigate), 39.55.
 label = "Aggressive"
 order = 3
 
 [search]
 aggression = 0.5
-habit_only = ["set_dial", "change_speed", "course"]  # course by habit, towards the nearest enemy (as hyperaggressive)
-
-[habits]
-dial_far = "concentrate_fire"     # never navigate, so ships keep their starting speed. With navigate and the habit's
-                                  # speed rule (speeding up out of range) it played like hyperaggressive: total 96.6,
-                                  # 93.8 over seeds 20-39, at engage_distance_band 3 or 5
+habit_only = ["set_dial", "course"]  # course by habit, towards the nearest enemy; speed stays searched

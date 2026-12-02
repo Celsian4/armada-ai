@@ -18,7 +18,13 @@ option" next to the seat picker, not as separate bots, and picked approach A (st
 1. Five styles, hyperpassive, passive, neutral, aggressive and hyperaggressive (Carter added the two extremes on
    2026-12-02: hyperaggressive is aggression = 1, hyperpassive is aggression = −1), selectable for the habit and beginner bots in the display (a
    second dropdown beside each seat), in `--seats`, and in the arena.
-2. Neutral plays exactly as the bots do today.
+2. ~~Neutral plays exactly as the bots do today.~~ Changed by Carter's choice on 2026-12-02 (Task 7): measuring the
+   styles showed the neutral beginner never engaged. Its search is cut off at round end, and nothing a ship's speed
+   or course does shows before then, so all speeds tied and it picked the first, speed 0: against itself no ship was
+   damaged in 20 games, and the passive styles could not be told apart from it. Carter chose to fix neutral's
+   passivity too, accepting that neutral plays differently from before. The evaluator now credits each side with
+   the damage its ships threaten next round (`threat` in `[search.weights]`), so neutral closes in and fights.
+   Neutral is still aggression 0 and still the plain `beginner` seat.
 3. Aggressive bots trade damage more readily and close in sooner; passive bots protect their ships and hang back.
    The difference shows up in measured play (damage dealt and total points scored per game), not just in config.
 4. Styles are data: one small file per style. Adding a fourth style is adding a file.
@@ -131,7 +137,7 @@ The arena reports, per seat, the mean points it destroyed and lost (the final sc
 (damage cards on enemy ships plus the hull of enemy ships destroyed, read from the final game state; no engine
 change), besides wins and margin. Each style is measured against the neutral beginner, about 20 games per style,
 with sides alternating. Tuning aims for the five styles to be ordered: each more aggressive style destroys and
-loses more than the one before it; neutral unchanged from today. Results go in the style files' comments and the PR, as the beginner's
+loses more than the one before it (neutral changed on 2026-12-02: see section 2, goal 2). Results go in the style files' comments and the PR, as the beginner's
 tuning did. A slow test checks the ordering of the total score across the five styles over fixed seeds,
 with thresholds kept in the test data file.
 
@@ -140,7 +146,8 @@ with thresholds kept in the test data file.
 - The habit bot gets styles too, through the same habit overrides (it has no search, so `aggression` doesn't
   apply to it).
 - The bot assumes its opponent plays neutral (`opponent_aggression = 0` in the profile).
-- Neutral is sent as the plain seat name, so nothing about today's games changes.
+- Neutral is sent as the plain seat name, so seat names and records are unchanged. (Neutral's play itself changed
+  on 2026-12-02 by Carter's choice: see section 2, goal 2.)
 - If the styles can't be told apart within the time target after tuning, ship the best separation found, set the
   test thresholds to what is honestly achieved, and report it rather than slow the bot down.
 - The runner and arena reject `human` (it needs the browser).

@@ -33,10 +33,16 @@ def test_aggressive_overrides_apply():
     style = load_style("aggressive")
     profile = styled_profile("beginner", "aggressive")
     assert profile.search.aggression == style.search["aggression"]
+    assert profile.search.habit_only == tuple(style.search["habit_only"])
+    assert profile.search.iterations == load_profile("beginner").search.iterations
+
+
+def test_style_habit_overrides_apply():
+    style = load_style("passive")
+    profile = styled_profile("beginner", "passive")
     key, value = next(iter(style.habits.items()))
     assert getattr(profile.habits, key) == value
-    assert getattr(styled_habits("aggressive"), key) == value
-    assert profile.search.iterations == load_profile("beginner").search.iterations
+    assert getattr(styled_habits("passive"), key) == value
 
 
 def test_hyper_styles_fix_aggression_at_the_extremes():

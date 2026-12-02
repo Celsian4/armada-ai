@@ -1,9 +1,8 @@
 # Passive: damage taken costs more than damage dealt pays.
-# Measured 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
-# alternating): no ship damaged on either side (total 0.0), as neutral against itself. The neutral beginner stops its
-# ships and never closes in, so a style cannot score less against it.
-# Against the aggressive beginner (20 games, seed 0), where neutral totals 49.2 (destroyed 44.8, lost 4.4, damage
-# dealt 5.25): wins 15-5, destroyed 28.4, lost 10.9 (total 39.2), damage dealt 3.6.
+# Measured 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against
+# the neutral beginner on core_learn (seed 0, sides alternating): wins 6-14, mean destroyed 4.25, lost 11.0 (total
+# 15.25), damage dealt 0.55 per game; a ship damaged in 6 of 20 games (hyperpassive: total 7.1; neutral against
+# itself: 53.25).
 label = "Passive"
 order = 1
 

@@ -1,6 +1,7 @@
 # Hyperaggressive: ignores its own losses entirely.
-# Tuned 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
-# alternating): wins 10-10, mean destroyed 50.5, lost 50.5 (total 101.0), damage dealt 6.35 per game.
+# Measured 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against
+# the neutral beginner on core_learn (seed 0, sides alternating): wins 4-16, mean destroyed 19.55, lost 71.75 (total
+# 91.3), damage dealt 3.2 per game (aggressive: total 74.6).
 label = "Hyperaggressive"
 order = 4
 

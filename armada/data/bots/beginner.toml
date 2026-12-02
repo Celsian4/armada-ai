@@ -1,6 +1,7 @@
 # Beginner bot profile: a small-budget ISMCTS search with the habit bot playing games out.
 # Tuned 2026-12-02 with armada.bots.arena (20-game matchups on core_learn) and the speed benchmark; values not
-# mentioned in the comments below are the first guesses, unchanged.
+# mentioned in the comments below are the first guesses, unchanged. The iterations, temperature and habit_only
+# measurements predate the threat weight (added 2026-12-02, Task 7, by Carter's choice to make neutral engage).
 
 habits = "habits"                 # habits file, resolved like a profile name
 
@@ -27,3 +28,10 @@ habit_only = ["set_dial"]         # decision kinds answered by the habit policy 
 [search.weights]                  # evaluator weights
 damage = 1.0
 shields = 0.25
+threat = 2.0                      # credit per point of expected damage (in fleet points) each side's ships threaten
+                                  # next round from where they stand. Without it the round-end cutoff hid any gain
+                                  # from moving and the beginner stopped its ships: against itself (20 games, seed 0)
+                                  # no ship was damaged. Measured 2026-12-02 against itself, games with a ship damaged:
+                                  # 0.5: 2/20; 1.0: 12/20; 2.0: 17/20; 3.0: 16/20. At 2.0: beats random 6-0 (+42.7 over
+                                  # 6 games) and the habit bot 14-6 (+22.1 over 20; 3.0 drew 10-10, +9.2); 315 ms mean
+                                  # per searched decision (264 ms without it)

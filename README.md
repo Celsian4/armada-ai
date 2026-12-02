@@ -34,8 +34,9 @@ ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benc
 
 ### Play styles
 
-The habit and beginner bots each come in five play styles: `hyperpassive`, `passive`, `neutral` (the bot as it
-always played), `aggressive` and `hyperaggressive`. Aggressive bots close in and trade fire; passive ones hang back
+The habit and beginner bots each come in five play styles: `hyperpassive`, `passive`, `neutral` (the plain
+bot: it closes in and fights, as it has since 2026-12-02, when its search learned to value the damage its ships
+threaten), `aggressive` and `hyperaggressive`. Aggressive bots close in and trade fire; passive ones hang back
 and protect their ships. To pick one:
 
 - **Display:** the style dropdown beside each seat picker (neutral by default).

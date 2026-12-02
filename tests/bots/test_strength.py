@@ -111,6 +111,14 @@ def test_beginner_matches_habit():
 
 
 @pytest.mark.slow
+def test_neutral_beginner_engages_itself():
+    """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships)."""
+    t = STRENGTH["beginner_mirror"]
+    result = arena("beginner", "beginner", games=t["games"], seed=t["seed"])
+    assert sum(result.damage_dealt) >= t["min_mean_damage"], result
+
+
+@pytest.mark.slow
 def test_styles_ordered_by_total_score():
     """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
     t = STRENGTH["style_ordering"]
