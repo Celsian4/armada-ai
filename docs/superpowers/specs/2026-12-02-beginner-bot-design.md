@@ -192,6 +192,9 @@ Intermediate and advanced can register better evaluators by name.
 - `HabitSeat(seed, config)` and `SearchSeat(seed, profile)`, both implementing `choose` and `begin_game`.
 - The runner CLI's `--seats` gains `habit` and `beginner` alongside `random` and `terminal`, so
   `python -m armada.seats.runner --seats terminal beginner` plays against it.
+- The display thread is adding a seat registry (`armada/seats/registry.py` + `armada/seats/seats.toml`, name ->
+  `"module:factory"`, called as `factory(seed=int, player=int)`). The bots register `habit` and `beginner` there with
+  factories that load their default data. Whichever branch merges second adds its lines to that file.
 - An `armada.bots.arena` command plays many games between two seat kinds with fixed seeds and prints wins and
   average margin, for tuning and for tests.
 
