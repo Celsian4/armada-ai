@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import replace
+
+import pytest
+
+from armada.bots.habits import (
+    RULES,
+    expected_damage,
+    habit_choice,
+    nearest_enemy_distance,
+)
+from armada.bots.profiles import load_habits
+from armada.data.cards import BATTERY_COLORS
+from armada.engine.steps import Chance, Decision, Option
+from armada.geometry.ranges import distance_band_of
+from armada.rules.attack import ATTACK
+from armada.rules.blocks import CHOOSE_NONE
+from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
+from armada.rules.flow.attack import NO_CRITICAL, STANDARD
+from armada.rules.flow.ship_phase import PASS
+from armada.rules.windows import DONE
+
+CFG = load_habits()
+
+
+def ask(g, d, seed=0):
+    answer = habit_choice(g, d, CFG, random.Random(seed))
+    assert answer in [o.payload for o in d.options]
+    return answer
+
+
+def ship_of(g, d):
+    return next(s for s in g.state.ships if s.uid == dict(d.context)["ship"])
+
+
+def pool_of(g, *faces_by_color):
+    """Replace the running attack's pool with (color, face) pairs and return the attack."""
+    g.state.bindings[ATTACK] = replace(g.state.bindings[ATTACK], pool=tuple(faces_by_color), spent_dice=(), damage=None)
+
+
+def faces_with(ctx, hits, crits=0):
+    """A face of the ruleset's dice showing exactly the given hit and crit icons: (color, face)."""
+    for color, spec in ctx.ruleset.dice.dice.items():
+        for face in spec.faces:
+            icons = ctx.ruleset.dice.icons[face]
+            if icons.get("hit", 0) == hits and icons.get("crit", 0) == crits and not icons.get("accuracy", 0):
+                return color, face
+    raise AssertionError("no such face")
+
+
+# ---- helpers ----
+
+def test_nearest_enemy_distance_matches_geometry(game_at):
+    g, d = game_at("set_dial", 0)
+    uid = dict(d.context)["ship"]
+    distance = nearest_enemy_distance(g, uid)
+    assert 0 < distance < math.inf
+    for s in g.state.ships:
+        if s.owner != ship_of(g, d).owner:
+            s.destroyed = True
+    assert nearest_enemy_distance(g, uid) == math.inf
+
+
+def test_expected_damage_reads_dice_data(game_at, ruleset):
+    g, _ = game_at("set_dial", 0)
+    dice = ruleset.dice
+    for i, color in enumerate(BATTERY_COLORS):
+        faces = dice.dice[color].faces
+        mean = sum(dice.icons[f].get("hit", 0) + dice.icons[f].get("crit", 0) for f in faces) / len(faces)
+        one = tuple(int(i == j) for j in range(3))
+        assert expected_damage(g.ctx, one) == pytest.approx(mean)
+    assert expected_damage(g.ctx, (0, 0, 0)) == 0
+    assert expected_damage(g.ctx, (2, 1, 3)) == pytest.approx(
+        2 * expected_damage(g.ctx, (1, 0, 0)) + expected_damage(g.ctx, (0, 1, 0)) + 3 * expected_damage(g.ctx, (0, 0, 1)))
+
+
+# ---- command phase ----
+
+def test_set_dial_far_navigates(game_at):
+    g, d = game_at("set_dial", seed=0)  # opening: fleets far apart
+    band = distance_band_of(nearest_enemy_distance(g, dict(d.context)["ship"]), g.ctx.measurements)
+    assert band is None or band > CFG.engage_distance_band  # the test's premise
+    assert ask(g, d) == CFG.dial_far
+
+
+def test_set_dial_repairs_when_shields_low(game_at):
+    g, d = game_at("set_dial", seed=0)
+    ship = ship_of(g, d)
+    zone = next(z for z, n in g.ctx.cards[ship.card_id].shields.items() if n > 0)
+    ship.shields[zone] = math.floor(CFG.repair_shield_fraction * g.ctx.cards[ship.card_id].shields[zone])
+    assert ask(g, d) == CFG.dial_repair
+
+
+def test_set_dial_engages_when_enemy_in_range(game_at):
+    g, d = game_at("set_dial", seed=0)
+    ship = ship_of(g, d)
+    enemy = next(s for s in g.state.ships if s.owner != ship.owner)
+    enemy.pose = ship.pose  # on top of each other: distance 0
+    assert ask(g, d) == CFG.dial_near
+
+
+def test_set_dial_falls_back_to_first_option_when_command_missing(game_at):
+    g, d = game_at("set_dial", seed=0)
+    other = Decision(d.player, d.kind, d.prompt, tuple(o for o in d.options if o.payload != CFG.dial_far),
+                     d.context)
+    assert ask(g, other) == other.options[0].payload
+
+
+# ---- activation ----
+
+def test_activate_ship_picks_closest_to_an_enemy(game_at):
+    g, d = game_at("activate_ship", seed=0)
+    ships = [o.payload for o in d.options if o.payload != PASS]
+    nearest = min(ships, key=lambda p: nearest_enemy_distance(g, p[1]))
+    assert ask(g, d) == nearest
+
+
+def test_activate_ship_passes_only_when_nothing_useful(game_at):
+    g, d = game_at("activate_ship", seed=0)
+    with_pass = Decision(d.player, d.kind, d.prompt, d.options + (Option(PASS, "pass"),), d.context)
+    assert ask(g, with_pass) != PASS  # ships can still move
+    for s in g.state.ships:
+        s.speed = 0
+        s.pose = s.pose._replace(x=-1e6 if s.owner == 0 else 1e6)  # nobody in anybody's range
+    assert ask(g, with_pass) == PASS
+    never = replace(CFG, pass_when_nothing_useful=False)
+    assert habit_choice(g, with_pass, never, random.Random(0)) != PASS
+    assert ask(g, d) != PASS  # no pass offered: a ship is activated
+
+
+def test_dial_or_token_keeps_useful_dial_and_banks_the_rest(game_at):
+    g, d = game_at("dial_or_token", seed=0)
+    ship = ship_of(g, d)
+    ship.command_tokens.clear()
+    useful = Decision(d.player, d.kind, CFG.dial_far, d.options, d.context)  # far: the far dial is the useful one
+    assert ask(g, useful) == DIAL
+    useless = Decision(d.player, d.kind, CFG.dial_near, d.options, d.context)
+    assert any(o.payload == TOKEN for o in d.options)
+    assert ask(g, useless) == TOKEN
+
+
+def test_use_command_uses_both_halves_when_it_can(game_at):
+    g, d = game_at("use_command", seed=0)
+    both = Decision(d.player, d.kind, d.prompt, (Option(DIAL, DIAL), Option(TOKEN, TOKEN), Option(BOTH, BOTH),
+                                                 Option(NOT_NOW, NOT_NOW)), d.context)
+    assert ask(g, both) == BOTH
+    one = Decision(d.player, d.kind, d.prompt, (Option(TOKEN, TOKEN), Option(NOT_NOW, NOT_NOW)), d.context)
+    assert ask(g, one) == TOKEN
+
+
+def test_discard_command_token_keeps_the_useful_one(game_at):
+    g, d = game_at("discard_command_token", seed=2)
+    useful = CFG.dial_far  # the premise: this ship has no enemy in range
+    commands = [o.payload for o in d.options]
+    assert useful in commands or len(commands) > 1
+    answer = ask(g, d)
+    if useful in commands and len(commands) > 1:
+        assert answer != useful
+
+
+# ---- attack ----
+
+def test_defense_token_spent_over_threshold(game_at):
+    g, d = game_at("spend_defense_token", seed=0)
+    names = {o.label for o in d.options if o.payload != DONE}
+    big = faces_with(g.ctx, 1)
+    pool_of(g, *([big] * CFG.brace_damage_threshold))
+    expected = next(n for n in CFG.token_order if n in names)
+    assert next(o.label for o in d.options if o.payload == ask(g, d)) == expected
+
+
+def test_defense_token_declined_under_threshold(game_at):
+    g, d = game_at("spend_defense_token", seed=0)
+    pool_of(g, faces_with(g.ctx, 1))
+    names = {o.label for o in d.options if o.payload != DONE}
+    eager = [n for n in CFG.token_order if n in names and n in CFG.eager_tokens]
+    answer = ask(g, d)
+    if CFG.brace_damage_threshold > 1:
+        assert (answer == DONE) == (not eager)
+        if eager:
+            assert next(o.label for o in d.options if o.payload == answer) == eager[0]
+    pool_of(g, ("black", "blank"))
+    assert ask(g, d) == DONE  # no damage coming: nothing worth spending
+
+
+def test_defense_token_uses_total_once_made(game_at):
+    g, d = game_at("spend_defense_token", seed=0)
+    pool_of(g, ("black", "blank"))
+    g.state.bindings[ATTACK] = replace(g.state.bindings[ATTACK], damage=CFG.brace_damage_threshold)
+    assert ask(g, d) != DONE
+
+
+def test_accuracy_locks_in_configured_order(game_at):
+    g, d = game_at("spend_accuracy", seed=0)
+    defender = next(s for s in g.state.ships if s.uid == g.state.bindings[ATTACK].defender)
+    locks = {defender.tokens[o.payload[1]][0]: o.payload for o in d.options if o.payload != DONE}
+    expected = next((locks[n] for n in CFG.accuracy_order if n in locks), d.options[0].payload)
+    assert ask(g, d) == expected
+    assert ask(g, d) != DONE
+
+
+def test_critical_effect_takes_the_standard_one(game_at):
+    g, d = game_at("critical_effect", seed=0)
+    assert {o.payload for o in d.options} == {STANDARD, NO_CRITICAL}
+    assert ask(g, d) == STANDARD
+
+
+def test_remove_obstructed_die_drops_the_weakest(game_at):
+    g, d = game_at("remove_obstructed_die", seed=0)
+    value = {o.payload: expected_damage(g.ctx, tuple(int(c == o.payload[1]) for c in BATTERY_COLORS))
+             for o in d.options}
+    assert value[ask(g, d)] == min(value.values())
+
+
+def test_redirect_amount_takes_as_much_as_allowed(game_at):
+    g, d = game_at("redirect_amount", seed=0)
+    assert ask(g, d) == max(o.payload for o in d.options)
+
+
+# ---- block choices and other options ----
+
+def block(game_at, prompt, seeds=range(40)):
+    for seed in seeds:
+        try:
+            for skip in range(6):
+                g, d = game_at("block_choice", seed, skip)
+                if d.prompt == prompt:
+                    return g, d
+        except AssertionError:
+            continue
+    pytest.skip(f"no seed reaches {prompt!r}")
+
+
+def test_redirect_zone_has_the_most_shields(game_at):
+    g, d = block(game_at, "adjacent_hull_zone")
+    defender = next(s for s in g.state.ships if s.uid == g.state.bindings[ATTACK].defender)
+    answer = ask(g, d)
+    assert defender.shields[answer] == max(defender.shields[o.payload] for o in d.options)
+
+
+def test_attack_die_attacker_rerolls_worst_defender_cancels_best(game_at):
+    g, d = block(game_at, "attack_die")
+    a = g.state.bindings[ATTACK]
+    hit, none = faces_with(g.ctx, 1), ("black", "blank")
+    pool = (hit, none, hit, none)
+    pool_of(g, *pool)
+    options = tuple(Option(i, str(i)) for i in range(len(pool)))
+    attacker = next(s for s in g.state.ships if s.uid == a.attacker).owner
+    mine = Decision(attacker, d.kind, d.prompt, options, d.context)
+    theirs = Decision(1 - attacker, d.kind, d.prompt, options, d.context)
+    assert ask(g, mine) == 1  # a die showing nothing
+    assert ask(g, theirs) == 0  # a die showing damage
+    optional = Decision(1 - attacker, d.kind, d.prompt, options + (Option(CHOOSE_NONE, "none"),), d.context)
+    assert ask(g, optional) == 0
+    pool_of(g, none, none)
+    assert ask(g, Decision(1 - attacker, d.kind, d.prompt, options[:2] + (Option(CHOOSE_NONE, "none"),), d.context)) \
+        == CHOOSE_NONE
+
+
+def test_color_in_pool_prefers_the_strongest_die(game_at):
+    g, d = block(game_at, "color_in_pool")
+    value = {o.payload: expected_damage(g.ctx, tuple(int(c == o.payload) for c in BATTERY_COLORS)) for o in d.options}
+    best = ask(g, d)
+    assert value[best] == max(value.values())
+
+
+def test_discard_damage_card_prefers_faceup(game_at):
+    g, d = block(game_at, "discard_damage_card")
+    answer = ask(g, d)
+    if any(o.payload[0] == "faceup" for o in d.options):
+        assert answer[0] == "faceup"
+
+
+def test_spend_points_follows_repair_order(game_at):
+    g, d = game_at("spend_points", seed=0)
+    items = {o.payload[1]: o.payload for o in d.options if o.payload != DONE}
+    assert items
+    expected = next((items[n] for n in CFG.repair_order if n in items), d.options[0].payload)
+    assert ask(g, d) == expected
+
+
+def test_spend_points_stops_when_nothing_is_wanted(game_at):
+    g, d = game_at("spend_points", seed=0)
+    cfg = replace(CFG, repair_order=())
+    assert habit_choice(g, d, cfg, random.Random(0)) == d.options[0].payload
+
+
+def test_use_effect_takes_an_offered_effect(game_at):
+    g, d = game_at("use_effect", seed=1)
+    answer = ask(g, d)
+    assert answer != DONE or all(o.payload == DONE for o in d.options)
+
+
+# ---- the policy as a whole ----
+
+def test_unknown_kind_answers_legally(game_at):
+    g, _ = game_at("set_dial", 0)
+    d = Decision(0, "made_up_kind", "?", (Option("a", "a"), Option("b", "b")))
+    assert habit_choice(g, d, CFG, random.Random(1)) in ("a", "b")
+
+
+def test_unknown_kind_uses_the_given_generator(game_at):
+    g, _ = game_at("set_dial", 0)
+    d = Decision(0, "made_up_kind", "?", tuple(Option(i, str(i)) for i in range(20)))
+    picks = [habit_choice(g, d, CFG, random.Random(s)) for s in range(30)]
+    assert len(set(picks)) > 1
+    assert picks == [habit_choice(g, d, CFG, random.Random(s)) for s in range(30)]
+
+
+def test_every_rule_names_a_registered_kind(ruleset):
+    from armada.rules import registry
+
+    assert set(RULES) <= set(registry.DECISION_KINDS)
+
+
+def play_with_habits(ruleset, seed, rng_seed, limit=None):
+    from armada.engine.setup import new_game
+    from armada.scenarios.scenario import load_scenario
+
+    g = new_game(ruleset, load_scenario("core_learn"), seed)
+    rng, made, kinds = random.Random(rng_seed), [], set()
+    while (p := g.current()) is not None and (limit is None or len(made) < limit):
+        if isinstance(p, Chance):
+            g.resolve_chance()
+            continue
+        answer = habit_choice(g, p, CFG, rng)
+        assert answer in [o.payload for o in p.options], (p.kind, p.prompt, answer)
+        made.append(answer)
+        kinds.add(p.kind)
+        g.apply(answer)
+    return made, kinds, g
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_whole_games_finish_with_legal_answers(ruleset, seed):
+    _, kinds, g = play_with_habits(ruleset, seed, seed)
+    assert g.is_over()
+    assert set(RULES) & kinds  # the rules were actually consulted
+
+
+def test_choice_is_deterministic_given_rng(ruleset):
+    first, _, _ = play_with_habits(ruleset, 3, 7)
+    again, _, _ = play_with_habits(ruleset, 3, 7)
+    assert len(first) >= 50
+    assert first == again

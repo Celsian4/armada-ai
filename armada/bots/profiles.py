@@ -26,6 +26,8 @@ class HabitConfig:
     brace_damage_threshold: int
     token_order: tuple[str, ...]
     accuracy_order: tuple[str, ...]
+    eager_tokens: tuple[str, ...]  # defense tokens spent whenever any damage is coming, whatever the threshold
+    repair_order: tuple[str, ...]  # repair menu items to buy first, in order
     pass_when_nothing_useful: bool
     dial_far: str
     dial_near: str
@@ -127,6 +129,8 @@ def load_habits(path: Path | None = None) -> HabitConfig:
         brace_damage_threshold=raw["brace_damage_threshold"],
         token_order=_strings(raw, path, "token_order"),
         accuracy_order=_strings(raw, path, "accuracy_order"),
+        eager_tokens=_strings(raw, path, "eager_tokens"),
+        repair_order=_strings(raw, path, "repair_order"),
         pass_when_nothing_useful=raw["pass_when_nothing_useful"],
         dial_far=raw["dial_far"],
         dial_near=raw["dial_near"],

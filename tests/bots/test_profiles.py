@@ -78,3 +78,13 @@ def test_dials_are_ruleset_commands():
     commands = set(load_ruleset("amg-1.6.0").rules.commands)
     habits = load_habits()
     assert {habits.dial_far, habits.dial_near, habits.dial_repair} <= commands
+
+
+def test_eager_tokens_and_repair_order_are_named_in_the_ruleset():
+    ruleset = load_ruleset("amg-1.6.0")
+    tokens = {k.removeprefix("defense_token.") for k in ruleset.entries if k.startswith("defense_token.")}
+    command = ruleset.entries["command.repair"]
+    items = {"+".join(c.name for c in item.get("do")) for call in command.then for item in call.args.get("menu")}
+    habits = load_habits()
+    assert habits.eager_tokens and set(habits.eager_tokens) <= tokens
+    assert habits.repair_order and set(habits.repair_order) <= items
