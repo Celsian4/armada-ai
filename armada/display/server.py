@@ -24,10 +24,13 @@ from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Decision
 from armada.rules.compiler import load_ruleset
+from armada.rulesets.loader import RulesetError
 from armada.scenarios import scenario as _scenario_module
 from armada.seats.registry import HUMAN, seat_names
 
 HOST = "127.0.0.1"
+LOCAL_HOSTS = (HOST, "localhost")
+JSON_TYPE = "application/json"
 STATIC_DIR = Path(__file__).with_name("static")
 RULESETS_DIR = Path(__file__).resolve().parent.parent / "rulesets" / "builtin"
 SCENARIOS_DIR = Path(_scenario_module.__file__).parent
@@ -50,6 +53,14 @@ class BadRequest(Exception):
 
 
 class NotFound(Exception):
+    pass
+
+
+class Forbidden(Exception):
+    pass
+
+
+class UnsupportedMedia(Exception):
     pass
 
 
@@ -131,7 +142,10 @@ def _new(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     for name in seats:
         if name not in seat_names():
             raise BadRequest(f"unknown seat {name!r}")
-    srv.session = Session.new(load_ruleset(ruleset), scenario, _int(body, "seed"), seats, srv.config)
+    try:
+        srv.session = Session.new(load_ruleset(ruleset), scenario, _int(body, "seed"), seats, srv.config)
+    except RulesetError as e:
+        raise BadRequest(str(e)) from e
     return _scene_reply(srv, _view(body.get("view")))
 
 
@@ -198,7 +212,13 @@ def _load(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
         record = GameRecord.from_json(json.dumps(raw))
     except (KeyError, TypeError, AttributeError) as e:
         raise BadRequest(f"not a game record: {e!r}") from e
-    srv.session = Session.from_record(record, srv.config, seats)
+    for name in seats or ():
+        if name not in seat_names():
+            raise BadRequest(f"unknown seat {name!r}")
+    try:
+        srv.session = Session.from_record(record, srv.config, seats)
+    except RulesetError as e:
+        raise BadRequest(str(e)) from e
     return _scene_reply(srv, _view(body.get("view")))
 
 
@@ -224,7 +244,16 @@ class _Handler(BaseHTTPRequestHandler):
     def _query(self) -> dict[str, Any]:
         return {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
+    def _check_host(self) -> None:
+        """Only this server's own address: a DNS-rebinding page reaches us under another name."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in {f"{h}:{port}" for h in LOCAL_HOSTS}:
+            raise Forbidden("bad Host header")
+
     def _json_body(self) -> dict[str, Any]:
+        media = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if media != JSON_TYPE:
+            raise UnsupportedMedia(f"Content-Type must be {JSON_TYPE}")
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -242,6 +271,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self, routes: dict[str, Route], read: Callable[[], dict[str, Any]]) -> None:
         path = urlsplit(self.path).path
         try:
+            self._check_host()
             if self.command == "GET" and (path == "/" or path.startswith(STATIC_PREFIX)):
                 self._static(INDEX if path == "/" else path[len(STATIC_PREFIX):])
                 return
@@ -254,7 +284,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, out)
         except NotFound as e:
             self._send(HTTPStatus.NOT_FOUND, {"error": str(e)})
-        except (BadRequest, ValueError) as e:  # ValueError: the engine's refusals and bad views
+        except Forbidden as e:
+            self._send(HTTPStatus.FORBIDDEN, {"error": str(e)})
+        except UnsupportedMedia as e:
+            self._send(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(e)})
+        except (BadRequest, RulesetError, ValueError) as e:  # ValueError: the engine's refusals and bad views
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(e)})
         except Exception as e:  # noqa: BLE001 - the server must keep running
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})

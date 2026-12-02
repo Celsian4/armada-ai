@@ -187,6 +187,7 @@ def test_missing_view_is_400(server):
 def test_bad_content_length_is_400(server, length):
     conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1])
     conn.putrequest("POST", "/api/advance")
+    conn.putheader("Content-Type", "application/json")
     conn.putheader("Content-Length", length)
     conn.endheaders()
     r = conn.getresponse()
@@ -216,3 +217,66 @@ def test_main_no_browser_starts_and_stops(capsys, monkeypatch):
     t.join(timeout=60)
     assert not t.is_alive() and result["code"] == 0
     assert "http://127.0.0.1:" in capsys.readouterr().out
+
+
+def test_load_rejects_unknown_seat_and_bad_ruleset(server):
+    new(server, BOTS, seed=1)
+    _, rec = call(server, "/api/record")
+    status, out = call(server, "/api/load", {"record": rec, "seats": ["nope", "random"], "view": "all"})
+    assert status == 400 and "nope" in out["error"]
+    bad = {**rec, "ruleset_ref": "no-such-ruleset"}
+    status, out = call(server, "/api/load", {"record": bad, "view": "all"})
+    assert status == 400 and "error" in out
+    status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": "no-such-ruleset", "seed": 0,
+                                            "seats": BOTS, "view": "all"})
+    assert status == 400 and "error" in out
+
+
+def test_main_unknown_scenario_is_a_clean_error(capsys):
+    assert cli.main(["--scenario", "nope", "--no-browser"]) != 0
+    err = capsys.readouterr().err
+    assert err.startswith("armada.display:") and "Traceback" not in err
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", "application/x-www-form-urlencoded", None])
+def test_post_requires_json_content_type(server, content_type):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1])
+    headers = {} if content_type is None else {"Content-Type": content_type}
+    conn.request("POST", "/api/advance", body=b'{"view": "all"}', headers=headers)
+    r = conn.getresponse()
+    assert r.status in (400, 415) and "error" in json.loads(r.read())
+    conn.close()
+
+
+def test_post_accepts_json_with_charset(server):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1])
+    conn.request("POST", "/api/advance", body=b'{"view": "all"}',
+                 headers={"Content-Type": "application/json; charset=utf-8"})
+    r = conn.getresponse()
+    assert r.status == 200
+    r.read()
+    conn.close()
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:{port}", "127.0.0.1:1", "localhost"])
+def test_foreign_host_header_is_rejected(server, host):
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port)
+    conn.putrequest("GET", "/api/state?view=all", skip_host=True)
+    conn.putheader("Host", host.format(port=port))
+    conn.endheaders()
+    r = conn.getresponse()
+    assert r.status in (400, 403) and "error" in json.loads(r.read())
+    conn.close()
+
+
+def test_localhost_host_header_is_accepted(server):
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port)
+    conn.putrequest("GET", "/api/state?view=all", skip_host=True)
+    conn.putheader("Host", f"localhost:{port}")
+    conn.endheaders()
+    r = conn.getresponse()
+    assert r.status == 200
+    r.read()
+    conn.close()

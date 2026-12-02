@@ -242,7 +242,7 @@ function saveRecord() {
     document.body.append(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 0); // after the browser has started the download
   });
 }
 
@@ -554,10 +554,9 @@ function drawTool() {
   const outline = (colour, width) => ({ fill: "none", stroke: colour, "stroke-width": width });
   if (r.planned) g.append(polygon(r.planned, { "data-testid": "tool-planned", ...outline(c.planned_colour, c.stroke_widths.planned) }));
   if (r.actual) {
-    const differs = JSON.stringify(r.actual.base) !== JSON.stringify(r.planned);
     g.append(polygon(r.actual.base, {
       "data-testid": "tool-actual",
-      ...(differs ? outline(c.trace_actual_colour, c.stroke_widths.actual) : outline(c.planned_colour, c.stroke_widths.planned)),
+      ...(r.differs ? outline(c.trace_actual_colour, c.stroke_widths.actual) : outline(c.planned_colour, c.stroke_widths.planned)),
     }));
   }
 }
@@ -638,6 +637,9 @@ function renderDecision() {
     if (p.context.length) {
       parts.push(el("div", { class: "muted", text: p.context.map(([k, v]) => `${k}=${fmt(v)}`).join(" · ") }));
     }
+    if (p.options !== null && seat !== HUMAN) {
+      parts.push(el("div", { class: "muted", id: "override-note", text: "Override: choose for the bot" }));
+    }
     if (p.options === null) {
       parts.push(el("div", { class: "muted", text: `Hidden from ${viewName(sc.view)}.` }));
     } else if (humanCourse() && S.panel) {
@@ -704,7 +706,7 @@ function renderCoursePanel() {
   let note = null;
   if (!r) note = el("div", { class: "muted", text: "checking with the engine…" });
   else if (r.actual && r.actual.destroyed) note = el("div", { class: "trace-differs", text: "The engine destroys the ship on this course." });
-  else if (r.actual && JSON.stringify(r.actual.base) !== JSON.stringify(r.planned)) {
+  else if (r.actual && r.differs) {
     note = el("div", { class: "trace-differs", text: "The engine stops the ship short of the tool's end (red outline)." });
   }
   return el("div", { id: "course-panel" },
@@ -782,8 +784,10 @@ function renderPlayButton() {
 
 function buildSeatPickers(seats) {
   const names = S.options.seats;
+  const unknown = seats.filter((n) => !names.includes(n));
+  if (unknown.length) setStatus(unknown.map((n) => `seat '${n}' isn't installed here`).join("; ") + `; using ${HUMAN}`, "warning");
   $("seat-pickers").replaceChildren(...seats.map((chosen, i) => el("label", {}, `P${i} `,
-    el("select", { id: `seat-${i}` }, ...names.map((n) => el("option", { value: n, text: n, selected: n === chosen }))))));
+    el("select", { id: `seat-${i}` }, ...names.map((n) => el("option", { value: n, text: n, selected: n === (names.includes(chosen) ? chosen : HUMAN) }))))));
 }
 
 // ---------- setup ----------

@@ -13,6 +13,7 @@ from armada.display.server import (DEFAULT_RULESET, DEFAULT_SCENARIO, DEFAULT_SE
                                    make_server)
 from armada.display.session import Session
 from armada.engine.records import GameRecord
+from armada.rulesets.loader import RulesetError
 
 
 def serve(server: DisplayServer) -> None:
@@ -37,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             session = Session.from_record(GameRecord.from_json(args.record.read_text()), config, args.seats)
         else:
             session = Session.new(args.ruleset, args.scenario, args.seed, args.seats or DEFAULT_SEATS, config)
-    except (ValueError, KeyError, OSError) as e:
+    except (ValueError, KeyError, OSError, RulesetError) as e:
         print(f"armada.display: {e}", file=sys.stderr)
         return 2
     server = make_server(config, args.port, session)

@@ -84,9 +84,9 @@ def course_limits(session: Session) -> dict[str, Any] | None:
 
 
 def _result(legal: bool, reason: str | None, index: int | None = None, planned: Any = None,
-            tool: list | None = None, actual: Any = None) -> dict[str, Any]:
+            tool: list | None = None, actual: Any = None, differs: bool = False) -> dict[str, Any]:
     return {"legal": legal, "reason": reason, "option_index": index, "planned": planned, "tool": tool or [],
-            "actual": actual}
+            "actual": actual, "differs": differs}
 
 
 def _clicks(clicks: Any) -> tuple | None:
@@ -118,7 +118,9 @@ def preview(session: Session, clicks: Sequence[int], side: str | None) -> dict[s
     beyond = any(abs(c) > m for c, m in zip(got, _max_clicks(session, ship, step)))
     planned, tool, overlaps = _geometry(session, ship, got, side)
     if index is not None:
-        return _result(True, None, index, planned, tool, _actual(session, ship.uid, payload))
+        actual, pose = _actual(session, ship.uid, payload)
+        differs = _planned_pose(session, ship, got, side) != pose  # the scene trace's comparison: poses
+        return _result(True, None, index, planned, tool, actual, differs)
     if beyond:
         return _result(False, BEYOND_CHART, None, planned, tool)
     if overlaps:
@@ -141,10 +143,16 @@ def _geometry(session: Session, ship: ShipState, clicks: tuple[int, ...], side: 
     return planned, rects, overlaps
 
 
-def _actual(session: Session, uid: int, payload: Hashable) -> dict[str, Any]:
-    """Where the engine leaves the ship after ``payload``, on a clone of the session's game."""
+def _planned_pose(session: Session, ship: ShipState, clicks: tuple[int, ...], side: Any) -> Any:
+    if ship.speed == 0:
+        return ship.pose
+    return final_pose(ship.placed(session.ctx.shapes), ship.speed, clicks, side, session.ctx.measurements.tool)
+
+
+def _actual(session: Session, uid: int, payload: Hashable) -> tuple[dict[str, Any], Any]:
+    """Where the engine leaves the ship after ``payload`` (as a result entry and a pose), on a clone of the game."""
     g = session.game.clone()
     g.apply(payload)
     g.current()
     ship = next(s for s in g.state.ships if s.uid == uid)
-    return {"base": _poly(ship.placed(g.ctx.shapes).base), "destroyed": ship.destroyed}
+    return {"base": _poly(ship.placed(g.ctx.shapes).base), "destroyed": ship.destroyed}, ship.pose

@@ -35,7 +35,7 @@ Flags: `--scenario`, `--ruleset`, `--seed`, `--seats A B` (seat names), `--recor
 - **Overlays:** base outlines, hull zones, firing arcs, targeting points.
 - **Decisions:** the engine's options as buttons; hovering one highlights the ships it names. For a course, ghosts show where every legal course ends (for any seat; hovering one draws its tool and the engine's actual end). A human sets the maneuver tool joint by joint (`+` turns left, within the speed chart) and picks the tool's side; *Confirm course* is enabled only when the engine offers that course, otherwise the reason is shown. Click a ghost to take its course.
 - **Trace:** the last move stays drawn: start (dashed), the tool as set, the tool's end, and in red the engine's actual end when it differs (an overlap or obstacle stopped the ship).
-- **Saves:** *Save record* downloads the game so far as a `GameRecord` JSON file (finished or not, with the seat names). *Load record* reads one back with the cursor at its end; change the seats before loading to continue against someone else.
+- **Saves:** *Save record* downloads the whole timeline as a `GameRecord` JSON file (finished or not, including any steps after the cursor, with the seat names). *Load record* reads one back with the cursor at its end; change the seats before loading to continue against someone else.
 
 Colours, widths, ghost opacity, playback speeds, port and snapshot spacing live in `armada/display/display.toml`.
 

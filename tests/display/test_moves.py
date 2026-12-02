@@ -119,6 +119,7 @@ def test_preview_actual_equals_engine(config):
         ship = _ship(s)
         assert pv["actual"] == {"base": _poly(ship.placed(s.ctx.shapes).base), "destroyed": ship.destroyed}
         differs += pv["actual"]["base"] != pv["planned"]
+        assert pv["differs"] == (pv["actual"]["base"] != pv["planned"])
     assert differs  # the blocker made at least one course end short
 
 
@@ -152,7 +153,7 @@ def test_preview_wrong_joint_count(config):
     for n in (0, 1, 3):
         pv = preview(s, (0,) * n, SIDES[0])
         assert pv == {"legal": False, "reason": WRONG_JOINTS, "option_index": None, "planned": None, "tool": [],
-                      "actual": None}
+                      "actual": None, "differs": False}
 
 
 def test_preview_without_a_course_is_not_offered(config):
