@@ -346,3 +346,113 @@ def test_choice_is_deterministic_given_rng(ruleset):
     again, _, _ = play_with_habits(ruleset, 3, 7)
     assert len(first) >= 50
     assert first == again
+
+
+# ---- movement and attacks ----
+
+def test_course_moves_toward_enemy(game_at):
+    from tests.bots.conftest import advance_past_move
+
+    for seed in range(3):
+        g, d = game_at("course", seed=seed)
+        uid = dict(d.context)["ship"]
+        before = nearest_enemy_distance(g, uid)
+        p = ask(g, d)
+        c = g.clone()
+        c.apply(p)
+        advance_past_move(c, uid)
+        assert nearest_enemy_distance(c, uid) <= before
+
+
+def test_course_all_bad_still_answers(game_at):
+    g, d = game_at("course", seed=0)
+    ship = ship_of(g, d)
+    area = g.ctx.play_area
+    ship.pose = ship.pose._replace(x=1.0, y=area.depth_mm / 2, heading=math.pi)  # on the edge, facing out
+    g._pending = None
+    d2 = g.current()
+    assert d2.kind == "course"
+    assert ask(g, d2) in [o.payload for o in d2.options]
+
+
+def test_course_avoids_the_table_edge(game_at):
+    g, d = game_at("course", seed=0)
+    ship = ship_of(g, d)
+    chosen = ask(g, d)
+    c = g.clone()
+    c.apply(chosen)
+    c.state.stack.pop().run(c.state, c.ctx)
+    area = c.ctx.play_area
+    x, y = ship_by(c, ship.uid).pose.x, ship_by(c, ship.uid).pose.y
+    assert CFG.edge_margin_mm < x < area.width_mm - CFG.edge_margin_mm
+    assert CFG.edge_margin_mm < y < area.depth_mm - CFG.edge_margin_mm
+
+
+def ship_by(g, uid):
+    return next(s for s in g.state.ships if s.uid == uid)
+
+
+def test_course_scores_do_not_touch_the_game(game_at):
+    g, d = game_at("course", seed=1)
+    before = (g.state.history[:], [s.pose for s in g.state.ships], len(g.state.stack))
+    ask(g, d)
+    assert (g.state.history, [s.pose for s in g.state.ships], len(g.state.stack)) == before
+
+
+def test_change_speed_follows_distance(game_at):
+    g, d = game_at("change_speed", seed=0)
+    speeds = [o.payload for o in d.options]
+    uid = dict(d.context)["ship"]
+    band = distance_band_of(nearest_enemy_distance(g, uid), g.ctx.measurements)
+    in_range = band is not None and band <= CFG.engage_distance_band
+    assert ask(g, d) == (min(speeds) if in_range else max(speeds))
+
+
+def test_add_yaw_none_unless_configured(game_at):
+    g, d = game_at("add_yaw", seed=0)
+    assert ask(g, d) == ("none",)
+    on = replace(CFG, use_yaw=True)
+    assert habit_choice(g, d, on, random.Random(0)) == ("joint", 0)
+
+
+def test_attack_zone_picks_most_dice(game_at):
+    g, d = game_at("attack_zone", seed=0)
+    ship = ship_of(g, d)
+    battery = g.ctx.cards[ship.card_id].battery
+    zones = [o.payload[1] for o in d.options if o.payload != ("none",)]
+    best = max(expected_damage(g.ctx, battery[z]) for z in zones)
+    assert expected_damage(g.ctx, battery[ask(g, d)[1]]) == best
+
+
+def test_attack_target_fewest_hull_then_lowest_uid(game_at):
+    g, d = game_at("attack_target", seed=0)
+    uids = [o.payload[1] for o in d.options]
+    left = {u: g.ctx.cards[ship_by(g, u).card_id].hull - len(ship_by(g, u).faceup) - len(ship_by(g, u).facedown)
+            for u in uids}
+    assert ask(g, d)[1] == min(uids, key=lambda u: (left[u], u))
+    ship_by(g, uids[-1]).faceup.extend(["x"] * left[uids[-1]])  # the last target is nearly dead, so it wins
+    assert ask(g, d)[1] == uids[-1]
+
+
+def test_defending_zone_lowest_shields(game_at):
+    g, d = game_at("defending_zone", seed=0)
+    defender = ship_by(g, dict(d.context)["defender"])
+    zones = [o.payload[1] for o in d.options]
+    defender.shields[zones[-1]] = 0
+    assert ask(g, d)[1] == zones[-1]
+    assert defender.shields[ask(g, d)[1]] == min(defender.shields[z] for z in zones)
+
+
+@pytest.mark.parametrize("kind", ["overlap_closest", "obstacle_order"])
+def test_questions_without_preference_take_the_first(kind):
+    d = Decision(0, kind, "q", (Option(("ship", 5), "a"), Option(("ship", 6), "b")))
+    assert RULES[kind](None, d, CFG, random.Random(0)) == ("ship", 5)
+
+
+def test_die_damage_is_cached_per_ruleset(game_at):
+    from armada.bots.habits import _DIE_DAMAGE, die_expected_damage
+
+    g, _ = game_at("set_dial", 0)
+    first = die_expected_damage(g.ctx, "red")
+    assert id(g.ctx.ruleset.dice) in _DIE_DAMAGE
+    assert die_expected_damage(g.ctx, "red") == first

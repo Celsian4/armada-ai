@@ -4,6 +4,8 @@
 engage_distance_band = 2          # an enemy at this distance band or closer counts as "in range" for the dial choice
 repair_shield_fraction = 0.34     # repair when a hull zone's shields fall to this fraction of their maximum or lower
 edge_margin_mm = 50.0             # keep a ship's end position at least this far from the table edge
+offboard_penalty = 100000.0       # a course ending near the table edge or overlapping a ship scores this much worse (mm of distance)
+use_yaw = false                   # take navigate's added yaw on the first joint (false: decline it)
 brace_damage_threshold = 3        # spend a defense token once the incoming damage reaches this much
 token_order = ["brace", "redirect", "evade"]      # defense tokens to spend first, in order
 accuracy_order = ["brace", "redirect", "evade"]   # defense tokens to lock with accuracy results first, in order

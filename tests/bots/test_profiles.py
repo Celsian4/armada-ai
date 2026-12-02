@@ -88,3 +88,15 @@ def test_eager_tokens_and_repair_order_are_named_in_the_ruleset():
     habits = load_habits()
     assert habits.eager_tokens and set(habits.eager_tokens) <= tokens
     assert habits.repair_order and set(habits.repair_order) <= items
+
+
+def test_movement_habits_are_read_and_checked(tmp_path):
+    habits = load_habits()
+    assert habits.offboard_penalty > 0 and isinstance(habits.use_yaw, bool)
+    bad = tmp_path / "habits.toml"
+    bad.write_text((BOTS_DIR / "habits.toml").read_text().replace("offboard_penalty = 100000.0", "offboard_penalty = -1.0"))
+    with pytest.raises(ValueError, match="offboard_penalty"):
+        load_habits(bad)
+    bad.write_text((BOTS_DIR / "habits.toml").read_text().replace("use_yaw = false", "use_yaw = 3"))
+    with pytest.raises(ValueError, match="use_yaw"):
+        load_habits(bad)

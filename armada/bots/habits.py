@@ -19,7 +19,8 @@ from armada.geometry.ranges import component_distance, distance_band_of
 from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
-from armada.rules.flow.attack import STANDARD
+from armada.rules.flow.attack import NO_MORE, STANDARD
+from armada.rules.flow.maneuver import NO_YAW, ShipOverlap
 from armada.rules.flow.ship_phase import PASS
 from armada.rules.windows import DONE
 
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from armada.bots.profiles import HabitConfig
     from armada.engine.game import EngineContext, Game
     from armada.engine.state import ShipState
-    from armada.engine.steps import Decision, Option
+    from armada.engine.steps import Decision
 
 Rule = Callable[["Game", "Decision", "HabitConfig", random.Random], Hashable]
 
@@ -47,11 +48,18 @@ def nearest_enemy_distance(game: Game, uid: int) -> float:
                 if s.owner != me.owner and not s.destroyed), default=math.inf)
 
 
+_DIE_DAMAGE: dict[int, tuple[object, dict[str, float]]] = {}  # id of a ruleset's dice data -> (that data, color -> mean)
+
+
 def die_expected_damage(ctx: EngineContext, color: str) -> float:
-    """Mean hit and critical icons on one face of a ``color`` die, from the ruleset's dice data."""
+    """Mean hit and critical icons on one face of a ``color`` die, from the ruleset's dice data (cached per ruleset)."""
     dice = ctx.ruleset.dice
-    faces = dice.dice[color].faces
-    return sum(dice.icons[f].get("hit", 0) + dice.icons[f].get("crit", 0) for f in faces) / len(faces)
+    held = _DIE_DAMAGE.get(id(dice))
+    if held is None or held[0] is not dice:  # the entry keeps its data alive, so an id is never reused under it
+        table = {color_: sum(dice.icons[f].get("hit", 0) + dice.icons[f].get("crit", 0) for f in spec.faces)
+                 / len(spec.faces) for color_, spec in dice.dice.items()}
+        held = _DIE_DAMAGE[id(dice)] = (dice, table)
+    return held[1][color]
 
 
 def expected_damage(ctx: EngineContext, dice: tuple[int, int, int]) -> float:
@@ -107,8 +115,26 @@ def _first(decision: Decision) -> Hashable:
     return decision.options[0].payload
 
 
-def _by_label(decision: Decision) -> dict[str, Option]:
-    return {o.label: o for o in decision.options}
+
+# ---- movement ----
+
+def _edge_gap(game: Game, ship: ShipState) -> float:
+    """Distance in mm from the ship's base to the nearest table edge (negative where it hangs over)."""
+    area = game.ctx.play_area
+    pts = ship.placed(game.ctx.shapes).base
+    return min(min(x, y, area.width_mm - x, area.depth_mm - y) for x, y in pts)
+
+
+def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
+    """Score of the ship's end position after ``payload``: nearer the enemy is better; ending near the table edge
+    or overlapping a ship costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
+    c = game.clone()
+    c.apply(payload)  # the ship's Move is now the top step and nothing past it has run
+    c.state.stack.pop().run(c.state, c.ctx)  # Move: takes the pose, pushes ShipOverlap if it ended on a ship
+    ship = ship_by_uid(c, uid)
+    penalty = cfg.offboard_penalty * (ship.destroyed or _edge_gap(c, ship) < cfg.edge_margin_mm)
+    penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
+    return -penalty - (d if (d := nearest_enemy_distance(c, uid)) != math.inf else 0.0)
 
 
 # ---- rules ----
@@ -250,6 +276,62 @@ def block_choice(game: Game, decision: Decision, cfg: HabitConfig, rng: random.R
     return rule(game, decision) if rule else _first(decision)
 
 
+def change_speed(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Close the distance while the enemy is out of range; slow down once it is inside."""
+    uid = _context(decision)["ship"]
+    pick = min if _enemy_in_range(game, uid, cfg) else max
+    return pick(o.payload for o in decision.options)  # type: ignore[type-var]
+
+
+def add_yaw(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    payloads = [o.payload for o in decision.options]
+    return next((p for p in payloads if p != NO_YAW), _first(decision)) if cfg.use_yaw else (
+        NO_YAW if NO_YAW in payloads else _first(decision))
+
+
+def course(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """The course whose end position scores best (one-step lookahead); the first of equals."""
+    uid = _context(decision)["ship"]
+    scores = [_course_score(game, uid, o.payload, cfg) for o in decision.options]
+    return decision.options[scores.index(max(scores))].payload
+
+
+def overlap_closest(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    return _first(decision)
+
+
+obstacle_order = overlap_closest  # a rule question with no preference: the first option
+
+
+def _ship_hull_left(game: Game, uid: int) -> int:
+    ship = ship_by_uid(game, uid)
+    return game.ctx.cards[ship.card_id].hull - len(ship.faceup) - len(ship.facedown)
+
+
+def attack_zone(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Attack from the hull zone whose battery has the most expected damage; stop attacking only when none can."""
+    ship = ship_by_uid(game, _context(decision)["ship"])
+    battery = game.ctx.cards[ship.card_id].battery
+    zones = [o for o in decision.options if o.payload != NO_MORE]
+    if not zones:
+        return _first(decision)
+    return max(zones, key=lambda o: expected_damage(game.ctx, battery[o.payload[1]])).payload  # first of equals
+
+
+def attack_target(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Finish the weakest target: the fewest hull points left, ties the lowest uid."""
+    ships = [o for o in decision.options if o.payload[0] == "ship"]
+    if not ships:
+        return _first(decision)
+    return min(ships, key=lambda o: (_ship_hull_left(game, o.payload[1]), o.payload[1])).payload
+
+
+def defending_zone(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Defend with the zone whose shields are lowest (the first of equals): a hit there is the least wasted."""
+    defender = ship_by_uid(game, _context(decision)["defender"])
+    return min(decision.options, key=lambda o: defender.shields[o.payload[1]]).payload
+
+
 RULES: dict[str, Rule] = {
     "set_dial": set_dial,
     "activate_ship": activate_ship,
@@ -264,6 +346,14 @@ RULES: dict[str, Rule] = {
     "block_choice": block_choice,
     "discard_command_token": discard_command_token,
     "use_effect": use_effect,
+    "change_speed": change_speed,
+    "add_yaw": add_yaw,
+    "course": course,
+    "overlap_closest": overlap_closest,
+    "obstacle_order": obstacle_order,
+    "attack_zone": attack_zone,
+    "attack_target": attack_target,
+    "defending_zone": defending_zone,
 }
 
 

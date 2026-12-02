@@ -43,3 +43,18 @@ def game_at(ruleset):
         raise AssertionError(f"seed {seed} never reaches a {kind!r} decision")
 
     return reach
+
+
+def advance_past_move(game, uid: int, limit: int = 200) -> None:
+    """Drive ``game`` (random-free: first option, chance by its rng) until ship ``uid``'s maneuver has resolved."""
+    from armada.rules.flow.maneuver import CheckPlayArea
+
+    for _ in range(limit):
+        pending = game.current()
+        if pending is None or not any(isinstance(s, CheckPlayArea) and s.ship == uid for s in game.state.stack):
+            return
+        if isinstance(pending, Chance):
+            game.resolve_chance()
+        else:
+            game.apply(pending.options[0].payload)
+    raise AssertionError("the maneuver never finished")

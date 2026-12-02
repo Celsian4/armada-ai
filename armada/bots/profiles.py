@@ -23,6 +23,8 @@ class HabitConfig:
     engage_distance_band: int  # distance band index at or below which an enemy counts as "in range" for dial choice
     repair_shield_fraction: float
     edge_margin_mm: float
+    offboard_penalty: float  # score taken off a course that ends near the table edge or overlaps a ship (mm)
+    use_yaw: bool  # take added yaw (from navigate) on the first joint instead of declining it
     brace_damage_threshold: int
     token_order: tuple[str, ...]
     accuracy_order: tuple[str, ...]
@@ -109,15 +111,18 @@ def load_habits(path: Path | None = None) -> HabitConfig:
     _check_keys(raw, path, "", fields)
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
-    for key in ("repair_shield_fraction", "edge_margin_mm"):
+    for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
         _typed(raw, path, key, float)
-    _typed(raw, path, "pass_when_nothing_useful", bool)
+    for key in ("pass_when_nothing_useful", "use_yaw"):
+        _typed(raw, path, key, bool)
     for key in ("dial_far", "dial_near", "dial_repair"):
         _typed(raw, path, key, str)
     if raw["engage_distance_band"] < 0:
         raise ValueError(f"{path}: key 'engage_distance_band' must be >= 0")
     if raw["edge_margin_mm"] < 0:
         raise ValueError(f"{path}: key 'edge_margin_mm' must be >= 0")
+    if raw["offboard_penalty"] < 0:
+        raise ValueError(f"{path}: key 'offboard_penalty' must be >= 0")
     if raw["brace_damage_threshold"] < 0:
         raise ValueError(f"{path}: key 'brace_damage_threshold' must be >= 0")
     if not 0 <= raw["repair_shield_fraction"] <= 1:
@@ -126,6 +131,8 @@ def load_habits(path: Path | None = None) -> HabitConfig:
         engage_distance_band=raw["engage_distance_band"],
         repair_shield_fraction=float(raw["repair_shield_fraction"]),
         edge_margin_mm=float(raw["edge_margin_mm"]),
+        offboard_penalty=float(raw["offboard_penalty"]),
+        use_yaw=raw["use_yaw"],
         brace_damage_threshold=raw["brace_damage_threshold"],
         token_order=_strings(raw, path, "token_order"),
         accuracy_order=_strings(raw, path, "accuracy_order"),
