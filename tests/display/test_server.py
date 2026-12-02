@@ -282,11 +282,17 @@ def test_localhost_host_header_is_accepted(server):
     conn.close()
 
 
-def test_main_prints_one_placeholder_note_not_warning_lines(capfd, monkeypatch):
-    monkeypatch.setattr(cli, "serve", lambda srv: None)
-    assert cli.main(["--no-browser", "--port", "0"]) == 0
-    out = capfd.readouterr()
-    text = out.out + out.err
-    assert "UnconfirmedMeasurementWarning" not in text
-    assert text.count("measurements are placeholders (confirmed = false)") == 1
-    assert text.index("note:") < text.index("http://127.0.0.1:")
+def test_main_prints_one_placeholder_note_not_warning_lines():
+    import subprocess
+    import sys
+
+    proc = subprocess.Popen([sys.executable, "-m", "armada.display", "--no-browser", "--port", "0"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        first = proc.stdout.readline() + proc.stdout.readline()
+    finally:
+        proc.terminate()
+        _, err = proc.communicate(timeout=60)
+    assert first.count("measurements are placeholders (confirmed = false)") == 1
+    assert first.index("note:") < first.index("http://127.0.0.1:")
+    assert "UnconfirmedMeasurementWarning" not in first + err

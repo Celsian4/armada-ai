@@ -85,3 +85,8 @@ label.file input { max-width: 16em; }
 #help[hidden] { display: none; }
 #help ul { margin: 4px 0 0; padding-left: 1.4em; }
 #help-close { float: right; }
+
+#header { grid-row: 1; }
+#help { grid-row: 2; }
+#main { grid-row: 3; }
+#bar { grid-row: 4; }

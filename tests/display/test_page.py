@@ -284,3 +284,15 @@ def test_banner_says_whose_turn_and_help_toggles(page, server):
     page.click("#btn-forward")
     page.click("#btn-back")
     expect(banner).to_contain_text("Replaying step 0 of 1: press > to continue")
+
+
+def test_layout_holds_after_help_is_dismissed(page):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.click("#help-close")
+    expect(page.locator("#help")).to_be_hidden()
+    viewport_h = page.viewport_size["height"]
+    table = page.locator("#table").bounding_box()
+    bar = page.locator("#bar").bounding_box()
+    assert table["height"] > viewport_h / 2
+    assert bar["y"] + bar["height"] >= viewport_h - 1
+    page.screenshot(path="/tmp/claude-0/-home-user/e999d9cc-c366-52cd-9b23-3e95abbd0e7f/scratchpad/start3.png")

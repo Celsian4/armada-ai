@@ -623,6 +623,9 @@ function bannerState(sc) {
   if (sc.waiting_for_human) {
     return [`Your turn (P${p.player}): choose in the Decision box below`, "your_turn", "human"];
   }
+  if (p && p.type === "decision" && sc.seats[p.player] === HUMAN) {
+    return [`Forced move for you (P${p.player}): press >`, "your_turn", "forced"];
+  }
   if (p && p.type === "decision") {
     return [`Bot's turn (P${p.player}, ${sc.seats[p.player]}): press > to step or Play to run`, "bot_turn", "bot"];
   }

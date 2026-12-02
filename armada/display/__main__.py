@@ -48,6 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         placeholders = sum(issubclass(w.category, UnconfirmedMeasurementWarning) for w in caught)
         if placeholders:
             print(f"note: {placeholders} measurements are placeholders (confirmed = false)", flush=True)
+        warnings.filterwarnings("ignore", category=UnconfirmedMeasurementWarning)  # New game / Load: already noted
     except (ValueError, KeyError, OSError, RulesetError) as e:
         print(f"armada.display: {e}", file=sys.stderr)
         return 2
