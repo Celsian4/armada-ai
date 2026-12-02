@@ -1,0 +1,19 @@
+# Game display settings. Every number and colour the display uses lives here.
+
+port = 8765                         # localhost port; a free one is used if it is taken
+snapshot_every = 25                 # the session keeps a Game.clone() every this many answers (rewind speed)
+playback_speeds = [1, 2, 5, 10, 30] # answers per second offered by "play"
+follow_deciding_human = true        # "view as" follows the human seat that must decide (hot seat)
+
+# Passed to the page untouched.
+[page]
+player_colours = ["#c0392b", "#2c6fbb"]
+obstacle_colour = "#7f8c8d"
+play_area_colour = "#111820"
+ghost_colour = "#f1c40f"
+tool_colour = "#e67e22"
+trace_colour = "#ecf0f1"
+trace_actual_colour = "#e74c3c"
+ghost_opacity = 0.35
+stroke_widths = { base = 1.5, zone = 0.8, arc = 0.6, tool = 1.0, trace = 1.2, obstacle = 1.0 }
+overlays = { bases = true, zones = false, arcs = false, targeting = false }
