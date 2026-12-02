@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import pytest
 
-from armada.bots.evaluate import EVALUATOR_WEIGHTS, EVALUATORS, check_weights, earned, get_evaluator, material
+from armada.bots.evaluate import (
+    EVALUATOR_WEIGHTS,
+    EVALUATORS,
+    check_weights,
+    earned,
+    get_evaluator,
+    material,
+    material_rating,
+)
 from armada.bots.profiles import load_profile
 from armada.engine.setup import new_game
 from armada.scenarios.scenario import load_scenario
@@ -62,22 +70,23 @@ def test_destroyed_ship_scores_its_points_instead_of_damage(game):
     assert material(g, 0, W) - before == pytest.approx(card.points - W["damage"] * card.points)
 
 
-def test_earned_difference_equals_material(game):
+def test_rating_is_old_material_and_earned_total(game):
     g = game.clone()
     enemy, own = _ship(g, 1), _ship(g, 0)
     enemy.facedown.append("c1")
     own.shields[min(own.shields)] -= 1
     e = earned(g, W)
-    assert e[0] - e[1] == material(g, 0, W)
-    assert e[1] - e[0] == material(g, 1, W)
+    assert e[0] - e[1] == pytest.approx(material(g, 0, W))
+    for p in (0, 1):
+        assert material_rating(g, p, W) == (material(g, p, W), e[0] + e[1])  # the old difference, to the last bit
     card = g.ctx.cards[enemy.card_id]
     assert e[0] == pytest.approx(W["damage"] * card.points / card.hull)  # player 0 earns from the enemy's damage
     assert e[1] == pytest.approx(W["shields"])  # player 1 earns from player 0's shield loss
 
 
 def test_registry(game):
-    assert EVALUATORS["material"] is earned
-    assert get_evaluator("material") is earned
+    assert EVALUATORS["material"] is material_rating
+    assert get_evaluator("material") is material_rating
     with pytest.raises(ValueError, match="material"):
         get_evaluator("nope")
 

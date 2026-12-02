@@ -38,7 +38,7 @@ def random_option(g, d, rng):
     return rng.choice(d.options).payload
 
 
-def zero_eval(g):
+def zero_eval(g, p):
     return (0.0, 0.0)
 
 
@@ -139,7 +139,7 @@ def test_same_seed_same_visits():
 def test_round_end_cutoff_uses_evaluator():
     calls = []
 
-    def counting_eval(g):
+    def counting_eval(g, p):
         calls.append(g.round())
         return (0.0, 0.0)
 
@@ -153,8 +153,9 @@ def test_round_end_cutoff_uses_evaluator():
 
 
 def test_evaluator_reward_signs():
-    def favours_a(g):  # player 0 is up a unit after "a"
-        return (UNIT, 0.0) if g.moves[0] == "a" else (0.0, UNIT)
+    def favours_a(g, p):  # player 0 is up a unit after "a"
+        gain = UNIT if g.moves[0] == "a" else -UNIT
+        return (gain if p == 0 else -gain, UNIT)
 
     v = search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, temperature=0), random.Random(0),
                first_option, favours_a)
@@ -206,7 +207,7 @@ def _edges(node):
 def test_hyper_aggression_rewards_finite(style):  # Review Focus 3
     a = style_aggression(style)
     games = [(lambda r: TrapGame(UNIT), zero_eval), (lambda r: TradeGame(decider=1, unit=UNIT), zero_eval),
-             (lambda r: RoundsGame(rounds=3, unit=UNIT), lambda g: (UNIT, UNIT))]  # the last ends at a cut-off
+             (lambda r: RoundsGame(rounds=3, unit=UNIT), lambda g, p: (0.0, 2 * UNIT))]  # the last ends at a cut-off
     for make, evaluate in games:
         v, trees = _search_trees(make, 0, cfg(iterations=BUDGET, cutoff="round_end"), random.Random(0),
                                  random_option, evaluate, (a, a))

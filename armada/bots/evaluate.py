@@ -1,8 +1,10 @@
 """Position scores for playouts cut off before the game ends (spec 5.5).
 
-An evaluator maps ``(game, weights)`` to what each player has *earned*: its score so far plus credit for what it has
-done to the other side's surviving ships. The search turns the two into each player's reward. An evaluator reads only
-the (determinized) game and never changes it. Evaluators are registered by name in ``EVALUATORS``.
+A player's *earned* is its score so far plus credit for what it has done to the other side's surviving ships. An
+evaluator maps ``(game, player, weights)`` to ``(difference, total)``: earned[player] - earned[other], computed exactly
+as the neutral rating always was (so neutral play is unchanged to the last bit), and earned[0] + earned[1], which the
+search weights by each player's aggression. An evaluator reads only the (determinized) game and never changes it.
+Evaluators are registered by name in ``EVALUATORS``.
 """
 
 from __future__ import annotations
@@ -12,6 +14,25 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from armada.engine.game import Game
+
+
+def material(game: Game, player: int, weights: Mapping[str, float]) -> float:
+    """Raw score difference, plus weighted damage and shield losses of surviving ships.
+
+    Destroyed ships are left out of both terms: their points are already in the score.
+    """
+    cards = game.ctx.cards
+    scores = game.result().scores
+    damage = 0.0
+    shields = 0
+    for ship in game.state.ships:
+        if ship.destroyed:
+            continue
+        card = cards[ship.card_id]
+        sign = 1 if ship.owner != player else -1
+        damage += sign * card.points * (len(ship.faceup) + len(ship.facedown)) / card.hull
+        shields += sign * sum(full - ship.shields[zone] for zone, full in card.shields.items())
+    return scores[player] - scores[1 - player] + weights["damage"] * damage + weights["shields"] * shields
 
 
 def earned(game: Game, weights: Mapping[str, float]) -> tuple[float, float]:
@@ -35,13 +56,15 @@ def earned(game: Game, weights: Mapping[str, float]) -> tuple[float, float]:
     return e0, e1
 
 
-def material(game: Game, player: int, weights: Mapping[str, float]) -> float:
-    """What ``player`` has earned minus what its opponent has (the neutral rating of a position)."""
-    e = earned(game, weights)
-    return e[player] - e[1 - player]
+def material_rating(game: Game, player: int, weights: Mapping[str, float]) -> tuple[float, float]:
+    """``material`` for ``player``, and the total both players have ``earned``."""
+    e0, e1 = earned(game, weights)
+    return material(game, player, weights), e0 + e1
 
 
-EVALUATORS: dict[str, Callable[[Game, Mapping[str, float]], tuple[float, float]]] = {"material": earned}
+EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], tuple[float, float]]] = {
+    "material": material_rating,
+}
 
 
 # The weight names each evaluator reads; a profile's [search.weights] must have exactly these keys.
@@ -57,7 +80,7 @@ def check_weights(name: str, weights: Mapping[str, float]) -> None:
         raise ValueError(f"evaluator {name!r} weights: {', '.join(parts)}; it takes exactly {sorted(wanted)}")
 
 
-def get_evaluator(name: str) -> Callable[[Game, Mapping[str, float]], tuple[float, float]]:
+def get_evaluator(name: str) -> Callable[[Game, int, Mapping[str, float]], tuple[float, float]]:
     try:
         return EVALUATORS[name]
     except KeyError:

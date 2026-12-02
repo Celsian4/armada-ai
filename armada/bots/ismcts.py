@@ -34,7 +34,7 @@ class _Hidden:
 HIDDEN = _Hidden()
 
 Playout = Callable[[SearchGame, Decision, random.Random], Hashable]
-Evaluate = Callable[[SearchGame], tuple[float, float]]
+Evaluate = Callable[[SearchGame, int], tuple[float, float]]
 
 
 @dataclass
@@ -66,19 +66,17 @@ def _select(node: Node, d: Decision, exploration: float) -> tuple[Hashable, bool
     return best, False
 
 
-def _reward(earned: tuple[float, float], owner: int, aggression: float) -> float:
-    """``owner``'s unscaled reward: earned[owner] - earned[other] + aggression * (earned[owner] + earned[other]).
+def _reward(diff: float, total: float, aggression: float) -> float:
+    """A tree owner's unscaled reward from its own score difference and the overall total.
 
-    The overall-score term is added only for a nonzero aggression, so aggression 0 gives exactly the plain difference
-    (and the two players' rewards are then exact negations of each other, as in the zero-sum search).
+    The total is added only for a nonzero aggression, so aggression 0 gives exactly the difference, as the zero-sum
+    search did (adding ``0.0 * total`` could turn a -0.0 difference into 0.0, or a nan from an infinite total).
     """
-    mine, theirs = earned[owner], earned[1 - owner]
-    diff = mine - theirs
-    return diff + aggression * (mine + theirs) if aggression else diff
+    return diff + aggression * total if aggression else diff
 
 
 def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Random, playout: Playout,
-             evaluate: Evaluate, aggression: tuple[float, float]) -> None:
+             evaluate: Evaluate, player: int, aggression: tuple[float, float]) -> None:
     root_round = g.round()
     cursors: list[Node | None] = list(trees)
     paths: list[list[Edge]] = [[], []]
@@ -113,9 +111,13 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
             cursors[p] = edge.child
         if expanded:
             selecting = False
-    earned = g.scores() if g.pending() is None else evaluate(g)
+    if g.pending() is None:
+        s = g.scores()
+        diff, total = s[player] - s[1 - player], s[0] + s[1]
+    else:
+        diff, total = evaluate(g, player)
     for p in (0, 1):
-        r = _reward(earned, p, aggression[p]) / cfg.reward_scale
+        r = _reward(diff if p == player else -diff, total, aggression[p]) / cfg.reward_scale
         for edge in paths[p]:
             edge.visits += 1
             edge.total += r
@@ -137,7 +139,7 @@ def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int
             raise ValueError(f"root determinization is not a decision for player {player}: {d!r}")
         for o in d.options:
             order.setdefault(o.payload)
-        _iterate(g, trees, cfg, rng, playout, evaluate, aggression)
+        _iterate(g, trees, cfg, rng, playout, evaluate, player, aggression)
     root = trees[player].edges
     return {k: root[(player, k)].visits if (player, k) in root else 0 for k in order}, trees
 
@@ -148,9 +150,9 @@ def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: 
     every root option, in the root decision's option order.
 
     ``root_games(rng)`` returns a fresh determinized game whose pending decision is the root decision for ``player``.
-    ``playout`` answers decisions past the tree; ``evaluate(g)`` estimates what each player has earned at a cut-off
-    (``g.scores()`` is used once the game is over). ``aggression[q]`` is player q's weight on the overall-score term
-    of its own reward, in -1..1; (0, 0) is the zero-sum score-difference search.
+    ``playout`` answers decisions past the tree; ``evaluate(g, p)`` estimates, at a cut-off, p's earned-score
+    difference and both players' earned total (once the game is over the final scores are used instead). Tree q's
+    reward is its own difference plus ``aggression[q]`` (in -1..1) times the total; (0, 0) is the zero-sum search.
     """
     return _search_trees(root_games, player, cfg, rng, playout, evaluate, aggression)[0]
 
