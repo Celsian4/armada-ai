@@ -28,6 +28,8 @@ A browser page for watching, playing and replaying games, to check that the engi
 .venv/bin/python -m armada.display --record game.json      # open a saved game
 ```
 
+The game starts immediately; the banner at the top of the side panel says whose turn it is and what to press next, and the *?* button shows a short how-to.
+
 Flags: `--scenario`, `--ruleset`, `--seed`, `--seats A B` (seat names), `--record PATH`, `--port` (default from `display.toml`; a free port if taken), `--no-browser`. The header's *New game* form starts another game without restarting.
 
 - **Bar:** step back/forward one answer, jump to start/end or a round, play/pause at a chosen speed. Stepping forward inside the timeline replays the recorded answers and dice. Answering differently at an earlier step discards the later steps (asked inline first) and rolls fresh dice from there; *Re-decide here* asks a bot again.

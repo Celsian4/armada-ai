@@ -3,7 +3,7 @@
 html, body { margin: 0; height: 100%; }
 body {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   background: var(--ui-background);
   color: var(--ui-text);
   font: var(--ui-font_size) system-ui, sans-serif;
@@ -62,7 +62,7 @@ label.file input { max-width: 16em; }
 #events .k { min-width: 0; }
 
 @media (max-width: 900px) {
-  body { grid-template-rows: auto auto auto; height: auto; }
+  body { grid-template-rows: auto auto auto auto; height: auto; }
   #main { grid-template-columns: minmax(0, 1fr); }
   #table-wrap { height: 70vh; }
   #side { border-left: 0; border-top: 1px solid var(--ui-border); }
@@ -78,3 +78,10 @@ label.file input { max-width: 16em; }
 #course-confirm:not(:disabled) { border-color: var(--ui-accent); color: var(--ui-accent); }
 .trace-differs { color: var(--ui-error); }
 #layer-ghosts .ghost.pick { cursor: pointer; }
+
+#banner { font-weight: bold; border-left: 6px solid var(--banner-colour, var(--ui-border)); color: var(--banner-colour, var(--ui-text)); background: var(--ui-panel); }
+#decision.your-turn { outline: 2px solid var(--ui-your_turn); outline-offset: -2px; }
+#help { position: relative; border-bottom: 1px solid var(--ui-border); }
+#help[hidden] { display: none; }
+#help ul { margin: 4px 0 0; padding-left: 1.4em; }
+#help-close { float: right; }

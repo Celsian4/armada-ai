@@ -280,3 +280,13 @@ def test_localhost_host_header_is_accepted(server):
     assert r.status == 200
     r.read()
     conn.close()
+
+
+def test_main_prints_one_placeholder_note_not_warning_lines(capfd, monkeypatch):
+    monkeypatch.setattr(cli, "serve", lambda srv: None)
+    assert cli.main(["--no-browser", "--port", "0"]) == 0
+    out = capfd.readouterr()
+    text = out.out + out.err
+    assert "UnconfirmedMeasurementWarning" not in text
+    assert text.count("measurements are placeholders (confirmed = false)") == 1
+    assert text.index("note:") < text.index("http://127.0.0.1:")
