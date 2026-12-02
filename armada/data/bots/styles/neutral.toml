@@ -1,0 +1,6 @@
+# Neutral: the beginner bot as it plays today; overrides nothing else.
+label = "Neutral"
+order = 2
+
+[search]
+aggression = 0.0

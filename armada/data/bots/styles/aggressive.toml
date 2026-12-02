@@ -1,0 +1,10 @@
+# Aggressive: damage dealt is worth more than damage taken.
+label = "Aggressive"
+order = 3
+
+[search]
+aggression = 0.5                  # first guess
+
+[habits]
+engage_distance_band = 6          # first guess: treat enemies from further away as in range
+brace_damage_threshold = 4        # first guess: save defense tokens for bigger hits

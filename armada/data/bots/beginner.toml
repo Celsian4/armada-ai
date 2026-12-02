@@ -17,6 +17,8 @@ evaluator = "material"
 dial_guesser = "uniform"
 cutoff = "round_end"              # "round_end" or "game_end"
 reward_scale = 100.0              # divides raw score differences into a bounded reward
+aggression = 0.0                  # -1 (hyperpassive) to 1 (hyperaggressive); 0 rates a position as today
+opponent_aggression = 0.0         # the aggression the search assumes for its opponent; 0 is neutral
 habit_only = ["set_dial"]         # decision kinds answered by the habit policy without search. set_dial takes effect
                                   # in later rounds, past the round-end cutoff: searching it lost to the habit bot
                                   # (4-16, margin -50) where the habit dial did better (8-12, -24), both at temperature 0.5

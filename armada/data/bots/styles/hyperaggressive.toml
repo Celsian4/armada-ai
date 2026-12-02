@@ -1,0 +1,10 @@
+# Hyperaggressive: ignores its own losses entirely.
+label = "Hyperaggressive"
+order = 4
+
+[search]
+aggression = 1.0                  # fixed at 1 for this style
+
+[habits]
+engage_distance_band = 7          # first guess: treat enemies from the furthest range as in range
+brace_damage_threshold = 5        # first guess: rarely spend defense tokens

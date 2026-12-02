@@ -1,0 +1,10 @@
+# Hyperpassive: rates only what it loses; it gains nothing from hitting the opponent.
+label = "Hyperpassive"
+order = 0
+
+[search]
+aggression = -1.0                 # fixed at -1 for this style
+
+[habits]
+engage_distance_band = 2          # first guess: only count an enemy as in range when it is close
+brace_damage_threshold = 1        # first guess: spend defense tokens against almost any damage

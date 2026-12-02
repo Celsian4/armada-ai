@@ -1,0 +1,10 @@
+# Passive: damage taken costs more than damage dealt pays.
+label = "Passive"
+order = 1
+
+[search]
+aggression = -0.5                 # first guess
+
+[habits]
+engage_distance_band = 3          # first guess: wait for enemies to come closer before firing
+brace_damage_threshold = 2        # first guess: spend defense tokens a little earlier
