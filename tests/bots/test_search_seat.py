@@ -1,0 +1,205 @@
+"""The beginner search seat on the engine: it finishes games, is reproducible, and sees only its observation."""
+
+from __future__ import annotations
+
+import random
+import shutil
+
+import pytest
+
+from armada.bots import seats as seats_module
+from armada.bots.profiles import BOTS_DIR, load_profile
+from armada.bots.search_game import EngineSearchGame
+from armada.bots.seats import (
+    DIAL_GUESSERS,
+    PLAYOUT_POLICIES,
+    HabitSeat,
+    SearchSeat,
+    beginner_seat,
+)
+from armada.engine.observation import observe
+from armada.engine.steps import Chance, Decision
+from armada.seats.random_seat import RandomSeat
+from armada.seats.runner import main, play
+
+RS = "amg-1.6.0"
+TEST_ITERATIONS = 8  # the tests' own small search budget, so whole games stay quick
+
+
+@pytest.fixture
+def small_profile(tmp_path):
+    """The beginner profile with a small iteration budget, written beside a copy of its habits file."""
+    text = (BOTS_DIR / "beginner.toml").read_text()
+    lines = [f"iterations = {TEST_ITERATIONS}" if ln.split("=")[0].strip() == "iterations" else ln
+             for ln in text.splitlines()]
+    path = tmp_path / "small.toml"
+    path.write_text("\n".join(lines) + "\n")
+    shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
+    profile = load_profile(path)
+    assert profile.search.iterations == TEST_ITERATIONS
+    assert profile.search.weights == load_profile("beginner").search.weights
+    return profile
+
+
+def _opponent(kind, seed):
+    return RandomSeat(seed + 100) if kind == "random" else HabitSeat(seed + 100)
+
+
+def _play(profile, opponent, seed, bot_first):
+    bot = SearchSeat(seed, profile)
+    other = _opponent(opponent, seed)
+    return play(RS, "core_learn", [bot, other] if bot_first else [other, bot], seed)
+
+
+@pytest.mark.parametrize(("opponent", "seed", "bot_first"), [("random", 0, True), ("habit", 1, False)])
+def test_beginner_completes_games(small_profile, opponent, seed, bot_first):
+    assert _play(small_profile, opponent, seed, bot_first).result.winner in (0, 1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("opponent", ("random", "habit"))
+@pytest.mark.parametrize("seed", range(2))
+@pytest.mark.parametrize("bot_first", (True, False))
+def test_beginner_completes_games_all(small_profile, opponent, seed, bot_first):
+    assert _play(small_profile, opponent, seed, bot_first).result.winner in (0, 1)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("opponent", ("random", "habit"))
+@pytest.mark.parametrize("bot_first", (True, False))
+def test_beginner_completes_games_full_budget(opponent, bot_first):
+    seed = 0
+    bot = beginner_seat(seed=seed, player=0 if bot_first else 1)
+    other = _opponent(opponent, seed)
+    record = play(RS, "core_learn", [bot, other] if bot_first else [other, bot], seed)
+    assert record.result.winner in (0, 1)
+
+
+def test_beginner_reproducible(small_profile):
+    def answers():
+        return _play(small_profile, "random", 2, True).answers
+
+    assert answers() == answers()
+
+
+def _hide_differently(g, player):
+    """A clone of ``g`` that differs only in what ``player`` cannot see: the opponent's unrevealed dials and every
+    deck's draw order."""
+    g2 = g.clone()
+    commands = g.ctx.ruleset.rules.commands
+    changed = False
+    for ship in g2.state.ships:
+        if ship.owner != player and ship.dials:
+            ship.dials = [next(c for c in commands if c != d) for d in ship.dials]
+            changed = True
+    for deck in g2.state.decks:
+        deck.draw.reverse()
+    assert changed, "no opponent dials to change"
+    assert any(a.draw != b.draw for a, b in zip(g.state.decks, g2.state.decks, strict=True))
+    return g2
+
+
+@pytest.mark.parametrize(("kind", "seed"), [("attack_zone", 0), ("course", 1)])
+def test_no_peeking(game_at, kind, seed):
+    g, d = game_at(kind, seed)
+    p = d.player
+    g2 = _hide_differently(g, p)
+    obs, obs2 = observe(g, p), observe(g2, p)
+    assert obs == obs2
+
+    def choice(game, obs_):
+        seat = SearchSeat(seed)
+        seat.begin_game(game.ctx, p)
+        return seat.choose(obs_, obs_.pending)
+
+    assert choice(g, obs) == choice(g2, obs2)
+
+
+def test_habit_only_kinds_skip_search(game_at, tmp_path, monkeypatch):
+    text = (BOTS_DIR / "beginner.toml").read_text()
+    lines = ['habit_only = ["set_dial"]' if ln.split("=")[0].strip() == "habit_only" else ln
+             for ln in text.splitlines()]
+    (tmp_path / "habit_dials.toml").write_text("\n".join(lines) + "\n")
+    shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
+    profile = load_profile(tmp_path / "habit_dials.toml")
+    assert "set_dial" in profile.search.habit_only
+
+    def no_search(*_args, **_kwargs):
+        raise AssertionError("search ran for a habit-only kind")
+
+    monkeypatch.setattr(seats_module, "search", no_search)
+    g, d = game_at("set_dial", 0)
+    seat = SearchSeat(0, profile)
+    seat.begin_game(g.ctx, d.player)
+    payload = seat.choose(observe(g, d.player), d)
+    assert payload in {o.payload for o in d.options}
+
+
+def test_searched_choice_is_legal(game_at, small_profile):
+    g, d = game_at("attack_zone", 2)
+    seat = SearchSeat(0, small_profile)
+    seat.begin_game(g.ctx, d.player)
+    assert seat.choose(observe(g, d.player), d) in {o.payload for o in d.options}
+
+
+def test_engine_search_game_wraps_a_clone(game_at):
+    g, d = game_at("course", 0)
+    sg = EngineSearchGame(g)
+    assert sg.pending() == d
+    assert sg.round() == g.state.round
+    assert sg.scores() == tuple(float(s) for s in g.result().scores)
+    c = sg.clone()
+    assert c.game is not g
+    c.apply(d.options[0].payload)
+    assert g.current() == d  # the original is untouched
+
+
+def test_engine_search_game_resolves_chance(game_at):
+    g, _ = game_at("course", 0)
+    sg = EngineSearchGame(g)
+    for _ in range(500):
+        p = sg.pending()
+        if isinstance(p, Chance):
+            sg.resolve_chance()
+            return
+        sg.apply(p.options[0].payload)
+    raise AssertionError("no chance reached")
+
+
+def test_registries():
+    assert set(PLAYOUT_POLICIES) >= {"habit", "random"}
+    assert DIAL_GUESSERS["uniform"] is None
+    profile = load_profile("beginner")
+    assert profile.search.playout_policy in PLAYOUT_POLICIES
+    assert profile.search.dial_guesser in DIAL_GUESSERS
+
+
+def test_random_playout_policy_is_legal(game_at):
+    g, d = game_at("course", 0)
+    payload = PLAYOUT_POLICIES["random"](g, d, load_profile("beginner").habits, random.Random(0))
+    assert isinstance(d, Decision) and payload in {o.payload for o in d.options}
+
+
+def test_unknown_names_raise(small_profile):
+    import dataclasses
+
+    bad = dataclasses.replace(small_profile, search=dataclasses.replace(small_profile.search, playout_policy="nope"))
+    with pytest.raises(ValueError, match="playout policy"):
+        SearchSeat(0, bad)
+    bad = dataclasses.replace(small_profile, search=dataclasses.replace(small_profile.search, dial_guesser="nope"))
+    with pytest.raises(ValueError, match="dial guesser"):
+        SearchSeat(0, bad)
+
+
+def test_choose_before_begin_game_raises():
+    with pytest.raises(RuntimeError, match="begin_game was not called"):
+        SearchSeat(0).choose(None, None)
+
+
+def test_beginner_seat_uses_beginner_profile():
+    assert beginner_seat(seed=0, player=1).profile == load_profile("beginner")
+
+
+@pytest.mark.slow
+def test_runner_cli_accepts_beginner():
+    assert main(["--seats", "beginner", "random", "--seed", "0"]) == 0
