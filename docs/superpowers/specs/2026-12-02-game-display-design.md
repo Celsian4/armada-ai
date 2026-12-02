@@ -1,6 +1,6 @@
 # Game display design
 
-Date: 2026-12-02 · Status: draft for Carter's review
+Date: 2026-12-02 · Status: draft for Carter's review (rewind dice and mid-game saves answered by Carter 2026-12-02)
 
 ## Intent
 
@@ -88,7 +88,7 @@ A "New game" form (scenario, ruleset, seed, seat for each player) and "Load reco
   - *Bots on rewind (my call):* bot seats are rebuilt from the registry whenever the cursor moves back, so their answers never depend on what happened before the rewind. A "re-decide here" control truncates the timeline at the cursor and asks the seat again.
   - *Ghosts vs actual end (my call):* ghosts show where the maneuver tool puts the ship (`final_pose`). For the course under the cursor, the session also runs that course on a cloned game and shows where the engine actually leaves the ship (shorter after a ship overlap, destroyed if it leaves the play area). The last-move trace shows both when they differ.
   - *Branching:* if the cursor is behind the end and a new answer is given (human, or a bot asked again), the later answers are discarded and the timeline continues from there. The page asks for confirmation before discarding. This lets Carter rewind and try a different move.
-  - `record()` / `from_record(record)` — save and load via the existing `GameRecord`. A loaded record is a full timeline with the cursor at the start.
+  - `record()` / `from_record(record)` — save and load via `GameRecord`, at any point in the game (Carter, 2026-12-02: saving and loading a game state matters to the project overall). A loaded record is a full timeline with the cursor at its end; the page offers the seats it was saved with, editable before continuing.
   - The session always runs the game with `auto_single=False` so every answer, including forced ones, is a step on the timeline and matches records exactly. Single-option decisions of bot *and* human seats are applied automatically by `advance()` (so humans are not asked trivial questions) but still appear as steps.
 - **`scene.py` — `scene(game, view)`.** Turns a game position into plain JSON for drawing: play area rectangle; obstacles (name, polygon); ships (uid, owner, card name, base polygon, hull-zone polygons, arc polygons clipped to the play area, targeting points, and panel data); players; the pending decision as the viewer may see it; the last-move trace; the event log. Player views are built from `observe()` only; the *everything* view from the true state. All coordinates in millimetres, world frame (y up; the page flips y).
 - **`moves.py` — course previews.** For a pending course decision: every legal course's final pose and base polygon (ghosts), and for one given `(clicks, side)` the tool footprint, final base, and whether it is legal (and if not, why). Uses `final_pose`, `tool_footprint`, `tool_overlaps_final` and the speed chart; legality is "is this payload among the decision's options". Add-yaw (navigate) decisions use the same panel with the joint choice first.
@@ -96,6 +96,16 @@ A "New game" form (scenario, ruleset, seed, seat for each player) and "Load reco
 - **`static/`** — `index.html`, `app.js`, `style.css`. Draws the scene as SVG, the panels as HTML, and handles playback (a timer calling advance at the configured speed while "play" is on).
 - **`display.toml`** — colours per player and overlay, line widths, ghost opacity, default overlays, playback speeds offered, snapshot spacing, port, whether "view as" follows the deciding human seat (default: yes, for hot seat; no hand-over screen, since this is a debugging tool).
 - **`__main__.py`** — `python -m armada.display [--scenario] [--ruleset] [--seed] [--seats A B] [--record path] [--port] [--no-browser]`.
+
+### Engine change: saving unfinished games
+
+The one change outside the display, approved by Carter 2026-12-02. `armada/engine/records.py`:
+
+- `GameRecord.result` becomes optional: `None` for an unfinished game. `make_record` sets it only when the game is over.
+- `GameRecord` gains an optional `seats` field (seat names per player, e.g. `["human", "random"]`), written by the display and the runner when known; `None` in older records.
+- `replay(record, ..., partial=False)`: with `partial=True`, a record that ends before the game does returns the game at that point instead of raising. A finished record behaves exactly as today. Leftover answers still raise.
+- JSON reading stays backward compatible: records written before this change load unchanged.
+- The session also stores the random state per step for its own rewinds (above); that stays in memory and is not part of the saved file, because a loaded game replays its recorded chance outcomes anyway and only needs fresh dice after it diverges.
 
 ### Data flow
 
