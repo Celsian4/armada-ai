@@ -6,6 +6,9 @@ from the other's equal payloads when a hidden choice changes who decides under t
 step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every
 determinization. Chance is resolved by the game itself and is not a tree level (open loop). Every budget
 and constant comes from the ``SearchConfig``.
+
+Each tree is backed up with its owner's own reward (spec 3 of the play styles design), so the search is not zero-sum
+unless both aggressions are 0.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ class _Hidden:
 HIDDEN = _Hidden()
 
 Playout = Callable[[SearchGame, Decision, random.Random], Hashable]
-Evaluate = Callable[[SearchGame, int], float]
+Evaluate = Callable[[SearchGame], tuple[float, float]]
 
 
 @dataclass
@@ -63,8 +66,19 @@ def _select(node: Node, d: Decision, exploration: float) -> tuple[Hashable, bool
     return best, False
 
 
+def _reward(earned: tuple[float, float], owner: int, aggression: float) -> float:
+    """``owner``'s unscaled reward: earned[owner] - earned[other] + aggression * (earned[owner] + earned[other]).
+
+    The overall-score term is added only for a nonzero aggression, so aggression 0 gives exactly the plain difference
+    (and the two players' rewards are then exact negations of each other, as in the zero-sum search).
+    """
+    mine, theirs = earned[owner], earned[1 - owner]
+    diff = mine - theirs
+    return diff + aggression * (mine + theirs) if aggression else diff
+
+
 def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Random, playout: Playout,
-             evaluate: Evaluate, player: int) -> None:
+             evaluate: Evaluate, aggression: tuple[float, float]) -> None:
     root_round = g.round()
     cursors: list[Node | None] = list(trees)
     paths: list[list[Edge]] = [[], []]
@@ -99,20 +113,17 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
             cursors[p] = edge.child
         if expanded:
             selecting = False
-    if g.pending() is None:
-        s = g.scores()
-        reward = (s[player] - s[1 - player]) / cfg.reward_scale
-    else:
-        reward = evaluate(g, player) / cfg.reward_scale
+    earned = g.scores() if g.pending() is None else evaluate(g)
     for p in (0, 1):
-        r = reward if p == player else -reward
+        r = _reward(earned, p, aggression[p]) / cfg.reward_scale
         for edge in paths[p]:
             edge.visits += 1
             edge.total += r
 
 
 def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
-                 rng: random.Random, playout: Playout, evaluate: Evaluate) -> tuple[dict[Hashable, int], list[Node]]:
+                 rng: random.Random, playout: Playout, evaluate: Evaluate,
+                 aggression: tuple[float, float] = (0.0, 0.0)) -> tuple[dict[Hashable, int], list[Node]]:
     """``search``, also returning both players' trees (for tests)."""
     trees = [Node(), Node()]
     order: dict[Hashable, None] = {}  # root options in first-seen canonical order
@@ -126,20 +137,22 @@ def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int
             raise ValueError(f"root determinization is not a decision for player {player}: {d!r}")
         for o in d.options:
             order.setdefault(o.payload)
-        _iterate(g, trees, cfg, rng, playout, evaluate, player)
+        _iterate(g, trees, cfg, rng, playout, evaluate, aggression)
     root = trees[player].edges
     return {k: root[(player, k)].visits if (player, k) in root else 0 for k in order}, trees
 
 
 def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig, rng: random.Random,
-           playout: Playout, evaluate: Evaluate) -> dict[Hashable, int]:
+           playout: Playout, evaluate: Evaluate, aggression: tuple[float, float] = (0.0, 0.0)) -> dict[Hashable, int]:
     """Run up to ``cfg.iterations`` iterations (fewer if ``cfg.time_cap_s`` runs out) and return the visit count of
     every root option, in the root decision's option order.
 
     ``root_games(rng)`` returns a fresh determinized game whose pending decision is the root decision for ``player``.
-    ``playout`` answers decisions past the tree; ``evaluate(g, p)`` estimates p's score difference at a cut-off.
+    ``playout`` answers decisions past the tree; ``evaluate(g)`` estimates what each player has earned at a cut-off
+    (``g.scores()`` is used once the game is over). ``aggression[q]`` is player q's weight on the overall-score term
+    of its own reward, in -1..1; (0, 0) is the zero-sum score-difference search.
     """
-    return _search_trees(root_games, player, cfg, rng, playout, evaluate)[0]
+    return _search_trees(root_games, player, cfg, rng, playout, evaluate, aggression)[0]
 
 
 def pick(visits: dict[Hashable, int], temperature: float, rng: random.Random) -> Hashable:

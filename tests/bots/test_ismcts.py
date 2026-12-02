@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import math
 import random
 
 import pytest
 
 from armada.bots.ismcts import HIDDEN, _search_trees, pick, search
 from armada.bots.profiles import load_profile
+from armada.bots.styles import styled_profile
 from tests.bots.toy_games import (
     CoinGame,
     HiddenGuessGame,
@@ -15,6 +17,7 @@ from tests.bots.toy_games import (
     RoundsGame,
     ShrinkingOptionsGame,
     SwitchGame,
+    TradeGame,
     TrapGame,
 )
 
@@ -35,8 +38,12 @@ def random_option(g, d, rng):
     return rng.choice(d.options).payload
 
 
-def zero_eval(g, p):
-    return 0.0
+def zero_eval(g):
+    return (0.0, 0.0)
+
+
+def style_aggression(style):
+    return styled_profile("beginner", style).search.aggression
 
 
 def test_finds_safe_move_against_reply():
@@ -132,9 +139,9 @@ def test_same_seed_same_visits():
 def test_round_end_cutoff_uses_evaluator():
     calls = []
 
-    def counting_eval(g, p):
+    def counting_eval(g):
         calls.append(g.round())
-        return 0.0
+        return (0.0, 0.0)
 
     search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, cutoff="round_end"), random.Random(0),
            first_option, counting_eval)
@@ -146,13 +153,66 @@ def test_round_end_cutoff_uses_evaluator():
 
 
 def test_evaluator_reward_signs():
-    def favours_a(g, p):  # player 0 is up a unit after "a"
-        gain = UNIT if g.moves[0] == "a" else -UNIT
-        return gain if p == 0 else -gain
+    def favours_a(g):  # player 0 is up a unit after "a"
+        return (UNIT, 0.0) if g.moves[0] == "a" else (0.0, UNIT)
 
     v = search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, temperature=0), random.Random(0),
                first_option, favours_a)
     assert pick(v, 0, random.Random(0)) == "a"
+
+
+def test_zero_aggression_matches_old_rewards():
+    # Visits recorded from the search before per-player rewards (zero-sum, the opponent's tree negated): with
+    # aggression (0, 0) both trees must get exactly the old rewards, so the same seed gives the same visits.
+    trap = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET), random.Random(0), random_option, zero_eval,
+                  (0.0, 0.0))
+    assert trap == {"a": 5, "b": 395}
+    coin = search(lambda r: CoinGame(r.getrandbits(32), p_heads=0.5, unit=UNIT), 0, cfg(iterations=BUDGET),
+                  random.Random(0), random_option, zero_eval)  # aggression defaults to (0, 0)
+    assert coin == {"bet": 112, "safe": 288}
+
+
+@pytest.mark.parametrize(("style", "choice"), [("hyperaggressive", "trade"), ("aggressive", "trade"),
+                                               ("passive", "hold"), ("hyperpassive", "hold")])
+def test_aggression_decides_an_even_trade(style, choice):
+    a = style_aggression(style)
+    v = search(lambda r: TradeGame(unit=UNIT), 0, cfg(iterations=BUDGET), random.Random(0), first_option, zero_eval,
+               (a, 0.0))
+    assert pick(v, 0, random.Random(0)) == choice
+
+
+def test_neutral_indifferent_to_an_even_trade():
+    v = search(lambda r: TradeGame(unit=UNIT), 0, cfg(iterations=BUDGET), random.Random(0), first_option, zero_eval,
+               (style_aggression("neutral"), 0.0))
+    assert all(n > 0 for n in v.values())
+
+
+@pytest.mark.parametrize(("style", "choice"), [("hyperaggressive", "trade"), ("hyperpassive", "hold")])
+def test_opponent_tree_uses_its_own_aggression(style, choice):
+    _, trees = _search_trees(lambda r: TradeGame(decider=1, unit=UNIT), 0, cfg(iterations=BUDGET), random.Random(0),
+                             first_option, zero_eval, (0.0, style_aggression(style)))
+    reply = trees[1].edges[(0, "go")].child.edges
+    assert max(("trade", "hold"), key=lambda k: reply[(1, k)].visits) == choice
+
+
+def _edges(node):
+    for e in node.edges.values():
+        yield e
+        if e.child is not None:
+            yield from _edges(e.child)
+
+
+@pytest.mark.parametrize("style", ["hyperaggressive", "hyperpassive"])
+def test_hyper_aggression_rewards_finite(style):  # Review Focus 3
+    a = style_aggression(style)
+    games = [(lambda r: TrapGame(UNIT), zero_eval), (lambda r: TradeGame(decider=1, unit=UNIT), zero_eval),
+             (lambda r: RoundsGame(rounds=3, unit=UNIT), lambda g: (UNIT, UNIT))]  # the last ends at a cut-off
+    for make, evaluate in games:
+        v, trees = _search_trees(make, 0, cfg(iterations=BUDGET, cutoff="round_end"), random.Random(0),
+                                 random_option, evaluate, (a, a))
+        assert sum(v.values()) == BUDGET
+        assert pick(v, 0, random.Random(0)) in v
+        assert all(math.isfinite(e.total) for t in trees for e in _edges(t))
 
 
 def test_time_cap_stops_early_after_one_iteration():

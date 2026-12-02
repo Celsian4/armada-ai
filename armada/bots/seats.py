@@ -96,10 +96,10 @@ class SearchSeat:
         def playout(g: EngineSearchGame, d: Decision, rng: random.Random) -> Hashable:
             return self.policy(g.game, d, habits, rng)
 
-        def evaluate(g: EngineSearchGame, p: int) -> float:
-            return self.evaluator(g.game, p, s.weights)  # search divides by reward_scale
+        def evaluate(g: EngineSearchGame) -> tuple[float, float]:
+            return self.evaluator(g.game, s.weights)  # search divides by reward_scale
 
-        visits = search(root, obs.player, s, self.rng, playout, evaluate)
+        visits = search(root, obs.player, s, self.rng, playout, evaluate)  # neutral aggression until styles are wired
         return pick(visits, s.temperature, self.rng)
 
 
