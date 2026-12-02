@@ -1,6 +1,6 @@
 # Bot play styles design
 
-Date: 2026-12-02. Status: for Carter's review.
+Date: 2026-12-02. Status: approved by Carter 2026-12-02, with two extra styles (section 2).
 Related: [beginner bot design](2026-12-02-beginner-bot-design.md), [game display design](2026-12-02-game-display-design.md).
 
 ## 1. Intent
@@ -15,7 +15,8 @@ option" next to the seat picker, not as separate bots, and picked approach A (st
 
 **Goals**
 
-1. Three styles, passive, neutral and aggressive, selectable for the habit and beginner bots in the display (a
+1. Five styles, hyperpassive, passive, neutral, aggressive and hyperaggressive (Carter added the two extremes on
+   2026-12-02: hyperaggressive is aggression = 1, hyperpassive is aggression = −1), selectable for the habit and beginner bots in the display (a
    second dropdown beside each seat), in `--seats`, and in the arena.
 2. Neutral plays exactly as the bots do today.
 3. Aggressive bots trade damage more readily and close in sooner; passive bots protect their ships and hang back.
@@ -27,7 +28,7 @@ option" next to the seat picker, not as separate bots, and picked approach A (st
 
 - Styles for the random seat or a human seat.
 - Keeping each style as strong as neutral. Styles are for fun; aggressive or passive may win less often.
-- A style slider in the browser (three fixed choices for now; the data allows any value).
+- A style slider in the browser (five fixed choices for now; the data allows any value).
 - Modelling the opponent's style (the bot assumes its opponent plays neutral).
 
 **Anti-goals**
@@ -49,6 +50,9 @@ adds Carter's "overall score" term with one number, `aggression` (a), between �
 - a > 0 (aggressive): damage dealt is worth more than damage taken, so trading blows looks good.
 - a < 0 (passive): damage taken costs more than damage dealt pays, so caution looks good.
 - a = 0 (neutral): today's rating, unchanged.
+- a = 1 (hyperaggressive): reward = 2 × earned[p]; the bot ignores its own losses entirely.
+- a = −1 (hyperpassive): reward = −2 × earned[o]; the bot cares only about not losing points and gains nothing
+  from hitting the opponent.
 
 The rating stays divided by the profile's `reward_scale`, as today.
 
@@ -97,7 +101,8 @@ game turns out affordable for one style. The build decides from measurement.
   naming the file and key, as profiles already do. `aggression` and `opponent_aggression` are new profile keys
   (0 in `beginner.toml`).
 - The style list is the files in the folder, in the order given by an `order` key (so the dropdown reads
-  passive, neutral, aggressive).
+  hyperpassive, passive, neutral, aggressive, hyperaggressive). The two hyper styles fix `aggression` at −1 and 1;
+  the build tunes their habit overrides and the middle styles' values.
 
 ## 6. Choosing a style: seat names
 
@@ -125,9 +130,9 @@ A styled seat is named `<seat>@<style>`, for example `beginner@aggressive`.
 The arena reports, per seat, the mean points it destroyed and lost (the final scores) and the mean damage it dealt
 (damage cards on enemy ships plus the hull of enemy ships destroyed, read from the final game state; no engine
 change), besides wins and margin. Each style is measured against the neutral beginner, about 20 games per style,
-with sides alternating. Tuning aims for: aggressive destroys and loses clearly more than neutral; passive
-clearly less; neutral unchanged from today. Results go in the style files' comments and the PR, as the beginner's
-tuning did. A slow test checks the ordering (aggressive total > neutral total > passive total) over fixed seeds,
+with sides alternating. Tuning aims for the five styles to be ordered: each more aggressive style destroys and
+loses more than the one before it; neutral unchanged from today. Results go in the style files' comments and the PR, as the beginner's
+tuning did. A slow test checks the ordering of the total score across the five styles over fixed seeds,
 with thresholds kept in the test data file.
 
 ## 8. Calls made on Carter's behalf (open to correction)
