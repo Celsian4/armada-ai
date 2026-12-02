@@ -1,0 +1,149 @@
+# Bot play styles design
+
+Date: 2026-12-02. Status: for Carter's review.
+Related: [beginner bot design](2026-12-02-beginner-bot-design.md), [game display design](2026-12-02-game-display-design.md).
+
+## 1. Intent
+
+Carter, 2026-12-02: "Currently, the bots may play very passively. I want to try to encourage add a passive, neutral,
+aggressive toggle to make games fun for each search bot." His idea: rate positions "not just [by] the gap between
+the two player scores, but also a desire for maximum overall score". He wants the style as "another selection
+option" next to the seat picker, not as separate bots, and picked approach A (style carried in the seat name) on
+2026-12-02.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+1. Three styles, passive, neutral and aggressive, selectable for the habit and beginner bots in the display (a
+   second dropdown beside each seat), in `--seats`, and in the arena.
+2. Neutral plays exactly as the bots do today.
+3. Aggressive bots trade damage more readily and close in sooner; passive bots protect their ships and hang back.
+   The difference shows up in measured play (damage dealt and total points scored per game), not just in config.
+4. Styles are data: one small file per style. Adding a fourth style is adding a file.
+5. Saved games remember each seat's style, with no change to the saved-game format.
+
+**Non-goals**
+
+- Styles for the random seat or a human seat.
+- Keeping each style as strong as neutral. Styles are for fun; aggressive or passive may win less often.
+- A style slider in the browser (three fixed choices for now; the data allows any value).
+- Modelling the opponent's style (the bot assumes its opponent plays neutral).
+
+**Anti-goals**
+
+- Numbers in code (Carter's rule): aggression values and habit adjustments live in the style files.
+- Breaking saved games, records or seat names that exist today.
+- A style that is only a label: if measurement shows no difference in play, the style isn't done.
+- Slower bots: every style stays within the beginner's time target (about 0.5 s per searched decision).
+
+## 3. How the style changes the search
+
+Today the search rates a position for player p as `earned[p] − earned[o]` (o is the opponent), where *earned* is
+the score so far plus the evaluator's credit for damage and shield losses inflicted on the other side. The style
+adds Carter's "overall score" term with one number, `aggression` (a), between −1 and 1:
+
+    reward[p] = (earned[p] − earned[o]) + a × (earned[p] + earned[o])
+              = (1 + a) × earned[p] − (1 − a) × earned[o]
+
+- a > 0 (aggressive): damage dealt is worth more than damage taken, so trading blows looks good.
+- a < 0 (passive): damage taken costs more than damage dealt pays, so caution looks good.
+- a = 0 (neutral): today's rating, unchanged.
+
+The rating stays divided by the profile's `reward_scale`, as today.
+
+**The game is no longer zero-sum for the search.** Today each search tree uses the negated reward for the
+opponent. With styles, each player's tree uses that player's own reward: the bot's tree uses its style, and the
+opponent's tree uses `opponent_aggression` from the profile (0, neutral, by default). Otherwise an aggressive bot
+would model its opponent as "aggressive against itself", which is wrong.
+
+Code changes this implies:
+
+- The evaluator returns both players' *earned* values instead of one difference. `material` is split into
+  `earned(game, weights) -> (float, float)`; the difference it returns today is `earned[p] − earned[o]`, so neutral
+  play is unchanged.
+- At game end, *earned* is the final scores.
+- The search core computes each tree owner's reward from *earned* and that owner's aggression. It takes the two
+  aggression values as an argument.
+- Playouts match the same assumption: decisions of the bot's side use the styled habits, decisions of the
+  opponent's side use neutral habits. The playout hook gets the habit config per player.
+
+## 4. How the style changes the habits
+
+The search's playouts and the habit bot use the habit rules, and much of the passivity likely comes from there.
+A style file can override any habit value. The ones expected to matter, to be tuned during the build:
+
+- `engage_distance_band`: how close an enemy must be before the habits switch from closing in to firing;
+- the speed habit (when to speed up or slow down);
+- `brace_damage_threshold` and which tokens are spent eagerly.
+
+A style may also override search values within the time target, for example `cutoff` if looking to the end of the
+game turns out affordable for one style. The build decides from measurement.
+
+## 5. Style files
+
+`armada/data/bots/styles/<style>.toml`, one per style:
+
+    # aggressive.toml
+    label = "Aggressive"
+    [search]
+    aggression = 0.5          # first guess, tuned with the arena
+    [habits]
+    engage_distance_band = 6  # overrides habits.toml for this style
+
+- `neutral.toml` sets `aggression = 0` and overrides nothing.
+- A style may only override keys that already exist in the profile or habits files, at any depth (for example
+  `search.weights.damage`, `search.exploration` or `search.reward_scale`). Unknown keys are rejected at load,
+  naming the file and key, as profiles already do. `aggression` and `opponent_aggression` are new profile keys
+  (0 in `beginner.toml`).
+- The style list is the files in the folder, in the order given by an `order` key (so the dropdown reads
+  passive, neutral, aggressive).
+
+## 6. Choosing a style: seat names
+
+A styled seat is named `<seat>@<style>`, for example `beginner@aggressive`.
+
+- **Seat registry** (`armada/seats/registry.py`, `seats.toml`): an entry may declare that it takes styles, for
+  example `beginner = { factory = "armada.bots.seats:beginner_seat", styles = "armada.bots.styles:style_names" }`.
+  Plain string entries keep working. `make_seat("beginner@aggressive", ...)` calls the factory with
+  `style="aggressive"`; a style on a seat that takes none, or an unknown style, raises an error naming both.
+  `beginner` alone means neutral.
+- **Factories**: `habit_seat` and `beginner_seat` gain an optional `style` argument that loads the style file and
+  applies its overrides to their profile and habits.
+- **Display**: the options the server sends list each seat's styles. Each seat picker gets a style dropdown,
+  greyed out for seats without styles, defaulting to neutral. The page joins the two choices into the seat name.
+  When a saved game is loaded, the page splits the name back into both dropdowns. Neutral is sent as the plain
+  name, so today's records and seat names are unchanged.
+- `seat_names()` keeps listing bare names; a style is validated when the seat is made. The server validates the
+  seat name and style the same way for new and loaded games.
+- **Runner and arena**: both switch to the seat registry (the follow-up noted when the bots merged), so
+  `--seats terminal beginner@aggressive` and `armada.bots.arena beginner@aggressive beginner@passive` work and every
+  seat list comes from one place.
+
+## 7. Measuring that styles differ
+
+The arena reports, per seat, the mean points it destroyed and lost (the final scores) and the mean damage it dealt
+(damage cards on enemy ships plus the hull of enemy ships destroyed, read from the final game state; no engine
+change), besides wins and margin. Each style is measured against the neutral beginner, about 20 games per style,
+with sides alternating. Tuning aims for: aggressive destroys and loses clearly more than neutral; passive
+clearly less; neutral unchanged from today. Results go in the style files' comments and the PR, as the beginner's
+tuning did. A slow test checks the ordering (aggressive total > neutral total > passive total) over fixed seeds,
+with thresholds kept in the test data file.
+
+## 8. Calls made on Carter's behalf (open to correction)
+
+- The habit bot gets styles too, through the same habit overrides (it has no search, so `aggression` doesn't
+  apply to it).
+- The bot assumes its opponent plays neutral (`opponent_aggression = 0` in the profile).
+- Neutral is sent as the plain seat name, so nothing about today's games changes.
+- If the styles can't be told apart within the time target after tuning, ship the best separation found, set the
+  test thresholds to what is honestly achieved, and report it rather than slow the bot down.
+- The runner and arena reject `human` (it needs the browser).
+- Styles may cost strength. Neutral keeps its current strength checks; the other styles are checked only for being
+  different, legal and within the time target.
+
+## 9. Left to the builder
+
+- The tuned values in the style files.
+- The exact shape of the registry's style declaration, as long as plain entries keep working.
+- Page layout of the style dropdown.
