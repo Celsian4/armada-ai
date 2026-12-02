@@ -70,6 +70,11 @@ def style_names(styles_dir: Path | None = None) -> list[str]:
     return [s.name for s in _all(styles_dir)]
 
 
+def style_choices(styles_dir: Path | None = None) -> list[tuple[str, str]]:
+    """``(name, label)`` of every style, in order; the registry's ``styles`` function for the bot seats."""
+    return [(s.name, s.label) for s in _all(styles_dir)]
+
+
 def load_style(name: str, styles_dir: Path | None = None) -> Style:
     path = (styles_dir or STYLES_DIR) / f"{name}.toml"
     if not path.is_file():

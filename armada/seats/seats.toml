@@ -1,7 +1,9 @@
 # Seats selectable by name. Add one line per seat: name = "module:factory".
 # A factory is called as factory(seed=seed, player=player) and returns a Seat.
-# "human" is reserved (it means a person answers, no Seat object).
+# A seat with play styles is a table: name = { factory = "module:factory", styles = "module:function" }.
+# The styles function returns [(style, label), ...] in order; the seat is then also named "name@style", and its
+# factory is called with style="style" as well. "human" is reserved (a person answers, no Seat object).
 [seats]
 random = "armada.seats.random_seat:factory"
-habit = "armada.bots.seats:habit_seat"
-beginner = "armada.bots.seats:beginner_seat"
+habit = { factory = "armada.bots.seats:habit_seat", styles = "armada.bots.styles:style_choices" }
+beginner = { factory = "armada.bots.seats:beginner_seat", styles = "armada.bots.styles:style_choices" }

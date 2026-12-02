@@ -1,8 +1,20 @@
 import pytest
 
+from armada.bots.profiles import load_habits
+from armada.bots.seats import HabitSeat, SearchSeat
+from armada.bots.styles import style_choices, styled_habits, styled_profile
 from armada.engine.steps import Decision, Option
 from armada.seats.random_seat import RandomSeat
-from armada.seats.registry import HUMAN, load_seat_table, make_seat, seat_names
+from armada.seats.registry import (
+    HUMAN,
+    STYLE_SEP,
+    load_seat_table,
+    make_seat,
+    seat_names,
+    seat_styles,
+    split_seat,
+    validate_seat_name,
+)
 
 DECISION = Decision(0, "pick", "pick one", tuple(Option(i, str(i)) for i in range(7)))
 
@@ -47,7 +59,8 @@ def test_human_name_reserved_in_table(tmp_path):
 
 
 def test_custom_table_order_and_factory_called_with_keywords(tmp_path):
-    table = _table(tmp_path, '[seats]\nb = "armada.seats.random_seat:factory"\na = "armada.seats.random_seat:factory"\n')
+    entry = '"armada.seats.random_seat:factory"'
+    table = _table(tmp_path, f"[seats]\nb = {entry}\na = {entry}\n")
     assert seat_names(table=table) == [HUMAN, "b", "a"]
     assert isinstance(make_seat("a", 1, 0, table=table), RandomSeat)
 
@@ -57,3 +70,74 @@ def test_passed_table_is_validated():
         seat_names(table={"x": "bad"})
     with pytest.raises(ValueError, match=HUMAN):
         make_seat(HUMAN, 0, 0, table={HUMAN: "a:b"})
+
+
+STYLED = (
+    '[seats]\nplain = "armada.seats.random_seat:factory"\n'
+    'bot = { factory = "armada.bots.seats:habit_seat", styles = "armada.bots.styles:style_choices" }\n'
+)
+
+
+def test_split_seat():
+    assert split_seat("beginner") == ("beginner", None)
+    assert split_seat(f"beginner{STYLE_SEP}aggressive") == ("beginner", "aggressive")
+    assert split_seat(f"beginner{STYLE_SEP}") == ("beginner", "")
+
+
+def test_seat_names_stay_bare():
+    assert not any(STYLE_SEP in n for n in seat_names())
+
+
+def test_seat_styles_follow_style_choices_in_order():
+    assert seat_styles("beginner") == style_choices() == seat_styles("habit")
+    assert seat_styles("random") == [] and seat_styles(HUMAN) == []
+
+
+def test_styled_table_entry(tmp_path):
+    table = _table(tmp_path, STYLED)
+    assert seat_names(table=table) == [HUMAN, "plain", "bot"]
+    assert seat_styles("bot", table=table) == style_choices()
+    assert isinstance(make_seat("bot@passive", 0, 0, table=table), HabitSeat)
+
+
+@pytest.mark.parametrize("bad", ['{ factory = "bad" }', '{ factory = "a:b", styles = "bad" }', '{ styles = "a:b" }',
+                                 '{ factory = "a:b", extra = "a:b" }'])
+def test_bad_table_entry_table_rejected(tmp_path, bad):
+    with pytest.raises(ValueError, match="broken"):
+        _table(tmp_path, f"[seats]\nbroken = {bad}\n")
+
+
+def test_table_name_with_separator_rejected(tmp_path):
+    with pytest.raises(ValueError, match="a@b"):
+        _table(tmp_path, '[seats]\n"a@b" = "armada.seats.random_seat:factory"\n')
+
+
+@pytest.mark.parametrize("name", ["random", "habit", "beginner", HUMAN, "beginner@aggressive", "habit@neutral"])
+def test_valid_names(name):
+    validate_seat_name(name)
+
+
+@pytest.mark.parametrize("name", ["nope", "nope@aggressive", "beginner@nope", "beginner@", "random@aggressive",
+                                  "human@aggressive", "beginner@aggressive@passive"])
+def test_invalid_names(name):
+    with pytest.raises(ValueError):
+        validate_seat_name(name)
+
+
+def test_make_styled_seats():
+    habit = make_seat("habit@passive", 0, 0)
+    assert isinstance(habit, HabitSeat) and habit.cfg == styled_habits("passive") != load_habits()
+    bot = make_seat("beginner@aggressive", 0, 1)
+    assert isinstance(bot, SearchSeat) and bot.profile == styled_profile("beginner", "aggressive")
+
+
+def test_neutral_given_explicitly_builds_the_plain_seat():
+    assert make_seat("beginner@neutral", 3, 1).profile == make_seat("beginner", 3, 1).profile
+    assert make_seat("habit@neutral", 3, 1).cfg == make_seat("habit", 3, 1).cfg
+
+
+def test_make_invalid_style_raises_valueerror():
+    with pytest.raises(ValueError):
+        make_seat("beginner@nope", 0, 0)
+    with pytest.raises(ValueError):
+        make_seat("random@aggressive", 0, 0)

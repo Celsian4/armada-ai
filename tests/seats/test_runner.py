@@ -165,3 +165,24 @@ def test_begin_game_called_once_before_first_choice():
         assert player == index and isinstance(ctx, EngineContext)
     first_choose = events.index(next(e for e in events if e[0] == "choose"))
     assert [e for e in events[:first_choose] if e[0] == "begin"] == [("begin", 0), ("begin", 1)]
+
+
+def test_cli_styled_seat_built_by_name():
+    from armada.bots.seats import SearchSeat
+    from armada.bots.styles import styled_profile
+    from armada.seats.runner import _seat
+
+    seat = _seat("beginner@aggressive", 1, 0)
+    assert isinstance(seat, SearchSeat) and seat.profile == styled_profile("beginner", "aggressive")
+
+
+def test_cli_accepts_styled_habit(capsys):
+    assert main(["--seats", "habit@passive", "random", "--seed", "0"]) == 0
+    assert "Game over" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["human", "nope", "beginner@nope", "random@passive"])
+def test_cli_rejects_bad_seat_names(bad, capsys):
+    with pytest.raises(SystemExit):
+        main(["--seats", bad, "random"])
+    assert "seat" in capsys.readouterr().err

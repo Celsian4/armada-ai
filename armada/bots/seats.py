@@ -14,8 +14,6 @@ from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_prof
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.styles import NEUTRAL, styled_habits, styled_profile
 from armada.engine.observation import DialSampler, determinize
-from armada.seats.base import Seat
-from armada.seats.random_seat import RandomSeat
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext, Game
@@ -47,8 +45,8 @@ class HabitSeat:
 
 
 def habit_seat(*, seed: int, player: int, style: str | None = None) -> HabitSeat:
-    """Registry factory: ``player`` is unused because ``begin_game`` tells the seat its side."""
-    return HabitSeat(seed, style=style)
+    """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
+    return HabitSeat(seed * 2 + player, style=style)
 
 
 def _random_option(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
@@ -125,18 +123,5 @@ class SearchSeat:
 
 
 def beginner_seat(*, seed: int, player: int, style: str | None = None) -> SearchSeat:
-    """Registry factory: ``player`` is unused because ``begin_game`` tells the seat its side."""
-    return SearchSeat(seed, "beginner", style)
-
-
-def _random_seat(*, seed: int, player: int) -> RandomSeat:
-    return RandomSeat(seed)
-
-
-# Bot and baseline seat kinds by name, each called as factory(seed=int, player=int); the runner and the arena both
-# resolve kinds here. When armada/seats/registry.py lands on main, register them there instead.
-SEAT_FACTORIES: dict[str, Callable[..., Seat]] = {
-    "random": _random_seat,
-    "habit": habit_seat,
-    "beginner": beginner_seat,
-}
+    """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
+    return SearchSeat(seed * 2 + player, "beginner", style)
