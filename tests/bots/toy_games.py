@@ -169,3 +169,25 @@ class RoundsGame(_Toy):
 
     def scores(self) -> tuple[float, float]:
         return (0.0, 0.0)
+
+
+class SwitchGame(_Toy):
+    """Player 0 makes a one-option ``go`` move; then, depending on the (hidden, determinized) ``opponent_decides``,
+    either player 0 or player 1 picks 0, 1 or 2 in full view. The payloads overlap across the two deciders: player 0
+    scores its own pick, player 1's pick costs player 0 as much."""
+
+    def __init__(self, opponent_decides: bool, unit: float = 1.0) -> None:
+        super().__init__(unit)
+        self.opponent_decides = opponent_decides
+
+    def pending(self) -> Decision | None:
+        if not self.moves:
+            return _decision(0, "go", ("go",))
+        if len(self.moves) == 1:
+            decider = 1 if self.opponent_decides else 0
+            return Decision(decider, "pick", "pick", tuple(Option(i, str(i)) for i in range(3)))
+        return None
+
+    def scores(self) -> tuple[float, float]:
+        points = self.moves[1] * self.unit / 2
+        return (0.0, points) if self.opponent_decides else (points, 0.0)

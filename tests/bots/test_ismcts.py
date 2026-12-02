@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from armada.bots.ismcts import HIDDEN, pick, search, search_trees
+from armada.bots.ismcts import HIDDEN, _search_trees, pick, search
 from armada.bots.profiles import load_profile
 from tests.bots.toy_games import (
     CoinGame,
@@ -14,6 +14,7 @@ from tests.bots.toy_games import (
     ImmediateEndGame,
     RoundsGame,
     ShrinkingOptionsGame,
+    SwitchGame,
     TrapGame,
 )
 
@@ -47,7 +48,7 @@ def test_finds_safe_move_against_reply():
 
 
 def test_hidden_opponent_choice_not_peeked():
-    v, trees = search_trees(lambda r: HiddenGuessGame(secret=r.choice(["h0", "h1"]), unit=UNIT), 0,
+    v, trees = _search_trees(lambda r: HiddenGuessGame(secret=r.choice(["h0", "h1"]), unit=UNIT), 0,
                             cfg(iterations=BUDGET), random.Random(0), random_option, zero_eval)
     assert list(v) == ["g0", "g1"]
     # Every determinization shares the one root node, so no guess can follow the secret: each iteration's reward is a
@@ -55,24 +56,44 @@ def test_hidden_opponent_choice_not_peeked():
     # deviation 1/sqrt(BUDGET) = 0.05). A search that peeked would match the secret and score near +1. A quarter (five
     # standard deviations) separates the two robustly. Visit shares are no test: UCB at the profile's exploration
     # settles on one of two equal arms (most seeds give splits far beyond any fixed tolerance).
+    # This pooled value is only a sanity check; the real no-peek guard is the structural HIDDEN-key test below.
     root = trees[0].edges.values()
     assert sum(e.visits for e in root) == BUDGET
     assert abs(sum(e.total for e in root) / BUDGET) <= 1 / 4
 
 
 def test_hidden_pick_inside_tree_is_keyed_as_hidden():
-    v, trees = search_trees(lambda r: HiddenGuessGame(secret=None, unit=UNIT), 0, cfg(iterations=BUDGET),
+    v, trees = _search_trees(lambda r: HiddenGuessGame(secret=None, unit=UNIT), 0, cfg(iterations=BUDGET),
                             random.Random(0), random_option, zero_eval)
     assert v == {"open": BUDGET}
-    after_open = trees[0].edges["open"].child
-    assert set(after_open.edges) == {HIDDEN}  # player 0's tree never sees h0/h1
-    guess = after_open.edges[HIDDEN].child
-    assert set(guess.edges) == {"g0", "g1"}
+    after_open = trees[0].edges[(0, "open")].child
+    assert set(after_open.edges) == {(1, HIDDEN)}  # player 0's tree never sees h0/h1
+    guess = after_open.edges[(1, HIDDEN)].child
+    assert set(guess.edges) == {(0, "g0"), (0, "g1")}
     depth = len(HiddenGuessGame(secret=None).script)  # early iterations grow the path, one node per tree each
     assert BUDGET - depth <= sum(e.visits for e in guess.edges.values()) < BUDGET
     # player 1 sees its own pick, and sees player 0's (visible) moves
-    p1_pick = trees[1].edges["open"].child
-    assert set(p1_pick.edges) == {"h0", "h1"}
+    p1_pick = trees[1].edges[(0, "open")].child
+    assert set(p1_pick.edges) == {(1, "h0"), (1, "h1")}
+
+
+def test_edges_keyed_by_decider_when_payloads_overlap():
+    v, trees = _search_trees(lambda r: SwitchGame(r.random() < 1 / 2, UNIT), 0, cfg(iterations=BUDGET),
+                             random.Random(0), first_option, zero_eval)
+    assert v == {"go": BUDGET}
+    node = trees[0].edges[(0, "go")].child
+    own = {k: e for k, e in node.edges.items() if k[0] == 0}
+    theirs = {k: e for k, e in node.edges.items() if k[0] == 1}
+    assert set(own) == {(0, i) for i in range(3)} and set(theirs) == {(1, i) for i in range(3)}
+    for e in own.values():
+        assert 0 < e.visits <= e.available  # the opponent's equal payloads never land on player 0's own edges
+    for e in theirs.values():
+        assert e.available == 0 and e.visits > 0  # followed, never selected from, in player 0's tree
+    children = [e.child for e in node.edges.values()]
+    assert len({id(c) for c in children}) == len(children)  # no subtree is shared between the two deciders
+    # player 0 learns its own best pick (2) and that the opponent's 2 is the worst for it
+    assert max(own, key=lambda k: own[k].visits) == (0, 2)
+    assert theirs[(1, 2)].total / theirs[(1, 2)].visits < 0
 
 
 def test_option_illegal_in_this_determinization_never_applied():

@@ -1,8 +1,9 @@
 """Multiple-observer information-set MCTS (spec 5.3), over any ``SearchGame``.
 
-Each player has a tree keyed by what that player saw: the payload of every decision it could see, ``HIDDEN`` for an
-opponent decision hidden from it. All trees descend in step; the deciding player's tree picks the option by UCB1 with
-availability counts, so the same node serves every determinization. Chance is resolved by the game itself and is not
+Each player has a tree keyed by what that player saw: ``(decider, payload)`` for every decision it could see,
+``(decider, HIDDEN)`` for an opponent decision hidden from it. Keying by decider keeps one player's options apart
+from the other's equal payloads when a hidden choice changes who decides under the same path. All trees descend in
+step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every determinization. Chance is resolved by the game itself and is not
 a tree level (open loop). Every budget and constant comes from the ``SearchConfig``.
 """
 
@@ -18,7 +19,15 @@ from armada.bots.profiles import SearchConfig
 from armada.bots.search_game import SearchGame
 from armada.engine.steps import Decision
 
-HIDDEN = "<hidden>"
+
+class _Hidden:
+    """The placeholder payload of a decision hidden from a tree's owner; equal to nothing but itself."""
+
+    def __repr__(self) -> str:
+        return "<hidden>"
+
+
+HIDDEN = _Hidden()
 
 Playout = Callable[[SearchGame, Decision, random.Random], Hashable]
 Evaluate = Callable[[SearchGame, int], float]
@@ -39,7 +48,7 @@ class Node:
 
 def _select(node: Node, d: Decision, exploration: float) -> tuple[Hashable, bool]:
     """Count availability for every legal option; return the first unvisited option (expansion) or the UCB best."""
-    edges = [node.edges.setdefault(o.payload, Edge()) for o in d.options]
+    edges = [node.edges.setdefault((d.player, o.payload), Edge()) for o in d.options]
     for e in edges:
         e.available += 1
     for o, e in zip(d.options, edges, strict=True):
@@ -77,7 +86,7 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
         for p in (0, 1):
             if cursors[p] is None:
                 continue
-            key = payload if p == q or not d.hidden_from_opponent else HIDDEN
+            key = (q, payload if p == q or not d.hidden_from_opponent else HIDDEN)
             edge = cursors[p].edges.setdefault(key, Edge())
             paths[p].append(edge)
             if edge.child is None:
@@ -101,9 +110,9 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
             edge.total += r
 
 
-def search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
+def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
                  rng: random.Random, playout: Playout, evaluate: Evaluate) -> tuple[dict[Hashable, int], list[Node]]:
-    """``search``, also returning both players' trees (for tests and diagnostics)."""
+    """``search``, also returning both players' trees (for tests)."""
     trees = [Node(), Node()]
     order: dict[Hashable, None] = {}  # root options in first-seen canonical order
     start = time.perf_counter()
@@ -118,7 +127,7 @@ def search_trees(root_games: Callable[[random.Random], SearchGame], player: int,
             order.setdefault(o.payload)
         _iterate(g, trees, cfg, rng, playout, evaluate, player)
     root = trees[player].edges
-    return {k: root[k].visits if k in root else 0 for k in order}, trees
+    return {k: root[(player, k)].visits if (player, k) in root else 0 for k in order}, trees
 
 
 def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig, rng: random.Random,
@@ -129,7 +138,7 @@ def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: 
     ``root_games(rng)`` returns a fresh determinized game whose pending decision is the root decision for ``player``.
     ``playout`` answers decisions past the tree; ``evaluate(g, p)`` estimates p's score difference at a cut-off.
     """
-    return search_trees(root_games, player, cfg, rng, playout, evaluate)[0]
+    return _search_trees(root_games, player, cfg, rng, playout, evaluate)[0]
 
 
 def pick(visits: dict[Hashable, int], temperature: float, rng: random.Random) -> Hashable:
