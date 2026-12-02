@@ -7,7 +7,9 @@ The *timeline* is the list of answers (decision payloads and chance outcomes) th
 Dice on rewind: while play follows the timeline, stepping forward re-applies the recorded chance outcomes and
 restores the random state stored for each step, so the dice match the original exactly. The first answer that
 leaves the timeline (a different answer, or any new answer after a loaded record, whose random states are not
-known) reseeds the game's rng from the seed and a branch counter, so the new path is still reproducible.
+known) reseeds the game's rng from the seed, a branch counter and the index where the path diverged
+(``random.Random(f"{seed}:{branch}:{index}")``), so the new path is still reproducible and saves continued from
+different points get different dice.
 
 Bots are rebuilt from the seat factory whenever the cursor moves back, so their answers never depend on what
 happened after the point rewound to.
@@ -235,7 +237,8 @@ class Session:
         reseed = not self._live_end
         if reseed:
             self._branch += 1
-            self._game.state.rng.setstate(random.Random(f"{self._seed}:{self._branch}").getstate())
+            seeded = random.Random(f"{self._seed}:{self._branch}:{self.cursor}")  # cursor: the divergence index
+            self._game.state.rng.setstate(seeded.getstate())
         self._extend(payload)
         if reseed or (isinstance(p, Chance) and payload is None):
             self._rng_states[self.cursor] = self._game.state.rng.getstate()

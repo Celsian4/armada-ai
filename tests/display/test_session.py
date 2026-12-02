@@ -308,3 +308,20 @@ def test_config_loads_and_rejects_unknown_keys(tmp_path):
     bad.write_text('port = 1\n')
     with pytest.raises(ValueError, match="snapshot_every"):
         load_display_config(bad)
+
+
+def test_loads_from_different_save_points_reseed_differently(tiny):
+    """The divergence reseed includes the divergence index: two saves continued after loading get different
+    dice streams (and each is reproducible)."""
+    full = _full(tiny)
+    rec = full.record()
+
+    def reseeded_state(n):
+        part = dataclasses.replace(rec, answers=rec.answers[:n], result=None)
+        s = Session.from_record(part, tiny)
+        assert s.advance()  # the first new answer is a divergence: reseeds
+        return _rng(s)
+
+    a, b = full.length // 3, full.length // 2
+    assert reseeded_state(a) == reseeded_state(a)
+    assert reseeded_state(a) != reseeded_state(b)
