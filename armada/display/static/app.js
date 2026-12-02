@@ -66,8 +66,13 @@ async function api(path, body) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
   const res = await fetch(path, init);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {
+    if (res.ok) throw new Error(`${path}: the reply is not JSON`);
+  }
+  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
   return data;
 }
 
@@ -96,6 +101,7 @@ async function show(reply) {
   S.scene = reply.scene;
   S.ghosts = reply.ghosts || [];
   S.limits = reply.limits || null;
+  S.confirm = null; // a branch confirmation belongs to the position it was asked at
   if (await followDecidingHuman()) return;
   render();
 }
@@ -273,6 +279,7 @@ function tick() {
 // ---------- drawing: the table ----------
 
 function render() {
+  S.highlight = new Set(); // the hovered element is redrawn, so its mouseleave never comes
   renderTable();
   renderSummary();
   renderDecision();

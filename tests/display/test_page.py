@@ -39,7 +39,10 @@ def server():
 def browser():
     with sync_playwright() as p:
         exe = os.environ.get("ARMADA_CHROMIUM")
-        b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+        try:
+            b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+        except Exception as e:  # noqa: BLE001 - no browser binary where Playwright looks
+            pytest.skip(f"no Chromium available; set ARMADA_CHROMIUM ({type(e).__name__})")
         yield b
         b.close()
 
@@ -123,3 +126,19 @@ def test_page_save_and_load_record(page, server, tmp_path):
     page.click("#load-go")
     expect(page.locator("#cursor")).to_have_text(f"{STEPS} / {STEPS}")
     assert list(server.session.seats) == [BOT, BOT]
+
+
+def test_page_branch_confirm_dropped_on_navigation(page, server):
+    """A pending branch confirmation belongs to its position: moving the cursor drops it."""
+    _new_game(page, [HUMAN, HUMAN])
+    options = page.locator("#decision button[data-option]")
+    for step in (1, 2):
+        options.nth(0).click()
+        expect(page.locator("#cursor")).to_have_text(f"{step} / {step}")
+    page.click("#btn-back")
+    expect(page.locator("#cursor")).to_have_text("1 / 2")
+    options.nth(1).click()
+    expect(page.locator("#branch-confirm")).to_have_count(1)
+    page.click("#btn-back")
+    expect(page.locator("#cursor")).to_have_text("0 / 2")
+    expect(page.locator("#branch-confirm")).to_have_count(0)
