@@ -46,6 +46,8 @@ class SearchConfig:
     dial_guesser: str
     cutoff: str  # "round_end" or "game_end"
     reward_scale: float
+    aggression: float  # -1 (hyperpassive) to 1 (hyperaggressive): weight of the overall-score term in the reward
+    opponent_aggression: float  # the aggression the search assumes for the opponent's own tree
     habit_only: tuple[str, ...]
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
@@ -105,7 +107,11 @@ def _resolve(name_or_path: str | Path) -> Path:
 
 def load_habits(path: Path | None = None) -> HabitConfig:
     path = path or BOTS_DIR / "habits.toml"
-    raw = _read(path)
+    return build_habits(_read(path), path)
+
+
+def build_habits(raw: dict, path: Path) -> HabitConfig:
+    """Validate a raw habits table (``path`` only names it in errors) and build the config."""
     fields = {f for f in HabitConfig.__dataclass_fields__}
     _check_keys(raw, path, "", fields)
     for key in ("engage_distance_band", "brace_damage_threshold"):
@@ -144,12 +150,16 @@ def load_habits(path: Path | None = None) -> HabitConfig:
     )
 
 
-def _load_search(raw: dict, path: Path) -> SearchConfig:
+def build_search(raw: dict, path: Path) -> SearchConfig:
+    """Validate a raw ``[search]`` table (``path`` only names it in errors) and build the config."""
     fields = set(SearchConfig.__dataclass_fields__)
     _check_keys(raw, path, "search.", fields - {"time_cap_s"}, frozenset({"time_cap_s"}))
     _typed(raw, path, "iterations", int, "search.")
-    for key in ("exploration", "temperature", "reward_scale"):
+    for key in ("exploration", "temperature", "reward_scale", "aggression", "opponent_aggression"):
         _typed(raw, path, key, float, "search.")
+    for key in ("aggression", "opponent_aggression"):
+        if not -1 <= raw[key] <= 1:
+            raise ValueError(f"{path}: key 'search.{key}' must be between -1 and 1")
     for key in ("playout_policy", "evaluator", "dial_guesser", "cutoff"):
         _typed(raw, path, key, str, "search.")
     if raw["iterations"] < 1:
@@ -177,13 +187,16 @@ def _load_search(raw: dict, path: Path) -> SearchConfig:
         dial_guesser=raw["dial_guesser"],
         cutoff=raw["cutoff"],
         reward_scale=float(raw["reward_scale"]),
+        aggression=float(raw["aggression"]),
+        opponent_aggression=float(raw["opponent_aggression"]),
         habit_only=_strings(raw, path, "habit_only", "search."),
         time_cap_s=time_cap,
         weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
     )
 
 
-def load_profile(name_or_path: str | Path) -> BotProfile:
+def read_profile_raw(name_or_path: str | Path) -> tuple[Path, dict, Path, dict]:
+    """The profile's path and raw table, and its habits file's path and raw table; only the shape is checked."""
     path = _resolve(name_or_path)
     raw = _read(path)
     _check_keys(raw, path, "", {"habits", "search"})
@@ -192,4 +205,16 @@ def load_profile(name_or_path: str | Path) -> BotProfile:
         raise ValueError(f"{path}: key 'search' must be a table")  # noqa: TRY004
     # a bare name resolves beside the profile file, so a copied profile carries its own habits
     habits_path = path.parent / (raw["habits"] if raw["habits"].endswith(".toml") else f"{raw['habits']}.toml")
-    return BotProfile(name=path.stem, search=_load_search(raw["search"], path), habits=load_habits(habits_path))
+    return path, raw, habits_path, _read(habits_path)
+
+
+def build_profile(path: Path, raw_search: dict, habits_path: Path, raw_habits: dict) -> BotProfile:
+    """Validate raw search and habits tables and build the profile named for ``path``."""
+    return BotProfile(
+        name=path.stem, search=build_search(raw_search, path), habits=build_habits(raw_habits, habits_path)
+    )
+
+
+def load_profile(name_or_path: str | Path) -> BotProfile:
+    path, raw, habits_path, raw_habits = read_profile_raw(name_or_path)
+    return build_profile(path, raw["search"], habits_path, raw_habits)

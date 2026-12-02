@@ -26,7 +26,7 @@ from armada.engine.steps import Decision
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import RulesetError
 from armada.scenarios import scenario as _scenario_module
-from armada.seats.registry import HUMAN, seat_names
+from armada.seats.registry import HUMAN, seat_names, seat_styles, validate_seat_name
 
 HOST = "127.0.0.1"
 LOCAL_HOSTS = (HOST, "localhost")
@@ -114,6 +114,14 @@ def _int(body: dict[str, Any], key: str) -> int:
     return v
 
 
+def _check_seats(seats: list[str] | tuple[str, ...]) -> None:
+    for name in seats:
+        try:
+            validate_seat_name(name)
+        except ValueError as e:
+            raise BadRequest(str(e)) from e
+
+
 def _scene_reply(srv: DisplayServer, view: Any) -> dict[str, Any]:
     s = srv.session
     return {"scene": scene(s, view), "ghosts": ghosts(s), "limits": course_limits(s)}
@@ -123,7 +131,10 @@ def _scene_reply(srv: DisplayServer, view: Any) -> dict[str, Any]:
 
 def _options(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     c = srv.config
-    return {"scenarios": scenario_names(), "rulesets": ruleset_ids(), "seats": seat_names(),
+    seats = seat_names()
+    styles = {name: [list(choice) for choice in seat_styles(name)] for name in seats}
+    return {"scenarios": scenario_names(), "rulesets": ruleset_ids(), "seats": seats,
+            "styles": {name: choices for name, choices in styles.items() if choices},
             "config": {**c.page, "playback_speeds": list(c.playback_speeds),
                        "follow_deciding_human": c.follow_deciding_human}}
 
@@ -139,9 +150,7 @@ def _new(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     scenario, ruleset = body.get("scenario"), body.get("ruleset")
     if scenario not in scenario_names() or ruleset not in ruleset_ids():
         raise BadRequest("unknown scenario or ruleset")
-    for name in seats:
-        if name not in seat_names():
-            raise BadRequest(f"unknown seat {name!r}")
+    _check_seats(seats)
     try:
         srv.session = Session.new(load_ruleset(ruleset), scenario, _int(body, "seed"), seats, srv.config)
     except RulesetError as e:
@@ -212,9 +221,7 @@ def _load(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
         record = GameRecord.from_json(json.dumps(raw))
     except (KeyError, TypeError, AttributeError) as e:
         raise BadRequest(f"not a game record: {e!r}") from e
-    for name in seats or ():
-        if name not in seat_names():
-            raise BadRequest(f"unknown seat {name!r}")
+    _check_seats(seats or ())
     try:
         srv.session = Session.from_record(record, srv.config, seats)
     except RulesetError as e:

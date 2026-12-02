@@ -296,3 +296,53 @@ def test_layout_holds_after_help_is_dismissed(page):
     assert table["height"] > viewport_h / 2
     assert bar["y"] + bar["height"] >= viewport_h - 1
     page.screenshot(path="/tmp/claude-0/-home-user/e999d9cc-c366-52cd-9b23-3e95abbd0e7f/scratchpad/start3.png")
+
+
+def _styled(server, base):
+    """Two distinct non-default style names of ``base``, read from the options the page gets."""
+    return [name for name, _ in _api(server, "/api/options")["styles"][base]]
+
+
+def test_page_style_select_follows_seat_and_starts_styled_game(page, server):
+    styles = _styled(server, "beginner")
+    other = next(s for s in styles if s != "neutral")
+    page.select_option("#seat-0", "random")
+    expect(page.locator("#style-0")).to_be_disabled()
+    page.select_option("#seat-0", "beginner")
+    expect(page.locator("#style-0")).to_be_enabled()
+    assert page.locator("#style-0 option").evaluate_all("o => o.map(x => x.value)") == styles
+    expect(page.locator("#style-0")).to_have_value("neutral")
+    page.select_option("#style-0", other)
+    page.select_option("#seat-1", BOT)
+    page.click("#new-start")
+    expect(page.locator("#cursor")).to_have_text("0 / 0")
+    expect(page.locator("body")).to_contain_text(f"beginner@{other}")
+    assert list(server.session.seats) == [f"beginner@{other}", BOT]
+    page.select_option("#seat-0", "random")  # switching seat resets the style select
+    expect(page.locator("#style-0")).to_be_disabled()
+    page.select_option("#seat-0", "beginner")
+    expect(page.locator("#style-0")).to_have_value("neutral")
+
+
+def test_page_load_record_splits_styles_and_warns_on_unknown(page, server, tmp_path):
+    other = next(s for s in _styled(server, "beginner") if s != "neutral")
+    _new_game(page, [BOT, BOT])
+    record = _api(server, "/api/record")
+
+    def load(seat):
+        path = tmp_path / f"{seat}.json"
+        path.write_text(json.dumps({**record, "seats": [seat, BOT]}))
+        page.set_input_files("#load-file", str(path))
+
+    load(f"beginner@{other}")
+    expect(page.locator("#seat-0")).to_have_value("beginner")
+    expect(page.locator("#style-0")).to_have_value(other)
+    page.click("#load-go")
+    expect(page.locator("#seat-pickers")).to_be_visible()
+    page.wait_for_function("() => document.body.textContent.includes('P0: beginner@')")
+    assert list(server.session.seats) == [f"beginner@{other}", BOT]
+
+    load("beginner@unknown")
+    expect(page.locator("#seat-0")).to_have_value("beginner")
+    expect(page.locator("#style-0")).to_have_value("neutral")
+    expect(page.locator("#status")).to_contain_text("unknown")

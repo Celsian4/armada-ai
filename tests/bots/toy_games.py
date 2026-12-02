@@ -191,3 +191,24 @@ class SwitchGame(_Toy):
     def scores(self) -> tuple[float, float]:
         points = self.moves[1] * self.unit / 2
         return (0.0, points) if self.opponent_decides else (points, 0.0)
+
+
+class TradeGame(_Toy):
+    """Player ``decider`` picks ``trade`` (both sides earn 2) or ``hold`` (neither earns). With ``decider`` 1, player 0
+    first makes a one-option ``go`` move. The score difference is 0 either way: only a player's aggression decides."""
+
+    def __init__(self, decider: int = 0, unit: float = 1.0) -> None:
+        super().__init__(unit)
+        self.decider = decider
+
+    def pending(self) -> Decision | None:
+        script = ("go", "trade") if self.decider else ("trade",)
+        if len(self.moves) == len(script):
+            return None
+        if script[len(self.moves)] == "go":
+            return _decision(0, "go", ("go",))
+        return _decision(self.decider, "trade", ("trade", "hold"))
+
+    def scores(self) -> tuple[float, float]:
+        earned = 2 * self.unit if self.moves[-1] == "trade" else 0.0
+        return (earned, earned)

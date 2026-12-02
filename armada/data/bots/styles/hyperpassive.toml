@@ -1,0 +1,13 @@
+# Hyperpassive: rates only what it loses; it gains nothing from hitting the opponent.
+# Measured 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against
+# the neutral beginner on core_learn (seed 0, sides alternating): wins 9-11, mean destroyed 4.25, lost 2.85 (total 7.1),
+# damage dealt 0.5 per game; a ship damaged in 4 of 20 games (passive: total 15.25; neutral against itself: 53.25).
+label = "Hyperpassive"
+order = 0
+
+[search]
+aggression = -1.0                 # fixed at -1 for this style
+
+[habits]
+engage_distance_band = 2          # only take the attack dial when an enemy is within distance 2
+brace_damage_threshold = 1        # spend defense tokens against almost any damage

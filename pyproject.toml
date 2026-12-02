@@ -16,7 +16,7 @@ test = ["pytest>=8", "hypothesis>=6.100", "shapely>=2.0", "pytest-benchmark>=4"]
 include = ["armada*"]
 
 [tool.setuptools.package-data]
-"armada.data" = ["*.toml", "ship_geometry/*.toml", "bots/*.toml"]
+"armada.data" = ["*.toml", "ship_geometry/*.toml", "bots/*.toml", "bots/styles/*.toml"]
 "armada.rulesets" = ["builtin/*/*.toml"]
 "armada.scenarios" = ["*.toml"]
 "armada.seats" = ["*.toml"]
@@ -24,6 +24,9 @@ include = ["armada*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--benchmark-skip -m 'not slow'"
-markers = ["slow: heavier whole-game variants; run with -m slow"]
+addopts = "--benchmark-skip -m 'not slow and not styles'"
+markers = [
+    "slow: heavier whole-game variants; run with -m slow (the routine strength check, about 8 minutes)",
+    "styles: the play-style ordering check; run with -m styles before merging or after retuning (about 40 minutes)",
+]
 filterwarnings = ["ignore::armada.data.config.UnconfirmedMeasurementWarning"]

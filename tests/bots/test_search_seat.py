@@ -17,6 +17,7 @@ from armada.bots.seats import (
     SearchSeat,
     beginner_seat,
 )
+from armada.bots.styles import style_names, styled_habits
 from armada.engine.observation import observe
 from armada.engine.steps import Chance, Decision
 from armada.seats.random_seat import RandomSeat
@@ -27,15 +28,21 @@ TEST_ITERATIONS = 8  # the tests' own small search budget, so whole games stay q
 
 
 @pytest.fixture
-def small_profile(tmp_path):
-    """The beginner profile with a small iteration budget, written beside a copy of its habits file."""
+def small_path(tmp_path):
+    """The path of the beginner profile with a small iteration budget, written beside a copy of its habits file."""
     text = (BOTS_DIR / "beginner.toml").read_text()
     lines = [f"iterations = {TEST_ITERATIONS}" if ln.split("=")[0].strip() == "iterations" else ln
              for ln in text.splitlines()]
     path = tmp_path / "small.toml"
     path.write_text("\n".join(lines) + "\n")
     shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
-    profile = load_profile(path)
+    return path
+
+
+@pytest.fixture
+def small_profile(small_path):
+    """The beginner profile with a small iteration budget."""
+    profile = load_profile(small_path)
     assert profile.search.iterations == TEST_ITERATIONS
     assert profile.search.weights == load_profile("beginner").search.weights
     return profile
@@ -217,3 +224,76 @@ def test_beginner_seat_uses_beginner_profile():
 @pytest.mark.slow
 def test_runner_cli_accepts_beginner():
     assert main(["--seats", "beginner", "random", "--seed", "0"]) == 0
+
+
+def _answers(first, second, seed):
+    return play(RS, "core_learn", [first, second], seed).answers
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_neutral_style_identical_to_unstyled(small_path, small_profile, seed):
+    plain = _answers(SearchSeat(seed, small_profile), HabitSeat(seed + 100), seed)
+    assert _answers(SearchSeat(seed, small_path), HabitSeat(seed + 100), seed) == plain
+    assert _answers(SearchSeat(seed, small_path, "neutral"), HabitSeat(seed + 100), seed) == plain
+    assert _answers(SearchSeat(seed, small_profile, "neutral"), HabitSeat(seed + 100), seed) == plain
+
+
+@pytest.mark.parametrize("style", style_names())
+def test_styled_seats_complete_games(small_path, style):
+    bot = SearchSeat(0, small_path, style)
+    assert play(RS, "core_learn", [bot, RandomSeat(100)], 0).result.winner in (0, 1)
+    habit = HabitSeat(0, cfg=styled_habits(style))  # the habits a styled beginner plays by itself
+    assert play(RS, "core_learn", [RandomSeat(100), habit], 0).result.winner in (0, 1)
+
+
+def test_styled_seat_takes_style_values_from_config(small_path):
+    from armada.bots.styles import load_style
+
+    for name in style_names():
+        seat = SearchSeat(0, small_path, name)
+        assert seat.profile.habits == styled_habits(name)
+        assert seat.neutral_habits == load_profile(small_path).habits
+        want = load_style(name).search.get("aggression", load_profile(small_path).search.aggression)
+        assert seat.profile.search.aggression == want
+
+
+def test_loaded_profile_rejects_a_real_style(small_profile):
+    with pytest.raises(ValueError, match="profile name or path"):
+        SearchSeat(0, small_profile, "aggressive")
+
+
+def test_search_gets_aggression_by_player_index(game_at, small_path, monkeypatch):
+    seen = []
+
+    def spy(root, player, cfg, rng, playout, evaluate, aggression=(0.0, 0.0)):
+        seen.append((player, aggression))
+        return {next(iter(d.options)).payload: 1}
+
+    monkeypatch.setattr(seats_module, "search", spy)
+    g, d = game_at("attack_zone", 0)
+    seat = SearchSeat(0, small_path, style_names()[-1])
+    seat.begin_game(g.ctx, d.player)
+    seat.choose(observe(g, d.player), d)
+    (player, aggression), = seen
+    assert player == d.player
+    assert aggression[player] == seat.profile.search.aggression
+    assert aggression[1 - player] == seat.profile.search.opponent_aggression
+
+
+def test_opponent_playouts_use_neutral_habits(game_at, small_path, monkeypatch):
+    neutral = load_profile(small_path).habits
+    style = next(n for n in style_names() if SearchSeat(0, small_path, n).profile.habits != neutral)
+    calls = []
+
+    def spy(game, decision, cfg, rng):
+        calls.append((decision.player, cfg))
+        return decision.options[0].payload
+
+    monkeypatch.setitem(PLAYOUT_POLICIES, "habit", spy)
+    seat = SearchSeat(0, small_path, style)
+    g, d = game_at("attack_zone", 0)
+    seat.begin_game(g.ctx, d.player)
+    seat.choose(observe(g, d.player), d)
+    assert {p for p, _ in calls} == {0, 1}
+    for player, cfg in calls:
+        assert cfg == (seat.profile.habits if player == d.player else seat.neutral_habits)

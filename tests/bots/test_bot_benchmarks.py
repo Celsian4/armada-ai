@@ -8,10 +8,14 @@ from __future__ import annotations
 import os
 import random
 import tomllib
+from functools import cache
+
+import pytest
 
 from armada.bots.habits import habit_choice
 from armada.bots.profiles import load_habits
 from armada.bots.seats import SearchSeat
+from armada.bots.styles import style_names
 from armada.data.config import DATA_DIR
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
@@ -33,10 +37,11 @@ def check(benchmark, name, per=1):
     assert mean_us <= TARGETS["targets_us"][name] * TARGETS["tolerance"], f"{name}: {mean_us:.1f} us"
 
 
-def _searched_positions():
-    """(game, player, decision) at every EVERY-th decision the beginner would search, in three habit-vs-habit games."""
+@cache
+def _searched_positions(skip: tuple[str, ...]):
+    """(game, player, decision) at every EVERY-th decision a beginner whose ``habit_only`` is ``skip`` would search,
+    in three habit-vs-habit games."""
     ruleset, habits, positions = load_ruleset(RS), load_habits(), []
-    skip = SearchSeat(0).profile.search.habit_only
     for seed in SEEDS:
         game, rng, n = new_game(ruleset, load_scenario("core_learn"), seed), random.Random(seed), 0
         while (p := game.current()) is not None:
@@ -51,12 +56,14 @@ def _searched_positions():
     return positions
 
 
-def test_beginner_decision_speed(benchmark):
-    """Mean time of one searched beginner decision (SearchSeat.choose), over decisions from three seeded games."""
-    positions = _searched_positions()
+@pytest.mark.parametrize("style", style_names())
+def test_beginner_decision_speed(benchmark, style):
+    """Mean time of one searched beginner decision (SearchSeat.choose) in each play style, over decisions from three
+    seeded games; every style is held to the beginner's target."""
+    positions = _searched_positions(tuple(SearchSeat(0, style=style).profile.search.habit_only))
     seats = []
     for i, (game, player, _) in enumerate(positions):
-        seat = SearchSeat(i)
+        seat = SearchSeat(i, style=style)
         seat.begin_game(game.ctx, player)
         seats.append(seat)
 

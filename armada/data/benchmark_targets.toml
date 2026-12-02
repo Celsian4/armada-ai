@@ -16,4 +16,6 @@ decision = 346.0        # one random-seat answer, including observe
 random_game = 32372.0   # one whole random-vs-random game (random scenario, ~60-90 answers), including setup
 # Bot targets, measured 2026-12-02 on a cloud container (one core) as mean x 1.5: beginner_decision 236150 us (one
 # SearchSeat.choose at 60 iterations, mean over 92 searched decisions from 3 seeded games; Carter's target ~0.5 s).
+# Re-measured 2026-12-02 after the evaluator's threat term and the play styles: beginner about 311 ms mean, under
+# this 354 ms target (left unchanged).
 beginner_decision = 354225.0   # one searched beginner decision, including its observation

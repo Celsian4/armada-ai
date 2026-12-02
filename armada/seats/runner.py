@@ -6,13 +6,13 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from armada.bots.seats import SEAT_FACTORIES
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
+from armada.seats.registry import HUMAN, make_seat, split_seat, validate_seat_name
 from armada.seats.terminal import TerminalSeat
 
 DEFAULT_RULESET = "amg-1.6.0"
@@ -43,20 +43,42 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
     return make_record(game, compiled, name, seed)
 
 
-def _seat(kind: str, index: int, seed: int) -> Seat:
-    if kind == "terminal":
+TERMINAL = "terminal"  # runner-only: a person at the terminal; not a registry seat
+
+
+def _check(name: str) -> str:
+    """The name if the runner can play it (``terminal`` or a registry name, maybe ``@style``); else ValueError."""
+    if name == TERMINAL:
+        return name
+    validate_seat_name(name)
+    if split_seat(name)[0] == HUMAN:
+        raise ValueError(f"seat {HUMAN!r} needs the display; use {TERMINAL!r} here")
+    return name
+
+
+def _seat(name: str, index: int, seed: int) -> Seat:
+    if name == TERMINAL:
         return TerminalSeat()
-    return SEAT_FACTORIES[kind](seed=seed * 2 + index, player=index)
+    seat = make_seat(name, seed, index)
+    if seat is None:
+        raise ValueError(f"seat {name!r} has no Seat object")
+    return seat
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="armada.seats.runner", description=__doc__)
     ap.add_argument("--scenario", default="core_learn")
-    ap.add_argument("--seats", nargs=2, choices=("terminal", *sorted(SEAT_FACTORIES)), default=("random", "random"))
+    ap.add_argument("--seats", nargs=2, default=("random", "random"), metavar="SEAT",
+                    help="terminal, or a seat name with optional @style (e.g. beginner@aggressive)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--ruleset", default=DEFAULT_RULESET)
     ap.add_argument("--record", type=Path, help="write the game record here as JSON")
     args = ap.parse_args(argv)
+    for name in args.seats:
+        try:
+            _check(name)
+        except ValueError as e:
+            ap.error(str(e))
     seats = [_seat(k, i, args.seed) for i, k in enumerate(args.seats)]
     record = play(args.ruleset, args.scenario, seats, args.seed)
     r = record.result

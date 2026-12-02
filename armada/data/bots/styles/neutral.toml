@@ -1,0 +1,11 @@
+# Neutral: the plain beginner bot; overrides nothing else.
+# Measured 2026-12-02 (Task 7) against itself, 20 games on core_learn (seed 0, sides alternating): wins 16-4, mean
+# destroyed 38.9 and 14.35 per seat (total 53.25), damage dealt 3.85 and 2.9 per game; a ship damaged in 17 of 20
+# games (seeds 20-39: 14 of 20, total 32.3). Before the evaluator's threat term (beginner.toml) its search saw no gain
+# from moving before the round-end cutoff, slowed its ships to a stop, and damaged no ship in those 20 games.
+# The five styles are ordered by total score (destroyed plus lost) only, not by points destroyed or damage dealt.
+label = "Neutral"
+order = 2
+
+[search]
+aggression = 0.0

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 
 import pytest
@@ -101,3 +102,17 @@ def test_movement_habits_are_read_and_checked(tmp_path):
     bad.write_text((BOTS_DIR / "habits.toml").read_text().replace("use_yaw = false", "use_yaw = 3"))
     with pytest.raises(ValueError, match="use_yaw"):
         load_habits(bad)
+
+
+@pytest.mark.parametrize("key", ["aggression", "opponent_aggression"])
+@pytest.mark.parametrize("value", ["1.5", "-1.5"])
+def test_aggression_out_of_range_rejected(tmp_path, key, value):
+    bad = _copy_profile(tmp_path, lambda t: re.sub(rf"^{key} = \S+", f"{key} = {value}", t, flags=re.M))
+    with pytest.raises(ValueError, match=key):
+        load_profile(bad)
+
+
+@pytest.mark.parametrize("value", [-1.0, 1.0])
+def test_extreme_aggression_allowed(tmp_path, value):
+    bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.M))
+    assert load_profile(bad).search.aggression == value

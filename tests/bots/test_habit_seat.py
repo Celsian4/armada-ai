@@ -50,3 +50,10 @@ def test_choose_before_begin_game_raises():
 
 def test_runner_cli_accepts_habit():
     assert main(["--seats", "habit", "random", "--seed", "0"]) == 0
+
+
+def test_habit_seat_takes_no_play_style():
+    with pytest.raises(TypeError, match="style"):
+        habit_seat(seed=0, player=0, style="aggressive")
+    with pytest.raises(TypeError, match="style"):
+        HabitSeat(0, style="aggressive")
