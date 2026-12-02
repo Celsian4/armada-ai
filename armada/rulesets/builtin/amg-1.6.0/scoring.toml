@@ -1,0 +1,3 @@
+[scoring]
+tie_winner = "second_player"
+mov_table = []  # rows of [low, high, winner_tp, loser_tp]; empty in the base ruleset

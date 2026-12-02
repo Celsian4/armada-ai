@@ -1,0 +1,4 @@
+[damage_deck]
+# Path relative to the repository root.
+source = "vendor/star-wars-armada-data/data/damage-card-core.json"
+shared = true  # one deck both players draw from; false gives each player their own deck

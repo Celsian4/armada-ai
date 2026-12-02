@@ -1,0 +1,32 @@
+# Commands (RRG Commands; spec 8.2, 12.4). Each command resolves at its moment for the activating ship when its
+# dial is revealed and unspent or its token is held, at most once per round. The command step asks which halves
+# to spend (dial, token, both, or not now), so the window itself never asks: optional = false.
+# Blocks run: the dial half, then the token half, then "then".
+
+[command.navigate]
+when = "maneuver.determine_course"
+optional = false
+dial = [ { change_speed = { by = 1 } }, { add_yaw = { by = 1 } } ]
+token = [ { change_speed = { by = 1 } } ]
+
+[command.squadron]
+# Squadrons do not exist yet: resolving this command has no effect.
+when = "activation.after_reveal"
+optional = false
+
+[command.concentrate_fire]
+when = "attack.resolve_attack_effects"
+optional = false
+dial = [ { choose = "color_in_pool", who = "attacker", save_as = "color" },
+         { add_dice = { count = 1, color = "color" } } ]
+token = [ { choose = "attack_die", who = "attacker", save_as = "die" }, { reroll_die = { die = "die" } } ]
+
+[command.repair]
+when = "activation.after_reveal"
+optional = false
+dial = [ { gain_points = { pool = "repair", amount = "engineering" } } ]
+token = [ { gain_points = { pool = "repair", amount = { half = "engineering", round = "up" } } } ]
+then = [ { spend_points = { pool = "repair", menu = [
+          { cost = 1, do = "move_shield" },
+          { cost = 2, do = "recover_shield" },
+          { cost = 3, do = "discard_damage_card" } ] } } ]

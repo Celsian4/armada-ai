@@ -62,7 +62,7 @@ def in_setup_area(c: Component, play_area: PlayArea, eps: float) -> bool:
 
 
 def in_deployment_zone(c: Component, play_area: PlayArea, player: Literal[0, 1], m: Measurements) -> bool:
-    """Inside the setup area and wholly within distance 3 of the player's long edge.
+    """Inside the setup area and wholly within the deployment distance (measurements) of the player's long edge.
 
     Player 0 sits at the y = 0 edge, player 1 at the far edge.
     """
@@ -70,7 +70,7 @@ def in_deployment_zone(c: Component, play_area: PlayArea, player: Literal[0, 1],
         return False
     _, by0, _, by1 = _bounds(c)
     far = by1 if player == 0 else play_area.depth_mm - by0
-    return far <= m.distance.band_end_mm[2] + m.epsilon_mm
+    return far <= m.distance.band_end_mm[m.distance.deployment_distance - 1] + m.epsilon_mm
 
 
 def squadron_move_reach(sq: PlacedSquadron, speed: int, m: Measurements) -> float:

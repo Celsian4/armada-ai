@@ -1,0 +1,38 @@
+# A hand-made learning scenario, not a published mission: the core set fleets (no upgrades) face off
+# across the core set's 3 ft x 3 ft play area, with the obstacles in armada/data/obstacles.toml.
+# Poses are hand-picked to be legal under the current (placeholder) base and obstacle measurements:
+# every ship on the table, in its deployment zone, at a speed on its chart, and nothing overlapping.
+title = "Core set: learning game"
+hand_made = true
+ruleset = "amg-1.6.0"
+first_player = 0
+play_area = "core"
+
+[[fleet]]  # player 0, at the y = 0 edge, facing the opponent
+ships = [
+  { card = "victory-ii-class-star-destroyer", x = 457.2, y = 90.0, heading_deg = 90.0, speed = 1 },
+]
+
+[[fleet]]  # player 1, at the far edge
+ships = [
+  { card = "cr90-corvette-a", x = 330.0, y = 830.0, heading_deg = -90.0, speed = 2 },
+  { card = "nebulon-b-escort-frigate", x = 580.0, y = 830.0, heading_deg = -90.0, speed = 2 },
+]
+
+[[obstacle]]
+name = "station"
+x = 457.2
+y = 457.2
+heading_deg = 0.0
+
+[[obstacle]]
+name = "asteroid_field_1"
+x = 230.0
+y = 420.0
+heading_deg = 30.0
+
+[[obstacle]]
+name = "debris_field_1"
+x = 690.0
+y = 500.0
+heading_deg = -20.0

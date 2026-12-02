@@ -10,6 +10,7 @@ from pathlib import Path
 CARD_DIR = Path(__file__).resolve().parents[2] / "vendor" / "star-wars-armada-data" / "data"
 ZONES = ("front", "left", "right", "rear")
 _YAW_SYMBOLS = {"-": 0, "|": 1, "||": 2}
+BATTERY_COLORS = ("red", "blue", "black")  # the die color of each count in a battery or anti-squadron armament
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class ShipCard:
     squadron: int
     engineering: int
     shields: dict[str, int]
-    battery: dict[str, tuple[int, int, int]]  # (red, blue, black)
+    battery: dict[str, tuple[int, int, int]]  # dice counts in BATTERY_COLORS order
     anti_squadron: tuple[int, int, int]
     speed_chart: dict[int, tuple[int, ...]]  # speed -> max clicks per joint
     defense_tokens: tuple[str, ...]
@@ -62,7 +63,8 @@ def load_ship_card(ship_id: str) -> ShipCard:
         speed_chart={
             int(speed): tuple(_YAW_SYMBOLS[s] for s in joints) for speed, joints in card["speed-chart"].items()
         },
-        defense_tokens=tuple(card["defense-tokens"]),
+        # Lower case, as the rules name token types (``defense_token.brace``); the card data capitalises them.
+        defense_tokens=tuple(t.lower() for t in card["defense-tokens"]),
         slots=tuple(card.get("slots", ())),
         points=int(card["points"]),
     )

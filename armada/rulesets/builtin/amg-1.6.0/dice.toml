@@ -1,0 +1,38 @@
+[dice]
+confirmed = false  # face counts and ranges unchecked against physical dice
+
+[dice.color.red]
+max_range = "long"
+[dice.color.red.faces]
+blank = 2
+hit = 2
+crit = 2
+hit_hit = 1
+accuracy = 1
+
+[dice.color.blue]
+max_range = "medium"
+[dice.color.blue.faces]
+hit = 4
+crit = 2
+accuracy = 2
+
+[dice.color.black]
+max_range = "close"
+[dice.color.black.faces]
+blank = 2
+hit = 4
+hit_crit = 2
+
+[dice.icons.blank]
+[dice.icons.hit]
+hit = 1
+[dice.icons.crit]
+crit = 1
+[dice.icons.hit_hit]
+hit = 2
+[dice.icons.hit_crit]
+hit = 1
+crit = 1
+[dice.icons.accuracy]
+accuracy = 1

@@ -1,0 +1,551 @@
+"""Slice-1 blocks (spec 12.2) and ``RunBlocks``, the step that runs them (attack state: ``armada.rules.attack``).
+
+A compiled entry holds step lists of ``BlockCall``s. ``RunBlocks(entry_id, seq, pc, bindings)`` runs the call
+at position ``pc`` of the list that the path ``seq`` names in the entry's template (``"steps"``,
+``"then[0].menu[2].do"``, ``"steps[1].do"``; see ``resolve_seq``), one block per step. A block that finishes
+pushes the rest of the list (``pc + 1``) beneath its own follow-up steps; a block that asks returns its
+Decision or Chance, and its answer pushes the rest with any name it saved added to the bindings. A ``choose``
+with nothing to choose asks nothing and skips the rest of its list (no decision is ever empty).
+
+Blocks are stateless classes registered with ``@block``. Each may implement ``ask`` (pure: a Decision or
+Chance, or None), ``do`` (when ``ask`` gave None) and ``answer``; ``do`` and ``answer`` change state and return
+an ``Outcome`` naming new bindings, follow-up steps and whether to run the same block again.
+
+Attack blocks replace the frozen ``AttackState`` in ``g.bindings["attack"]`` (``armada.rules.attack``, re-exported
+here with ``dice_samplers``). Command points live in ``g.bindings[("points", pool)]`` and added yaw in
+``g.bindings[("added_yaw", ship_uid)]``; the flow clears both when the activation ends.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+from armada.engine.steps import Decision, Option, RunResult, Step
+from armada.rules import checks, registry
+from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_samplers re-exported)
+    ATTACK, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, set_attack,
+)
+from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
+from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
+from armada.rules.registry import ParamType, block
+from armada.rules.windows import DONE
+
+if TYPE_CHECKING:
+    from armada.engine.game import EngineContext
+    from armada.engine.state import GameState, ShipState
+
+BLOCK_CHOICE = registry.decision_kind("block_choice")
+REDIRECT_AMOUNT = registry.decision_kind("redirect_amount")
+SPEND_POINTS = registry.decision_kind("spend_points")
+CHANGE_SPEED = registry.decision_kind("change_speed")
+
+
+# ---- running blocks ----
+
+_HEAD = re.compile(r"[a-z_]+")
+_SEG = re.compile(r"\[(\d+)\]|\.([a-z_]+)")
+
+
+def resolve_seq(template: EntryTemplate, seq: str) -> tuple[BlockCall, ...]:
+    """The block list at ``seq`` in ``template``: a step key, then ``[i]`` and ``.name`` segments."""
+    head = _HEAD.match(seq)
+    if head is None or head.group() not in STEP_KEYS:
+        raise ValueError(f"{template.id}: bad block path {seq!r}")
+    node: Any = getattr(template, head.group())
+    pos = head.end()
+    while pos < len(seq):
+        m = _SEG.match(seq, pos)
+        if m is None:
+            raise ValueError(f"{template.id}: bad block path {seq!r}")
+        pos = m.end()
+        if m.group(1) is not None and type(node) is tuple and int(m.group(1)) < len(node):
+            node = node[int(m.group(1))]
+        elif m.group(2) is not None and isinstance(node, (BlockCall, Table)):
+            node = (node.args if isinstance(node, BlockCall) else node).get(m.group(2))
+        else:
+            raise ValueError(f"{template.id}: no {m.group()!r} in block path {seq!r}")
+    if type(node) is not tuple or not all(isinstance(c, BlockCall) for c in node):
+        raise ValueError(f"{template.id}: {seq!r} is not a list of blocks")
+    return node
+
+
+def bind(bindings: Bindings, names: Bindings | Mapping[str, Hashable]) -> Bindings:
+    return tuple(sorted({**dict(bindings), **dict(names)}.items()))
+
+
+def holds(condition: Any, g: GameState, ctx: EngineContext, env: Mapping[str, Any]) -> bool:
+    """Evaluate a compiled (frozen) condition."""
+    return eval_condition(thaw(condition), g, ctx, env)
+
+
+def value(spec: Any, g: GameState, ctx: EngineContext, env: Mapping[str, Any]) -> int:
+    """Evaluate a compiled (frozen) value."""
+    return eval_value(thaw(spec), g, ctx, env)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    names: Bindings = ()  # names bound for the rest of the list
+    steps: tuple[Step, ...] = ()  # run before the rest of the list
+    repeat: bool = False  # run the same block again (after ``steps``) instead of going on
+    stop: bool = False  # skip the rest of this block list (and the steps a cost would lead to)
+
+
+class BlockImpl:
+    """Base of registered blocks. Stateless: everything comes in as arguments."""
+
+    def ask(self, r: RunBlocks, g: GameState, ctx: EngineContext, args: Table, env: dict) -> RunResult:
+        return None
+
+    def do(self, r: RunBlocks, g: GameState, ctx: EngineContext, args: Table, env: dict) -> Outcome:
+        return Outcome()
+
+    def answer(self, r: RunBlocks, g: GameState, ctx: EngineContext, args: Table, env: dict,
+               payload: Hashable) -> Outcome:
+        raise NotImplementedError(f"{type(self).__name__} asks nothing")
+
+
+@dataclass(frozen=True)
+class RunBlocks(Step):
+    entry_id: str
+    seq: str  # path of a block list in the entry's template
+    pc: int
+    bindings: Bindings  # sorted by name
+
+    @property
+    def here(self) -> str:
+        """The path of the block this step runs, for nested lists such as ``f"{here}.then"``."""
+        return f"{self.seq}[{self.pc}]"
+
+    def _calls(self, ctx: EngineContext) -> tuple[BlockCall, ...]:
+        return resolve_seq(ctx.ruleset.entries[self.entry_id], self.seq)
+
+    def _next(self, n: int, bindings: Bindings) -> Step | None:
+        if self.pc + 1 < n:
+            return replace(self, pc=self.pc + 1, bindings=bindings)
+        if self.seq == "cost":  # names chosen while paying carry on into the steps
+            return RunBlocks(self.entry_id, "steps", 0, bindings)
+        return None
+
+    def _follow(self, g: GameState, n: int, out: Outcome) -> None:
+        after = None if out.stop else self if out.repeat else self._next(n, bind(self.bindings, out.names))
+        if after is not None:
+            g.stack.append(after)
+        g.stack.extend(reversed(out.steps))
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        calls = self._calls(ctx)
+        if self.pc >= len(calls):
+            nxt = self._next(self.pc, self.bindings)
+            if nxt is not None:
+                g.stack.append(nxt)
+            return None
+        call = calls[self.pc]
+        impl = registry.BLOCKS[call.name].cls()
+        env = dict(self.bindings)
+        asked = impl.ask(self, g, ctx, call.args, env)
+        if asked is not None:
+            return asked
+        self._follow(g, len(calls), impl.do(self, g, ctx, call.args, env))
+        return None
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        calls = self._calls(ctx)
+        call = calls[self.pc]
+        impl = registry.BLOCKS[call.name].cls()
+        self._follow(g, len(calls), impl.answer(self, g, ctx, call.args, dict(self.bindings), payload))
+
+
+def run_deferred(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings = ()) -> tuple[Step, ...]:
+    """The steps ``at`` deferred to ``moment`` in this attack, in the order deferred; they are removed.
+
+    Each runs with the names saved when it was deferred, updated by the moment's own ``bindings``.
+    The attack flow calls this at each attack moment and pushes the steps (first one on top).
+    """
+    a = g.bindings.get(ATTACK)
+    if a is None:
+        return ()
+    due = tuple(d for d in a.deferred if d[0] == moment)
+    if due:
+        set_attack(g, replace(a, deferred=tuple(d for d in a.deferred if d[0] != moment)))
+    return tuple(RunBlocks(entry_id, seq, 0, bind(saved, bindings)) for _, entry_id, seq, saved in due)
+
+
+
+
+# ---- shared lookups ----
+
+def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
+    """A ``who`` role: a ship-valued name means that ship's owner; ``owner`` is the owner binding."""
+    if who == "owner":
+        return env["owner"]
+    if who in ("attacker", "defender", "ship"):
+        return _ship(g, env[who]).owner
+    raise ValueError(f"unknown role {who!r}")
+
+
+def _adjacent(zones: tuple[str, ...], zone: str) -> tuple[str, ...]:
+    i = zones.index(zone)
+    near = {zones[(i - 1) % len(zones)], zones[(i + 1) % len(zones)]} - {zone}
+    return tuple(z for z in zones if z in near)
+
+
+def _max_shields(ctx: EngineContext, ship: ShipState) -> Mapping[str, int]:
+    return ctx.cards[ship.card_id].shields
+
+
+def _card_options(ship: ShipState) -> tuple[Option, ...]:
+    return (tuple(Option(("faceup", i, c), c) for i, c in enumerate(ship.faceup))
+            + tuple(Option(("facedown", i), "face-down card") for i in range(len(ship.facedown))))
+
+
+def _zones(zones: tuple[str, ...]) -> tuple[Option, ...]:
+    return tuple(Option(z, z) for z in zones)
+
+
+def _attack_dice(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    a = attack_state(g)
+    return tuple(Option(i, f"{c} {f}") for i, (c, f) in enumerate(a.pool)
+                 if i not in a.locked and i not in a.spent_dice)
+
+
+def _colors_in_pool(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    colors = {c for c, _ in attack_state(g).pool}
+    return tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in colors)
+
+
+# What ``choose`` can choose (``registry.CHOICES``): (g, ctx, env) -> options in canonical order, with the
+# context names each reads, so the compiler can check a choose where it is written.
+registry.choice("attack_die", frozenset({"pool"}))(_attack_dice)
+registry.choice("color_in_pool", frozenset({"pool"}))(_colors_in_pool)
+
+
+@registry.choice("hull_zone")
+def _hull_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _zones(ctx.ruleset.rules.hull_zones)
+
+
+@registry.choice("adjacent_hull_zone", frozenset({"defending_zone"}))
+def _adjacent_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _zones(_adjacent(ctx.ruleset.rules.hull_zones, env["defending_zone"]))
+
+
+@registry.choice("damage_card", frozenset({registry.SUBJECT}))
+def _damage_cards(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return _card_options(_subject(g, env))
+
+
+@registry.choice("joint", frozenset({registry.SUBJECT}))
+def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return tuple(Option(i, f"joint {i + 1}") for i in range(_subject(g, env).speed))
+
+
+# ---- control blocks (compiled specially by the compiler; schemas listed for completeness) ----
+
+# The payload of declining an optional choose.
+CHOOSE_NONE: Hashable = ("none",)
+
+
+@block("choose", {"choose": ParamType.STR, "who": ParamType.NAME, "save_as": ParamType.STR,
+                  "exclude": ParamType.NAME, "optional": ParamType.BOOL}, frozenset())
+class Choose(BlockImpl):
+    """Ask ``who`` to choose one of ``choose`` and save it; with nothing to choose, skip the rest of the list.
+
+    ``exclude`` (optional) names an earlier choice that is not offered again, such as a die already affected.
+    ``optional = true`` also offers ``CHOOSE_NONE``: declining skips the rest of the list, like nothing to choose,
+    so steps that follow the choice (such as discarding the evade token) run only if something was chosen.
+    """
+
+    def _options(self, r, g, ctx, args, env) -> tuple[Option, ...]:
+        options = registry.CHOICES[args.get("choose")].fn(g, ctx, env)  # the compiler checked the name
+        exclude = args.get("exclude")
+        return options if exclude is None else tuple(o for o in options if o.payload != env[exclude])
+
+    def ask(self, r, g, ctx, args, env):
+        options = self._options(r, g, ctx, args, env)
+        if not options:
+            return None
+        if args.get("optional"):
+            options += (Option(CHOOSE_NONE, "none"),)
+        return Decision(_player(g, args.get("who"), env), BLOCK_CHOICE, args.get("choose"), options,
+                        context=r.bindings)
+
+    def do(self, r, g, ctx, args, env):
+        return Outcome(stop=True)  # ``ask`` found nothing to choose
+
+    def answer(self, r, g, ctx, args, env, payload):
+        if payload == CHOOSE_NONE and args.get("optional"):
+            return Outcome(stop=True)
+        return Outcome(names=((args.get("save_as"), payload),))
+
+
+@block("if", {"if": ParamType.CONDITION, "then": ParamType.STEPS, "else": ParamType.STEPS}, frozenset())
+class If(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        branch = "then" if holds(args.get("if"), g, ctx, env) else "else"
+        return Outcome(steps=(RunBlocks(r.entry_id, f"{r.here}.{branch}", 0, r.bindings),))
+
+
+@block("at", {"at": ParamType.STR, "do": ParamType.STEPS}, frozenset())
+class At(BlockImpl):
+    """Defer ``do`` to a later moment of the current attack (slice 1 has attack scope only)."""
+
+    def do(self, r, g, ctx, args, env):
+        moment = args.get("at")
+        a = g.bindings.get(ATTACK)
+        if a is None or not registry.in_attack(moment):
+            raise ValueError(f"{r.entry_id}: 'at' {moment!r} defers within an attack; no attack is in progress "
+                             "or the moment is not an attack moment")
+        set_attack(g, replace(a, deferred=a.deferred + ((moment, r.entry_id, f"{r.here}.do", r.bindings),)))
+        return Outcome()
+
+
+# ---- ship blocks ----
+
+@block("change_speed", {"by": ParamType.INT}, frozenset({"ship"}))
+class ChangeSpeed(BlockImpl):
+    def ask(self, r, g, ctx, args, env):
+        s = _ship(g, env["ship"])
+        top = max(ctx.cards[s.card_id].speed_chart)
+        by = args.get("by")
+        speeds = range(max(ctx.ruleset.rules.min_speed, s.speed - by), min(top, s.speed + by) + 1)
+        return Decision(s.owner, CHANGE_SPEED, "change_speed", tuple(Option(v, str(v)) for v in speeds),
+                        context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        _ship(g, env["ship"]).speed = payload
+        return Outcome()
+
+
+@block("add_yaw", {"by": ParamType.INT}, frozenset({"ship"}))
+class AddYaw(BlockImpl):
+    """Extra yaw for this activation's maneuver; the maneuver spends it at a joint of its choice."""
+
+    def do(self, r, g, ctx, args, env):
+        key = ("added_yaw", env["ship"])
+        g.bindings[key] = g.bindings.get(key, 0) + args.get("by")
+        return Outcome()
+
+
+# ---- dice blocks ----
+
+def _color(ctx: EngineContext, name: str, env: Mapping[str, Any]) -> str:
+    """A die color given literally, or a name bound to one (such as a ``color_in_pool`` choice)."""
+    dice = ctx.ruleset.dice.dice
+    color = name if name in dice else env.get(name)
+    if color not in dice:
+        raise ValueError(f"{name!r} is not a die color or a name bound to one")
+    return color
+
+
+@block("add_dice", {"count": ParamType.INT, "color": ParamType.STR}, frozenset({"pool"}))
+class AddDice(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        attack_state(g)
+        color = _color(ctx, args.get("color"), env)
+        return Outcome(steps=tuple(RollDie(color) for _ in range(args.get("count"))))
+
+
+def _unlocked(g: GameState, index: int) -> AttackState:
+    a = attack_state(g)
+    if index in a.locked:
+        raise ValueError(f"die {index} is locked")
+    return a
+
+
+@block("reroll_die", {"die": ParamType.NAME}, frozenset({"pool"}))
+class RerollDie(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        i = env[args.get("die")]
+        return Outcome(steps=(RollDie(_unlocked(g, i).pool[i][0], i),))
+
+
+@block("cancel_die", {"die": ParamType.NAME}, frozenset({"pool"}))
+class CancelDie(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        i = env[args.get("die")]
+        a = _unlocked(g, i)
+        set_attack(g, replace(a, pool=a.pool[:i] + a.pool[i + 1:], locked=tuple(j - (j > i) for j in a.locked),
+                              spent_dice=tuple(j - (j > i) for j in a.spent_dice)))
+        return Outcome()
+
+
+# ---- damage blocks ----
+
+def _damage(g: GameState) -> AttackState:
+    a = attack_state(g)
+    if a.damage is None:
+        raise ValueError("damage has not been totaled")
+    return a
+
+
+@block("halve_damage", {"round": ParamType.STR}, frozenset({"defender"}))
+class HalveDamage(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        a = _damage(g)
+        set_attack(g, replace(a, damage=eval_value({"half": a.damage, "round": args.get("round")}, g, ctx, env)))
+        return Outcome()
+
+
+@block("redirect_damage", {"to": ParamType.NAME}, frozenset({"defender"}))
+class RedirectDamage(BlockImpl):
+    """The defender picks how much damage to suffer on the ``to`` zone's shields: up to the damage not yet
+    redirected and to that zone's shields less the damage already redirected there."""
+
+    def ask(self, r, g, ctx, args, env):
+        a = _damage(g)
+        zone = env[args.get("to")]
+        d = _ship(g, a.defender)
+        remaining = max(0, a.damage - sum(n for _, n in a.redirects))
+        shields = max(0, d.shields[zone] - sum(n for z, n in a.redirects if z == zone))
+        options = tuple(Option(n, str(n)) for n in range(min(remaining, shields) + 1))
+        return Decision(d.owner, REDIRECT_AMOUNT, f"redirect to {zone}", options, context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        if payload:
+            a = attack_state(g)
+            set_attack(g, replace(a, redirects=a.redirects + ((env[args.get("to")], payload),)))
+        return Outcome()
+
+
+# Damage goes through the ruleset's damage flow module (shields, cards, destruction), reached by slot.
+
+@block("suffer_damage", {"zone": ParamType.NAME, "amount": ParamType.VALUE}, frozenset({registry.SUBJECT}))
+class SufferDamage(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        step = registry.enter(ctx, "damage", ship=_subject(g, env).uid, amount=value(args.get("amount"), g, ctx, env),
+                              zone=env[args.get("zone")])
+        return Outcome(steps=(step,))
+
+
+@block("deal_damage_card", {"faceup": ParamType.BOOL, "count": ParamType.INT}, frozenset({registry.SUBJECT}))
+class DealDamageCard(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        count = args.get("count")
+        step = registry.enter(ctx, "damage", ship=_subject(g, env).uid, amount=count,
+                              faceup=count if args.get("faceup") else 0)
+        return Outcome(steps=(step,))
+
+
+@block("discard_spent_token", {"type": ParamType.STR}, frozenset({"defender"}))
+class DiscardSpentToken(BlockImpl):
+    """Discard the defender's token of ``type`` spent in this attack (such as evade against a larger attacker)."""
+
+    def do(self, r, g, ctx, args, env):
+        d = _ship(g, attack_state(g).defender)
+        for i in attack_state(g).spent_tokens:
+            if d.tokens[i][0] == args.get("type"):
+                d.tokens[i] = (d.tokens[i][0], "discarded")
+        return Outcome()
+
+
+@block("discard_damage_card", {}, frozenset({registry.SUBJECT}))
+class DiscardDamageCard(BlockImpl):
+    def ask(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        options = _card_options(s)
+        return Decision(s.owner, BLOCK_CHOICE, "discard_damage_card", options, context=r.bindings) if options else None
+
+    def answer(self, r, g, ctx, args, env, payload):
+        s = _subject(g, env)
+        deck = g.decks[g.deck_of_player[s.owner]]
+        if payload[0] == "faceup":
+            deck.discard_faceup.append(s.faceup.pop(payload[1]))
+        else:
+            deck.discard_facedown.append(s.facedown.pop(payload[1]))
+        return Outcome()
+
+
+# ---- points ----
+
+@block("gain_points", {"pool": ParamType.STR, "amount": ParamType.VALUE}, frozenset({"ship"}))
+class GainPoints(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        key = ("points", args.get("pool"))
+        g.bindings[key] = g.bindings.get(key, 0) + value(args.get("amount"), g, ctx, env)
+        return Outcome()
+
+
+def _menu_payload(item: Table) -> tuple[int, str]:
+    return item.get("cost"), "+".join(c.name for c in item.get("do"))
+
+
+@block("spend_points", {"pool": ParamType.STR, "menu": ParamType.MENU}, frozenset({"ship"}))
+class SpendPoints(BlockImpl):
+    """Offer the affordable menu items and done; an item costs its points, runs, then the menu is offered again."""
+
+    def _affordable(self, g: GameState, args: Table) -> list[tuple[int, Table]]:
+        points = g.bindings.get(("points", args.get("pool")), 0)
+        return [(i, item) for i, item in enumerate(args.get("menu")) if item.get("cost") <= points]
+
+    def ask(self, r, g, ctx, args, env):
+        items = self._affordable(g, args)
+        if not items:
+            return None
+        options = tuple(Option(_menu_payload(item), f"{_menu_payload(item)[1]} ({item.get('cost')})")
+                        for _, item in items) + (Option(DONE, "done"),)
+        return Decision(_ship(g, env["ship"]).owner, SPEND_POINTS, args.get("pool"), options, context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        if payload == DONE:
+            return Outcome()
+        i, item = next((i, item) for i, item in self._affordable(g, args) if _menu_payload(item) == payload)
+        key = ("points", args.get("pool"))
+        g.bindings[key] -= item.get("cost")
+        return Outcome(steps=(RunBlocks(r.entry_id, f"{r.here}.menu[{i}].do", 0, r.bindings),), repeat=True)
+
+
+# ---- shields ----
+
+def _below_max(ctx: EngineContext, s: ShipState, zones: tuple[str, ...]) -> tuple[str, ...]:
+    top = _max_shields(ctx, s)
+    return tuple(z for z in zones if s.shields[z] < top[z])
+
+
+@block("move_shield", {}, frozenset({"ship"}))
+class MoveShield(BlockImpl):
+    """Move 1 shield from a zone to an adjacent zone not at its maximum: choose from, then to."""
+
+    def ask(self, r, g, ctx, args, env):
+        s = _ship(g, env["ship"])
+        zones = ctx.ruleset.rules.hull_zones
+        froms = tuple(z for z in zones if s.shields[z] > 0 and _below_max(ctx, s, _adjacent(zones, z)))
+        if not froms:
+            return None
+        return Decision(s.owner, BLOCK_CHOICE, "move_shield from", _zones(froms), context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        return Outcome(steps=(MoveShieldTo(env["ship"], payload),))
+
+
+@dataclass(frozen=True)
+class MoveShieldTo(Step):
+    ship: int
+    source: str
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        s = _ship(g, self.ship)
+        tos = _below_max(ctx, s, _adjacent(ctx.ruleset.rules.hull_zones, self.source))
+        return Decision(s.owner, BLOCK_CHOICE, "move_shield to", _zones(tos), context=(("from", self.source),))
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        s = _ship(g, self.ship)
+        s.shields[self.source] -= 1
+        s.shields[payload] += 1
+
+
+@block("recover_shield", {}, frozenset({"ship"}))
+class RecoverShield(BlockImpl):
+    def ask(self, r, g, ctx, args, env):
+        s = _ship(g, env["ship"])
+        if not checks.may_recover_shields(g, ctx, s):
+            return None
+        zones = _below_max(ctx, s, ctx.ruleset.rules.hull_zones)
+        return Decision(s.owner, BLOCK_CHOICE, "recover_shield", _zones(zones), context=r.bindings) if zones else None
+
+    def answer(self, r, g, ctx, args, env, payload):
+        _ship(g, env["ship"]).shields[payload] += 1
+        return Outcome()

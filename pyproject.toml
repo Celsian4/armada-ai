@@ -17,8 +17,11 @@ include = ["armada*"]
 
 [tool.setuptools.package-data]
 "armada.data" = ["*.toml", "ship_geometry/*.toml"]
+"armada.rulesets" = ["builtin/*/*.toml"]
+"armada.scenarios" = ["*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--benchmark-skip"
+addopts = "--benchmark-skip -m 'not slow'"
+markers = ["slow: heavier whole-game variants; run with -m slow"]
 filterwarnings = ["ignore::armada.data.config.UnconfirmedMeasurementWarning"]

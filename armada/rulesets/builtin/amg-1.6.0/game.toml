@@ -1,0 +1,13 @@
+[game]
+rounds = 6
+attacks_per_activation = 2
+max_command_tokens = "command"  # named quantity: a ship holds at most its command value
+size_classes = ["small", "medium", "large"]  # ship size order, smallest first
+hull_zones = ["front", "right", "rear", "left"]  # in cyclic order: neighbours in this list are adjacent
+min_speed = 0  # a ship's speed never drops below this; the top speed is the speed chart's highest
+# Pass tokens (RRG p.14): the player with fewer ships gets the difference, less this many if they are the first player.
+first_player_pass_token_reduction = 1
+commands = ["navigate", "squadron", "concentrate_fire", "repair"]  # command dial faces, in Rules Reference order
+# Overlapping (RRG p.14): after a ship's move overlaps another ship, it and the closest ship it overlapped are each
+# dealt this many face-down damage cards.
+overlap_damage_cards = 1

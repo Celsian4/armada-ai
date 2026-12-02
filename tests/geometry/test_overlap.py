@@ -1,3 +1,4 @@
+import dataclasses
 import math
 
 import pytest
@@ -60,7 +61,7 @@ def test_touching_the_edge_is_inside(shapes, m):
 def test_setup_and_deployment_zones(shapes, m):
     table = PlayArea.from_preset(m)
     s = shapes["cr90-corvette-a"]
-    d3 = m.distance.band_end_mm[2]
+    d3 = m.distance.band_end_mm[m.distance.deployment_distance - 1]
     mid_x = table.width_mm / 2
     # player 0's edge is y = 0; the base's far side may be up to distance 3 from it
     near = PlacedShip(s, Pose(mid_x, d3 - s.width_mm / 2, 0.0))
@@ -84,3 +85,17 @@ def test_squadron_reach_from_distance_bands(m):
         assert reach == pytest.approx(end)
         assert squadron_can_reach(sq, speed, (500.0 + reach, 500.0), m)
         assert not squadron_can_reach(sq, speed, (500.0 + reach + 0.01, 500.0), m)
+
+
+def test_deployment_zone_depth_is_data(shapes, m):
+    """The zone reaches the end of the measurements' deployment_distance band, not a fixed band."""
+    assert m.distance.deployment_distance >= 1
+    table = PlayArea.from_preset(m)
+    s = shapes["cr90-corvette-a"]
+    mid_x = table.width_mm / 2
+    two = dataclasses.replace(m, distance=dataclasses.replace(m.distance, deployment_distance=2))
+    d2 = m.distance.band_end_mm[1]
+    edge = PlacedShip(s, Pose(mid_x, d2 - s.width_mm / 2, 0.0))
+    beyond = PlacedShip(s, Pose(mid_x, d2 - s.width_mm / 2 + 0.01, 0.0))
+    assert in_deployment_zone(edge, table, 0, two)
+    assert not in_deployment_zone(beyond, table, 0, two)
