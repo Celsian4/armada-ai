@@ -3,8 +3,9 @@
 Each player has a tree keyed by what that player saw: ``(decider, payload)`` for every decision it could see,
 ``(decider, HIDDEN)`` for an opponent decision hidden from it. Keying by decider keeps one player's options apart
 from the other's equal payloads when a hidden choice changes who decides under the same path. All trees descend in
-step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every determinization. Chance is resolved by the game itself and is not
-a tree level (open loop). Every budget and constant comes from the ``SearchConfig``.
+step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every
+determinization. Chance is resolved by the game itself and is not a tree level (open loop). Every budget
+and constant comes from the ``SearchConfig``.
 """
 
 from __future__ import annotations
