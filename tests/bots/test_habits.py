@@ -153,7 +153,8 @@ def test_use_command_uses_both_halves_when_it_can(game_at):
 
 def test_discard_command_token_keeps_the_useful_one(game_at):
     g, d = game_at("discard_command_token", seed=2)
-    useful = CFG.dial_far  # the premise: this ship has no enemy in range
+    band = distance_band_of(nearest_enemy_distance(g, dict(d.context)["ship"]), g.ctx.measurements)
+    useful = CFG.dial_near if band is not None and band <= CFG.engage_distance_band else CFG.dial_far
     commands = [o.payload for o in d.options]
     assert useful in commands or len(commands) > 1
     answer = ask(g, d)

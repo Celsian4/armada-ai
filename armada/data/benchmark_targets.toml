@@ -14,3 +14,6 @@ all_attack_options = 2000.0   # one ship's 4 zones against 6 enemy ships: arc, r
 game_clone = 47.5       # Game.clone() of a genuine mid-game state (40 answers in, game still running)
 decision = 346.0        # one random-seat answer, including observe
 random_game = 32372.0   # one whole random-vs-random game (random scenario, ~60-90 answers), including setup
+# Bot targets, measured 2026-12-02 on a cloud container (one core) as mean x 1.5: beginner_decision 236150 us (one
+# SearchSeat.choose at 60 iterations, mean over 92 searched decisions from 3 seeded games; Carter's target ~0.5 s).
+beginner_decision = 354225.0   # one searched beginner decision, including its observation

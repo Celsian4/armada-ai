@@ -1,7 +1,9 @@
 # Habit thresholds and preferences for the habit bot (and the beginner's playouts).
-# Every value is a first guess, to be tuned with the arena and the benchmark.
+# Tuned 2026-12-02 with armada.bots.arena against the random seat; other values are the first guesses, unchanged.
 
-engage_distance_band = 2          # an enemy at this distance band or closer counts as "in range" for the dial choice
+engage_distance_band = 5          # an enemy at this distance band or closer counts as "in range" for the dial choice
+                                  # (and for slowing down). At 2 the habit bot sped up whenever no enemy was close and
+                                  # flew off the table: 49-51 against random over 100 games; at 5 it won 87-13
 repair_shield_fraction = 0.34     # repair when a hull zone's shields fall to this fraction of their maximum or lower
 edge_margin_mm = 50.0             # keep a ship's end position at least this far from the table edge
 offboard_penalty = 100000.0       # a course ending near the table edge or overlapping a ship scores this much worse (mm of distance)

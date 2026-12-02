@@ -49,7 +49,7 @@ def test_unknown_habit_key_rejected(tmp_path):
     ("old", "new", "key"),
     [
         ("iterations = 60", "iterations = 0", "iterations"),
-        ("temperature = 0.5", "temperature = -1.0", "temperature"),
+        ("temperature = 0.0", "temperature = -1.0", "temperature"),
         ("reward_scale = 100.0", "reward_scale = 0.0", "reward_scale"),
         ('cutoff = "round_end"', 'cutoff = "never"', "cutoff"),
     ],
