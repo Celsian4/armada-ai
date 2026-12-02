@@ -50,3 +50,11 @@ def test_choose_before_begin_game_raises():
 
 def test_runner_cli_accepts_habit():
     assert main(["--seats", "habit", "random", "--seed", "0"]) == 0
+
+
+def test_habit_seat_style_changes_habits():
+    from armada.bots.profiles import load_habits
+    from armada.bots.styles import styled_habits
+
+    assert HabitSeat(0, style="neutral").cfg == load_habits() == HabitSeat(0).cfg
+    assert habit_seat(seed=0, player=0, style="aggressive").cfg == styled_habits("aggressive")
