@@ -3,6 +3,7 @@
 Review Focus 5: malformed requests get 400/404 with {"error": ...} and the server keeps running.
 """
 
+import http.client
 import json
 import threading
 import urllib.error
@@ -63,7 +64,7 @@ def call(srv, path, body=None, *, raw=None, method=None):
 
 
 def new(srv, seats, seed=0, view="all"):
-    status, out = call(srv, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": seed, "seats": seats})
+    status, out = call(srv, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": seed, "seats": seats, "view": view})
     assert status == 200, out
     return out
 
@@ -159,7 +160,7 @@ def test_bad_requests_return_errors(server):
     status, out = call(server, "/api/advance", {"view": BAD_VIEW})
     assert status == 400 and "error" in out
     assert call(server, f"/api/state?view={BAD_VIEW}")[0] == 400
-    status, out = call(server, "/api/new", {"scenario": "no_such", "ruleset": RS, "seed": 0, "seats": BOTS})
+    status, out = call(server, "/api/new", {"scenario": "no_such", "ruleset": RS, "seed": 0, "seats": BOTS, "view": "all"})
     assert status == 400 and "error" in out
     new(server, HUMANS)
     run_to_human(server)
@@ -172,6 +173,26 @@ def test_bad_requests_return_errors(server):
     assert status == 400
     status, _ = call(server, "/api/state?view=all")
     assert status == 200
+
+
+def test_missing_view_is_400(server):
+    new(server, BOTS)
+    assert call(server, "/api/state")[0] == 400
+    status, out = call(server, "/api/advance", {})
+    assert status == 400 and "error" in out
+    assert call(server, "/api/state?view=all")[0] == 200
+
+
+@pytest.mark.parametrize("length", ["-1", "abc"])
+def test_bad_content_length_is_400(server, length):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1])
+    conn.putrequest("POST", "/api/advance")
+    conn.putheader("Content-Length", length)
+    conn.endheaders()
+    r = conn.getresponse()
+    assert r.status == 400 and "error" in json.loads(r.read())
+    conn.close()
+    assert call(server, "/api/state?view=all")[0] == 200
 
 
 def test_main_no_browser_starts_and_stops(capsys, monkeypatch):

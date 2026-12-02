@@ -91,7 +91,9 @@ def _view(raw: Any) -> Any:
         if not raw.isdigit():
             raise BadRequest(f"bad view {raw!r}")
         return int(raw)
-    return ALL if raw is None else raw
+    if raw is None:
+        raise BadRequest("view is required")
+    return raw
 
 
 def _int(body: dict[str, Any], key: str) -> int:
@@ -223,7 +225,12 @@ class _Handler(BaseHTTPRequestHandler):
         return {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
     def _json_body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            raise BadRequest("bad Content-Length")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError as e:
