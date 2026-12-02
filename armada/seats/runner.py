@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from armada.bots.seats import HabitSeat
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
@@ -44,13 +45,17 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
 
 
 def _seat(kind: str, index: int, seed: int) -> Seat:
-    return TerminalSeat() if kind == "terminal" else RandomSeat(seed * 2 + index)
+    if kind == "terminal":
+        return TerminalSeat()
+    if kind == "habit":
+        return HabitSeat(seed * 2 + index)
+    return RandomSeat(seed * 2 + index)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="armada.seats.runner", description=__doc__)
     ap.add_argument("--scenario", default="core_learn")
-    ap.add_argument("--seats", nargs=2, choices=("terminal", "random"), default=("random", "random"))
+    ap.add_argument("--seats", nargs=2, choices=("terminal", "random", "habit"), default=("random", "random"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--ruleset", default=DEFAULT_RULESET)
     ap.add_argument("--record", type=Path, help="write the game record here as JSON")
