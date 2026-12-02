@@ -27,6 +27,9 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
     compiled = load_ruleset(ruleset) if isinstance(ruleset, (str, Path)) else ruleset
     name = scenario if isinstance(scenario, str) else INLINE_SCENARIO
     game = new_game(compiled, load_scenario(scenario) if isinstance(scenario, str) else scenario, seed)
+    for index, seat in enumerate(seats):
+        if hasattr(seat, "begin_game"):
+            seat.begin_game(game.ctx, index)
     while (pending := game.current()) is not None:
         if isinstance(pending, Chance):
             game.resolve_chance()

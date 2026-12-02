@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from armada.engine.game import EngineContext
 from armada.engine.records import GameRecord, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Decision
@@ -138,3 +139,29 @@ def test_record_json_without_ref_reads_as_builtin_id():
     old = GameRecord.from_json(json.dumps(d))
     assert old.ruleset_ref is None
     assert replay(old).result() == rec.result
+
+
+def test_begin_game_called_once_before_first_choice():
+    events = []
+
+    class Recording:
+        def __init__(self, seed):
+            self.inner = RandomSeat(seed)
+            self.begun = []
+
+        def begin_game(self, ctx, player):
+            events.append(("begin", player))
+            self.begun.append((ctx, player))
+
+        def choose(self, obs, decision):
+            events.append(("choose", decision.player))
+            return self.inner.choose(obs, decision)
+
+    seats = [Recording(0), Recording(100)]
+    play(RS, "core_learn", seats, 0)
+    for index, seat in enumerate(seats):
+        assert len(seat.begun) == 1
+        ctx, player = seat.begun[0]
+        assert player == index and isinstance(ctx, EngineContext)
+    first_choose = events.index(next(e for e in events if e[0] == "choose"))
+    assert [e for e in events[:first_choose] if e[0] == "begin"] == [("begin", 0), ("begin", 1)]
