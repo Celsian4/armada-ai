@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import random
+
+import pytest
+
+from armada.bots.ismcts import HIDDEN, pick, search, search_trees
+from armada.bots.profiles import load_profile
+from tests.bots.toy_games import (
+    CoinGame,
+    HiddenGuessGame,
+    ImmediateEndGame,
+    RoundsGame,
+    ShrinkingOptionsGame,
+    TrapGame,
+)
+
+BUDGET = 400  # the tests' own search budget: enough for the toy games to settle
+BASE = load_profile("beginner").search
+UNIT = BASE.reward_scale  # toy scores in reward_scale units keep rewards in -1..1
+
+
+def cfg(**changes):
+    return dataclasses.replace(BASE, **changes)
+
+
+def first_option(g, d, rng):
+    return d.options[0].payload
+
+
+def random_option(g, d, rng):
+    return rng.choice(d.options).payload
+
+
+def zero_eval(g, p):
+    return 0.0
+
+
+def test_finds_safe_move_against_reply():
+    v = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET, temperature=0), random.Random(0), first_option,
+               zero_eval)
+    assert list(v) == ["a", "b"]
+    assert sum(v.values()) == BUDGET
+    assert pick(v, 0, random.Random(0)) == "b"
+
+
+def test_hidden_opponent_choice_not_peeked():
+    v, trees = search_trees(lambda r: HiddenGuessGame(secret=r.choice(["h0", "h1"]), unit=UNIT), 0,
+                            cfg(iterations=BUDGET), random.Random(0), random_option, zero_eval)
+    assert list(v) == ["g0", "g1"]
+    # Every determinization shares the one root node, so no guess can follow the secret: each iteration's reward is a
+    # fair +-1 coin whatever the search picks, and the pooled root value is a mean of BUDGET such coins (standard
+    # deviation 1/sqrt(BUDGET) = 0.05). A search that peeked would match the secret and score near +1. A quarter (five
+    # standard deviations) separates the two robustly. Visit shares are no test: UCB at the profile's exploration
+    # settles on one of two equal arms (most seeds give splits far beyond any fixed tolerance).
+    root = trees[0].edges.values()
+    assert sum(e.visits for e in root) == BUDGET
+    assert abs(sum(e.total for e in root) / BUDGET) <= 1 / 4
+
+
+def test_hidden_pick_inside_tree_is_keyed_as_hidden():
+    v, trees = search_trees(lambda r: HiddenGuessGame(secret=None, unit=UNIT), 0, cfg(iterations=BUDGET),
+                            random.Random(0), random_option, zero_eval)
+    assert v == {"open": BUDGET}
+    after_open = trees[0].edges["open"].child
+    assert set(after_open.edges) == {HIDDEN}  # player 0's tree never sees h0/h1
+    guess = after_open.edges[HIDDEN].child
+    assert set(guess.edges) == {"g0", "g1"}
+    depth = len(HiddenGuessGame(secret=None).script)  # early iterations grow the path, one node per tree each
+    assert BUDGET - depth <= sum(e.visits for e in guess.edges.values()) < BUDGET
+    # player 1 sees its own pick, and sees player 0's (visible) moves
+    p1_pick = trees[1].edges["open"].child
+    assert set(p1_pick.edges) == {"h0", "h1"}
+
+
+def test_option_illegal_in_this_determinization_never_applied():
+    flags = itertools.cycle([False, True])  # first determinization lacks c
+    v = search(lambda r: ShrinkingOptionsGame(next(flags), UNIT), 0, cfg(iterations=BUDGET, temperature=0),
+               random.Random(0), first_option, zero_eval)  # ShrinkingOptionsGame raises on an illegal apply
+    assert list(v) == ["a", "b", "c"]
+    assert sum(v.values()) == BUDGET
+    assert pick(v, 0, random.Random(0)) == "c"  # availability counts keep c from being punished for its absences
+
+
+def test_immediate_end_game_no_error():
+    v = search(lambda r: ImmediateEndGame(UNIT), 0, cfg(iterations=BUDGET), random.Random(0), first_option, zero_eval)
+    assert list(v) == ["p", "q"]
+    assert sum(v.values()) == BUDGET
+
+
+def test_chance_resolved_with_game_rng():
+    def coin(p_heads):
+        return search(lambda r: CoinGame(r.getrandbits(32), p_heads, UNIT), 0, cfg(iterations=BUDGET), random.Random(0),
+                      first_option, zero_eval)
+
+    good, bad = coin(0.9), coin(0.1)
+    assert pick(good, 0, random.Random(0)) == "bet"
+    assert pick(bad, 0, random.Random(0)) == "safe"
+
+
+def test_same_seed_same_visits():
+    def run(seed):
+        return search(lambda r: CoinGame(r.getrandbits(32), p_heads=0.5, unit=UNIT), 0, cfg(iterations=BUDGET),
+                      random.Random(seed), random_option, zero_eval)
+
+    assert run(3) == run(3)
+
+
+def test_round_end_cutoff_uses_evaluator():
+    calls = []
+
+    def counting_eval(g, p):
+        calls.append(g.round())
+        return 0.0
+
+    search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, cutoff="round_end"), random.Random(0),
+           first_option, counting_eval)
+    assert calls == [1] * BUDGET  # stops as soon as the root round is over
+    calls.clear()
+    search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, cutoff="game_end"), random.Random(0),
+           first_option, counting_eval)
+    assert calls == []  # every iteration reaches the end of the game and uses the scores
+
+
+def test_evaluator_reward_signs():
+    def favours_a(g, p):  # player 0 is up a unit after "a"
+        gain = UNIT if g.moves[0] == "a" else -UNIT
+        return gain if p == 0 else -gain
+
+    v = search(lambda r: RoundsGame(rounds=3, unit=UNIT), 0, cfg(iterations=BUDGET, temperature=0), random.Random(0),
+               first_option, favours_a)
+    assert pick(v, 0, random.Random(0)) == "a"
+
+
+def test_time_cap_stops_early_after_one_iteration():
+    v = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET, time_cap_s=1e-9), random.Random(0), first_option,
+               zero_eval)
+    assert sum(v.values()) == 1
+
+
+def test_root_must_be_players_decision():
+    with pytest.raises(ValueError, match="root"):
+        search(lambda r: TrapGame(UNIT), 1, cfg(iterations=BUDGET), random.Random(0), first_option, zero_eval)
+    over = ImmediateEndGame(UNIT)
+    over.apply("p")
+    with pytest.raises(ValueError, match="root"):
+        search(lambda r: over.clone(), 0, cfg(iterations=BUDGET), random.Random(0), first_option, zero_eval)
+
+
+def test_pick_temperature_zero_is_argmax_first_on_ties():
+    assert pick({"a": 1, "b": 3, "c": 3}, 0, random.Random(0)) == "b"
+    assert pick({"a": 0, "b": 0}, 0, random.Random(0)) == "a"
+    assert pick({"a": 0, "b": 0}, BASE.temperature, random.Random(0)) == "a"
+
+
+def test_pick_samples_proportionally():
+    rng = random.Random(0)
+    draws = [pick({"a": 3, "b": 1}, 1, rng) for _ in range(2000)]
+    assert abs(draws.count("a") / len(draws) - 0.75) <= 0.05
+
+
+def test_pick_low_temperature_does_not_overflow():
+    assert pick({"a": BUDGET, "b": BUDGET - 1}, 1e-3, random.Random(0)) in ("a", "b")
