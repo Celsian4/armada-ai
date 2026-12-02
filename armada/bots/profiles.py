@@ -35,9 +35,6 @@ class HabitConfig:
     dial_near: str
     dial_repair: str
 
-    def __hash__(self) -> int:
-        return hash(self.token_order)
-
 
 @dataclass(frozen=True)
 class SearchConfig:
@@ -72,7 +69,9 @@ def _read(path: Path) -> dict:
         raise ValueError(f"{path}: {e}") from None
 
 
-def _check_keys(table: dict, path: Path, where: str, required: set[str], optional: frozenset[str] = frozenset()) -> None:
+def _check_keys(
+    table: dict, path: Path, where: str, required: set[str], optional: frozenset[str] = frozenset(),
+) -> None:
     for key in table:
         if key not in required | optional:
             raise ValueError(f"{path}: unknown key {where}{key!r}")

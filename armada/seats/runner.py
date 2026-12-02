@@ -6,14 +6,13 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from armada.bots.seats import HabitSeat, beginner_seat
+from armada.bots.seats import SEAT_FACTORIES
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
-from armada.seats.random_seat import RandomSeat
 from armada.seats.terminal import TerminalSeat
 
 DEFAULT_RULESET = "amg-1.6.0"
@@ -47,17 +46,13 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
 def _seat(kind: str, index: int, seed: int) -> Seat:
     if kind == "terminal":
         return TerminalSeat()
-    if kind == "habit":
-        return HabitSeat(seed * 2 + index)
-    if kind == "beginner":
-        return beginner_seat(seed=seed * 2 + index, player=index)
-    return RandomSeat(seed * 2 + index)
+    return SEAT_FACTORIES[kind](seed=seed * 2 + index, player=index)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="armada.seats.runner", description=__doc__)
     ap.add_argument("--scenario", default="core_learn")
-    ap.add_argument("--seats", nargs=2, choices=("terminal", "random", "habit", "beginner"), default=("random", "random"))
+    ap.add_argument("--seats", nargs=2, choices=("terminal", *sorted(SEAT_FACTORIES)), default=("random", "random"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--ruleset", default=DEFAULT_RULESET)
     ap.add_argument("--record", type=Path, help="write the game record here as JSON")

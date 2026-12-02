@@ -6,12 +6,14 @@ import random
 from collections.abc import Callable, Hashable
 from typing import TYPE_CHECKING
 
-from armada.bots.evaluate import get_evaluator
+from armada.bots.evaluate import check_weights, get_evaluator
 from armada.bots.habits import habit_choice
 from armada.bots.ismcts import pick, search
 from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.engine.observation import DialSampler, determinize
+from armada.seats.base import Seat
+from armada.seats.random_seat import RandomSeat
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext, Game
@@ -23,7 +25,7 @@ class HabitSeat:
     """Plays by the habit policy on a determinization of what it can see; no search."""
 
     def __init__(self, seed: int, cfg: HabitConfig | None = None) -> None:
-        self.cfg = cfg or load_habits()
+        self.cfg = cfg if cfg is not None else load_habits()
         self.rng = random.Random(seed)
         self.ctx: EngineContext | None = None
 
@@ -74,6 +76,7 @@ class SearchSeat:
         self.policy = _lookup(PLAYOUT_POLICIES, s.playout_policy, "playout policy")
         self.guesser = _lookup(DIAL_GUESSERS, s.dial_guesser, "dial guesser")
         self.evaluator = get_evaluator(s.evaluator)
+        check_weights(s.evaluator, s.weights)
         self.rng = random.Random(seed)
         self.ctx: EngineContext | None = None
 
@@ -103,3 +106,16 @@ class SearchSeat:
 def beginner_seat(*, seed: int, player: int) -> SearchSeat:
     """Registry factory: ``player`` is unused because ``begin_game`` tells the seat its side."""
     return SearchSeat(seed, "beginner")
+
+
+def _random_seat(*, seed: int, player: int) -> RandomSeat:
+    return RandomSeat(seed)
+
+
+# Bot and baseline seat kinds by name, each called as factory(seed=int, player=int); the runner and the arena both
+# resolve kinds here. When armada/seats/registry.py lands on main, register them there instead.
+SEAT_FACTORIES: dict[str, Callable[..., Seat]] = {
+    "random": _random_seat,
+    "habit": habit_seat,
+    "beginner": beginner_seat,
+}

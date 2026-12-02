@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from armada.bots.evaluate import EVALUATORS, get_evaluator, material
+from armada.bots.evaluate import EVALUATOR_WEIGHTS, EVALUATORS, check_weights, get_evaluator, material
 from armada.bots.profiles import load_profile
 from armada.engine.setup import new_game
 from armada.scenarios.scenario import load_scenario
@@ -67,3 +67,17 @@ def test_registry(game):
     assert get_evaluator("material") is material
     with pytest.raises(ValueError, match="material"):
         get_evaluator("nope")
+
+
+def test_every_evaluator_declares_its_weights():
+    assert set(EVALUATOR_WEIGHTS) == set(EVALUATORS)
+    for name in EVALUATORS:
+        check_weights(name, {k: 1.0 for k in EVALUATOR_WEIGHTS[name]})
+
+
+def test_check_weights_names_missing_and_unknown_keys():
+    keys = EVALUATOR_WEIGHTS["material"]
+    with pytest.raises(ValueError, match=f"missing.*{keys[0]}"):
+        check_weights("material", {k: 1.0 for k in keys[1:]})
+    with pytest.raises(ValueError, match="unknown.*bogus"):
+        check_weights("material", {**{k: 1.0 for k in keys}, "bogus": 1.0})

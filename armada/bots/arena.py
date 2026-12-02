@@ -9,18 +9,9 @@ import argparse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from armada.bots.seats import beginner_seat, habit_seat
+from armada.bots.seats import SEAT_FACTORIES
 from armada.seats.base import Seat
-from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import DEFAULT_RULESET, play
-
-# Seat kinds by name, each called as factory(seed=int, player=int). When armada/seats/registry.py lands on main,
-# resolve kinds through it instead (and register habit and beginner in seats.toml).
-SEAT_KINDS: dict[str, Callable[..., Seat]] = {
-    "random": lambda *, seed, player: RandomSeat(seed),
-    "habit": habit_seat,
-    "beginner": beginner_seat,
-}
 
 
 @dataclass(frozen=True)
@@ -33,9 +24,9 @@ class ArenaResult:
 
 def _factory(kind: str) -> Callable[..., Seat]:
     try:
-        return SEAT_KINDS[kind]
+        return SEAT_FACTORIES[kind]
     except KeyError:
-        raise ValueError(f"unknown seat kind {kind!r}; known: {', '.join(sorted(SEAT_KINDS))}") from None
+        raise ValueError(f"unknown seat kind {kind!r}; known: {', '.join(sorted(SEAT_FACTORIES))}") from None
 
 
 def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core_learn") -> ArenaResult:
@@ -48,6 +39,8 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
         seats[a] = make_a(seed=game_seed * 2 + a, player=a)
         seats[1 - a] = make_b(seed=game_seed * 2 + 1 - a, player=1 - a)
         result = play(DEFAULT_RULESET, scenario, seats, game_seed).result
+        # result.winner is never None: ties go to the ruleset's tie_winner rule, so wins include tie-breaks.
+        # Sides alternate between games, so the tie-break favours neither seat kind.
         wins[0 if result.winner == a else 1] += 1
         margin += result.scores[a] - result.scores[1 - a]
     return ArenaResult((seat_a, seat_b), games, (wins[0], wins[1]), margin / games if games else 0.0)
@@ -55,8 +48,8 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="armada.bots.arena", description=__doc__)
-    ap.add_argument("seat_a", choices=sorted(SEAT_KINDS))
-    ap.add_argument("seat_b", choices=sorted(SEAT_KINDS))
+    ap.add_argument("seat_a", choices=sorted(SEAT_FACTORIES))
+    ap.add_argument("seat_b", choices=sorted(SEAT_FACTORIES))
     ap.add_argument("--games", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--scenario", default="core_learn")

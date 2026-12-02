@@ -35,6 +35,19 @@ def material(game: Game, player: int, weights: Mapping[str, float]) -> float:
 EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], float]] = {"material": material}
 
 
+# The weight names each evaluator reads; a profile's [search.weights] must have exactly these keys.
+EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": ("damage", "shields")}
+
+
+def check_weights(name: str, weights: Mapping[str, float]) -> None:
+    """Raise ``ValueError`` naming the missing and unknown weight keys of evaluator ``name``."""
+    wanted = EVALUATOR_WEIGHTS[name]
+    missing, unknown = sorted(set(wanted) - weights.keys()), sorted(weights.keys() - set(wanted))
+    if missing or unknown:
+        parts = ([f"missing {missing}"] if missing else []) + ([f"unknown {unknown}"] if unknown else [])
+        raise ValueError(f"evaluator {name!r} weights: {', '.join(parts)}; it takes exactly {sorted(wanted)}")
+
+
 def get_evaluator(name: str) -> Callable[[Game, int, Mapping[str, float]], float]:
     try:
         return EVALUATORS[name]

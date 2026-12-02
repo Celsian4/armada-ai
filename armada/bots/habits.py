@@ -20,7 +20,7 @@ from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_MORE, STANDARD
-from armada.rules.flow.maneuver import NO_YAW, ShipOverlap
+from armada.rules.flow.maneuver import NO_YAW, Move, ShipOverlap
 from armada.rules.flow.ship_phase import PASS
 from armada.rules.windows import DONE
 
@@ -48,7 +48,8 @@ def nearest_enemy_distance(game: Game, uid: int) -> float:
                 if s.owner != me.owner and not s.destroyed), default=math.inf)
 
 
-_DIE_DAMAGE: dict[int, tuple[object, dict[str, float]]] = {}  # id of a ruleset's dice data -> (that data, color -> mean)
+# id of a ruleset's dice data -> (that data, color -> mean)
+_DIE_DAMAGE: dict[int, tuple[object, dict[str, float]]] = {}
 
 
 def die_expected_damage(ctx: EngineContext, color: str) -> float:
@@ -130,7 +131,12 @@ def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> 
     or overlapping a ship costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
     c = game.clone()
     c.apply(payload)  # the ship's Move is now the top step and nothing past it has run
-    c.state.stack.pop().run(c.state, c.ctx)  # Move: takes the pose, pushes ShipOverlap if it ended on a ship
+    step = c.state.stack.pop()
+    if not isinstance(step, Move):
+        raise RuntimeError(f"course lookahead expected the maneuver Move on top of the stack, found {step!r}")
+    # Move takes the pose and pushes ShipOverlap if the ship ended on another
+    if (pending := step.run(c.state, c.ctx)) is not None:
+        raise RuntimeError(f"course lookahead expected Move.run to finish without a decision, got {pending!r}")
     ship = ship_by_uid(c, uid)
     penalty = cfg.offboard_penalty * (ship.destroyed or _edge_gap(c, ship) < cfg.edge_margin_mm)
     penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
@@ -173,10 +179,14 @@ def use_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Ra
 
 def spend_defense_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     damage = _attack_damage(game, _attack(game))
-    by_name = {o.label: o for o in decision.options if o.payload != DONE}
+    defender = ship_by_uid(game, _attack(game).defender)
+    by_name: dict[str, Hashable] = {}
+    for o in decision.options:  # a token option's payload is ("token", index into the defender's tokens)
+        if o.payload != DONE:
+            by_name.setdefault(defender.tokens[o.payload[1]][0], o.payload)  # the first of equal types
     for name in cfg.token_order:
         if name in by_name and (damage >= cfg.brace_damage_threshold or (damage > 0 and name in cfg.eager_tokens)):
-            return by_name[name].payload
+            return by_name[name]
     return DONE if any(o.payload == DONE for o in decision.options) else _first(decision)
 
 

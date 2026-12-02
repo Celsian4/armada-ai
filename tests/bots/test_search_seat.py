@@ -191,6 +191,20 @@ def test_unknown_names_raise(small_profile):
         SearchSeat(0, bad)
 
 
+def test_evaluator_weights_must_match_the_evaluator(small_profile):
+    import dataclasses
+
+    weights = dict(small_profile.search.weights)
+    dropped = next(iter(weights))
+    for bad_weights, message in (
+        ({k: v for k, v in weights.items() if k != dropped}, f"missing.*{dropped}"),
+        ({**weights, "bogus": 1.0}, "unknown.*bogus"),
+    ):
+        bad = dataclasses.replace(small_profile, search=dataclasses.replace(small_profile.search, weights=bad_weights))
+        with pytest.raises(ValueError, match=message):
+            SearchSeat(0, bad)
+
+
 def test_choose_before_begin_game_raises():
     with pytest.raises(RuntimeError, match="begin_game was not called"):
         SearchSeat(0).choose(None, None)

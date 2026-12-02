@@ -94,7 +94,8 @@ def test_movement_habits_are_read_and_checked(tmp_path):
     habits = load_habits()
     assert habits.offboard_penalty > 0 and isinstance(habits.use_yaw, bool)
     bad = tmp_path / "habits.toml"
-    bad.write_text((BOTS_DIR / "habits.toml").read_text().replace("offboard_penalty = 100000.0", "offboard_penalty = -1.0"))
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad.write_text(good.replace("offboard_penalty = 100000.0", "offboard_penalty = -1.0"))
     with pytest.raises(ValueError, match="offboard_penalty"):
         load_habits(bad)
     bad.write_text((BOTS_DIR / "habits.toml").read_text().replace("use_yaw = false", "use_yaw = 3"))

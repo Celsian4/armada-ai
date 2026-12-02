@@ -74,7 +74,8 @@ def test_expected_damage_reads_dice_data(game_at, ruleset):
         assert expected_damage(g.ctx, one) == pytest.approx(mean)
     assert expected_damage(g.ctx, (0, 0, 0)) == 0
     assert expected_damage(g.ctx, (2, 1, 3)) == pytest.approx(
-        2 * expected_damage(g.ctx, (1, 0, 0)) + expected_damage(g.ctx, (0, 1, 0)) + 3 * expected_damage(g.ctx, (0, 0, 1)))
+        2 * expected_damage(g.ctx, (1, 0, 0)) + expected_damage(g.ctx, (0, 1, 0))
+        + 3 * expected_damage(g.ctx, (0, 0, 1)))
 
 
 # ---- command phase ----
@@ -457,3 +458,19 @@ def test_die_damage_is_cached_per_ruleset(game_at):
     first = die_expected_damage(g.ctx, "red")
     assert id(g.ctx.ruleset.dice) in _DIE_DAMAGE
     assert die_expected_damage(g.ctx, "red") == first
+
+
+def test_course_lookahead_rejects_a_top_step_that_is_not_the_move(game_at):
+    from armada.bots.habits import _course_score
+    g, d = game_at("course", seed=0)
+    uid = dict(d.context)["ship"]
+    real_clone = g.clone
+
+    def clone_with_other_top_step():
+        c = real_clone()
+        c.apply = lambda payload: c.state.stack.append(object())  # a step that is not the Move
+        return c
+
+    g.clone = clone_with_other_top_step
+    with pytest.raises(RuntimeError, match="Move"):
+        _course_score(g, uid, d.options[0].payload, CFG)
