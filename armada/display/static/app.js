@@ -14,8 +14,13 @@ const S = {
   options: null, // scenarios, rulesets, seats
   view: 0,
   scene: null,
-  ghosts: [], // course ghosts (Task 8 draws them)
-  limits: null, // course limits (Task 8's maneuver tool panel)
+  ghosts: [], // one per offered course of the pending course decision: {option_index, clicks, side, base}
+  limits: null, // the pending course's {ship, speed, max_clicks, sides}, or null
+  panel: null, // the maneuver tool a human is setting: {at, clicks, side}
+  previews: new Map(), // course key -> /api/preview reply, for the scene shown (cleared by show())
+  previewQueued: false, // a panel preview is waiting in the queue (it reads the panel when it runs)
+  hover: null, // the course key of the hovered ghost, previewed instead of the panel's course
+  serial: 0, // counts scenes shown, so a preview asked for an older one is dropped
   overlays: {},
   playing: false,
   timer: null,
@@ -102,8 +107,13 @@ async function show(reply) {
   S.ghosts = reply.ghosts || [];
   S.limits = reply.limits || null;
   S.confirm = null; // a branch confirmation belongs to the position it was asked at
+  S.serial += 1;
+  S.previews = new Map();
+  S.hover = null;
   if (await followDecidingHuman()) return;
+  initPanel();
   render();
+  if (S.panel) requestPreview();
 }
 
 // Hot seat: when a human seat is asked, "view as" switches to that player (once per position, so a manual
@@ -165,6 +175,7 @@ function confirmBranch() {
   const c = S.confirm;
   S.confirm = null;
   if (c.kind === "answer") enqueue(() => send("/api/answer", { option: c.option }));
+  else if (c.kind === "course") enqueue(() => send("/api/course", { clicks: c.clicks, side: c.side }));
   else enqueue(() => send("/api/redecide"));
 }
 
@@ -179,6 +190,7 @@ function newGame(ev) {
   enqueue(async () => {
     S.followedCursor = null;
     S.confirm = null;
+    S.panel = null;
     await send("/api/new", {
       scenario: $("new-scenario").value, ruleset: $("new-ruleset").value,
       seed: Number($("new-seed").value), seats: chosenSeats(),
@@ -217,6 +229,7 @@ function loadRecord() {
   enqueue(async () => {
     S.followedCursor = null;
     S.confirm = null;
+    S.panel = null;
     await send("/api/load", { record, seats: chosenSeats() });
   });
 }
@@ -231,6 +244,107 @@ function saveRecord() {
     a.remove();
     URL.revokeObjectURL(a.href);
   });
+}
+
+// ---------- courses: the maneuver tool ----------
+
+const courseKey = (clicks, side) => JSON.stringify([clicks, side]);
+
+// A human seat's course decision whose options this view is sent: the page shows the maneuver tool panel.
+function humanCourse() {
+  const sc = S.scene;
+  const p = sc.pending;
+  return Boolean(p && p.type === "decision" && p.is_course && p.options !== null && S.limits
+    && sc.seats[p.player] === HUMAN);
+}
+
+// Start the panel on a course the engine offers (the recorded one inside the timeline, else straight ahead,
+// else the first), so Confirm works at once. It is kept while the position stays the same (a view switch).
+function initPanel() {
+  if (!humanCourse()) {
+    S.panel = null;
+    return;
+  }
+  const sc = S.scene;
+  const at = `${sc.cursor}/${sc.length}/${S.limits.ship}`;
+  const fits = S.panel && S.panel.clicks.length === S.limits.speed
+    && S.panel.clicks.every((c, j) => Math.abs(c) <= S.limits.max_clicks[j]);
+  if (S.panel && S.panel.at === at && fits) return;
+  const straight = S.ghosts.find((g) => g.clicks.every((c) => c === 0));
+  const recorded = S.ghosts.find((g) => g.option_index === sc.recorded_option);
+  const start = recorded || straight || S.ghosts[0];
+  S.panel = { at, clicks: [...start.clicks], side: start.side };
+}
+
+function setPanel(clicks, side) {
+  S.panel = { ...S.panel, clicks: [...clicks], side };
+  if (S.confirm && S.confirm.kind === "course") S.confirm = null;
+  renderDecision();
+  drawGhosts();
+  drawTool();
+  requestPreview();
+}
+
+function stepJoint(joint, by) {
+  const clicks = [...S.panel.clicks];
+  clicks[joint] += by;
+  setPanel(clicks, S.panel.side);
+}
+
+// The /api/preview reply for a course at the scene shown, cached per course; null if the scene changed while
+// asking. Each reply is filed under its own course, so an older reply never stands in for a newer panel state.
+async function fetchPreview(clicks, side) {
+  const key = courseKey(clicks, side);
+  if (S.previews.has(key)) return S.previews.get(key);
+  const serial = S.serial;
+  const reply = await api("/api/preview", { clicks, side });
+  if (serial !== S.serial) return null;
+  S.previews.set(key, reply);
+  return reply;
+}
+
+// Preview the panel's course through the request queue; changes made while one waits share it.
+function requestPreview() {
+  if (S.previewQueued) return;
+  S.previewQueued = true;
+  enqueue(async () => {
+    S.previewQueued = false;
+    if (!S.panel) return;
+    await fetchPreview(S.panel.clicks, S.panel.side);
+    if (!S.panel) return;
+    renderDecision();
+    drawTool();
+  });
+}
+
+const panelPreview = () => (S.panel ? S.previews.get(courseKey(S.panel.clicks, S.panel.side)) || null : null);
+
+function hoverGhost(g) {
+  const key = courseKey(g.clicks, g.side);
+  S.hover = key;
+  enqueue(async () => {
+    if (S.hover !== key) return;
+    await fetchPreview(g.clicks, g.side);
+    if (S.hover === key) drawTool();
+  });
+}
+
+function unhoverGhost() {
+  S.hover = null;
+  drawTool();
+}
+
+function confirmCourse() {
+  const r = panelPreview();
+  if (!r || !r.legal) return;
+  const { clicks, side } = S.panel;
+  const sc = S.scene;
+  if (sc.cursor < sc.length && sc.recorded_option !== r.option_index) {
+    S.confirm = { kind: "course", clicks, side };
+    renderDecision();
+    return;
+  }
+  enqueue(() => send("/api/course", { clicks, side }));
 }
 
 // ---------- playback ----------
@@ -301,7 +415,8 @@ function renderTable() {
   drawObstacles(sc);
   drawShips(sc);
   drawTrace(sc);
-  drawGhosts(sc);
+  drawGhosts();
+  drawTool();
   applyOverlays();
   applyHighlight();
 }
@@ -386,9 +501,66 @@ function drawShips(sc) {
   }
 }
 
-// Task 8: the last-move trace (scene.trace: start, tool, planned, actual) and the course ghosts.
-function drawTrace() { clear("layer-trace"); }
-function drawGhosts() { clear("layer-ghosts"); clear("layer-tool"); }
+// The last move: where the ship started, the tool as set, where the tool put it and where the engine left it
+// (drawn in the "actual" colour only when it differs from the planned end).
+function drawTrace(sc) {
+  const c = S.config;
+  const g = clear("layer-trace");
+  const t = sc.trace;
+  if (!t) return;
+  const line = (width, colour) => ({ fill: "none", stroke: colour || c.trace_colour, "stroke-width": width });
+  g.append(polygon(t.start, { "data-testid": "trace-start", ...line(c.stroke_widths.trace), "stroke-dasharray": c.trace_dash }));
+  for (const rect of t.tool) g.append(polygon(rect, { "data-testid": "trace-tool", ...line(c.stroke_widths.tool) }));
+  g.append(polygon(t.planned, { "data-testid": "trace-planned", ...line(c.stroke_widths.trace) }));
+  if (t.differs) {
+    g.append(polygon(t.actual, { "data-testid": "trace-actual", ...line(c.stroke_widths.actual, c.trace_actual_colour) }));
+  }
+}
+
+// One ghost per offered course, whoever decides. Hovering previews it; for a human, a click picks it.
+function drawGhosts() {
+  const c = S.config;
+  const g = clear("layer-ghosts");
+  const chosen = S.panel ? courseKey(S.panel.clicks, S.panel.side) : null;
+  const pick = humanCourse();
+  for (const ghost of S.ghosts) {
+    const selected = courseKey(ghost.clicks, ghost.side) === chosen;
+    g.append(polygon(ghost.base, {
+      "data-testid": "ghost", "data-option": ghost.option_index, class: pick ? "ghost pick" : "ghost",
+      fill: c.ghost_colour, "fill-opacity": c.ghost_opacity, stroke: c.ghost_colour,
+      "stroke-width": selected ? c.stroke_widths.ghost_selected : c.stroke_widths.ghost,
+    }));
+    const node = g.lastChild;
+    node.addEventListener("mouseenter", () => hoverGhost(ghost));
+    node.addEventListener("mouseleave", unhoverGhost);
+    if (pick) node.addEventListener("click", () => setPanel(ghost.clicks, ghost.side));
+    node.append(svg("title", {}));
+    node.lastChild.textContent = `${JSON.stringify(ghost.clicks)} ${ghost.side}`;
+  }
+}
+
+// The course hovered, else the one the panel is set to: the tool, the planned end and the engine's actual end.
+function drawTool() {
+  const c = S.config;
+  const g = clear("layer-tool");
+  const r = (S.hover && S.previews.get(S.hover)) || panelPreview();
+  if (!r) return;
+  for (const rect of r.tool) {
+    g.append(polygon(rect, {
+      "data-testid": "tool-rect", fill: c.tool_colour, "fill-opacity": c.tool_fill_opacity, stroke: c.tool_colour,
+      "stroke-width": c.stroke_widths.tool,
+    }));
+  }
+  const outline = (colour, width) => ({ fill: "none", stroke: colour, "stroke-width": width });
+  if (r.planned) g.append(polygon(r.planned, { "data-testid": "tool-planned", ...outline(c.planned_colour, c.stroke_widths.planned) }));
+  if (r.actual) {
+    const differs = JSON.stringify(r.actual.base) !== JSON.stringify(r.planned);
+    g.append(polygon(r.actual.base, {
+      "data-testid": "tool-actual",
+      ...(differs ? outline(c.trace_actual_colour, c.stroke_widths.actual) : outline(c.planned_colour, c.stroke_widths.planned)),
+    }));
+  }
+}
 
 function applyOverlays() {
   const table = $("table");
@@ -437,6 +609,11 @@ function renderSummary() {
     el("div", {}, ...seats),
     viewing,
   ];
+  if (sc.trace) {
+    lines.push(el("div", { id: "trace-note", class: sc.trace.differs ? "trace-differs" : "muted", text: sc.trace.differs
+      ? `Last move (#${sc.trace.ship}): the engine left the ship away from the tool's end (red outline).`
+      : `Last move (#${sc.trace.ship}): ended where the tool put it.` }));
+  }
   if (sc.game_over && sc.result) {
     const r = sc.result;
     lines.push(el("div", { class: "result", text:
@@ -445,7 +622,7 @@ function renderSummary() {
   box.replaceChildren(...lines);
 }
 
-// The one place that shows the pending decision. Task 8 adds the maneuver tool for course decisions here.
+// The one place that shows the pending decision: option buttons, or the maneuver tool for a human's course.
 function renderDecision() {
   const sc = S.scene;
   const box = $("decision");
@@ -463,6 +640,8 @@ function renderDecision() {
     }
     if (p.options === null) {
       parts.push(el("div", { class: "muted", text: `Hidden from ${viewName(sc.view)}.` }));
+    } else if (humanCourse() && S.panel) {
+      parts.push(renderCoursePanel());
     } else {
       parts.push(renderOptions(p));
     }
@@ -484,19 +663,64 @@ function renderOptions(p) {
       type: "button", "data-option": o.index, class: recorded ? "recorded" : null,
       title: recorded ? "the answer recorded here" : null,
       onclick: () => chooseOption(o.index),
-      onmouseenter: () => setHighlight(ships), onmouseleave: () => setHighlight([]),
+      onmouseenter: () => hoverOption(o.index, ships), onmouseleave: unhoverOption,
       text: recorded ? `${o.label} (recorded)` : o.label,
     }));
   }
   return list;
 }
 
+// Hovering an option highlights the ships it names and, for a course, previews it like its ghost.
+function hoverOption(index, ships) {
+  setHighlight(ships);
+  const ghost = S.ghosts.find((g) => g.option_index === index);
+  if (ghost) hoverGhost(ghost);
+}
+
+function unhoverOption() {
+  setHighlight([]);
+  if (S.hover) unhoverGhost();
+}
+
+// One row per joint (- value +, within the speed chart; positive clicks turn left), the tool's side, the
+// engine's verdict, Confirm.
+function renderCoursePanel() {
+  const L = S.limits;
+  const P = S.panel;
+  const r = panelPreview();
+  const rows = L.max_clicks.map((most, j) => el("div", { class: "joint" },
+    el("span", { class: "k", text: `joint ${j + 1}` }),
+    el("button", { id: `joint-${j}-minus`, type: "button", title: "turn right", disabled: P.clicks[j] <= -most,
+      onclick: () => stepJoint(j, -1), text: "−" }),
+    el("span", { id: `joint-${j}-value`, class: "value", text: String(P.clicks[j]) }),
+    el("button", { id: `joint-${j}-plus`, type: "button", title: "turn left", disabled: P.clicks[j] >= most,
+      onclick: () => stepJoint(j, 1), text: "+" }),
+    el("span", { class: "muted", text: `of ±${most}` })));
+  const sides = L.sides.length ? el("div", { class: "joint" }, el("span", { class: "k", text: "tool side" }),
+    ...L.sides.map((side) => el("button", {
+      id: `side-${side}`, type: "button", "aria-pressed": String(P.side === side),
+      onclick: () => setPanel(P.clicks, side), text: side,
+    }))) : null;
+  let note = null;
+  if (!r) note = el("div", { class: "muted", text: "checking with the engine…" });
+  else if (r.actual && r.actual.destroyed) note = el("div", { class: "trace-differs", text: "The engine destroys the ship on this course." });
+  else if (r.actual && JSON.stringify(r.actual.base) !== JSON.stringify(r.planned)) {
+    note = el("div", { class: "trace-differs", text: "The engine stops the ship short of the tool's end (red outline)." });
+  }
+  return el("div", { id: "course-panel" },
+    el("div", { class: "muted", text: `speed ${L.speed} · + turns left · click a ghost to take its course` }),
+    ...rows, sides,
+    el("div", { id: "course-reason", class: "reason", text: r && !r.legal ? r.reason : "" }),
+    note,
+    el("button", { id: "course-confirm", type: "button", disabled: !(r && r.legal), onclick: confirmCourse, text: "Confirm course" }));
+}
+
 function renderConfirm() {
   const sc = S.scene;
   const n = sc.length - sc.cursor;
   const steps = `${n} later step${n === 1 ? "" : "s"}`;
-  const text = S.confirm.kind === "answer" ? `This discards ${steps}.`
-    : `If the bot answers differently, this discards ${steps}.`;
+  const text = S.confirm.kind === "redecide" ? `If the bot answers differently, this discards ${steps}.`
+    : `This discards ${steps}.`;
   return el("div", { id: "branch-confirm", class: "confirm" },
     el("span", { text }),
     el("button", { id: "branch-ok", type: "button", onclick: confirmBranch, text: "Continue" }),

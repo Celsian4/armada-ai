@@ -67,3 +67,14 @@ label.file input { max-width: 16em; }
   #table-wrap { height: 70vh; }
   #side { border-left: 0; border-top: 1px solid var(--ui-border); }
 }
+
+#course-panel { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+#course-panel .joint { display: flex; gap: 6px; align-items: center; }
+#course-panel .joint .k { min-width: 6em; }
+#course-panel .value { min-width: 2em; text-align: center; font-weight: bold; }
+#course-panel .reason { color: var(--ui-error); }
+#course-panel .reason:empty { display: none; }
+#course-confirm { align-self: flex-start; }
+#course-confirm:not(:disabled) { border-color: var(--ui-accent); color: var(--ui-accent); }
+.trace-differs { color: var(--ui-error); }
+#layer-ghosts .ghost.pick { cursor: pointer; }

@@ -14,8 +14,11 @@ ghost_colour = "#f1c40f"
 tool_colour = "#e67e22"
 trace_colour = "#ecf0f1"
 trace_actual_colour = "#e74c3c"
-ghost_opacity = 0.35
-stroke_widths = { base = 1.5, zone = 0.8, arc = 0.6, tool = 1.0, trace = 1.2, obstacle = 1.0, area = 2.0, highlight = 3.0 }
+ghost_opacity = 0.12                # fill of a legal course's end (one ghost per offered course)
+planned_colour = "#2ecc71"          # where the maneuver tool puts the ship (the course being set or hovered)
+tool_fill_opacity = 0.45
+trace_dash = "6 4"                  # SVG stroke-dasharray of the last move's start position
+stroke_widths = { base = 1.5, zone = 0.8, arc = 0.6, tool = 1.0, trace = 1.2, obstacle = 1.0, area = 2.0, highlight = 3.0, ghost = 0.6, ghost_selected = 2.0, planned = 1.5, actual = 3.0 }
 overlays = { bases = true, zones = false, arcs = false, targeting = false }
 # Table (SVG, millimetres)
 label_colour = "#ecf0f1"

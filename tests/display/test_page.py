@@ -1,4 +1,4 @@
-"""The browser page (display Task 7): a Playwright smoke test against a live server.
+"""The browser page (display Tasks 7 and 8): Playwright smoke tests against a live server.
 
 Skipped without Playwright (not a project dependency). Set ``ARMADA_CHROMIUM`` to a Chromium binary when the
 bundled browser is not where Playwright looks for it.
@@ -7,6 +7,7 @@ bundled browser is not where Playwright looks for it.
 import json
 import os
 import threading
+import urllib.request
 
 import pytest
 
@@ -15,6 +16,7 @@ from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 from armada.display.config import load_display_config  # noqa: E402
 from armada.display.server import make_server  # noqa: E402
+from armada.rules.blocks import CHANGE_SPEED  # noqa: E402
 from armada.seats.registry import HUMAN  # noqa: E402
 
 pytestmark = pytest.mark.slow
@@ -142,3 +144,120 @@ def test_page_branch_confirm_dropped_on_navigation(page, server):
     page.click("#btn-back")
     expect(page.locator("#cursor")).to_have_text("0 / 2")
     expect(page.locator("#branch-confirm")).to_have_count(0)
+
+
+# ---------- moving ships by hand (Task 8) ----------
+
+def _api(server, path, body=None):
+    url = f"http://127.0.0.1:{server.server_address[1]}{path}"
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data, {"Content-Type": "application/json"} if data else {})
+    with urllib.request.urlopen(req) as res:
+        return json.loads(res.read())
+
+
+def _drive_to_course(server, player=0):
+    """Answer the human's decisions (fastest speed offered, else the first option) and advance the bot until
+    ``player`` must choose a course; return that state."""
+    while True:
+        st = _api(server, "/api/state?view=all")
+        sc = st["scene"]
+        assert not sc["game_over"]
+        p = sc["pending"]
+        if p and p["type"] == "decision" and p["player"] == player:
+            if p["is_course"]:
+                return st
+            last = len(p["options"]) - 1
+            _api(server, "/api/answer", {"view": "all", "option": last if p["kind"] == CHANGE_SPEED else 0})
+        else:
+            _api(server, "/api/advance", {"view": "all"})
+
+
+def _set_joint(page, joint, target):
+    value = page.locator(f"#joint-{joint}-value")
+    while int(value.inner_text()) != target:
+        page.click(f"#joint-{joint}-{'plus' if int(value.inner_text()) < target else 'minus'}")
+
+
+def _set_course(page, clicks, side):
+    for j, c in enumerate(clicks):
+        _set_joint(page, j, c)
+    if side is not None:
+        page.click(f"#side-{side}")
+        expect(page.locator(f"#side-{side}")).to_have_attribute("aria-pressed", "true")
+
+
+def _floats(points):
+    return [float(v) for pair in points.split() for v in pair.split(",")]
+
+
+def _human_at_course(page, server):
+    _new_game(page, [HUMAN, BOT])
+    st = _drive_to_course(server)
+    page.reload()
+    expect(page.locator("#course-panel")).to_be_visible()
+    return st
+
+
+def test_page_human_moves_ship(page, server):
+    st = _human_at_course(page, server)
+    limits, ghosts, sc = st["limits"], st["ghosts"], st["scene"]
+    assert limits["speed"] >= 1
+    expect(page.locator("#layer-ghosts [data-testid=ghost]")).to_have_count(len(ghosts))
+    # the panel starts on an offered course, so Confirm is possible at once
+    expect(page.locator("#course-confirm")).to_be_enabled()
+
+    # beyond the speed chart is impossible: the buttons stop at -max..+max
+    for j, most in enumerate(limits["max_clicks"]):
+        _set_joint(page, j, most)
+        expect(page.locator(f"#joint-{j}-plus")).to_be_disabled()
+        _set_joint(page, j, -most)
+        expect(page.locator(f"#joint-{j}-minus")).to_be_disabled()
+
+    # a side the engine does not offer for these clicks: Confirm off, the engine's reason shown
+    offered = {(tuple(g["clicks"]), g["side"]) for g in ghosts}
+    clicks, side = next((c, s) for c, _ in offered for s in limits["sides"] if (c, s) not in offered)
+    _set_course(page, clicks, side)
+    reason = _api(server, "/api/preview", {"clicks": list(clicks), "side": side})["reason"]
+    expect(page.locator("#course-reason")).to_have_text(reason)
+    expect(page.locator("#course-confirm")).to_be_disabled()
+
+    # an offered course: the tool and the engine's actual end are drawn, Confirm moves the ship there
+    target = ghosts[-1]
+    _set_course(page, target["clicks"], target["side"])
+    expect(page.locator("#course-confirm")).to_be_enabled()
+    expect(page.locator("#course-reason")).to_have_text("")
+    assert page.locator("#layer-tool [data-testid=tool-rect]").count() == limits["speed"]
+    actual = _floats(page.locator("#layer-tool [data-testid=tool-actual]").get_attribute("points"))
+    page.click("#course-confirm")
+    expect(page.locator("#cursor")).to_have_text(f"{sc['cursor'] + 1} / {sc['length'] + 1}")
+    after = _api(server, "/api/state?view=all")["scene"]
+    ship = next(s for s in after["ships"] if s["uid"] == limits["ship"])
+    assert [v for p in ship["base"] for v in p] == pytest.approx(actual)
+    # the last move stays as a trace
+    expect(page.locator("#layer-trace [data-testid=trace-start]")).to_have_count(1)
+    expect(page.locator("#layer-trace [data-testid=trace-planned]")).to_have_count(1)
+
+
+def test_page_hover_ghost_previews_and_course_branch_asks(page, server):
+    st = _human_at_course(page, server)
+    ghosts, sc = st["ghosts"], st["scene"]
+    # hovering a ghost draws that course's tool
+    page.locator("#layer-ghosts [data-testid=ghost]").last.dispatch_event("mouseenter")
+    expect(page.locator("#layer-tool [data-testid=tool-rect]")).to_have_count(st["limits"]["speed"])
+    page.locator("#layer-ghosts [data-testid=ghost]").last.dispatch_event("mouseleave")
+    first = ghosts[0]
+    _set_course(page, first["clicks"], first["side"])
+    page.click("#course-confirm")
+    expect(page.locator("#cursor")).to_have_text(f"{sc['cursor'] + 1} / {sc['cursor'] + 1}")
+    page.click("#btn-back")
+    expect(page.locator("#cursor")).to_have_text(f"{sc['cursor']} / {sc['cursor'] + 1}")
+    # a different course inside the timeline asks inline before discarding
+    other = ghosts[-1]
+    _set_course(page, other["clicks"], other["side"])
+    expect(page.locator("#course-confirm")).to_be_enabled()
+    page.click("#course-confirm")
+    expect(page.locator("#branch-confirm")).to_contain_text("This discards 1 later step")
+    page.click("#branch-ok")
+    expect(page.locator("#cursor")).to_have_text(f"{sc['cursor'] + 1} / {sc['cursor'] + 1}")
+    assert server.session.record().answers[-1] == ("course", tuple(other["clicks"]), other["side"])
