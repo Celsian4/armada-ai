@@ -217,7 +217,7 @@ Intermediate and advanced can register better evaluators by name.
 
 ## 6. Calls made on Carter's behalf (open to correction)
 
-- Beginner speed target: see section 8 (Carter's answer pending).
+- Beginner speed target: about half a second per decision (Carter's choice, section 8).
 - Playouts stop at the end of the current round and use the evaluator, rather than play to the end of the game,
   to fit the speed target.
 - The beginner's variety comes from the final-pick temperature and from its random dial guesses, not from
@@ -241,14 +241,10 @@ Intermediate and advanced can register better evaluators by name.
 - How the habit rules break ties (must be deterministic given the seed).
 - Whether `habit_only` kinds help speed enough to list any for the beginner.
 
-## 8. Open question for Carter
+## 8. Speed versus strength (Carter, 2026-12-02)
 
-**If speed and strength can't both be met, which gives way?** A rough estimate: with half a second per decision the
-beginner gets about 30 to 80 iterations, each playing about 20 decisions to the end of the round. That is enough
-to compare the options in front of it, but too little to see the opponent's reply reliably, so the beginner may
-only edge past the habit bot. The options are:
-
-- keep about half a second per move, and accept a beginner that is only a bit better than the habit bot;
-- allow up to about 2 seconds per move, which makes bot-vs-bot games about four times slower;
-- keep half a second and do speed-up work in this build (a cheaper playout policy, a lighter copy path), which
-  makes the build bigger.
+Carter chose: **keep about half a second per decision on one core and accept a weaker beginner** if both can't be
+met. The iteration budget is set during the build to meet the time target (enforced as a benchmark in
+`benchmark_targets.toml`). Speed-up work (cheaper playouts, lighter copying) is left for the intermediate level.
+The strength check in section 5.7 is therefore: beginner beats random clearly, and beats or at least matches the
+habit bot on average margin over the fixed seeds; thresholds in the test data file.
