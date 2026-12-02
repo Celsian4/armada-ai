@@ -1,0 +1,27 @@
+# Beginner bot profile: a small-budget ISMCTS search with the habit bot playing games out.
+# Tuned 2026-12-02 with armada.bots.arena (20-game matchups on core_learn) and the speed benchmark; values not
+# mentioned in the comments below are the first guesses, unchanged.
+
+habits = "habits"                 # habits file, resolved like a profile name
+
+[search]
+iterations = 60                   # search iterations per searched decision; measured 0.25 s mean, 0.59 s max per
+                                  # searched decision on one core (target about 0.5 s). 110 iterations scored within
+                                  # 20-game noise of 60 against the habit bot (16-4, +59; 13-7, +41) at about twice the time
+exploration = 0.7                 # UCB exploration constant
+temperature = 0.0                 # root choice temperature; 0 picks the most visited option. Any temperature above 0
+                                  # lost to the habit bot (0.5: 4-16, margin -50; 0.1: 6-14, -23; 0.05: 9-11, -9), while
+                                  # 0 beat it (15-5, +41); the beginner's variety comes from its dial guesses
+playout_policy = "habit"
+evaluator = "material"
+dial_guesser = "uniform"
+cutoff = "round_end"              # "round_end" or "game_end"
+reward_scale = 100.0              # divides raw score differences into a bounded reward
+habit_only = ["set_dial"]         # decision kinds answered by the habit policy without search. set_dial takes effect
+                                  # in later rounds, past the round-end cutoff: searching it lost to the habit bot
+                                  # (4-16, margin -50) where the habit dial did better (8-12, -24), both at temperature 0.5
+# time_cap_s is optional: leave it out for no wall-clock cap
+
+[search.weights]                  # evaluator weights
+damage = 1.0
+shields = 0.25

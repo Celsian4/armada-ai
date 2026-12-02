@@ -1,0 +1,19 @@
+# Habit thresholds and preferences for the habit bot (and the beginner's playouts).
+# Tuned 2026-12-02 with armada.bots.arena against the random seat; other values are the first guesses, unchanged.
+
+engage_distance_band = 5          # an enemy at this distance band or closer counts as "in range" for the dial choice
+                                  # (and for slowing down). At 2 the habit bot sped up whenever no enemy was close and
+                                  # flew off the table: 49-51 against random over 100 games; at 5 it won 87-13
+repair_shield_fraction = 0.34     # repair when a hull zone's shields fall to this fraction of their maximum or lower
+edge_margin_mm = 50.0             # keep a ship's end position at least this far from the table edge
+offboard_penalty = 100000.0       # a course ending near the table edge or overlapping a ship scores this much worse (mm of distance)
+use_yaw = false                   # take navigate's added yaw on the first joint (false: decline it)
+brace_damage_threshold = 3        # spend a defense token once the incoming damage reaches this much
+token_order = ["brace", "redirect", "evade"]      # defense tokens to spend first, in order
+accuracy_order = ["brace", "redirect", "evade"]   # defense tokens to lock with accuracy results first, in order
+eager_tokens = ["evade", "redirect"]          # defense tokens spent whenever damage is coming, below the brace threshold too
+repair_order = ["discard_damage_card", "recover_shield", "move_shield"]  # repair menu items to buy first, in order
+pass_when_nothing_useful = true   # pass the activation instead of choosing a pointless option
+dial_far = "navigate"             # command dial while the closest enemy is out of range
+dial_near = "concentrate_fire"    # command dial once an enemy is in range
+dial_repair = "repair"            # command dial when shields are low

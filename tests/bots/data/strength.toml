@@ -1,0 +1,17 @@
+# Strength checks (tests/bots/test_strength.py, marked slow): seat A against seat B in armada.bots.arena over fixed
+# seeds, sides alternating. Measured 2026-12-02 with the shipped profiles; thresholds sit below with a safety margin.
+
+[habit_vs_random]   # measured: 37-3 (win rate 0.93), mean margin +56.1
+games = 40
+seed = 0
+min_win_rate = 0.8
+
+[beginner_vs_random]   # measured: 6-0 (win rate 1.00), mean margin +24.2
+games = 6
+seed = 0
+min_win_rate = 0.67
+
+[beginner_vs_habit]   # measured: 5-3, mean margin +37.5. Carter's rule: the beginner need only match the habit bot
+games = 8
+seed = 0
+min_mean_margin = 0.0

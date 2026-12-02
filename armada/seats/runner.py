@@ -6,13 +6,13 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from armada.bots.seats import SEAT_FACTORIES
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
-from armada.seats.random_seat import RandomSeat
 from armada.seats.terminal import TerminalSeat
 
 DEFAULT_RULESET = "amg-1.6.0"
@@ -27,6 +27,9 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
     compiled = load_ruleset(ruleset) if isinstance(ruleset, (str, Path)) else ruleset
     name = scenario if isinstance(scenario, str) else INLINE_SCENARIO
     game = new_game(compiled, load_scenario(scenario) if isinstance(scenario, str) else scenario, seed)
+    for index, seat in enumerate(seats):
+        if hasattr(seat, "begin_game"):
+            seat.begin_game(game.ctx, index)
     while (pending := game.current()) is not None:
         if isinstance(pending, Chance):
             game.resolve_chance()
@@ -41,13 +44,15 @@ def play(ruleset: CompiledRuleset | str | Path, scenario: Scenario | str, seats:
 
 
 def _seat(kind: str, index: int, seed: int) -> Seat:
-    return TerminalSeat() if kind == "terminal" else RandomSeat(seed * 2 + index)
+    if kind == "terminal":
+        return TerminalSeat()
+    return SEAT_FACTORIES[kind](seed=seed * 2 + index, player=index)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="armada.seats.runner", description=__doc__)
     ap.add_argument("--scenario", default="core_learn")
-    ap.add_argument("--seats", nargs=2, choices=("terminal", "random"), default=("random", "random"))
+    ap.add_argument("--seats", nargs=2, choices=("terminal", *sorted(SEAT_FACTORIES)), default=("random", "random"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--ruleset", default=DEFAULT_RULESET)
     ap.add_argument("--record", type=Path, help="write the game record here as JSON")
