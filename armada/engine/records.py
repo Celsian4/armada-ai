@@ -12,7 +12,7 @@ hashable, so a list never occurs in one); the round trip is exact.
 from __future__ import annotations
 
 import json
-from collections.abc import Hashable
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,30 +36,36 @@ class GameRecord:
     seed: int
     engine_version: str
     answers: tuple[Hashable, ...]
-    result: GameResult
+    result: GameResult | None  # None for a game that is not over
     # How to load the ruleset again (``RawRuleset.ref``): a builtin id or a folder path. None in records made
     # before refs were kept: replay then loads ``ruleset_id``.
     ruleset_ref: str | None = None
+    # Who played each player index (free-form seat names); None when not recorded.
+    seats: tuple[str, ...] | None = None
 
     def to_json(self) -> str:
+        res = self.result
         return json.dumps({
             "ruleset_id": self.ruleset_id, "ruleset_ref": self.ruleset_ref, "ruleset_hash": self.ruleset_hash,
             "scenario": self.scenario,
             "seed": self.seed, "engine_version": self.engine_version, "answers": _encode(self.answers),
-            "result": {"scores": list(self.result.scores), "winner": self.result.winner,
-                       "margin": self.result.margin,
-                       "tournament_points": (None if self.result.tournament_points is None
-                                             else list(self.result.tournament_points))},
+            "result": None if res is None else {
+                "scores": list(res.scores), "winner": res.winner, "margin": res.margin,
+                "tournament_points": None if res.tournament_points is None else list(res.tournament_points)},
+            "seats": None if self.seats is None else list(self.seats),
         })
 
     @classmethod
     def from_json(cls, text: str) -> GameRecord:
         d = json.loads(text)
-        r = d["result"]
+        r = d.get("result")
+        result = None if r is None else GameResult(
+            tuple(r["scores"]), r["winner"], r["margin"],
+            None if r.get("tournament_points") is None else tuple(r["tournament_points"]))
+        seats = d.get("seats")
         return cls(d["ruleset_id"], d["ruleset_hash"], d["scenario"], d["seed"], d["engine_version"],
-                   _decode(d["answers"]), GameResult(tuple(r["scores"]), r["winner"], r["margin"],
-                              None if r.get("tournament_points") is None else tuple(r["tournament_points"])),
-                   d.get("ruleset_ref"))
+                   _decode(d["answers"]), result, d.get("ruleset_ref"),
+                   None if seats is None else tuple(seats))
 
 
 def _encode(v: Any) -> Any:
@@ -70,14 +76,19 @@ def _decode(v: Any) -> Any:
     return tuple(_decode(x) for x in v) if isinstance(v, list) else v
 
 
-def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed: int) -> GameRecord:
+def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed: int,
+                seats: Sequence[str] | None = None) -> GameRecord:
+    """The record of ``game`` so far; its result is None while the game is not over."""
     return GameRecord(compiled.raw.id, compiled.raw.content_hash, scenario_name, seed, __version__,
-                      tuple(game.state.history), game.result(), compiled.raw.ref or None)
+                      tuple(game.state.history), game.result() if game.is_over() else None,
+                      compiled.raw.ref or None, None if seats is None else tuple(seats))
 
 
 def replay(record: GameRecord, scenario: Scenario | None = None,
-           ruleset: CompiledRuleset | str | Path | None = None) -> Game:
-    """The finished game of ``record``. ``scenario`` is needed only for a record of an inline scenario.
+           ruleset: CompiledRuleset | str | Path | None = None, *, partial: bool = False) -> Game:
+    """The finished game of ``record``, or with ``partial`` the game as far as the record goes.
+
+    ``scenario`` is needed only for a record of an inline scenario.
 
     The ruleset is loaded from the record's ref (its id for older records) unless ``ruleset`` (compiled, an id
     or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match.
@@ -99,6 +110,8 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
         try:
             answer = next(answers)
         except StopIteration:
+            if partial:
+                return game
             raise ValueError("the record ends before the game does") from None
         if isinstance(pending, Chance):
             game.resolve_chance(answer)
