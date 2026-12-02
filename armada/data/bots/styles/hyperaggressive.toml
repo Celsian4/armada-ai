@@ -1,10 +1,17 @@
 # Hyperaggressive: ignores its own losses entirely.
+# Tuned 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
+# alternating): wins 10-10, mean destroyed 50.5, lost 50.5 (total 101.0), damage dealt 6.35 per game.
 label = "Hyperaggressive"
 order = 4
 
 [search]
 aggression = 1.0                  # fixed at 1 for this style
+habit_only = ["set_dial", "change_speed", "course"]  # speed and course by habit: the search sees no gain from closing
+                                  # in before its round-end cutoff, so it stopped (speed 0, the first of equal options)
+                                  # or circled off the table (searched course: lost every ship in all 20 games)
 
 [habits]
-engage_distance_band = 7          # first guess: treat enemies from the furthest range as in range
-brace_damage_threshold = 5        # first guess: rarely spend defense tokens
+engage_distance_band = 2          # keep speeding up until an enemy is within distance 2 (1 and 2 measured the same)
+brace_damage_threshold = 6        # rarely brace (5 measured within noise: total 103.0)
+eager_tokens = []                 # spend no token just because damage is coming
+repair_shield_fraction = 0.0      # never take the repair dial

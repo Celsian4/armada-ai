@@ -1,10 +1,15 @@
 # Passive: damage taken costs more than damage dealt pays.
+# Measured 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
+# alternating): no ship damaged on either side (total 0.0), as neutral against itself. The neutral beginner stops its
+# ships and never closes in, so a style cannot score less against it.
+# Against the aggressive beginner (20 games, seed 0), where neutral totals 49.2 (destroyed 44.8, lost 4.4, damage
+# dealt 5.25): wins 15-5, destroyed 28.4, lost 10.9 (total 39.2), damage dealt 3.6.
 label = "Passive"
 order = 1
 
 [search]
-aggression = -0.5                 # first guess
+aggression = -0.5
 
 [habits]
-engage_distance_band = 3          # first guess: wait for enemies to come closer before firing
-brace_damage_threshold = 2        # first guess: spend defense tokens a little earlier
+engage_distance_band = 3          # wait for enemies to come within distance 3 before taking the attack dial
+brace_damage_threshold = 2        # spend defense tokens a little earlier than neutral (3)

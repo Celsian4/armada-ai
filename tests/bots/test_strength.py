@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from armada.bots.arena import arena, main
+from armada.bots.arena import arena, damage_dealt, main
+from armada.bots.styles import NEUTRAL, style_names
+from armada.engine.records import replay
+from armada.seats.registry import make_seat
+from armada.seats.runner import DEFAULT_RULESET, play
 
 with (Path(__file__).parent / "data" / "strength.toml").open("rb") as f:
     STRENGTH = tomllib.load(f)
@@ -21,6 +25,34 @@ def test_arena_counts_games():
 
 def test_arena_reproducible():
     assert arena("random", "random", games=2, seed=3) == arena("random", "random", games=2, seed=3)
+
+
+def test_arena_metrics_agree_with_scores():
+    result = arena("random", "random", games=2, seed=0)
+    assert result.destroyed == result.lost[::-1]  # what one seat destroyed, the other lost
+    assert result.mean_margin_a == pytest.approx(result.destroyed[0] - result.destroyed[1])
+    for seat in (0, 1):
+        assert result.damage_dealt[seat] >= 0
+        assert result.damage_dealt[seat] > 0 or result.destroyed[seat] == 0
+
+
+def test_damage_dealt_counts_destroyed_hull_and_damage_cards():
+    for seed in range(2):
+        record = play(DEFAULT_RULESET, "core_learn", [make_seat("random", seed, p) for p in (0, 1)], seed)
+        game = replay(record)
+        cards = game.ctx.cards
+        for player in (0, 1):
+            enemies = [s for s in game.state.ships if s.owner != player]
+            destroyed_hull = sum(cards[s.card_id].hull for s in enemies if s.destroyed)
+            on_survivors = sum(len(s.faceup) + len(s.facedown) for s in enemies if not s.destroyed)
+            assert damage_dealt(game, player) == destroyed_hull + on_survivors
+            assert destroyed_hull > 0 or record.result.scores[player] == 0
+
+
+def test_hyperpassive_mirror_game_ends():
+    """Two bots that gain nothing from hitting still finish the game (Review Focus 3)."""
+    result = arena("beginner@hyperpassive", "beginner@hyperpassive", games=1, seed=0)
+    assert sum(result.wins) == 1
 
 
 def test_arena_unknown_seat_kind_raises():
@@ -52,7 +84,9 @@ def test_arena_neutral_style_equals_plain():
 
 def test_arena_cli(capsys):
     assert main(["random", "random", "--games", "2", "--seed", "0"]) == 0
-    assert "random vs random" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "random vs random" in out
+    assert "mean destroyed" in out and "damage dealt" in out
 
 
 @pytest.mark.slow
@@ -74,3 +108,18 @@ def test_beginner_matches_habit():
     t = STRENGTH["beginner_vs_habit"]
     result = arena("beginner", "habit", games=t["games"], seed=t["seed"])
     assert result.mean_margin_a >= t["min_mean_margin"], result
+
+
+@pytest.mark.slow
+def test_styles_ordered_by_total_score():
+    """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
+    t = STRENGTH["style_ordering"]
+    names = style_names()
+    totals = []
+    for name in names:
+        seat = t["seat"] if name == NEUTRAL else f"{t['seat']}@{name}"
+        r = arena(seat, t["seat"], games=t["games"], seed=t["seed"])
+        totals.append(r.destroyed[0] + r.lost[0])
+    assert len(t["min_total_step"]) == len(names) - 1
+    for i, step in enumerate(t["min_total_step"]):
+        assert totals[i + 1] - totals[i] >= step, (names[i], names[i + 1], totals)

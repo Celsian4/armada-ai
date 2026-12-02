@@ -1,10 +1,14 @@
-# Aggressive: damage dealt is worth more than damage taken.
+# Aggressive: damage dealt is worth more than damage taken; keeps flying at the enemy instead of stopping.
+# Tuned 2026-12-02 with armada.bots.arena, 20 games against the neutral beginner on core_learn (seed 0, sides
+# alternating): wins 4-16, mean destroyed 8.8, lost 36.3 (total 45.1), damage dealt 1.95 per game.
 label = "Aggressive"
 order = 3
 
 [search]
-aggression = 0.5                  # first guess
+aggression = 0.5
+habit_only = ["set_dial", "change_speed", "course"]  # course by habit, towards the nearest enemy (as hyperaggressive)
 
 [habits]
-engage_distance_band = 6          # first guess: treat enemies from further away as in range
-brace_damage_threshold = 4        # first guess: save defense tokens for bigger hits
+dial_far = "concentrate_fire"     # never navigate, so ships keep their starting speed. With navigate and the habit's
+                                  # speed rule (speeding up out of range) it played like hyperaggressive: total 96.6,
+                                  # 93.8 over seeds 20-39, at engage_distance_band 3 or 5

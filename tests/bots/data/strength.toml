@@ -15,3 +15,13 @@ min_win_rate = 0.67
 games = 8
 seed = 0
 min_mean_margin = 0.0
+
+[style_ordering]   # each style of the seat against the plain (neutral) seat, in style order
+# Measured 2026-12-02, mean total score (destroyed + lost) per style, hyperpassive to hyperaggressive:
+#   these 2 games: 0.0, 0.0, 0.0, 22.0, 101.0;  20 games (seed 0): 0.0, 0.0, 0.0, 45.1, 101.0.
+# The neutral beginner stops its ships and never closes in, so the passive styles cannot score less than it: no ship
+# is damaged in those games, and their steps are 0 (ordered, not separated). Only the aggressive steps are separated.
+seat = "beginner"
+games = 2
+seed = 0
+min_total_step = [0.0, 0.0, 10.0, 40.0]   # least rise in mean total score from each style to the next

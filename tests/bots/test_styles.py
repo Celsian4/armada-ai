@@ -67,3 +67,12 @@ def test_aggression_out_of_range_rejected(tmp_path, value):
     d = _style_dir(tmp_path, "wild", f'label = "W"\norder = 0\n[search]\naggression = {value}\n')
     with pytest.raises(ValueError, match="aggression"):
         styled_profile("beginner", "wild", d)
+
+
+def test_engage_distance_bands_exist():
+    """A habit's engage band past the last distance band would read like the last band (beyond it is no band)."""
+    from armada.data.config import load_measurements
+
+    bands = len(load_measurements().distance.band_end_mm)
+    for name in NAMES:
+        assert 1 <= styled_habits(name).engage_distance_band <= bands, name

@@ -1,4 +1,6 @@
 # Neutral: the beginner bot as it plays today; overrides nothing else.
+# Measured 2026-12-02 against itself, 20 games on core_learn (seed 0): no ship damaged on either side. Its search
+# sees no gain from moving before the round-end cutoff and slows its ships to a stop.
 label = "Neutral"
 order = 2
 
