@@ -1,0 +1,60 @@
+"""``python -m armada.display``: start the display server and open the page."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import webbrowser
+from collections.abc import Sequence
+from pathlib import Path
+
+from armada.display.config import load_display_config
+from armada.display.server import (DEFAULT_RULESET, DEFAULT_SCENARIO, DEFAULT_SEED, DEFAULT_SEATS, DisplayServer,
+                                   make_server)
+from armada.display.session import Session
+from armada.engine.records import GameRecord
+from armada.rulesets.loader import RulesetError
+
+
+def serve(server: DisplayServer) -> None:
+    """Handle requests until the server is shut down."""
+    server.serve_forever()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m armada.display", description="Armada game display")
+    ap.add_argument("--scenario", default=DEFAULT_SCENARIO)
+    ap.add_argument("--ruleset", default=DEFAULT_RULESET)
+    ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    ap.add_argument("--seats", nargs="+", default=None, metavar="NAME",
+                    help=f"default: {' '.join(DEFAULT_SEATS)}, or the record's seats with --record")
+    ap.add_argument("--record", type=Path, help="load this saved game instead of starting a new one")
+    ap.add_argument("--port", type=int, help="default: the configured port, or a free one if it is taken")
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args(argv)
+    config = load_display_config()
+    try:
+        if args.record is not None:
+            session = Session.from_record(GameRecord.from_json(args.record.read_text()), config, args.seats)
+        else:
+            session = Session.new(args.ruleset, args.scenario, args.seed, args.seats or DEFAULT_SEATS, config)
+    except (ValueError, KeyError, OSError, RulesetError) as e:
+        print(f"armada.display: {e}", file=sys.stderr)
+        return 2
+    server = make_server(config, args.port, session)
+    try:
+        url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
+        print(f"Armada display at {url}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            serve(server)
+        except KeyboardInterrupt:
+            pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -15,3 +15,8 @@ class RandomSeat:
 
     def choose(self, obs: Observation, decision: Decision) -> Hashable:
         return self.rng.choice(decision.options).payload
+
+
+def factory(seed: int, player: int) -> RandomSeat:
+    """Registry entry point; same seeding as the runner's ``--seats random``."""
+    return RandomSeat(seed * 2 + player)

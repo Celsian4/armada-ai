@@ -1,0 +1,36 @@
+# Game display settings. Every number and colour the display uses lives here.
+
+port = 8765                         # localhost port; a free one is used if it is taken
+snapshot_every = 25                 # the session keeps a Game.clone() every this many answers (rewind speed)
+playback_speeds = [1, 2, 5, 10, 30] # answers per second offered by "play"
+follow_deciding_human = true        # "view as" follows the human seat that must decide (hot seat)
+
+# Passed to the page untouched.
+[page]
+player_colours = ["#c0392b", "#2c6fbb"]
+obstacle_colour = "#7f8c8d"
+play_area_colour = "#111820"
+ghost_colour = "#f1c40f"
+tool_colour = "#e67e22"
+trace_colour = "#ecf0f1"
+trace_actual_colour = "#e74c3c"
+ghost_opacity = 0.12                # fill of a legal course's end (one ghost per offered course)
+planned_colour = "#2ecc71"          # where the maneuver tool puts the ship (the course being set or hovered)
+tool_fill_opacity = 0.45
+trace_dash = "6 4"                  # SVG stroke-dasharray of the last move's start position
+stroke_widths = { base = 1.5, zone = 0.8, arc = 0.6, tool = 1.0, trace = 1.2, obstacle = 1.0, area = 2.0, highlight = 3.0, ghost = 0.6, ghost_selected = 2.0, planned = 1.5, actual = 3.0 }
+overlays = { bases = true, zones = false, arcs = false, targeting = false }
+# Table (SVG, millimetres)
+label_colour = "#ecf0f1"
+label_font_size = 12                # mm on the table
+ship_fill_opacity = 0.35
+bow_opacity = 0.75                  # the front hull zone is filled stronger, so the heading shows
+destroyed_opacity = 0.25
+highlight_colour = "#ffffff"
+zone_colour = "#bdc3c7"
+arc_opacity = 0.08
+obstacle_fill_opacity = 0.5
+targeting_radius = 3                # mm
+ship_context_keys = ["ship", "attacker", "defender"]  # decision context keys that name a ship (hover highlight)
+# Panels (CSS values, set as --ui-<key> custom properties)
+ui = { background = "#15191e", panel = "#1f252c", text = "#e6e6e6", muted = "#9aa4ae", border = "#38414b", accent = "#f1c40f", warning = "#e67e22", error = "#e74c3c", font_size = "14px", small_font_size = "12px", sidebar_width = "400px" }
