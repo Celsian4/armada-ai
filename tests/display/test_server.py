@@ -89,7 +89,7 @@ def test_new_advance_state_round_trip(server):
     _, opts = call(server, "/api/options")
     assert SCEN in opts["scenarios"] and RS in opts["rulesets"]
     assert opts["seats"] == seat_names()
-    assert set(opts["styles"]) == {"habit", "beginner"}
+    assert set(opts["styles"]) == {"beginner"}  # habit, random and human have none: their style select is greyed
     assert opts["styles"]["beginner"] == [list(c) for c in seat_styles("beginner")]
     cfg = load_display_config()
     assert opts["config"]["playback_speeds"] == list(cfg.playback_speeds)

@@ -2,6 +2,8 @@
 # Measured 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against
 # the neutral beginner on core_learn (seed 0, sides alternating): wins 4-16, mean destroyed 19.55, lost 71.75 (total
 # 91.3), damage dealt 3.2 per game (aggressive: total 74.6).
+# Not more damaging: it destroys 19.55 a game (neutral ~26.6 per seat) and deals 3.2 damage (neutral ~3.4); the styles
+# are ordered by total score only, and it mainly trades badly (it loses far more), not hits harder.
 label = "Hyperaggressive"
 order = 4
 

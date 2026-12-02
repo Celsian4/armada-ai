@@ -28,26 +28,31 @@ second per decision). Their numbers live in `armada/data/bots/*.toml`.
 python -m armada.seats.runner --seats terminal beginner   # you are player 0; also: habit, random
 python -m armada.bots.arena beginner habit --games 20 --seed 0   # many games, sides alternating: wins, margin,
                                                                  # mean points destroyed and lost, damage dealt
-.venv/bin/pytest tests/bots -m slow                        # strength checks (thresholds: tests/bots/data/strength.toml)
+.venv/bin/pytest -m slow     # routine strength checks, about 8 min (thresholds: tests/bots/data/strength.toml)
+.venv/bin/pytest -m styles   # play-style ordering, about 40 min: run before merging and after retuning a style
 ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benchmark-only   # beginner speed
 ```
 
 ### Play styles
 
-The habit and beginner bots each come in five play styles: `hyperpassive`, `passive`, `neutral` (the plain
+The beginner bot comes in five play styles: `hyperpassive`, `passive`, `neutral` (the plain
 bot: it closes in and fights, as it has since 2026-12-02, when its search learned to value the damage its ships
 threaten), `aggressive` and `hyperaggressive`. Aggressive bots close in and trade fire; passive ones hang back
 and protect their ships. To pick one:
 
 - **Display:** the style dropdown beside each seat picker (neutral by default).
-- **Command line:** add `@style` to the seat name, as in `--seats terminal beginner@aggressive` for the runner or the
-  display; a plain name is neutral.
+- **Command line:** add `@style` to the seat name; a plain name is neutral. For the runner:
+  `python -m armada.seats.runner --seats terminal beginner@aggressive`. For the display (where you are `human`):
+  `python -m armada.display --seats human beginner@aggressive`.
 - **Arena:** `python -m armada.bots.arena beginner@hyperaggressive beginner --games 20` to see how a style plays
   against another seat.
 
 Each style is a small file in `armada/data/bots/styles/` that overrides the search's `aggression` (−1 to 1: how much
 the total score of both sides counts besides the margin) and some habit and search values; the measurements behind
-the values are in each file's comments. Adding a style is adding a file.
+the values are in each file's comments. Adding a style is adding a file. The styles are ordered by total score
+(points destroyed plus lost), not by damage dealt: the aggressive ones mostly trade worse rather than hit harder.
+The habit bot has no styles (measured, they made no difference or the opposite one), so `habit@aggressive` is
+rejected.
 
 ## Game display
 

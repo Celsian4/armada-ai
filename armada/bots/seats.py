@@ -12,7 +12,7 @@ from armada.bots.habits import habit_choice
 from armada.bots.ismcts import pick, search
 from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
-from armada.bots.styles import NEUTRAL, styled_habits, styled_profile
+from armada.bots.styles import NEUTRAL, styled_profile
 from armada.engine.observation import DialSampler, determinize
 
 if TYPE_CHECKING:
@@ -24,14 +24,12 @@ if TYPE_CHECKING:
 class HabitSeat:
     """Plays by the habit policy on a determinization of what it can see; no search.
 
-    Given ``style`` (and no ``cfg``) it uses the habit thresholds with that play style's overrides.
+    It takes no play style: styled habits measured as a label or inverted on this seat (see the spec, section 8).
+    A ``cfg`` (e.g. ``styled_habits(style)``) still sets its thresholds directly.
     """
 
-    def __init__(self, seed: int, cfg: HabitConfig | None = None, style: str | None = None) -> None:
-        if cfg is not None:
-            self.cfg = cfg
-        else:
-            self.cfg = load_habits() if style is None else styled_habits(style)
+    def __init__(self, seed: int, cfg: HabitConfig | None = None) -> None:
+        self.cfg = load_habits() if cfg is None else cfg
         self.rng = random.Random(seed)
         self.ctx: EngineContext | None = None
 
@@ -44,9 +42,9 @@ class HabitSeat:
         return habit_choice(determinize(obs, self.ctx, self.rng), decision, self.cfg, self.rng)
 
 
-def habit_seat(*, seed: int, player: int, style: str | None = None) -> HabitSeat:
+def habit_seat(*, seed: int, player: int) -> HabitSeat:
     """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
-    return HabitSeat(seed * 2 + player, style=style)
+    return HabitSeat(seed * 2 + player)
 
 
 def _random_option(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:

@@ -10,6 +10,7 @@ import pytest
 from armada.bots.arena import arena, damage_dealt, main
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
+from armada.seats.random_seat import RandomSeat
 from armada.seats.registry import make_seat
 from armada.seats.runner import DEFAULT_RULESET, play
 
@@ -60,26 +61,34 @@ def test_arena_unknown_seat_kind_raises():
         arena("nobody", "random", games=1, seed=0)
 
 
-@pytest.mark.parametrize("bad", ["human", "beginner@nope", "random@passive"])
+@pytest.mark.parametrize("bad", ["human", "beginner@nope", "random@passive", "habit@aggressive"])
 def test_arena_rejects_unplayable_seats(bad):
     with pytest.raises(ValueError):
         arena(bad, "random", games=1, seed=0)
 
 
-def test_arena_cli_accepts_styled_names(capsys):
-    assert main(["habit@aggressive", "habit", "--games", "1", "--seed", "0"]) == 0
-    assert "habit@aggressive vs habit" in capsys.readouterr().out
+def styled_random(*, seed: int, player: int, style: str | None = None) -> RandomSeat:
+    """A quick styled seat for the arena's name handling (the style does not change how it plays)."""
+    return RandomSeat(seed * 2 + player)
+
+
+@pytest.fixture
+def quick_styled_table(tmp_path, monkeypatch):
+    path = tmp_path / "seats.toml"
+    path.write_text(f'[seats]\nquick = {{ factory = "{__name__}:styled_random", '
+                    'styles = "armada.bots.styles:style_choices" }\n')
+    monkeypatch.setattr("armada.seats.registry.DEFAULT_TABLE", path)
+
+
+def test_arena_cli_accepts_styled_names(quick_styled_table, capsys):
+    assert main(["quick@aggressive", "quick", "--games", "1", "--seed", "0"]) == 0
+    assert "quick@aggressive vs quick" in capsys.readouterr().out
 
 
 def test_arena_cli_rejects_human(capsys):
     with pytest.raises(SystemExit):
         main(["human", "habit", "--games", "1"])
     assert "display" in capsys.readouterr().err
-
-
-def test_arena_neutral_style_equals_plain():
-    assert arena("habit@neutral", "random", 2, 0).wins == arena("habit", "random", 2, 0).wins
-    assert arena("habit@neutral", "random", 2, 0).mean_margin_a == arena("habit", "random", 2, 0).mean_margin_a
 
 
 def test_arena_cli(capsys):
@@ -118,7 +127,7 @@ def test_neutral_beginner_engages_itself():
     assert sum(result.damage_dealt) >= t["min_mean_damage"], result
 
 
-@pytest.mark.slow
+@pytest.mark.styles  # about 40 minutes: the pre-merge / retune check, not part of -m slow
 def test_styles_ordered_by_total_score():
     """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
     t = STRENGTH["style_ordering"]

@@ -5,6 +5,9 @@
 # Tried on the same seeds: speed and course both searched, 63.5 (39.05 over seeds 20-39, where neutral totals 32.3);
 # that with aggression 0.75, 56.3; with threat weight 4, 54.85; speed by habit too, 92.7 (as hyperaggressive); speed
 # by habit and course searched, 64.45; the Task 6 file (speed and course by habit, never navigate), 39.55.
+# Not more damaging: it destroys 27.95 a game against neutral's ~26.6 per seat and deals 3.5 damage against ~3.4; the
+# styles are ordered by total score only. It mainly trades badly, and its character comes from its habit course
+# (straight at the nearest enemy), not from its aggression.
 label = "Aggressive"
 order = 3
 

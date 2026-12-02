@@ -108,7 +108,7 @@ def styled_profile(profile: str | Path, style: str | None, styles_dir: Path | No
 
 
 def styled_habits(style: str | None, styles_dir: Path | None = None) -> HabitConfig:
-    """The habit bot's thresholds with the style's habit overrides applied."""
+    """The habit thresholds with the style's habit overrides applied (the styled beginner's own habits)."""
     habits_path = BOTS_DIR / "habits.toml"
     habits = _read(habits_path)
     if style is not None:

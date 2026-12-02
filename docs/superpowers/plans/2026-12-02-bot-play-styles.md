@@ -14,6 +14,7 @@
 
 - No numbers in code (Carter's rule): aggression values, habit overrides and thresholds live in TOML; tests read expected values from config.
 - Neutral must play exactly as today: `beginner` and `beginner@neutral` give identical game records to the current `beginner` for the same seeds.
+  (Changed 2026-12-02 by Carter's choice: neutral now closes in through the evaluator's threat term; `beginner` and `beginner@neutral` still play identically. See spec section 2, goal 2.)
 - Existing seat names, records and saved games keep working; neutral is sent as the plain seat name.
 - Bots see only observations, the context, their seed and profile (unchanged anti-goal); reproducible with seeded rngs.
 - Every style stays within the beginner's time target (about 0.5 s per searched decision on one core).

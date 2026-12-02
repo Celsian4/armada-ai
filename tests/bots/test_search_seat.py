@@ -17,7 +17,7 @@ from armada.bots.seats import (
     SearchSeat,
     beginner_seat,
 )
-from armada.bots.styles import style_names
+from armada.bots.styles import style_names, styled_habits
 from armada.engine.observation import observe
 from armada.engine.steps import Chance, Decision
 from armada.seats.random_seat import RandomSeat
@@ -234,7 +234,7 @@ def _answers(first, second, seed):
 def test_neutral_style_identical_to_unstyled(small_path, small_profile, seed):
     plain = _answers(SearchSeat(seed, small_profile), HabitSeat(seed + 100), seed)
     assert _answers(SearchSeat(seed, small_path), HabitSeat(seed + 100), seed) == plain
-    assert _answers(SearchSeat(seed, small_path, "neutral"), HabitSeat(seed + 100, style="neutral"), seed) == plain
+    assert _answers(SearchSeat(seed, small_path, "neutral"), HabitSeat(seed + 100), seed) == plain
     assert _answers(SearchSeat(seed, small_profile, "neutral"), HabitSeat(seed + 100), seed) == plain
 
 
@@ -242,18 +242,17 @@ def test_neutral_style_identical_to_unstyled(small_path, small_profile, seed):
 def test_styled_seats_complete_games(small_path, style):
     bot = SearchSeat(0, small_path, style)
     assert play(RS, "core_learn", [bot, RandomSeat(100)], 0).result.winner in (0, 1)
-    habit = HabitSeat(0, style=style)
+    habit = HabitSeat(0, cfg=styled_habits(style))  # the habits a styled beginner plays by itself
     assert play(RS, "core_learn", [RandomSeat(100), habit], 0).result.winner in (0, 1)
 
 
 def test_styled_seat_takes_style_values_from_config(small_path):
-    from armada.bots.styles import load_style, styled_habits
+    from armada.bots.styles import load_style
 
     for name in style_names():
         seat = SearchSeat(0, small_path, name)
         assert seat.profile.habits == styled_habits(name)
         assert seat.neutral_habits == load_profile(small_path).habits
-        assert HabitSeat(0, style=name).cfg == styled_habits(name)
         want = load_style(name).search.get("aggression", load_profile(small_path).search.aggression)
         assert seat.profile.search.aggression == want
 

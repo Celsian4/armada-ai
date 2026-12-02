@@ -26,7 +26,9 @@ if TYPE_CHECKING:
 def threat(game: Game) -> tuple[float, float]:
     """Each player's threat: for each of its surviving ships, as if it attacked from where it stands, the expected
     damage of its best ``attacks_per_activation`` hull zones, each against its best legal target (in arc, in range, in
-    sight; only the dice usable at that range), valued in the target's fleet points per hull point."""
+    sight; only the dice usable at that range), valued in the target's fleet points per hull point.
+
+    A heuristic: it ignores obstruction (an obstructed attack loses a die), so it slightly overestimates such attacks."""
     ctx, state = game.ctx, game.state
     by_uid = {s.uid: s for s in state.ships}
     out = [0.0, 0.0]

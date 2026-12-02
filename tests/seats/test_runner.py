@@ -176,12 +176,7 @@ def test_cli_styled_seat_built_by_name():
     assert isinstance(seat, SearchSeat) and seat.profile == styled_profile("beginner", "aggressive")
 
 
-def test_cli_accepts_styled_habit(capsys):
-    assert main(["--seats", "habit@passive", "random", "--seed", "0"]) == 0
-    assert "Game over" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("bad", ["human", "nope", "beginner@nope", "random@passive"])
+@pytest.mark.parametrize("bad", ["human", "nope", "beginner@nope", "random@passive", "habit@passive"])
 def test_cli_rejects_bad_seat_names(bad, capsys):
     with pytest.raises(SystemExit):
         main(["--seats", bad, "random"])

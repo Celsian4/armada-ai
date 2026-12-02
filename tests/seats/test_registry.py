@@ -1,8 +1,7 @@
 import pytest
 
-from armada.bots.profiles import load_habits
-from armada.bots.seats import HabitSeat, SearchSeat
-from armada.bots.styles import style_choices, styled_habits, styled_profile
+from armada.bots.seats import SearchSeat
+from armada.bots.styles import style_choices, styled_profile
 from armada.engine.steps import Decision, Option
 from armada.seats.random_seat import RandomSeat
 from armada.seats.registry import (
@@ -74,7 +73,7 @@ def test_passed_table_is_validated():
 
 STYLED = (
     '[seats]\nplain = "armada.seats.random_seat:factory"\n'
-    'bot = { factory = "armada.bots.seats:habit_seat", styles = "armada.bots.styles:style_choices" }\n'
+    'bot = { factory = "armada.bots.seats:beginner_seat", styles = "armada.bots.styles:style_choices" }\n'
 )
 
 
@@ -89,15 +88,23 @@ def test_seat_names_stay_bare():
 
 
 def test_seat_styles_follow_style_choices_in_order():
-    assert seat_styles("beginner") == style_choices() == seat_styles("habit")
-    assert seat_styles("random") == [] and seat_styles(HUMAN) == []
+    assert seat_styles("beginner") == style_choices()
+    assert seat_styles("random") == [] and seat_styles("habit") == [] and seat_styles(HUMAN) == []
+
+
+@pytest.mark.parametrize("name", ["habit@aggressive", "habit@neutral"])
+def test_habit_seat_has_no_play_styles(name):
+    with pytest.raises(ValueError, match=rf"seat 'habit' has no play styles, so '{name}' is not a seat name"):
+        validate_seat_name(name)
+    with pytest.raises(ValueError, match=name):
+        make_seat(name, 0, 0)
 
 
 def test_styled_table_entry(tmp_path):
     table = _table(tmp_path, STYLED)
     assert seat_names(table=table) == [HUMAN, "plain", "bot"]
     assert seat_styles("bot", table=table) == style_choices()
-    assert isinstance(make_seat("bot@passive", 0, 0, table=table), HabitSeat)
+    assert isinstance(make_seat("bot@passive", 0, 0, table=table), SearchSeat)
 
 
 @pytest.mark.parametrize("bad", ['{ factory = "bad" }', '{ factory = "a:b", styles = "bad" }', '{ styles = "a:b" }',
@@ -112,28 +119,25 @@ def test_table_name_with_separator_rejected(tmp_path):
         _table(tmp_path, '[seats]\n"a@b" = "armada.seats.random_seat:factory"\n')
 
 
-@pytest.mark.parametrize("name", ["random", "habit", "beginner", HUMAN, "beginner@aggressive", "habit@neutral"])
+@pytest.mark.parametrize("name", ["random", "habit", "beginner", HUMAN, "beginner@aggressive", "beginner@neutral"])
 def test_valid_names(name):
     validate_seat_name(name)
 
 
 @pytest.mark.parametrize("name", ["nope", "nope@aggressive", "beginner@nope", "beginner@", "random@aggressive",
-                                  "human@aggressive", "beginner@aggressive@passive"])
+                                  "human@aggressive", "beginner@aggressive@passive", "habit@aggressive"])
 def test_invalid_names(name):
     with pytest.raises(ValueError):
         validate_seat_name(name)
 
 
 def test_make_styled_seats():
-    habit = make_seat("habit@passive", 0, 0)
-    assert isinstance(habit, HabitSeat) and habit.cfg == styled_habits("passive") != load_habits()
     bot = make_seat("beginner@aggressive", 0, 1)
     assert isinstance(bot, SearchSeat) and bot.profile == styled_profile("beginner", "aggressive")
 
 
 def test_neutral_given_explicitly_builds_the_plain_seat():
     assert make_seat("beginner@neutral", 3, 1).profile == make_seat("beginner", 3, 1).profile
-    assert make_seat("habit@neutral", 3, 1).cfg == make_seat("habit", 3, 1).cfg
 
 
 def test_make_invalid_style_raises_valueerror():

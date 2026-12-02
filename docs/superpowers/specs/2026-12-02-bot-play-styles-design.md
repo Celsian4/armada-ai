@@ -16,8 +16,9 @@ option" next to the seat picker, not as separate bots, and picked approach A (st
 **Goals**
 
 1. Five styles, hyperpassive, passive, neutral, aggressive and hyperaggressive (Carter added the two extremes on
-   2026-12-02: hyperaggressive is aggression = 1, hyperpassive is aggression = −1), selectable for the habit and beginner bots in the display (a
-   second dropdown beside each seat), in `--seats`, and in the arena.
+   2026-12-02: hyperaggressive is aggression = 1, hyperpassive is aggression = −1), selectable for the beginner bot
+   in the display (a second dropdown beside each seat), in `--seats`, and in the arena. (The habit bot had styles
+   too until the final review on 2026-12-02 took them off: see section 8.)
 2. ~~Neutral plays exactly as the bots do today.~~ Changed by Carter's choice on 2026-12-02 (Task 7): measuring the
    styles showed the neutral beginner never engaged. Its search is cut off at round end, and nothing a ship's speed
    or course does shows before then, so all speeds tied and it picked the first, speed 0: against itself no ship was
@@ -55,7 +56,8 @@ adds Carter's "overall score" term with one number, `aggression` (a), between �
 
 - a > 0 (aggressive): damage dealt is worth more than damage taken, so trading blows looks good.
 - a < 0 (passive): damage taken costs more than damage dealt pays, so caution looks good.
-- a = 0 (neutral): today's rating, unchanged.
+- a = 0 (neutral): the plain margin, as before styles; the rating itself now also credits the damage each side
+  threatens next round (the `threat` term, 2026-12-02: see section 2, goal 2).
 - a = 1 (hyperaggressive): reward = 2 × earned[p]; the bot ignores its own losses entirely.
 - a = −1 (hyperpassive): reward = −2 × earned[o]; the bot cares only about not losing points and gains nothing
   from hitting the opponent.
@@ -119,8 +121,8 @@ A styled seat is named `<seat>@<style>`, for example `beginner@aggressive`.
   Plain string entries keep working. `make_seat("beginner@aggressive", ...)` calls the factory with
   `style="aggressive"`; a style on a seat that takes none, or an unknown style, raises an error naming both.
   `beginner` alone means neutral.
-- **Factories**: `habit_seat` and `beginner_seat` gain an optional `style` argument that loads the style file and
-  applies its overrides to their profile and habits.
+- **Factories**: `beginner_seat` gains an optional `style` argument that loads the style file and applies its
+  overrides to its profile and habits. (`habit_seat` had one too until 2026-12-02: see section 8.)
 - **Display**: the options the server sends list each seat's styles. Each seat picker gets a style dropdown,
   greyed out for seats without styles, defaulting to neutral. The page joins the two choices into the seat name.
   When a saved game is loaded, the page splits the name back into both dropdowns. Neutral is sent as the plain
@@ -138,13 +140,25 @@ The arena reports, per seat, the mean points it destroyed and lost (the final sc
 change), besides wins and margin. Each style is measured against the neutral beginner, about 20 games per style,
 with sides alternating. Tuning aims for the five styles to be ordered: each more aggressive style destroys and
 loses more than the one before it (neutral changed on 2026-12-02: see section 2, goal 2). Results go in the style files' comments and the PR, as the beginner's
-tuning did. A slow test checks the ordering of the total score across the five styles over fixed seeds,
-with thresholds kept in the test data file.
+tuning did. A long test (its own pytest marker, `-m styles`, about 40 minutes; not part of `-m slow`) checks
+the ordering of the total score across the five styles over fixed seeds, with thresholds kept in the test data file.
+
+**What the ordering covers (measured 2026-12-02).** The five styles are ordered by total score (points destroyed
+plus points lost) only. Points destroyed and damage dealt are not ordered: against the neutral beginner, aggressive
+destroys 27.95 points a game and hyperaggressive 19.55, where neutral against itself destroys about 26.6 per seat;
+damage dealt is about 3.4 a game for neutral, 3.5 for aggressive and 3.2 for hyperaggressive. The aggressive styles
+mainly trade badly (they lose far more) rather than hit harder, and aggressive's character comes from its habit
+course (straight at the nearest enemy), not from its `aggression`.
 
 ## 8. Calls made on Carter's behalf (open to correction)
 
-- The habit bot gets styles too, through the same habit overrides (it has no search, so `aggression` doesn't
-  apply to it).
+- ~~The habit bot gets styles too, through the same habit overrides (it has no search, so `aggression` doesn't
+  apply to it).~~ Decided 2026-12-02 (final review): the habit bot no longer gets styles. Carter asked for styles
+  "for each search bot", and giving them to the habit bot was our call. Measured, its styles were a label or
+  inverted: `habit@aggressive` played identically to `habit` (the aggressive file overrides no habits),
+  and `habit@passive` and `habit@hyperpassive` played more recklessly than neutral, because `engage_distance_band`
+  also drives the speed habit, so hanging back meant speeding in. The style files' `[habits]` sections stay: they
+  still apply to the styled beginner's own habit-only and playout decisions.
 - The bot assumes its opponent plays neutral (`opponent_aggression = 0` in the profile).
 - Neutral is sent as the plain seat name, so seat names and records are unchanged. (Neutral's play itself changed
   on 2026-12-02 by Carter's choice: see section 2, goal 2.)
