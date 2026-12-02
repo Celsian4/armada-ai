@@ -5,6 +5,8 @@
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const HUMAN = "human"; // the seat registry's reserved name: the browser answers for this seat
+const STYLE_SEP = "@"; // a styled seat is named base@style
+const NEUTRAL = "neutral"; // the default style, sent as the plain seat name
 const ALL = "all"; // the "everything" view: the true game state
 const MS_PER_SECOND = 1000; // unit conversion for the playback timer, not a setting
 const OVERLAYS = ["bases", "zones", "arcs", "targeting"];
@@ -199,7 +201,10 @@ function newGame(ev) {
 }
 
 function chosenSeats() {
-  return [...document.querySelectorAll("#seat-pickers select")].map((s) => s.value);
+  return [...document.querySelectorAll("#seat-pickers select[id^=seat-]")].map((seat) => {
+    const style = $(`style-${seat.id.slice("seat-".length)}`).value;
+    return style && style !== NEUTRAL ? `${seat.value}${STYLE_SEP}${style}` : seat.value;
+  });
 }
 
 async function pickRecordFile() {
@@ -831,12 +836,37 @@ function renderPlayButton() {
   $("btn-play").setAttribute("aria-pressed", String(S.playing));
 }
 
+// The style select follows its seat: the seat's styles, or one blank disabled choice when it has none.
+function fillStyleSelect(i, style) {
+  const choices = S.options.styles[$(`seat-${i}`).value] || [];
+  const select = $(`style-${i}`);
+  select.disabled = choices.length === 0;
+  select.replaceChildren(...(choices.length ? choices : [["", ""]]).map(([name, label]) =>
+    el("option", { value: name, text: label, selected: name === style })));
+}
+
 function buildSeatPickers(seats) {
   const names = S.options.seats;
-  const unknown = seats.filter((n) => !names.includes(n));
-  if (unknown.length) setStatus(unknown.map((n) => `seat '${n}' isn't installed here`).join("; ") + `; using ${HUMAN}`, "warning");
-  $("seat-pickers").replaceChildren(...seats.map((chosen, i) => el("label", {}, `P${i} `,
-    el("select", { id: `seat-${i}` }, ...names.map((n) => el("option", { value: n, text: n, selected: n === (names.includes(chosen) ? chosen : HUMAN) }))))));
+  const warnings = [];
+  const parsed = seats.map((full) => {
+    const at = full.indexOf(STYLE_SEP);
+    const [base, style] = at < 0 ? [full, NEUTRAL] : [full.slice(0, at), full.slice(at + STYLE_SEP.length)];
+    if (!names.includes(base)) {
+      warnings.push(`seat '${base}' isn't installed here; using ${HUMAN}`);
+      return [HUMAN, NEUTRAL];
+    }
+    if (at >= 0 && !(S.options.styles[base] || []).some(([name]) => name === style)) {
+      warnings.push(`seat '${base}' has no style '${style}' here; using ${NEUTRAL}`);
+      return [base, NEUTRAL];
+    }
+    return [base, style];
+  });
+  if (warnings.length) setStatus(warnings.join("; "), "warning");
+  $("seat-pickers").replaceChildren(...parsed.map(([base, style], i) => el("label", {}, `P${i} `,
+    el("select", { id: `seat-${i}`, onchange: () => fillStyleSelect(i, NEUTRAL) },
+      ...names.map((n) => el("option", { value: n, text: n, selected: n === base }))),
+    el("select", { id: `style-${i}`, title: "Play style" }))));
+  parsed.forEach(([, style], i) => fillStyleSelect(i, style));
 }
 
 // ---------- setup ----------

@@ -19,7 +19,7 @@ from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Chance, Decision
 from armada.rules.flow.maneuver import COURSE
-from armada.seats.registry import HUMAN, seat_names
+from armada.seats.registry import HUMAN, seat_names, seat_styles
 
 RS = "amg-1.6.0"
 SCEN = "core_learn"
@@ -89,6 +89,8 @@ def test_new_advance_state_round_trip(server):
     _, opts = call(server, "/api/options")
     assert SCEN in opts["scenarios"] and RS in opts["rulesets"]
     assert opts["seats"] == seat_names()
+    assert set(opts["styles"]) == {"habit", "beginner"}
+    assert opts["styles"]["beginner"] == [list(c) for c in seat_styles("beginner")]
     cfg = load_display_config()
     assert opts["config"]["playback_speeds"] == list(cfg.playback_speeds)
     assert opts["config"]["follow_deciding_human"] == cfg.follow_deciding_human
@@ -296,3 +298,16 @@ def test_main_prints_one_placeholder_note_not_warning_lines():
     assert first.count("measurements are placeholders (confirmed = false)") == 1
     assert first.index("note:") < first.index("http://127.0.0.1:")
     assert "UnconfirmedMeasurementWarning" not in first + err
+
+
+def test_styled_seats_are_accepted_and_bad_styles_rejected(server):
+    style = seat_styles("beginner")[0][0]
+    out = new(server, [f"beginner@{style}", "random"], seed=1)
+    assert out["scene"]["seats"] == [f"beginner@{style}", "random"]
+    for bad in ("beginner@nope", "random@x", "beginner@"):
+        status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": 0,
+                                                "seats": [bad, "random"], "view": "all"})
+        assert status == 400 and "error" in out
+    _, rec = call(server, "/api/record")
+    status, out = call(server, "/api/load", {"record": rec, "seats": ["beginner@nope", "random"], "view": "all"})
+    assert status == 400 and "nope" in out["error"]
