@@ -2,7 +2,8 @@
 
 ``python -m armada.build_fast`` compiles the geometry modules with mypyc into ``_build/`` next to this file.
 At import, that build is put first on this package's path only if its manifest still matches the ``.py``
-sources and this Python; otherwise pure Python runs and a ``StaleGeometryBuildWarning`` names the fix.
+sources it depends on (see ``dependency_files``), the module list and this Python; otherwise pure Python runs
+and a ``StaleGeometryBuildWarning`` names the fix.
 ``ARMADA_PURE_GEOMETRY=1`` forces pure Python even when a current build exists.
 """
 
@@ -18,6 +19,8 @@ import warnings
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+_ARMADA = _HERE.parent
+_NOT_DEPENDENCIES = ("__init__.py", "batch.py")  # never compiled, and no compiled module imports them
 
 
 class StaleGeometryBuildWarning(UserWarning):
@@ -31,6 +34,18 @@ def build_dir() -> Path:
 
 def source_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def dependency_files() -> list[Path]:
+    """The sources a compiled build depends on: every geometry module (compiled or not, since compiled
+    modules use the classes of interpreted ones such as shapes) plus the config types they import."""
+    modules = sorted(p for p in _HERE.glob("*.py") if p.name not in _NOT_DEPENDENCIES)
+    return [*modules, _ARMADA / "data" / "config.py"]
+
+
+def source_hashes() -> dict[str, str]:
+    """``dependency_files`` hashed, keyed by path relative to the armada package (as in manifest.json)."""
+    return {p.relative_to(_ARMADA).as_posix(): source_hash(p) for p in dependency_files()}
 
 
 _REFUSED = "compiling is disabled for this platform"
@@ -54,10 +69,12 @@ def build_facts() -> dict[str, object]:
     """What a build depends on besides its sources; recorded in manifest.json and checked at load."""
     from armada.data.config import load_performance
 
+    perf = load_performance()
     return {
+        "modules": list(perf.modules),
         "platform": platform_tag(),
         "python": sys.version,
-        "extra_compile_args": list(load_performance().extra_compile_args),
+        "extra_compile_args": list(perf.extra_compile_args),
         "mypy": mypy_version(),
     }
 
@@ -73,7 +90,9 @@ def _stale_reason(build: Path) -> str | None:
         sources = manifest["sources"]
         if not sources:
             return "manifest lists no sources"
-        changed = [name for name, digest in sources.items() if source_hash(_HERE / name) != digest]
+        current_sources = source_hashes()
+        changed = sorted(name for name in sources.keys() | current_sources.keys()
+                         if sources.get(name) != current_sources.get(name))
         if changed:
             return "sources changed since the build: " + ", ".join(changed)
         for key, current in build_facts().items():

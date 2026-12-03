@@ -23,14 +23,17 @@ ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/geometry/test_benchmarks.py --benc
 The geometry can be compiled with mypyc for a speed-up; results are bit-identical to the pure Python code.
 
 ```bash
-pip install -e '.[fast]'            # adds mypy (mypyc)
+pip install -e '.[fast]'            # adds mypy (mypyc) and setuptools
 python -m armada.build_fast         # compile armada/geometry in place (needs a C compiler)
 python -m armada.build_fast --clean # remove the build
-ARMADA_PURE_GEOMETRY=1 ...          # ignore the build and run pure Python
+ARMADA_PURE_GEOMETRY=1 python -m armada.bots.arena beginner habit --games 2   # ignore the build: pure Python
 pytest -m parity                    # compiled vs pure games must give identical records
 ```
 
-On macOS install the compiler first with `xcode-select --install`.
+On macOS install the compiler first with `xcode-select --install`. Not supported on Windows (pure Python is used).
+Measured on 4 beginner-vs-habit games: 56 s pure Python without the overlap cache, 42 s with it, 27 s compiled (~2x).
+A build made before later edits to the geometry sources (or `armada/data/config.py`, or the module list) is ignored
+with a warning; rerun `python -m armada.build_fast` to rebuild.
 
 ## Playing against the bots
 

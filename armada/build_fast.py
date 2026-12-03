@@ -12,6 +12,7 @@ never leaves a half build that would be loaded.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -19,33 +20,116 @@ import os
 import shlex
 import shutil
 import sys
-import sysconfig
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from armada.data.config import Performance, load_performance
-from armada.geometry import build_dir, build_facts, platform_tag, source_hash
+from armada.geometry import build_dir, build_facts, platform_tag, source_hashes
 
 GEOMETRY_DIR = Path(__file__).resolve().parent / "geometry"
 INSTALL_HINT = "pip install -e '.[fast]'"
+FALLBACK_COMPILERS = ("clang", "cc")  # tried in order when this Python's recorded compiler is not installed
+
+
+def _on_windows() -> bool:
+    return sys.platform == "win32"
 
 
 def _mypyc_available() -> bool:
     return importlib.util.find_spec("mypyc") is not None
 
 
-def _compiler_available() -> bool:
-    try:
-        from setuptools._distutils.ccompiler import new_compiler
-        from setuptools._distutils.sysconfig import customize_compiler
+def _setuptools_available() -> bool:
+    return importlib.util.find_spec("setuptools") is not None
 
+
+class CompilerMissing(Exception):
+    """No usable C compiler (or linker) was found; the message says what is missing and how to fix it."""
+
+
+@dataclass(frozen=True)
+class Toolchain:
+    """The C compiler the build will use, and the environment additions that select it (empty: as recorded)."""
+
+    env: dict[str, str]
+    compiler: str
+    replaces: str | None = None  # the recorded compiler or linker that is not on PATH, when a fallback is used
+
+
+@contextlib.contextmanager
+def _environ(overrides: Mapping[str, str]) -> Iterator[None]:
+    saved = {k: os.environ.get(k) for k in overrides}
+    os.environ.update(overrides)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _toolchain(env: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """The compile and link commands setuptools would run with ``env`` added to the environment."""
+    from setuptools._distutils.ccompiler import new_compiler
+    from setuptools._distutils.sysconfig import customize_compiler
+
+    with _environ(env):
         cc = new_compiler()
         customize_compiler(cc)
-        exe = getattr(cc, "compiler", None) or shlex.split(sysconfig.get_config_var("CC") or "cc")
-    except Exception:
-        return False
-    return bool(exe) and shutil.which(exe[0]) is not None
+    return list(getattr(cc, "compiler", [])), list(getattr(cc, "linker_so", []))
+
+
+def _which(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def _runs(command: Sequence[str]) -> bool:
+    return bool(command) and _which(command[0]) is not None
+
+
+def _with_linker(env: dict[str, str], cc: str) -> dict[str, str]:
+    """``env`` plus an LDSHARED led by ``cc`` when the recorded linker does not start with the compiler name
+    (setuptools only rewrites LDSHARED itself when it does); a user-set LDSHARED is left alone."""
+    _, linker = _toolchain(env)
+    if _runs(linker) or "LDSHARED" in os.environ:
+        return env
+    _, bare = _toolchain({**env, "LDFLAGS": "", "CFLAGS": "", "CPPFLAGS": ""})  # without the appended flags
+    return {**env, "LDSHARED": shlex.join([*shlex.split(cc), *bare[1:]])}
+
+
+def _compiler_env() -> Toolchain:
+    """The compiler to build with: the one this Python records, else the first of FALLBACK_COMPILERS on PATH
+    (Anaconda Pythons can record a cross-compiler name that is not installed). A user-set CC is never replaced."""
+    try:
+        compiler, linker = _toolchain({})
+    except Exception as e:
+        raise CompilerMissing(f"cannot read this Python's compiler settings ({type(e).__name__}: {e})") from e
+    if _runs(compiler) and _runs(linker):
+        return Toolchain({}, compiler[0])
+    hint = "xcode-select --install" if sys.platform == "darwin" else "install gcc or clang (e.g. build-essential)"
+    user_cc = os.environ.get("CC")
+    if user_cc is not None:
+        if _runs(compiler):
+            env = _with_linker({}, user_cc)
+            if _runs(_toolchain(env)[1]):
+                return Toolchain(env, compiler[0])
+        missing = ", ".join(dict.fromkeys(c[0] for c in (compiler, linker) if c and not _runs(c)))
+        raise CompilerMissing(f"no C compiler found: CC={user_cc} is set but {missing or 'it'} is not on PATH; "
+                              f"set CC to an installed compiler, or {hint}")
+    recorded = next((c[0] for c in (compiler, linker) if c and not _runs(c)), "(none)")
+    for name in FALLBACK_COMPILERS:
+        if _which(name) is None:
+            continue
+        env = _with_linker({"CC": name}, name)
+        if all(_runs(c) for c in _toolchain(env)):
+            return Toolchain(env, name, replaces=recorded)
+    raise CompilerMissing(f"no C compiler found: this Python was built with {recorded}, which is not on PATH, "
+                          f"and neither is {' nor '.join(FALLBACK_COMPILERS)}; {hint}, "
+                          f"or name an installed compiler with CC=clang")
 
 
 def _forbidden_env_flags(perf: Performance) -> list[str]:
@@ -61,6 +145,8 @@ def _forbidden_env_flags(perf: Performance) -> list[str]:
 
 
 def _refusal(perf: Performance) -> str | None:
+    if _on_windows():
+        return "the compiled build is not supported on Windows; pure Python is used"
     try:
         bad = _forbidden_env_flags(perf)
     except ValueError as e:
@@ -72,9 +158,8 @@ def _refusal(perf: Performance) -> str | None:
                 "(see armada/data/performance.toml refuse_platforms); pure Python stays in use")
     if not _mypyc_available():
         return f"mypyc is not installed; install it with: {INSTALL_HINT}"
-    if not _compiler_available():
-        hint = "xcode-select --install" if sys.platform == "darwin" else "install gcc or clang (e.g. build-essential)"
-        return f"no C compiler found; {hint}, then rerun with {INSTALL_HINT} installed"
+    if not _setuptools_available():
+        return f"setuptools is not installed (mypyc needs it to build); install it with: {INSTALL_HINT}"
     return None
 
 
@@ -113,11 +198,22 @@ def build(perf: Performance) -> int:
     if reason:
         print(reason)
         return 1
+    try:
+        toolchain = _compiler_env()
+    except CompilerMissing as e:
+        print(e)
+        return 1
+    if toolchain.replaces:
+        settings = shlex.join(f"{k}={v}" for k, v in toolchain.env.items())
+        print(f"this Python records {toolchain.replaces}, which is not on PATH; "
+              f"building with {toolchain.compiler} instead ({settings})")
+    else:
+        print(f"C compiler: {toolchain.compiler}")
     target = build_dir()
-    hashes = {f"{m}.py": source_hash(GEOMETRY_DIR / f"{m}.py") for m in perf.modules}
+    hashes = source_hashes()
     staging = _staging_dir(target)
     try:
-        with tempfile.TemporaryDirectory(prefix="armada-build-fast-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="armada-build-fast-") as tmp, _environ(toolchain.env):
             out = _compile(perf, Path(tmp))
             shutil.rmtree(staging, ignore_errors=True)
             shutil.copytree(out, staging)
@@ -127,7 +223,8 @@ def build(perf: Performance) -> int:
         return 1
     shutil.rmtree(target, ignore_errors=True)
     staging.rename(target)
-    manifest = {"sources": hashes, **build_facts(), "extra_compile_args": list(perf.extra_compile_args)}
+    manifest = {"sources": hashes, **build_facts(), "modules": list(perf.modules),
+                "extra_compile_args": list(perf.extra_compile_args)}
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"compiled {len(perf.modules)} modules into {target}")
     print(f"extra compile args: {' '.join(perf.extra_compile_args)}")
