@@ -12,7 +12,9 @@ seed = 0
 min_win_rate = 0.67
 
 [beginner_vs_habit]   # measured: 5-3, mean margin +37.5. Carter's rule: the beginner need only match the habit bot
-games = 8
+# Re-measured 2026-12-03 after the escape check (the habit bot no longer flies off the table, so it is stronger):
+# 8 games 4-4, margin -0.4; 20 games (seed 0) 12-8 outright, margin +15.4. 8 games proved too noisy for a 0 threshold.
+games = 20
 seed = 0
 min_mean_margin = 0.0
 
