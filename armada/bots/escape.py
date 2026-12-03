@@ -11,7 +11,7 @@ import itertools
 from enum import IntEnum
 from typing import TYPE_CHECKING
 
-from armada.geometry.maneuver import final_pose, legal_clicks
+from armada.geometry.maneuver import final_pose
 from armada.geometry.overlap import inside_play_area
 from armada.geometry.shapes import PlacedShip
 
