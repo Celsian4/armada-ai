@@ -724,7 +724,7 @@ def test_safety_ranking_is_every_course_lowest_penalty_first_in_option_order(gam
 
 
 def test_safety_ranking_ignores_the_enemy_distance(game_at):
-    g, d, uid, inside, outside = leaving_scene(game_at)
+    g, d, uid, inside, _ = leaving_scene(game_at)
     near = course_safety_ranking(g, d, CFG)
     put_enemies_beyond(g, uid, inside[0])
     assert course_safety_ranking(g, d, CFG) == near
