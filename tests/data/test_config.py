@@ -81,3 +81,15 @@ def test_load_performance():
     assert p.forbidden_flags == ("-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on")
     assert p.refuse_platforms == ()
     assert p.tool_overlap_cache_entries == 4096
+
+
+def test_load_performance_rejects_negative_cache_entries(tmp_path):
+    import pytest
+
+    from armada.data.config import DATA_DIR, load_performance
+
+    text = (DATA_DIR / "performance.toml").read_text().replace("tool_overlap_entries = 4096", "tool_overlap_entries = -1")
+    bad = tmp_path / "performance.toml"
+    bad.write_text(text)
+    with pytest.raises(ValueError, match="tool_overlap_entries"):
+        load_performance(bad)

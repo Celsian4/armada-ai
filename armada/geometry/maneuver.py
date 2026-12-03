@@ -135,6 +135,6 @@ def tool_overlaps_final(
 def _tool_overlaps_final_uncached(
     placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side | None, tool: ManeuverTool, eps: float
 ) -> bool:
-    """True if the ship's final base would overlap the tool, so the other side must be used."""
+    """The real check; tool_overlaps_final wraps it with the cache."""
     end = PlacedShip(placed.shape, final_pose(placed, speed, clicks, side, tool))
     return any(polygons_overlap(end.base, rect, eps) for rect in tool_footprint(placed, speed, clicks, side, tool))

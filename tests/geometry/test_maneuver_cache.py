@@ -83,13 +83,28 @@ def test_cache_key_distinguishes_shapes_and_tools(shapes, m, monkeypatch):
         for speed, clicks, side in cases:
             args = (ship, speed, clicks, side, m.tool, m.epsilon_mm)
             assert tool_overlaps_final(*args) == _tool_overlaps_final_uncached(*args)
-    for ship in (a, b):  # a different eps is a different key too
-        for eps in (m.epsilon_mm, 50.0, 1e-9):
-            args = (ship, 1, (2,), "left", m.tool, eps)
-            assert tool_overlaps_final(*args) == _tool_overlaps_final_uncached(*args)
-    tool2 = dataclasses.replace(m.tool, start_length_mm=m.tool.start_length_mm * 0.1)
-    args = (a, 1, (2,), "left", tool2, m.epsilon_mm)
-    assert tool_overlaps_final(*args) == _tool_overlaps_final_uncached(*args)
+    # eps is part of the key: a large eps flips this case from overlapping to not
+    args = (a, 1, (-2,), "left", m.tool, m.epsilon_mm)
+    big = (a, 1, (-2,), "left", m.tool, 100.0)
+    assert _tool_overlaps_final_uncached(*args) != _tool_overlaps_final_uncached(*big)
+    for _ in range(2):
+        for call in (args, big):
+            assert tool_overlaps_final(*call) == _tool_overlaps_final_uncached(*call)
+    # so is the tool: a much shorter start piece changes which side-courses overlap
+    tool2 = dataclasses.replace(m.tool, start_length_mm=m.tool.start_length_mm * 0.01)
+    flips = [
+        (c, side)
+        for c in range(-2, 3)
+        for side in ("left", "right")
+        if _tool_overlaps_final_uncached(a, 1, (c,), side, m.tool, m.epsilon_mm)
+        != _tool_overlaps_final_uncached(a, 1, (c,), side, tool2, m.epsilon_mm)
+    ]
+    assert flips
+    for _ in range(2):
+        for tl in (m.tool, tool2):
+            for c, side in flips:
+                call = (a, 1, (c,), side, tl, m.epsilon_mm)
+                assert tool_overlaps_final(*call) == _tool_overlaps_final_uncached(*call)
 
 
 def test_cache_negative_zero_heading(shapes, m, monkeypatch):
