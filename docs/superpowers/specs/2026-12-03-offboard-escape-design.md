@@ -84,3 +84,6 @@ list order. The root pick breaks visit ties in the same order. With no callback 
 
 The exact course order for the early exit, caching within one evaluation, the helper's module name, and how the
 habit ranking is exposed to the search seat.
+
+
+> **Deviation (2026-12-03, measured):** the search orders courses by safety penalty only (`course_safety_ranking`), not the habit's full preferred order, because the full order cost strength. The habit course rule also gained `leave_table_penalty`. The escape cost is credited to the opponent's earned (like damage) rather than subtracted from the owner's, so the aggression-weighted total also drops for a side's own trapped ship.

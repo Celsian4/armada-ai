@@ -24,7 +24,7 @@ class HabitConfig:
     repair_shield_fraction: float
     edge_margin_mm: float
     offboard_penalty: float  # score taken off a course that ends near the table edge or overlaps a ship (mm)
-    leave_table_penalty: float  # score taken off a course whose end base is not on the table (mm); above every other penalty
+    leave_table_penalty: float  # score taken off a course whose end base is not on the table (mm); must exceed 3 x offboard_penalty plus the largest table distance (mm), so it beats every other penalty
     use_yaw: bool  # take added yaw (from navigate) on the first joint instead of declining it
     brace_damage_threshold: int
     token_order: tuple[str, ...]

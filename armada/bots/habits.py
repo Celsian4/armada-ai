@@ -171,13 +171,17 @@ def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> 
 def _straight_escape(ctx: EngineContext, ship: ShipState, command: str) -> Escape:
     """The worse, over both sides, of the escape levels at the end of a straight maneuver at the ship's speed.
 
+    A straight end already off the table counts as needing a navigate, ungraded.
     Works on a copy of the ship; a ship that is not moving ends where it is."""
     placed = ship.placed(ctx.shapes)
     worst = Escape.FREE
     for side in SIDES:
         moved = ship.clone()
         moved.pose = final_pose(placed, ship.speed, (0,) * ship.speed, side, ctx.measurements.tool)
-        worst = max(worst, escape_level(ctx, moved, command))
+        if inside_play_area(moved.placed(ctx.shapes), ctx.play_area, ctx.measurements.epsilon_mm):
+            worst = max(worst, escape_level(ctx, moved, command))
+        else:  # already off the table: needs an escape, and grading from there is meaningless
+            worst = max(worst, Escape.NEEDS_NAVIGATE)
     return worst
 
 
@@ -187,10 +191,10 @@ def set_dial(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Rando
 
     A heuristic: the dial may not be revealed for several rounds, by when the ship's speed and place will differ."""
     ship = ship_by_uid(game, _context(decision)["ship"])
-    if cfg.escape_dial and ship.speed > 0 and _straight_escape(
-            game.ctx, ship, cfg.escape_command) >= Escape.NEEDS_NAVIGATE:
-        if any(o.payload == cfg.escape_command for o in decision.options):
-            return cfg.escape_command
+    if (cfg.escape_dial and ship.speed > 0
+            and _straight_escape(game.ctx, ship, cfg.escape_command) >= Escape.NEEDS_NAVIGATE
+            and any(o.payload == cfg.escape_command for o in decision.options)):
+        return cfg.escape_command
     wanted = _wanted_dial(game, ship, cfg)
     return next((o.payload for o in decision.options if o.payload == wanted), _first(decision))
 

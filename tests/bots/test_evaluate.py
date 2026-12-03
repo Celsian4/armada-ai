@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from armada.bots.escape import Escape, escape_level
 from armada.bots.evaluate import (
     EVALUATOR_WEIGHTS,
     EVALUATORS,
@@ -14,8 +15,8 @@ from armada.bots.evaluate import (
     material_rating,
     threat,
 )
-from armada.bots.escape import Escape, escape_level
 from armada.bots.habits import die_expected_damage
+from armada.bots.ismcts import _reward
 from armada.bots.profiles import load_profile
 from armada.engine.setup import new_game
 from armada.geometry.primitives import Pose
@@ -184,11 +185,21 @@ def test_trapped_ship_costs_its_owner(game):
     off, on = _with(W, trapped=0.0, needs_navigate=0.0), _with(W, needs_navigate=0.0)
     cost = W["trapped"] * _pts(g, ship)
     assert cost > 0
-    assert earned(g, on, escape_command=COMMAND)[1] == pytest.approx(earned(g, off, escape_command=COMMAND)[1])
-    assert earned(g, off, escape_command=COMMAND)[0] - earned(g, on, escape_command=COMMAND)[0] == pytest.approx(cost)
+    assert earned(g, on, escape_command=COMMAND)[0] == pytest.approx(earned(g, off, escape_command=COMMAND)[0])
+    assert earned(g, on, escape_command=COMMAND)[1] - earned(g, off, escape_command=COMMAND)[1] == pytest.approx(cost)
     assert material(g, 0, off, escape_command=COMMAND) - material(g, 0, on, escape_command=COMMAND) == pytest.approx(cost)
     assert material(g, 1, on, escape_command=COMMAND) - material(g, 1, off, escape_command=COMMAND) == pytest.approx(cost)
     assert earned(g, on)[0] == earned(g, off)[0]  # no command: the escape terms are skipped
+
+
+@pytest.mark.parametrize("aggression", [-1.0, 0.0, 0.5])
+def test_own_trapped_ship_lowers_reward_at_any_aggression(game, aggression):
+    g = game.clone()
+    _trapped(g, 0)
+    off, on = _with(W, trapped=0.0, needs_navigate=0.0), _with(W, needs_navigate=0.0)
+    diff_off, total_off = material_rating(g, 0, off, escape_command=COMMAND)
+    diff_on, total_on = material_rating(g, 0, on, escape_command=COMMAND)
+    assert _reward(diff_on, total_on, aggression) < _reward(diff_off, total_off, aggression)
 
 
 def test_needs_navigate_penalty_skipped_with_navigate_ready(game):
@@ -197,7 +208,7 @@ def test_needs_navigate_penalty_skipped_with_navigate_ready(game):
     off, on = _with(W, trapped=0.0, needs_navigate=0.0), _with(W, trapped=0.0)
     cost = W["needs_navigate"] * _pts(g, ship)
     assert cost > 0
-    assert earned(g, off, escape_command=COMMAND)[1] - earned(g, on, escape_command=COMMAND)[1] == pytest.approx(cost)
+    assert earned(g, on, escape_command=COMMAND)[0] - earned(g, off, escape_command=COMMAND)[0] == pytest.approx(cost)
     ship.command_tokens.append(COMMAND)
     assert earned(g, off, escape_command=COMMAND) == pytest.approx(earned(g, on, escape_command=COMMAND))
 

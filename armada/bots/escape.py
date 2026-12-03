@@ -49,7 +49,8 @@ def navigate_change(ctx: EngineContext, command: str) -> tuple[int, int, int]:
 
 
 def navigate_ready(ship: ShipState, command: str) -> bool:
-    return command in ship.dials or ship.revealed_dial == command or command in ship.command_tokens
+    # only the next dial (RevealDial pops dials[0]) counts; a token counts too although it only changes speed (accepted)
+    return ship.revealed_dial == command or bool(ship.dials and ship.dials[0] == command) or command in ship.command_tokens
 
 
 def _courses(chart: dict[int, tuple[int, ...]], speed: int, extra_yaw: int) -> list[tuple[int, ...]]:
@@ -78,7 +79,7 @@ def _stays_on(ctx: EngineContext, placed: PlacedShip, chart: dict[int, tuple[int
 # (id of an engine context, card, pose, speed, command) -> (that context, level): the search asks again and again about
 # the ends of the same courses from the same positions, and grading a trapped ship tries every course
 _LEVELS: dict[tuple, tuple[object, Escape]] = {}
-MAX_CACHED_LEVELS = 100_000  # the cache is emptied when it grows past this
+MAX_CACHED_LEVELS = 100_000  # the cache is emptied when it grows past this; its size is no tunable and never changes results (as engine/state.py PLACEMENT_CACHE_SIZE)
 
 
 def escape_level(ctx: EngineContext, ship: ShipState, command: str) -> Escape:

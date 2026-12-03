@@ -84,6 +84,8 @@ def test_navigate_ready(cr90):
     assert not navigate_ready(ship, COMMAND)
     ship.dials = [COMMAND]
     assert navigate_ready(ship, COMMAND)
+    ship.dials = ["repair", COMMAND]  # only the next dial counts
+    assert not navigate_ready(ship, COMMAND)
     ship.dials, ship.revealed_dial = [], COMMAND
     assert navigate_ready(ship, COMMAND)
     ship.revealed_dial, ship.command_tokens = None, [COMMAND]

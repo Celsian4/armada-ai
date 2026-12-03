@@ -7,8 +7,9 @@ engage_distance_band = 5          # an enemy at this distance band or closer cou
 repair_shield_fraction = 0.34     # repair when a hull zone's shields fall to this fraction of their maximum or lower
 edge_margin_mm = 50.0             # keep a ship's end position at least this far from the table edge
 offboard_penalty = 100000.0       # a course ending near the table edge or overlapping a ship scores this much worse (mm of distance)
-leave_table_penalty = 1000000.0   # a course whose end base is not on the table scores this much worse: ten times offboard_penalty,
-                                  # so leaving the table always ranks below every on-table course
+leave_table_penalty = 1000000.0   # a course whose end base is not on the table scores this much worse: ten times offboard_penalty.
+                                  # It must exceed 3 x offboard_penalty (edge, overlap, escape) plus the largest table
+                                  # distance in mm, so leaving the table ranks below every on-table course
 use_yaw = false                   # take navigate's added yaw on the first joint (false: decline it)
 brace_damage_threshold = 3        # spend a defense token once the incoming damage reaches this much
 token_order = ["brace", "redirect", "evade"]      # defense tokens to spend first, in order

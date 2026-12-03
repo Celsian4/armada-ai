@@ -28,7 +28,9 @@ ordered_kinds = ["course"]        # decision kinds whose options the search trie
                                   # iterations, so each gets at most one visit and the first one tried was the one picked:
                                   # the hardest right turn, which often flew off the table. Ordering by the habit's full
                                   # score (with the enemy distance) steered the beginner into the habit's charge and lost
-                                  # strength (8/20 against the habit bot, against 18/20 ordering by safety alone)
+                                  # strength. Those figures (8/20 for the full habit order, 13/20 for no order, 18/20 for safety only)
+                                  # were 20-game measurements taken before the leave-table penalty was added; the shipped
+                                  # configuration measured 12-8, +15.4 against the habit bot (which itself got stronger)
 # time_cap_s is optional: leave it out for no wall-clock cap
 
 [search.weights]                  # evaluator weights
@@ -41,7 +43,10 @@ threat = 2.0                      # credit per point of expected damage (in flee
                                   # 0.5: 2/20; 1.0: 12/20; 2.0: 17/20; 3.0: 16/20. At 2.0: beats random 6-0 (+42.7 over
                                   # 6 games) and the habit bot 14-6 (+22.1 over 20; 3.0 drew 10-10, +9.2); 315 ms mean
                                   # per searched decision (264 ms without it)
-trapped = 1.0                     # first guess, to be tuned (Task 5): fraction of a ship's points its owner loses when no
-                                  # course next round keeps it on the table, even with a navigate
-needs_navigate = 0.5              # first guess, to be tuned (Task 5): same, when only a navigate would keep it on; not
+trapped = 1.0                     # fraction of a ship's points its owner is modelled as losing when no course
+                                  # next round keeps it on the table, even with a navigate. Kept after measurement
+                                  # 2026-12-03: the escape term was nonzero in 12 of 5444 evaluations, since the habit
+                                  # playouts already avoid traps; 20 games seed 0 after the change: beginner vs habit
+                                  # 12-8 outright, margin +15.4; beginner vs random 12-8, +50.2
+needs_navigate = 0.5              # same (kept after the same measurement), when only a navigate would keep it on; not
                                   # charged when the ship holds a navigate dial or token

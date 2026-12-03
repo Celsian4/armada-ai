@@ -103,8 +103,11 @@ def material(game: Game, player: int, weights: Mapping[str, float],
 def earned(game: Game, weights: Mapping[str, float], threats: tuple[float, float] | None = None,
            escape_command: str | None = None, escapes: tuple[float, float] | None = None) -> tuple[float, float]:
     """Each player's score, plus weighted damage and shield losses it has inflicted on the other side's surviving
-    ships, plus its weighted ``threat`` (pass ``threats`` when already worked out), minus the escape cost of its own
-    ships (see ``_escape_costs``; pass ``escapes`` when already worked out).
+    ships, plus its weighted ``threat`` (pass ``threats`` when already worked out), plus the escape cost of the OTHER
+    side's ships (see ``_escape_costs``; pass ``escapes`` when already worked out). A trapped or needs-navigate ship is
+    modelled as a likely loss, credited to its opponent like damage, so that the search's aggression-weighted total
+    also drops for a side's own trapped ship (subtracting from the owner's own earned would reverse it for a
+    negative aggression).
 
     Destroyed ships are left out of the credit: their points are already in the score.
     """
@@ -121,7 +124,7 @@ def earned(game: Game, weights: Mapping[str, float], threats: tuple[float, float
         earner = 1 - ship.owner
         damage[earner] += card.points * (len(ship.faceup) + len(ship.facedown)) / card.hull
         shields[earner] += sum(full - ship.shields[zone] for zone, full in card.shields.items())
-    e0, e1 = (scores[p] + weights["damage"] * damage[p] + weights["shields"] * shields[p] + weights["threat"] * t[p] - x[p]
+    e0, e1 = (scores[p] + weights["damage"] * damage[p] + weights["shields"] * shields[p] + weights["threat"] * t[p] + x[1 - p]
               for p in (0, 1))
     return e0, e1
 

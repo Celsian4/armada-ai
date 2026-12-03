@@ -323,3 +323,9 @@ def test_seat_orders_course_by_safety(game_at, tmp_path):
         seat.begin_game(g.ctx, d.player)
         want = course_safety_ranking(g, d, profile.habits)[0]
         assert seat.choose(observe(g, d.player), d) == want
+
+
+def test_seat_rejects_unknown_ordered_kinds(tmp_path):
+    profile = _profile_with(tmp_path, ordered_kinds='["course", "nope"]')
+    with pytest.raises(ValueError, match=r"nope.*known: course"):
+        SearchSeat(0, profile)

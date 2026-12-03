@@ -140,3 +140,6 @@
 - [ ] **Step 4: Tune** `trapped` / `needs_navigate` (try 0.5, 1.0, 2.0 for `trapped`) only if Step 3 misses; keep the best and record the numbers in the data file comments.
 - [ ] **Step 5: Speed check:** `python -m pytest tests/bots/test_bot_benchmarks.py --benchmark-only` (or the speed benchmark the beginner profile comment cites); mean searched-decision time within about 10% of the baseline. If not, profile and cache inside `escape_level` before loosening anything.
 - [ ] **Step 6: Full suite** `python -m pytest -q` and the slow strength check `python -m pytest -q -m slow`; run `-m styles` once before merging. Commit `chore(bots): tune escape weights` with the measurements in the message.
+
+
+> **Deviation (2026-12-03, measured):** the search orders courses by safety penalty only (`course_safety_ranking`), not the habit's full preferred order, because the full order cost strength. The habit course rule also gained `leave_table_penalty`. The escape cost is credited to the opponent's earned (like damage) rather than subtracted from the owner's, so the aggression-weighted total also drops for a side's own trapped ship.

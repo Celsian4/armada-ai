@@ -121,14 +121,14 @@ def test_leave_table_penalty_is_read_and_checked(tmp_path):
 @pytest.mark.parametrize("key", ["aggression", "opponent_aggression"])
 @pytest.mark.parametrize("value", ["1.5", "-1.5"])
 def test_aggression_out_of_range_rejected(tmp_path, key, value):
-    bad = _copy_profile(tmp_path, lambda t: re.sub(rf"^{key} = \S+", f"{key} = {value}", t, flags=re.M))
+    bad = _copy_profile(tmp_path, lambda t: re.sub(rf"^{key} = \S+", f"{key} = {value}", t, flags=re.MULTILINE))
     with pytest.raises(ValueError, match=key):
         load_profile(bad)
 
 
 @pytest.mark.parametrize("value", [-1.0, 1.0])
 def test_extreme_aggression_allowed(tmp_path, value):
-    bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.M))
+    bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.MULTILINE))
     assert load_profile(bad).search.aggression == value
 
 
@@ -149,9 +149,9 @@ def test_escape_switches_are_read_and_checked(tmp_path, key):
     assert getattr(load_habits(), key) is True
     bad = tmp_path / "habits.toml"
     good = (BOTS_DIR / "habits.toml").read_text()
-    bad.write_text(re.sub(rf"^{key} = .*$", "", good, flags=re.M))
+    bad.write_text(re.sub(rf"^{key} = .*$", "", good, flags=re.MULTILINE))
     with pytest.raises(ValueError, match=key):
         load_habits(bad)
-    bad.write_text(re.sub(rf"^{key} = \w+", f"{key} = 3", good, flags=re.M))
+    bad.write_text(re.sub(rf"^{key} = \w+", f"{key} = 3", good, flags=re.MULTILINE))
     with pytest.raises(ValueError, match=key):
         load_habits(bad)

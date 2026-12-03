@@ -6,19 +6,20 @@ from dataclasses import replace
 
 import pytest
 
+from armada.bots.escape import SIDES, Escape, escape_level, navigate_ready
 from armada.bots.habits import (
     KIND_RANKINGS,
+    RULES,
     _course_penalty,
+    _edge_gap,
+    _straight_escape,
+    _wanted_dial,
     course_ranking,
     course_safety_ranking,
-    RULES,
-    _edge_gap,
-    _wanted_dial,
     expected_damage,
     habit_choice,
     nearest_enemy_distance,
 )
-from armada.bots.escape import SIDES, Escape, escape_level, navigate_ready
 from armada.bots.profiles import load_habits
 from armada.data.cards import BATTERY_COLORS
 from armada.engine.steps import Chance, Decision, Option
@@ -632,6 +633,31 @@ def test_set_dial_keeps_old_rule_when_the_straight_course_is_free(game_at):
     assert ask(g, d) == CFG.dial_near
 
 
+def test_set_dial_navigates_when_the_straight_end_is_already_off_the_table(game_at):
+    g, d = game_at("set_dial", seed=0)
+    ship = ship_of(g, d)
+    ship.dials.clear()
+    ship.command_tokens.clear()
+    ship.speed = SPEED
+    placed = ship.placed(g.ctx.shapes)
+    tool, area = g.ctx.measurements.tool, g.ctx.play_area
+    for step in range(int(area.width_mm)):  # a pose whose straight end is off the table yet grades FREE from there
+        ship.pose = ship.pose._replace(x=float(step), y=area.depth_mm / 2, heading=math.pi / 2)
+        placed = ship.placed(g.ctx.shapes)
+        ends = []
+        for side in SIDES:
+            moved = ship.clone()
+            moved.pose = final_pose(placed, SPEED, (0,) * SPEED, side, tool)
+            ends.append(moved)
+        if all(not inside_play_area(m.placed(g.ctx.shapes), area, g.ctx.measurements.epsilon_mm) for m in ends) and all(
+                escape_level(g.ctx, m, CFG.escape_command) is Escape.FREE for m in ends):
+            break
+    else:
+        raise AssertionError("no pose with a straight end off the table that grades FREE")
+    assert _straight_escape(g.ctx, ship, CFG.escape_command) >= Escape.NEEDS_NAVIGATE
+    assert ask(g, d) == CFG.escape_command
+
+
 def test_set_dial_stationary_ship_is_not_asked_to_escape(game_at):
     g, d = dial_game(game_at, Escape.NEEDS_NAVIGATE)
     ship_of(g, d).speed = 0
@@ -693,6 +719,8 @@ def leaving_scene(game_at):
     g, d = game_at("course", seed=0)
     uid = dict(d.context)["ship"]
     ship = ship_by(g, uid)
+    ship.command_tokens.clear()  # no navigate ready: only its next dial counts
+    ship.dials.clear()
     d = place_ship(g, ship, x, speed, heading, y)
     inside = [o.payload for o in d.options if on_table(g, uid, o.payload)]
     outside = [o.payload for o in d.options if not on_table(g, uid, o.payload)]
@@ -708,7 +736,8 @@ def test_leaving_the_table_ranks_below_every_on_table_course(game_at):
     assert habit_choice(g, d, free, random.Random(0)) in outside
     worst_inside = max(_course_penalty(g, uid, p, CFG) for p in inside)
     assert worst_inside > 0  # the on-table ends carry the other penalties
-    assert all(_course_penalty(g, uid, p, CFG) >= worst_inside + CFG.leave_table_penalty for p in outside)
+    assert worst_inside <= 3 * CFG.offboard_penalty < CFG.leave_table_penalty  # the dominance inequality
+    assert all(_course_penalty(g, uid, p, CFG) >= CFG.leave_table_penalty > worst_inside for p in outside)
 
 
 def test_safety_ranking_is_every_course_lowest_penalty_first_in_option_order(game_at):
@@ -724,11 +753,12 @@ def test_safety_ranking_is_every_course_lowest_penalty_first_in_option_order(gam
 
 
 def test_safety_ranking_ignores_the_enemy_distance(game_at):
-    g, d, uid, inside, _ = leaving_scene(game_at)
-    near = course_safety_ranking(g, d, CFG)
-    put_enemies_beyond(g, uid, inside[0])
-    assert course_safety_ranking(g, d, CFG) == near
-    assert course_ranking(g, d, CFG) != near  # the habit's own order does follow the distance
+    g, d, uid, _, outside = leaving_scene(game_at)
+    free = replace(CFG, leave_table_penalty=0.0)  # the off-table end's only extra cost is gone: distance can decide
+    near = course_safety_ranking(g, d, free)
+    put_enemies_beyond(g, uid, outside[0])
+    assert course_safety_ranking(g, d, free) == near
+    assert course_ranking(g, d, free)[0] in outside  # the habit's own order does follow the distance
 
 
 def test_search_orders_courses_by_safety():

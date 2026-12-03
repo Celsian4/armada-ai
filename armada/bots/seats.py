@@ -88,6 +88,8 @@ class SearchSeat:
             self.profile = styled_profile(profile, style)
             self.neutral_habits = load_profile(profile).habits
         s = self.profile.search
+        if unknown := sorted(set(s.ordered_kinds) - set(KIND_RANKINGS)):
+            raise ValueError(f"unknown ordered_kinds {', '.join(map(repr, unknown))}; known: {', '.join(sorted(KIND_RANKINGS))}")
         self.policy = _lookup(PLAYOUT_POLICIES, s.playout_policy, "playout policy")
         self.guesser = _lookup(DIAL_GUESSERS, s.dial_guesser, "dial guesser")
         self.evaluator = get_evaluator(s.evaluator)
