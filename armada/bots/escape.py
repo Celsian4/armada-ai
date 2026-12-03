@@ -75,8 +75,24 @@ def _stays_on(ctx: EngineContext, placed: PlacedShip, chart: dict[int, tuple[int
     return False
 
 
+# (id of an engine context, card, pose, speed, command) -> (that context, level): the search asks again and again about
+# the ends of the same courses from the same positions, and grading a trapped ship tries every course
+_LEVELS: dict[tuple, tuple[object, Escape]] = {}
+MAX_CACHED_LEVELS = 100_000  # the cache is emptied when it grows past this
+
+
 def escape_level(ctx: EngineContext, ship: ShipState, command: str) -> Escape:
     """Whether ``ship`` can end its next maneuver on the table, and if not whether ``command`` (navigate) could save it."""
+    key = (id(ctx), ship.card_id, ship.pose, ship.speed, command)
+    held = _LEVELS.get(key)
+    if held is None or held[0] is not ctx:  # the entry keeps its context alive, so an id is never reused under it
+        if len(_LEVELS) >= MAX_CACHED_LEVELS:
+            _LEVELS.clear()
+        held = _LEVELS[key] = (ctx, _grade(ctx, ship, command))
+    return held[1]
+
+
+def _grade(ctx: EngineContext, ship: ShipState, command: str) -> Escape:
     placed = ship.placed(ctx.shapes)
     chart = ctx.cards[ship.card_id].speed_chart
     if _stays_on(ctx, placed, chart, ship.speed, 0):

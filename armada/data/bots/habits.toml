@@ -18,3 +18,5 @@ dial_far = "navigate"             # command dial while the closest enemy is out 
 dial_near = "concentrate_fire"    # command dial once an enemy is in range
 dial_repair = "repair"            # command dial when shields are low
 escape_command = "navigate"       # command the search evaluator counts on to turn a ship away from the table edge
+escape_dial = true                # dial escape_command when a straight move at the ship's speed would end where only a navigate keeps it on the table next round
+escape_course = true              # a course ending where the ship cannot turn back (or needs a navigate it does not hold) scores offboard_penalty worse

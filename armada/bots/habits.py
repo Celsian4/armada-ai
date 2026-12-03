@@ -14,7 +14,9 @@ import random
 from collections.abc import Callable, Hashable
 from typing import TYPE_CHECKING
 
+from armada.bots.escape import SIDES, Escape, escape_level, navigate_ready
 from armada.data.cards import BATTERY_COLORS
+from armada.geometry.maneuver import final_pose
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import CHOOSE_NONE
@@ -127,8 +129,9 @@ def _edge_gap(game: Game, ship: ShipState) -> float:
 
 
 def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
-    """Score of the ship's end position after ``payload``: nearer the enemy is better; ending near the table edge
-    or overlapping a ship costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
+    """Score of the ship's end position after ``payload``: nearer the enemy is better; ending near the table edge,
+    overlapping a ship, or (``escape_course``) where the ship cannot stay on the table next round, or only with a
+    navigate it does not hold, costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
     c = game.clone()
     c.apply(payload)  # the ship's Move is now the top step and nothing past it has run
     step = c.state.stack.pop()
@@ -140,13 +143,38 @@ def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> 
     ship = ship_by_uid(c, uid)
     penalty = cfg.offboard_penalty * (ship.destroyed or _edge_gap(c, ship) < cfg.edge_margin_mm)
     penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
+    if cfg.escape_course and not ship.destroyed:
+        level = escape_level(c.ctx, ship, cfg.escape_command)
+        penalty += cfg.offboard_penalty * (level is Escape.TRAPPED or (
+            level is Escape.NEEDS_NAVIGATE and not navigate_ready(ship, cfg.escape_command)))
     return -penalty - (d if (d := nearest_enemy_distance(c, uid)) != math.inf else 0.0)
 
 
 # ---- rules ----
 
+def _straight_escape(ctx: EngineContext, ship: ShipState, command: str) -> Escape:
+    """The worse, over both sides, of the escape levels at the end of a straight maneuver at the ship's speed.
+
+    Works on a copy of the ship; a ship that is not moving ends where it is."""
+    placed = ship.placed(ctx.shapes)
+    worst = Escape.FREE
+    for side in SIDES:
+        moved = ship.clone()
+        moved.pose = final_pose(placed, ship.speed, (0,) * ship.speed, side, ctx.measurements.tool)
+        worst = max(worst, escape_level(ctx, moved, command))
+    return worst
+
+
 def set_dial(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Dial the command for the ship's position; with ``escape_dial`` first dial ``escape_command`` when going
+    straight at the ship's present speed would end where it needs (or lacks any way to get) a navigate.
+
+    A heuristic: the dial may not be revealed for several rounds, by when the ship's speed and place will differ."""
     ship = ship_by_uid(game, _context(decision)["ship"])
+    if cfg.escape_dial and ship.speed > 0 and _straight_escape(
+            game.ctx, ship, cfg.escape_command) >= Escape.NEEDS_NAVIGATE:
+        if any(o.payload == cfg.escape_command for o in decision.options):
+            return cfg.escape_command
     wanted = _wanted_dial(game, ship, cfg)
     return next((o.payload for o in decision.options if o.payload == wanted), _first(decision))
 

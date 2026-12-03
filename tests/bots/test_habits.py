@@ -8,18 +8,23 @@ import pytest
 
 from armada.bots.habits import (
     RULES,
+    _edge_gap,
+    _wanted_dial,
     expected_damage,
     habit_choice,
     nearest_enemy_distance,
 )
+from armada.bots.escape import SIDES, Escape, escape_level, navigate_ready
 from armada.bots.profiles import load_habits
 from armada.data.cards import BATTERY_COLORS
 from armada.engine.steps import Chance, Decision, Option
+from armada.geometry.maneuver import final_pose
 from armada.geometry.ranges import distance_band_of
 from armada.rules.attack import ATTACK
 from armada.rules.blocks import CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_CRITICAL, STANDARD
+from armada.rules.flow.maneuver import ShipOverlap
 from armada.rules.flow.ship_phase import PASS
 from armada.rules.windows import DONE
 
@@ -474,3 +479,183 @@ def test_course_lookahead_rejects_a_top_step_that_is_not_the_move(game_at):
     g.clone = clone_with_other_top_step
     with pytest.raises(RuntimeError, match="Move"):
         _course_score(g, uid, d.options[0].payload, CFG)
+
+
+# ---- escape check: course and dial ----
+
+# Course scenes, as (speed, heading in radians, x in mm, y in mm) of the ship's centre on the 914.4 mm table, with the
+# enemies on the far side. Every course end is on the table. In TRAPPED_SCENE one end is TRAPPED and the rest
+# NEEDS_NAVIGATE (no course of this ship's short chart ends FREE beside a TRAPPED one); in NAVIGATE_SCENE one is
+# NEEDS_NAVIGATE and the rest FREE.
+TRAPPED_SCENE = (2, 0.0, 690.0, 90.0)
+NAVIGATE_SCENE = (1, math.pi / 8, 750.0, 120.0)
+SPEED = 1  # the speed of the straight maneuver in the dial scenes
+ENEMY_OFFSET_MM = 400.0  # the enemy stands this far beyond the end of the course the old rule should pick
+
+
+def place_ship(g, ship, x, speed, heading=0.0, y=None):
+    ship.pose = ship.pose._replace(x=x, y=g.ctx.play_area.depth_mm / 2 if y is None else y, heading=heading)
+    ship.speed = speed
+    g._pending = None
+    return g.current()
+
+
+def end_of(g, uid, payload):
+    c = g.clone()
+    c.apply(payload)
+    c.state.stack.pop().run(c.state, c.ctx)
+    return ship_by(c, uid), c
+
+
+def level_after(g, uid, payload, command=CFG.escape_command):
+    ship, c = end_of(g, uid, payload)
+    return escape_level(c.ctx, ship, command)
+
+
+def edge_scene(game_at, scene):
+    """``(game, course decision, uid)`` with the ship at ``scene`` and no command to navigate with."""
+    speed, heading, x, y = scene
+    g, d = game_at("course", seed=0)
+    uid = dict(d.context)["ship"]
+    ship = ship_by(g, uid)
+    ship.command_tokens.clear()
+    ship.dials.clear()
+    for other in g.state.ships:
+        if other.uid != uid:
+            area = g.ctx.play_area
+            other.pose = other.pose._replace(x=area.width_mm - x, y=area.depth_mm - y)  # the far side of the table
+    d = place_ship(g, ship, x, speed, heading, y)
+    assert d.kind == "course"
+    return g, d, uid
+
+
+def put_enemies_beyond(g, uid, payload):
+    """Move every enemy ship ENEMY_OFFSET_MM past the end of ``payload``, on the line from the ship's start to it,
+    so that course ends nearest the enemy."""
+    end, _ = end_of(g, uid, payload)
+    start = ship_by(g, uid).pose
+    run = math.hypot(end.pose.x - start.x, end.pose.y - start.y)
+    for s in g.state.ships:
+        if s.owner != ship_by(g, uid).owner:
+            s.pose = end.pose._replace(x=end.pose.x + ENEMY_OFFSET_MM * (end.pose.x - start.x) / run,
+                                       y=end.pose.y + ENEMY_OFFSET_MM * (end.pose.y - start.y) / run)
+
+
+def test_course_avoids_trapped_end_position(game_at):
+    g, d, uid = edge_scene(game_at, TRAPPED_SCENE)
+    levels = {o.payload: level_after(g, uid, o.payload) for o in d.options}
+    trapped = next(p for p, lv in levels.items() if lv is Escape.TRAPPED)
+    assert any(lv is not Escape.TRAPPED for lv in levels.values())  # the test's premise
+    put_enemies_beyond(g, uid, trapped)
+    flat = replace(CFG, escape_course=False, edge_margin_mm=0.0)
+    assert habit_choice(g, d, flat, random.Random(0)) == trapped  # the old rule is drawn to it
+    on = replace(flat, escape_course=True)
+    ship_by(g, uid).command_tokens.append(on.escape_command)  # a navigate in hand: the other ends cost nothing
+    assert level_after(g, uid, habit_choice(g, d, on, random.Random(0))) is not Escape.TRAPPED
+
+
+def test_course_needs_navigate_ok_when_navigate_ready(game_at):
+    g, d, uid = edge_scene(game_at, NAVIGATE_SCENE)
+    levels = {o.payload: level_after(g, uid, o.payload) for o in d.options}
+    needing = next(p for p, lv in levels.items() if lv is Escape.NEEDS_NAVIGATE)
+    assert Escape.FREE in levels.values() and Escape.TRAPPED not in levels.values()  # the test's premise
+    put_enemies_beyond(g, uid, needing)
+    cfg = replace(CFG, escape_course=True, edge_margin_mm=0.0)
+    ship = ship_by(g, uid)
+    assert not navigate_ready(ship, cfg.escape_command)
+    assert level_after(g, uid, habit_choice(g, d, cfg, random.Random(0))) is Escape.FREE  # penalized: a free one wins
+    ship.command_tokens.append(cfg.escape_command)
+    assert navigate_ready(ship, cfg.escape_command)
+    assert habit_choice(g, d, cfg, random.Random(0)) == needing  # not penalized: the nearest wins again
+
+
+def straight_level(ctx, ship):
+    """The worst escape level, over both sides, of the ship's end after a straight maneuver at its speed."""
+    placed = ship.placed(ctx.shapes)
+    worst = Escape.FREE
+    for side in SIDES:
+        moved = ship.clone()
+        moved.pose = final_pose(placed, ship.speed, (0,) * ship.speed, side, ctx.measurements.tool)
+        worst = max(worst, escape_level(ctx, moved, CFG.escape_command))
+    return worst
+
+
+def dial_game(game_at, level):
+    """A set_dial decision whose ship, enemy in range, goes straight to an end of ``level``."""
+    g, d = game_at("set_dial", seed=0)
+    ship = ship_of(g, d)
+    ship.dials.clear()
+    ship.command_tokens.clear()
+    width = g.ctx.play_area.width_mm
+    ship.speed = SPEED
+    for step in range(int(width)):
+        ship.pose = ship.pose._replace(x=width - step, y=g.ctx.play_area.depth_mm / 2, heading=0.0)
+        if straight_level(g.ctx, ship) is level:
+            break
+    else:
+        raise AssertionError(f"no pose on the table ends a straight course {level.name}")
+    enemy = next(s for s in g.state.ships if s.owner != ship.owner)
+    enemy.pose = ship.pose  # on top of each other: in range
+    return g, d
+
+
+def test_set_dial_navigates_when_escape_needs_it(game_at):
+    g, d = dial_game(game_at, Escape.NEEDS_NAVIGATE)
+    assert _enemy_in_range_of(g, d)
+    assert ask(g, d) == CFG.escape_command
+    off = replace(CFG, escape_dial=False)
+    assert habit_choice(g, d, off, random.Random(0)) == CFG.dial_near
+
+
+def _enemy_in_range_of(g, d):
+    band = distance_band_of(nearest_enemy_distance(g, dict(d.context)["ship"]), g.ctx.measurements)
+    return band is not None and band <= CFG.engage_distance_band
+
+
+def test_set_dial_keeps_old_rule_when_the_straight_course_is_free(game_at):
+    g, d = dial_game(game_at, Escape.FREE)
+    assert ask(g, d) == CFG.dial_near
+
+
+def test_set_dial_stationary_ship_is_not_asked_to_escape(game_at):
+    g, d = dial_game(game_at, Escape.NEEDS_NAVIGATE)
+    ship_of(g, d).speed = 0
+    assert ask(g, d) == CFG.dial_near
+
+
+def test_set_dial_without_the_escape_command_offered_falls_back(game_at):
+    g, d = dial_game(game_at, Escape.NEEDS_NAVIGATE)
+    other = Decision(d.player, d.kind, d.prompt, tuple(o for o in d.options if o.payload != CFG.escape_command),
+                     d.context)
+    assert ask(g, other) == CFG.dial_near
+
+
+def old_course_score(g, uid, payload, cfg):
+    """The course score as it was before the escape check: the end near the edge or on a ship, and the distance."""
+    c = g.clone()
+    c.apply(payload)
+    c.state.stack.pop().run(c.state, c.ctx)
+    ship = ship_by(c, uid)
+    penalty = cfg.offboard_penalty * (ship.destroyed or _edge_gap(c, ship) < cfg.edge_margin_mm)
+    penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
+    d = nearest_enemy_distance(c, uid)
+    return -penalty - (d if d != math.inf else 0.0)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_escape_switches_off_restores_old_choices(game_at, seed):
+    off = replace(CFG, escape_dial=False, escape_course=False)
+    g, d = game_at("set_dial", seed=seed)
+    assert habit_choice(g, d, off, random.Random(0)) == _wanted_dial(g, ship_of(g, d), off)
+    g, d = game_at("course", seed=seed)
+    uid = dict(d.context)["ship"]
+    scores = [old_course_score(g, uid, o.payload, off) for o in d.options]
+    assert habit_choice(g, d, off, random.Random(0)) == d.options[scores.index(max(scores))].payload
+
+
+def test_escape_switches_off_ignore_a_trapped_end(game_at):
+    g, d, uid = edge_scene(game_at, TRAPPED_SCENE)
+    off = replace(CFG, escape_dial=False, escape_course=False, edge_margin_mm=0.0)
+    trapped = next(o.payload for o in d.options if level_after(g, uid, o.payload) is Escape.TRAPPED)
+    put_enemies_beyond(g, uid, trapped)
+    assert habit_choice(g, d, off, random.Random(0)) == trapped

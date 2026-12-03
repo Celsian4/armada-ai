@@ -35,6 +35,8 @@ class HabitConfig:
     dial_near: str
     dial_repair: str
     escape_command: str  # command the evaluator assumes a ship uses to turn back from the table edge (navigate)
+    escape_dial: bool  # dial escape_command when the ship's straight course would end where it needs a navigate
+    escape_course: bool  # penalize course ends the ship could not turn back from (or only with a navigate it lacks)
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
         _typed(raw, path, key, float)
-    for key in ("pass_when_nothing_useful", "use_yaw"):
+    for key in ("pass_when_nothing_useful", "use_yaw", "escape_dial", "escape_course"):
         _typed(raw, path, key, bool)
     for key in ("dial_far", "dial_near", "dial_repair", "escape_command"):
         _typed(raw, path, key, str)
@@ -149,6 +151,8 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         dial_near=raw["dial_near"],
         dial_repair=raw["dial_repair"],
         escape_command=raw["escape_command"],
+        escape_dial=raw["escape_dial"],
+        escape_course=raw["escape_course"],
     )
 
 

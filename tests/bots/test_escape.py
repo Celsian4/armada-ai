@@ -90,3 +90,22 @@ def test_navigate_ready(cr90):
     assert navigate_ready(ship, COMMAND)
     ship.command_tokens = ["repair"]
     assert not navigate_ready(ship, COMMAND)
+
+
+def test_levels_are_remembered_per_position_and_the_memory_is_bounded(cr90, monkeypatch):
+    from armada.bots import escape
+
+    ctx, ship = cr90
+    x = nose_near_edge(ctx, ship)
+    place(ctx, ship, x, top_speed(ctx, ship))
+    first = escape_level(ctx, ship, COMMAND)
+    assert escape_level(ctx, ship, COMMAND) is first
+    place(ctx, ship, ctx.play_area.width_mm / 2, ship.speed)  # the same ship elsewhere is graded afresh
+    assert escape_level(ctx, ship, COMMAND) is Escape.FREE
+    monkeypatch.setattr(escape, "_LEVELS", {})
+    monkeypatch.setattr(escape, "MAX_CACHED_LEVELS", 1)
+    place(ctx, ship, x, top_speed(ctx, ship))
+    assert escape_level(ctx, ship, COMMAND) is first
+    place(ctx, ship, ctx.play_area.width_mm / 2, 1)
+    assert escape_level(ctx, ship, COMMAND) is Escape.FREE
+    assert len(escape._LEVELS) <= escape.MAX_CACHED_LEVELS

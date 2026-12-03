@@ -128,3 +128,16 @@ def test_escape_command_is_read_and_checked(tmp_path):
     bad.write_text(good.replace('escape_command = "navigate"', "escape_command = 3"))
     with pytest.raises(ValueError, match="escape_command"):
         load_habits(bad)
+
+
+@pytest.mark.parametrize("key", ["escape_dial", "escape_course"])
+def test_escape_switches_are_read_and_checked(tmp_path, key):
+    assert getattr(load_habits(), key) is True
+    bad = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad.write_text(re.sub(rf"^{key} = .*$", "", good, flags=re.M))
+    with pytest.raises(ValueError, match=key):
+        load_habits(bad)
+    bad.write_text(re.sub(rf"^{key} = \w+", f"{key} = 3", good, flags=re.M))
+    with pytest.raises(ValueError, match=key):
+        load_habits(bad)
