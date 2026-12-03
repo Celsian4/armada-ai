@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from armada.engine.game import Game
 from armada.engine.records import replay
+from armada.geometry.overlap import inside_play_area
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat, split_seat, validate_seat_name
 from armada.seats.runner import DEFAULT_RULESET, play
@@ -27,6 +28,7 @@ class ArenaResult:
     destroyed: tuple[float, float]  # per seat, mean fleet points of enemy ships destroyed (its score)
     lost: tuple[float, float]  # per seat, mean fleet points of its own ships destroyed
     damage_dealt: tuple[float, float]  # per seat, mean damage dealt (see damage_dealt)
+    off_table: tuple[float, float]  # per seat, mean own ships destroyed with their base outside the play area
 
 
 def damage_dealt(game: Game, player: int) -> int:
@@ -35,6 +37,14 @@ def damage_dealt(game: Game, player: int) -> int:
     cards = game.ctx.cards
     return sum(cards[s.card_id].hull if s.destroyed else len(s.faceup) + len(s.facedown)
                for s in game.state.ships if s.owner != player)
+
+
+def off_table_losses(game: Game, player: int) -> int:
+    """Ships of ``player`` destroyed off the table in a final state: destroyed with the base not inside the play
+    area (a ship destroyed off the table keeps its final pose; one destroyed by damage stays on the table)."""
+    ctx = game.ctx
+    return sum(s.destroyed and not inside_play_area(s.placed(ctx.shapes), ctx.play_area, ctx.measurements.epsilon_mm)
+               for s in game.state.ships if s.owner == player)
 
 
 def _check(name: str) -> str:
@@ -49,7 +59,7 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
     """Play ``games`` games of ``seat_a`` against ``seat_b``; game ``i`` uses seed ``seed + i``, sides alternate."""
     _check(seat_a), _check(seat_b)
     wins, margin = [0, 0], 0
-    destroyed, damage = [0, 0], [0, 0]  # sums per seat (A, B)
+    destroyed, damage, off = [0, 0], [0, 0], [0, 0]  # sums per seat (A, B)
     for i in range(games):
         game_seed, a = seed + i, i % 2  # a: seat A's player index this game
         seats: list[Seat | None] = [None, None]
@@ -64,13 +74,14 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
         for seat, player in ((0, a), (1, 1 - a)):
             destroyed[seat] += result.scores[player]
             damage[seat] += damage_dealt(final, player)
+            off[seat] += off_table_losses(final, player)
     n = games or 1  # zero games report zero means
 
     def means(sums: list[int]) -> tuple[float, float]:
         return sums[0] / n, sums[1] / n
 
     return ArenaResult((seat_a, seat_b), games, (wins[0], wins[1]), margin / n, means(destroyed),
-                       means(destroyed[::-1]), means(damage))
+                       means(destroyed[::-1]), means(damage), means(off))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -93,7 +104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
           f"{r.seats[0]} win rate {r.wins[0] / r.games:.2f}, mean margin {r.mean_margin_a:+.1f}")
     for i in (0, 1):
         print(f"  {r.seats[i]}: mean destroyed {r.destroyed[i]:.1f}, lost {r.lost[i]:.1f}, "
-              f"damage dealt {r.damage_dealt[i]:.1f}")
+              f"damage dealt {r.damage_dealt[i]:.1f}, off-table losses {r.off_table[i]:.2f}")
     return 0
 
 
