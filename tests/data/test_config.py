@@ -69,3 +69,15 @@ def test_obstacles_load():
     assert obs
     for spec in obs.values():
         assert spec.pieces or spec.radius_mm
+
+
+def test_load_performance():
+    from armada.data.config import load_performance
+
+    p = load_performance()
+    assert p.modules == ("primitives", "shapes", "arcs", "ranges", "sight", "overlap", "maneuver")
+    assert "batch" not in p.modules
+    assert p.extra_compile_args == ("-ffp-contract=off",)
+    assert p.forbidden_flags == ("-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on")
+    assert p.refuse_platforms == ()
+    assert p.tool_overlap_cache_entries == 4096

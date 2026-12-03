@@ -1,0 +1,9 @@
+# Build and cache settings for the opt-in compiled geometry (docs/superpowers/specs/2026-12-03-fast-geometry-design.md).
+[build]
+modules = ["primitives", "shapes", "arcs", "ranges", "sight", "overlap", "maneuver"]
+extra_compile_args = ["-ffp-contract=off"]
+forbidden_flags = ["-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on"]
+refuse_platforms = []          # e.g. ["darwin-arm64"] if parity cannot be fixed there (spec 5.6)
+
+[cache]
+tool_overlap_entries = 4096    # 2 measured games used 1,340 distinct inputs
