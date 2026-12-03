@@ -1,6 +1,6 @@
 # Fast geometry design (mypyc build and maneuver-tool cache)
 
-Date: 2026-12-03. Status: draft, awaiting Carter's approval.
+Date: 2026-12-03. Status: approved by Carter 2026-12-03.
 Related: [geometry design](2026-12-01-geometry-design.md), [beginner bot design](2026-12-02-beginner-bot-design.md).
 Measurements behind this design: [assessment notes](../notes/2026-12-03-c-cpp-assessment.md).
 
