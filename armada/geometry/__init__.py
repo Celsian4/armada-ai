@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.machinery
-import importlib.metadata
 import json
 import os
 import platform
@@ -43,6 +42,8 @@ def platform_tag() -> str:
 
 def mypy_version() -> str | None:
     """The installed mypy (which provides mypyc), or None when it is not installed."""
+    import importlib.metadata  # lazy: costs ~20 ms, paid only when a manifest exists
+
     try:
         return importlib.metadata.version("mypy")
     except importlib.metadata.PackageNotFoundError:

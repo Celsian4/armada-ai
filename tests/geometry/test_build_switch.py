@@ -151,3 +151,17 @@ def test_clean_removes_leftover_staging(tmp_path, monkeypatch):
     monkeypatch.setenv("ARMADA_GEOMETRY_BUILD_DIR", str(build))
     assert build_fast.main(["--clean"]) == 0
     assert list(tmp_path.iterdir()) == []
+
+
+def test_refused_platform_is_never_loaded(tmp_path, monkeypatch):
+    import dataclasses
+
+    import armada.data.config as config
+    import armada.geometry as g
+
+    (tmp_path / "manifest.json").write_text(json.dumps(_matching_manifest()))
+    assert g._stale_reason(tmp_path) is None
+    refused = dataclasses.replace(config.load_performance(), refuse_platforms=(g.platform_tag(),))
+    monkeypatch.setattr(config, "load_performance", lambda: refused)
+    reason = g._stale_reason(tmp_path)
+    assert reason is not None and "compiling is disabled for this platform" in reason
