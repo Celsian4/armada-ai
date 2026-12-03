@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from armada.bots.evaluate import check_weights, get_evaluator
-from armada.bots.habits import habit_choice
+from armada.bots.habits import KIND_RANKINGS, habit_choice
 from armada.bots.ismcts import pick, search
 from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
@@ -115,9 +115,14 @@ class SearchSeat:
             # the search divides by reward_scale
             return self.evaluator(g.game, p, s.weights, escape_command=habits.escape_command)
 
+        def order(g: EngineSearchGame, d: Decision) -> list[Hashable]:
+            ranking = KIND_RANKINGS.get(d.kind) if d.kind in s.ordered_kinds else None
+            return [] if ranking is None else ranking(g.game, d, habits if d.player == obs.player else neutral)
+
         aggression = [s.opponent_aggression, s.opponent_aggression]  # indexed by player
         aggression[obs.player] = s.aggression
-        visits = search(root, obs.player, s, self.rng, playout, evaluate, (aggression[0], aggression[1]))
+        visits = search(root, obs.player, s, self.rng, playout, evaluate, (aggression[0], aggression[1]),
+                        order=order if s.ordered_kinds else None)
         return pick(visits, s.temperature, self.rng)
 
 

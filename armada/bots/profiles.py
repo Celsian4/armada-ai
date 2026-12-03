@@ -52,6 +52,7 @@ class SearchConfig:
     aggression: float  # -1 (hyperpassive) to 1 (hyperaggressive): weight of the overall-score term in the reward
     opponent_aggression: float  # the aggression the search assumes for the opponent's own tree
     habit_only: tuple[str, ...]
+    ordered_kinds: tuple[str, ...]  # decision kinds whose options the search expands in the habit's order
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
 
@@ -196,6 +197,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         aggression=float(raw["aggression"]),
         opponent_aggression=float(raw["opponent_aggression"]),
         habit_only=_strings(raw, path, "habit_only", "search."),
+        ordered_kinds=_strings(raw, path, "ordered_kinds", "search."),
         time_cap_s=time_cap,
         weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
     )

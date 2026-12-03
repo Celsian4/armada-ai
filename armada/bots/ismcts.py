@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import random
 import time
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 
 from armada.bots.profiles import SearchConfig
@@ -35,6 +35,7 @@ HIDDEN = _Hidden()
 
 Playout = Callable[[SearchGame, Decision, random.Random], Hashable]
 Evaluate = Callable[[SearchGame, int], tuple[float, float]]
+Order = Callable[[SearchGame, Decision], Sequence[Hashable]]  # option payloads, the ones to expand first, first
 
 
 @dataclass
@@ -48,21 +49,44 @@ class Edge:
 @dataclass
 class Node:
     edges: dict[Hashable, Edge] = field(default_factory=dict)
+    order: tuple[Hashable, ...] | None = None  # expansion order, fixed on the first visit for the decider (None: decision order)
 
 
-def _select(node: Node, d: Decision, exploration: float) -> tuple[Hashable, bool]:
-    """Count availability for every legal option; return the first unvisited option (expansion) or the UCB best."""
-    edges = [node.edges.setdefault((d.player, o.payload), Edge()) for o in d.options]
+def _ordered(node: Node, g: SearchGame, d: Decision, order: Order | None) -> list[Hashable]:
+    """The decision's payloads in the node's expansion order. The node asks ``order`` once, on its first visit;
+    payloads the callback leaves out follow in decision order, foreign ones are ignored, and options a later
+    determinization adds are appended after the kept order."""
+    payloads = [o.payload for o in d.options]
+    if order is None:
+        return payloads
+    if node.order is None:
+        legal = set(payloads)
+        ranked = dict.fromkeys(p for p in order(g, d) if p in legal)
+        node.order = tuple(ranked) + tuple(p for p in payloads if p not in ranked)
+    known = set(node.order)
+    node.order += tuple(p for p in payloads if p not in known)
+    legal = set(payloads)
+    return [p for p in node.order if p in legal]
+
+
+def _select(node: Node, d: Decision, exploration: float, g: SearchGame | None = None,
+            order: Order | None = None) -> tuple[Hashable, bool]:
+    """Count availability for every legal option; return the first unvisited option in the node's order (expansion)
+    or the UCB best."""
+    payloads = _ordered(node, g, d, order)
+    for o in d.options:
+        node.edges.setdefault((d.player, o.payload), Edge())
+    edges = [node.edges[(d.player, p)] for p in payloads]
     for e in edges:
         e.available += 1
-    for o, e in zip(d.options, edges, strict=True):
+    for p, e in zip(payloads, edges, strict=True):
         if e.visits == 0:
-            return o.payload, True
+            return p, True
     best, best_score = None, -math.inf
-    for o, e in zip(d.options, edges, strict=True):
+    for p, e in zip(payloads, edges, strict=True):
         score = e.total / e.visits + exploration * math.sqrt(math.log(e.available) / e.visits)
         if score > best_score:
-            best, best_score = o.payload, score
+            best, best_score = p, score
     return best, False
 
 
@@ -76,7 +100,7 @@ def _reward(diff: float, total: float, aggression: float) -> float:
 
 
 def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Random, playout: Playout,
-             evaluate: Evaluate, player: int, aggression: tuple[float, float]) -> None:
+             evaluate: Evaluate, player: int, aggression: tuple[float, float], order: Order | None = None) -> None:
     root_round = g.round()
     cursors: list[Node | None] = list(trees)
     paths: list[list[Edge]] = [[], []]
@@ -94,7 +118,7 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
         if not selecting:
             g.apply(playout(g, d, rng))
             continue
-        payload, expanded = _select(cursors[q], d, cfg.exploration)
+        payload, expanded = _select(cursors[q], d, cfg.exploration, g, order)
         g.apply(payload)
         for p in (0, 1):
             if cursors[p] is None:
@@ -125,10 +149,11 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
 
 def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
                  rng: random.Random, playout: Playout, evaluate: Evaluate,
-                 aggression: tuple[float, float] = (0.0, 0.0)) -> tuple[dict[Hashable, int], list[Node]]:
+                 aggression: tuple[float, float] = (0.0, 0.0),
+                 order: Order | None = None) -> tuple[dict[Hashable, int], list[Node]]:
     """``search``, also returning both players' trees (for tests)."""
     trees = [Node(), Node()]
-    order: dict[Hashable, None] = {}  # root options in first-seen canonical order
+    seen: dict[Hashable, None] = {}  # root options in first-seen canonical order
     start = time.perf_counter()
     for i in range(cfg.iterations):
         if cfg.time_cap_s is not None and i > 0 and time.perf_counter() - start > cfg.time_cap_s:
@@ -138,23 +163,30 @@ def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int
         if not isinstance(d, Decision) or d.player != player:
             raise ValueError(f"root determinization is not a decision for player {player}: {d!r}")
         for o in d.options:
-            order.setdefault(o.payload)
-        _iterate(g, trees, cfg, rng, playout, evaluate, player, aggression)
+            seen.setdefault(o.payload)
+        _iterate(g, trees, cfg, rng, playout, evaluate, player, aggression, order)
     root = trees[player].edges
-    return {k: root[(player, k)].visits if (player, k) in root else 0 for k in order}, trees
+    keys = dict.fromkeys(trees[player].order or ())  # the root node's order, then any option it never saw
+    keys.update(seen)
+    return {k: root[(player, k)].visits if (player, k) in root else 0 for k in keys}, trees
 
 
 def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig, rng: random.Random,
-           playout: Playout, evaluate: Evaluate, aggression: tuple[float, float] = (0.0, 0.0)) -> dict[Hashable, int]:
+           playout: Playout, evaluate: Evaluate, aggression: tuple[float, float] = (0.0, 0.0),
+           order: Order | None = None) -> dict[Hashable, int]:
     """Run up to ``cfg.iterations`` iterations (fewer if ``cfg.time_cap_s`` runs out) and return the visit count of
-    every root option, in the root decision's option order.
+    every root option, in the root node's expansion order (the root decision's option order without ``order``).
+
+    ``order(g, d)`` ranks a decision's option payloads, best first; each node asks once, on its first visit, and
+    expands unvisited options in that order (the rest follow in decision order), so a small budget tries the
+    preferred options first and ``pick``'s first-on-ties follows it.
 
     ``root_games(rng)`` returns a fresh determinized game whose pending decision is the root decision for ``player``.
     ``playout`` answers decisions past the tree; ``evaluate(g, p)`` estimates, at a cut-off, p's earned-score
     difference and both players' earned total (once the game is over the final scores are used instead). Tree q's
     reward is its own difference plus ``aggression[q]`` (in -1..1) times the total; (0, 0) is the zero-sum search.
     """
-    return _search_trees(root_games, player, cfg, rng, playout, evaluate, aggression)[0]
+    return _search_trees(root_games, player, cfg, rng, playout, evaluate, aggression, order)[0]
 
 
 def pick(visits: dict[Hashable, int], temperature: float, rng: random.Random) -> Hashable:

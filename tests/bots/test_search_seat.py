@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from armada.bots import seats as seats_module
+from armada.bots.habits import course_ranking
 from armada.bots.profiles import BOTS_DIR, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.seats import (
@@ -265,7 +266,7 @@ def test_loaded_profile_rejects_a_real_style(small_profile):
 def test_search_gets_aggression_by_player_index(game_at, small_path, monkeypatch):
     seen = []
 
-    def spy(root, player, cfg, rng, playout, evaluate, aggression=(0.0, 0.0)):
+    def spy(root, player, cfg, rng, playout, evaluate, aggression=(0.0, 0.0), order=None):
         seen.append((player, aggression))
         return {next(iter(d.options)).payload: 1}
 
@@ -297,3 +298,28 @@ def test_opponent_playouts_use_neutral_habits(game_at, small_path, monkeypatch):
     assert {p for p, _ in calls} == {0, 1}
     for player, cfg in calls:
         assert cfg == (seat.profile.habits if player == d.player else seat.neutral_habits)
+
+
+def _profile_with(tmp_path, **changes):
+    text = (BOTS_DIR / "beginner.toml").read_text()
+    lines = [f"{k} = {changes[k]}" if (k := ln.split("=")[0].strip()) in changes else ln for ln in text.splitlines()]
+    (tmp_path / "ordered.toml").write_text("\n".join(lines) + "\n")
+    shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
+    return load_profile(tmp_path / "ordered.toml")
+
+
+def test_beginner_orders_course():
+    assert "course" in load_profile("beginner").search.ordered_kinds
+
+
+def test_seat_orders_course_by_habit(game_at, tmp_path):
+    iterations = 1
+    profile = _profile_with(tmp_path, iterations=iterations, ordered_kinds='["course"]')
+    assert profile.search.iterations == iterations
+    assert profile.search.ordered_kinds == ("course",)
+    for seed in range(3):
+        g, d = game_at("course", seed)
+        seat = SearchSeat(seed, profile)
+        seat.begin_game(g.ctx, d.player)
+        want = course_ranking(g, d, profile.habits)[0]
+        assert seat.choose(observe(g, d.player), d) == want

@@ -245,3 +245,89 @@ def test_pick_samples_proportionally():
 
 def test_pick_low_temperature_does_not_overflow():
     assert pick({"a": BUDGET, "b": BUDGET - 1}, 1e-3, random.Random(0)) in ("a", "b")
+
+
+# ---- option order ----
+
+class ManyOptionsGame:
+    """One decision for player 0 among ``payloads``; option ``i`` scores ``rewards[i]`` (in reward_scale units)."""
+
+    def __init__(self, payloads, rewards):
+        self.payloads, self.rewards, self.moves = tuple(payloads), dict(zip(payloads, rewards, strict=True)), []
+
+    def clone(self):
+        c = object.__new__(type(self))
+        c.__dict__ = {k: list(v) if isinstance(v, list) else v for k, v in self.__dict__.items()}
+        return c
+
+    def pending(self):
+        from armada.engine.steps import Decision, Option
+        if self.moves:
+            return None
+        return Decision(0, "many", "many", tuple(Option(p, p) for p in self.payloads))
+
+    def apply(self, payload):
+        self.moves.append(payload)
+
+    def resolve_chance(self):
+        raise AssertionError("no chance here")
+
+    def round(self):
+        return 0
+
+    def scores(self):
+        return (self.rewards[self.moves[0]] * UNIT, 0.0)
+
+
+OPTIONS = tuple(f"o{i}" for i in range(10))
+
+
+def _many(order, iterations, rewards=None):
+    rewards = rewards or [0.0] * len(OPTIONS)
+    return search(lambda r: ManyOptionsGame(OPTIONS, rewards), 0, cfg(iterations=iterations, temperature=0),
+                  random.Random(0), first_option, zero_eval, order=order)
+
+
+def test_order_none_is_bit_identical():
+    explicit = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET), random.Random(0), first_option,
+                      zero_eval, order=None)
+    default = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET), random.Random(0), first_option,
+                     zero_eval)
+    assert explicit == default
+    assert list(default) == ["a", "b"]
+    assert _many(None, 3) == dict.fromkeys(OPTIONS, 0) | {"o0": 1, "o1": 1, "o2": 1}
+
+
+def test_expansion_follows_order_with_few_iterations():
+    iterations = 3
+    v = _many(lambda g, d: [o.payload for o in reversed(d.options)], iterations)
+    assert list(v) == list(reversed(OPTIONS))
+    assert [k for k, n in v.items() if n] == list(reversed(OPTIONS))[:iterations]
+    assert pick(v, 0, random.Random(0)) == OPTIONS[-1]
+
+
+def test_order_with_unknown_and_missing_payloads():
+    half = list(OPTIONS[len(OPTIONS) // 2:])[::-1]
+    v = _many(lambda g, d: ["foreign", *half], len(OPTIONS))
+    assert set(v) == set(OPTIONS)
+    assert all(n == 1 for n in v.values())
+    assert list(v)[:len(half)] == half
+    assert list(v)[len(half):] == list(OPTIONS[:len(OPTIONS) // 2])
+
+
+def test_order_does_not_override_visits():
+    winner = OPTIONS[0]
+    rewards = [1.0] + [0.0] * (len(OPTIONS) - 1)
+    v = _many(lambda g, d: [o.payload for o in reversed(d.options)], BUDGET, rewards)
+    assert pick(v, 0, random.Random(0)) == winner
+
+
+def test_node_asks_the_order_once():
+    calls = []
+
+    def order(g, d):
+        calls.append(d.kind)
+        return [o.payload for o in reversed(d.options)]
+
+    _many(order, len(OPTIONS) * 2)
+    assert len(calls) == 1

@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from armada.bots.habits import (
+    course_ranking,
     RULES,
     _edge_gap,
     _wanted_dial,
@@ -369,6 +370,16 @@ def test_course_moves_toward_enemy(game_at):
         c.apply(p)
         advance_past_move(c, uid)
         assert nearest_enemy_distance(c, uid) <= before
+
+
+def test_course_ranking_first_is_course_choice(game_at):
+    cfg = load_habits()
+    for seed in range(3):
+        g, d = game_at("course", seed=seed)
+        ranking = course_ranking(g, d, cfg)
+        assert sorted(map(repr, ranking)) == sorted(repr(o.payload) for o in d.options)
+        assert len(ranking) == len(d.options)
+        assert ranking[0] == ask(g, d)
 
 
 def test_course_all_bad_still_answers(game_at):

@@ -327,11 +327,17 @@ def add_yaw(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random
         NO_YAW if NO_YAW in payloads else _first(decision))
 
 
-def course(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """The course whose end position scores best (one-step lookahead); the first of equals."""
+def course_ranking(game: Game, decision: Decision, cfg: HabitConfig) -> list[Hashable]:
+    """Every course payload, best end position first (one-step lookahead); equals stay in option order."""
     uid = _context(decision)["ship"]
     scores = [_course_score(game, uid, o.payload, cfg) for o in decision.options]
-    return decision.options[scores.index(max(scores))].payload
+    best_first = sorted(range(len(scores)), key=lambda i: -scores[i])  # stable: ties keep option order
+    return [decision.options[i].payload for i in best_first]
+
+
+def course(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """The course whose end position scores best (one-step lookahead); the first of equals."""
+    return course_ranking(game, decision, cfg)[0]
 
 
 def overlap_closest(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
@@ -393,6 +399,10 @@ RULES: dict[str, Rule] = {
     "attack_target": attack_target,
     "defending_zone": defending_zone,
 }
+
+
+# decision kinds whose habit can rank every option, best first (the search expands in that order)
+KIND_RANKINGS: dict[str, Callable[[Game, Decision, HabitConfig], list[Hashable]]] = {"course": course_ranking}
 
 
 def habit_choice(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
