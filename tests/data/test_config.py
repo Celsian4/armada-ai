@@ -75,7 +75,7 @@ def test_load_performance():
     from armada.data.config import load_performance
 
     p = load_performance()
-    assert p.modules == ("primitives", "shapes", "arcs", "ranges", "sight", "overlap", "maneuver")
+    assert p.modules == ("primitives", "arcs", "ranges", "sight", "overlap", "maneuver")
     assert "batch" not in p.modules
     assert p.extra_compile_args == ("-ffp-contract=off",)
     assert p.forbidden_flags == ("-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on")

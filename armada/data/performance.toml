@@ -1,6 +1,7 @@
 # Build and cache settings for the opt-in compiled geometry (docs/superpowers/specs/2026-12-03-fast-geometry-design.md).
 [build]
-modules = ["primitives", "shapes", "arcs", "ranges", "sight", "overlap", "maneuver"]
+# "shapes" is left interpreted: compiling it made games ~13 s slower (its cached_property classes are used heavily from interpreted code).
+modules = ["primitives", "arcs", "ranges", "sight", "overlap", "maneuver"]
 extra_compile_args = ["-ffp-contract=off"]
 forbidden_flags = ["-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on"]
 refuse_platforms = []          # e.g. ["darwin-arm64"] if parity cannot be fixed there (spec 5.6)

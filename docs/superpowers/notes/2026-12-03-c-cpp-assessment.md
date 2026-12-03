@@ -41,8 +41,11 @@ configurations: `96e07597699c6ab6...` (same prefix as the spike).
 |---|---|---|
 | Pure, no cache | 56.1 s | 1.00x |
 | Pure + cache | 41.9 s | 1.34x |
-| Compiled, no cache | 41.2 s | 1.36x |
-| Compiled + cache | 37.6 s | 1.49x |
+| Compiled (6 modules, shapes interpreted), no cache | 30.9 s | 1.82x |
+| Compiled (6 modules, shapes interpreted) + cache | 26.7 s | 2.10x |
+| Compiled, all 7 modules, no cache (for the record) | 41.2 s | 1.36x |
+| Compiled, all 7 modules + cache (for the record) | 37.6 s | 1.49x |
 
-The full compiled build (all 7 modules, `-ffp-contract=off`) is slower than the spike's primitives+arcs-only build
-(30.3 s vs pure 53.5 s); the remaining modules' type checks and boundary conversions apparently cost more than they save.
+`shapes` is left interpreted: compiling it made games about 13 s slower (its `cached_property` classes are used
+heavily from interpreted code). The default module list in `armada/data/performance.toml` therefore has six modules.
+Hash was identical (`96e07597...`) with and without `shapes`.
