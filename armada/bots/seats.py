@@ -112,7 +112,8 @@ class SearchSeat:
             return self.policy(g.game, d, habits if d.player == obs.player else neutral, rng)
 
         def evaluate(g: EngineSearchGame, p: int) -> tuple[float, float]:
-            return self.evaluator(g.game, p, s.weights)  # search divides by reward_scale
+            # the search divides by reward_scale
+            return self.evaluator(g.game, p, s.weights, escape_command=habits.escape_command)
 
         aggression = [s.opponent_aggression, s.opponent_aggression]  # indexed by player
         aggression[obs.player] = s.aggression

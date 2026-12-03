@@ -35,3 +35,7 @@ threat = 2.0                      # credit per point of expected damage (in flee
                                   # 0.5: 2/20; 1.0: 12/20; 2.0: 17/20; 3.0: 16/20. At 2.0: beats random 6-0 (+42.7 over
                                   # 6 games) and the habit bot 14-6 (+22.1 over 20; 3.0 drew 10-10, +9.2); 315 ms mean
                                   # per searched decision (264 ms without it)
+trapped = 1.0                     # first guess, to be tuned (Task 5): fraction of a ship's points its owner loses when no
+                                  # course next round keeps it on the table, even with a navigate
+needs_navigate = 0.5              # first guess, to be tuned (Task 5): same, when only a navigate would keep it on; not
+                                  # charged when the ship holds a navigate dial or token

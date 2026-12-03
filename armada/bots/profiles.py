@@ -34,6 +34,7 @@ class HabitConfig:
     dial_far: str
     dial_near: str
     dial_repair: str
+    escape_command: str  # command the evaluator assumes a ship uses to turn back from the table edge (navigate)
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         _typed(raw, path, key, float)
     for key in ("pass_when_nothing_useful", "use_yaw"):
         _typed(raw, path, key, bool)
-    for key in ("dial_far", "dial_near", "dial_repair"):
+    for key in ("dial_far", "dial_near", "dial_repair", "escape_command"):
         _typed(raw, path, key, str)
     if raw["engage_distance_band"] < 0:
         raise ValueError(f"{path}: key 'engage_distance_band' must be >= 0")
@@ -147,6 +148,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         dial_far=raw["dial_far"],
         dial_near=raw["dial_near"],
         dial_repair=raw["dial_repair"],
+        escape_command=raw["escape_command"],
     )
 
 

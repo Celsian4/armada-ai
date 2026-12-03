@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from armada.bots.escape import Escape, escape_level, navigate_ready
 from armada.bots.habits import die_expected_damage
 from armada.rules.flow.attack import _battery, _dice_at, targets
 
@@ -54,14 +55,36 @@ def _threats(game: Game, weights: Mapping[str, float]) -> tuple[float, float]:
     return threat(game) if weights["threat"] else (0.0, 0.0)
 
 
+def _escape_costs(game: Game, weights: Mapping[str, float], command: str | None) -> tuple[float, float]:
+    """Points each player's surviving ships are charged for being unable to stay on the table next round: ``trapped``
+    weight times the points of a ship no course (navigate included) keeps on, ``needs_navigate`` weight times those of
+    a ship only a navigate would save and that has none ready. Zeros when ``command`` is None or both weights are 0."""
+    cost = [0.0, 0.0]
+    if command is None or not (weights["trapped"] or weights["needs_navigate"]):
+        return cost[0], cost[1]
+    ctx = game.ctx
+    for ship in game.state.ships:
+        if ship.destroyed:
+            continue
+        level = escape_level(ctx, ship, command)
+        if level is Escape.TRAPPED:
+            cost[ship.owner] += weights["trapped"] * ctx.cards[ship.card_id].points
+        elif level is Escape.NEEDS_NAVIGATE and not navigate_ready(ship, command):
+            cost[ship.owner] += weights["needs_navigate"] * ctx.cards[ship.card_id].points
+    return cost[0], cost[1]
+
+
 def material(game: Game, player: int, weights: Mapping[str, float],
-             threats: tuple[float, float] | None = None) -> float:
+             threats: tuple[float, float] | None = None, escape_command: str | None = None,
+             escapes: tuple[float, float] | None = None) -> float:
     """Raw score difference, plus weighted damage and shield losses of surviving ships, plus the weighted difference
-    of the two sides' ``threat`` (pass ``threats`` when already worked out).
+    of the two sides' ``threat`` (pass ``threats`` when already worked out), minus the escape cost of the player's
+    ships plus that of the other side's (see ``_escape_costs``; pass ``escapes`` when already worked out).
 
     Destroyed ships are left out of the damage and shield terms: their points are already in the score.
     """
     t = _threats(game, weights) if threats is None else threats
+    x = _escape_costs(game, weights, escape_command) if escapes is None else escapes
     cards = game.ctx.cards
     scores = game.result().scores
     damage = 0.0
@@ -74,17 +97,19 @@ def material(game: Game, player: int, weights: Mapping[str, float],
         damage += sign * card.points * (len(ship.faceup) + len(ship.facedown)) / card.hull
         shields += sign * sum(full - ship.shields[zone] for zone, full in card.shields.items())
     return (scores[player] - scores[1 - player] + weights["damage"] * damage + weights["shields"] * shields
-            + weights["threat"] * (t[player] - t[1 - player]))
+            + weights["threat"] * (t[player] - t[1 - player]) - x[player] + x[1 - player])
 
 
-def earned(game: Game, weights: Mapping[str, float],
-           threats: tuple[float, float] | None = None) -> tuple[float, float]:
+def earned(game: Game, weights: Mapping[str, float], threats: tuple[float, float] | None = None,
+           escape_command: str | None = None, escapes: tuple[float, float] | None = None) -> tuple[float, float]:
     """Each player's score, plus weighted damage and shield losses it has inflicted on the other side's surviving
-    ships, plus its weighted ``threat`` (pass ``threats`` when already worked out).
+    ships, plus its weighted ``threat`` (pass ``threats`` when already worked out), minus the escape cost of its own
+    ships (see ``_escape_costs``; pass ``escapes`` when already worked out).
 
     Destroyed ships are left out of the credit: their points are already in the score.
     """
     t = _threats(game, weights) if threats is None else threats
+    x = _escape_costs(game, weights, escape_command) if escapes is None else escapes
     cards = game.ctx.cards
     scores = game.result().scores
     damage = [0.0, 0.0]
@@ -96,25 +121,28 @@ def earned(game: Game, weights: Mapping[str, float],
         earner = 1 - ship.owner
         damage[earner] += card.points * (len(ship.faceup) + len(ship.facedown)) / card.hull
         shields[earner] += sum(full - ship.shields[zone] for zone, full in card.shields.items())
-    e0, e1 = (scores[p] + weights["damage"] * damage[p] + weights["shields"] * shields[p] + weights["threat"] * t[p]
+    e0, e1 = (scores[p] + weights["damage"] * damage[p] + weights["shields"] * shields[p] + weights["threat"] * t[p] - x[p]
               for p in (0, 1))
     return e0, e1
 
 
-def material_rating(game: Game, player: int, weights: Mapping[str, float]) -> tuple[float, float]:
-    """``material`` for ``player``, and the total both players have ``earned``; ``threat`` is worked out once."""
+def material_rating(game: Game, player: int, weights: Mapping[str, float],
+                    escape_command: str | None = None) -> tuple[float, float]:
+    """``material`` for ``player``, and the total both players have ``earned``; ``threat`` and the escape costs are
+    worked out once. ``escape_command`` None skips the escape terms."""
     t = _threats(game, weights)
-    e0, e1 = earned(game, weights, t)
-    return material(game, player, weights, t), e0 + e1
+    x = _escape_costs(game, weights, escape_command)
+    e0, e1 = earned(game, weights, t, escapes=x)
+    return material(game, player, weights, t, escapes=x), e0 + e1
 
 
-EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], tuple[float, float]]] = {
+EVALUATORS: dict[str, Callable[..., tuple[float, float]]] = {
     "material": material_rating,
 }
 
 
 # The weight names each evaluator reads; a profile's [search.weights] must have exactly these keys.
-EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": ("damage", "shields", "threat")}
+EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": ("damage", "shields", "threat", "trapped", "needs_navigate")}
 
 
 def check_weights(name: str, weights: Mapping[str, float]) -> None:
@@ -126,7 +154,7 @@ def check_weights(name: str, weights: Mapping[str, float]) -> None:
         raise ValueError(f"evaluator {name!r} weights: {', '.join(parts)}; it takes exactly {sorted(wanted)}")
 
 
-def get_evaluator(name: str) -> Callable[[Game, int, Mapping[str, float]], tuple[float, float]]:
+def get_evaluator(name: str) -> Callable[..., tuple[float, float]]:
     try:
         return EVALUATORS[name]
     except KeyError:

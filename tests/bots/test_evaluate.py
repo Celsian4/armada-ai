@@ -14,6 +14,7 @@ from armada.bots.evaluate import (
     material_rating,
     threat,
 )
+from armada.bots.escape import Escape, escape_level
 from armada.bots.habits import die_expected_damage
 from armada.bots.profiles import load_profile
 from armada.engine.setup import new_game
@@ -21,6 +22,7 @@ from armada.geometry.primitives import Pose
 from armada.scenarios.scenario import load_scenario
 
 W = load_profile("beginner").search.weights
+COMMAND = load_profile("beginner").habits.escape_command
 SEED = 3
 
 
@@ -148,3 +150,76 @@ def test_check_weights_names_missing_and_unknown_keys():
         check_weights("material", {k: 1.0 for k in keys[1:]})
     with pytest.raises(ValueError, match="unknown.*bogus"):
         check_weights("material", {**{k: 1.0 for k in keys}, "bogus": 1.0})
+
+
+def _place(g, ship, gap_mm, speed, level):
+    """Put ``ship`` heading +x with its nose ``gap_mm`` short of the +x edge, at ``speed``; check it grades ``level``."""
+    ctx = g.ctx
+    x = ctx.play_area.width_mm - gap_mm - ctx.shapes[ship.card_id].length_mm / 2
+    ship.pose = ship.pose._replace(x=x, y=ctx.play_area.depth_mm / 2, heading=0.0)
+    ship.speed = speed
+    assert escape_level(ctx, ship, COMMAND) is level
+
+
+def _trapped(g, owner):
+    ship = _ship(g, owner)
+    _place(g, ship, 10.0, max(g.ctx.cards[ship.card_id].speed_chart), Escape.TRAPPED)
+    return ship
+
+
+def _needs_navigate(g, owner):
+    ship = _ship(g, owner)
+    _place(g, ship, 200.0, max(g.ctx.cards[ship.card_id].speed_chart),
+           Escape.NEEDS_NAVIGATE)
+    return ship
+
+
+def _with(weights, **kw):
+    return {**weights, **kw}
+
+
+def test_trapped_ship_costs_its_owner(game):
+    g = game.clone()
+    ship = _trapped(g, 0)
+    off, on = _with(W, trapped=0.0, needs_navigate=0.0), _with(W, needs_navigate=0.0)
+    cost = W["trapped"] * _pts(g, ship)
+    assert cost > 0
+    assert earned(g, on, escape_command=COMMAND)[1] == pytest.approx(earned(g, off, escape_command=COMMAND)[1])
+    assert earned(g, off, escape_command=COMMAND)[0] - earned(g, on, escape_command=COMMAND)[0] == pytest.approx(cost)
+    assert material(g, 0, off, escape_command=COMMAND) - material(g, 0, on, escape_command=COMMAND) == pytest.approx(cost)
+    assert material(g, 1, on, escape_command=COMMAND) - material(g, 1, off, escape_command=COMMAND) == pytest.approx(cost)
+    assert earned(g, on)[0] == earned(g, off)[0]  # no command: the escape terms are skipped
+
+
+def test_needs_navigate_penalty_skipped_with_navigate_ready(game):
+    g = game.clone()
+    ship = _needs_navigate(g, 1)
+    off, on = _with(W, trapped=0.0, needs_navigate=0.0), _with(W, trapped=0.0)
+    cost = W["needs_navigate"] * _pts(g, ship)
+    assert cost > 0
+    assert earned(g, off, escape_command=COMMAND)[1] - earned(g, on, escape_command=COMMAND)[1] == pytest.approx(cost)
+    ship.command_tokens.append(COMMAND)
+    assert earned(g, off, escape_command=COMMAND) == pytest.approx(earned(g, on, escape_command=COMMAND))
+
+
+def test_destroyed_ship_has_no_escape_penalty(game):
+    g = game.clone()
+    ship = _trapped(g, 0)
+    ship.destroyed = True
+    off = _with(W, trapped=0.0, needs_navigate=0.0)
+    assert earned(g, W, escape_command=COMMAND) == earned(g, off, escape_command=COMMAND)
+    assert material(g, 0, W, escape_command=COMMAND) == material(g, 0, off, escape_command=COMMAND)
+
+
+def test_zero_escape_weights_match_old_values(game):
+    g = game.clone()
+    _trapped(g, 0)
+    _needs_navigate(g, 1)
+    off = _with(W, trapped=0.0, needs_navigate=0.0)
+    assert material_rating(g, 0, off, escape_command=COMMAND) == material_rating(g, 0, off)
+    assert material_rating(g, 0, off)[0] == pytest.approx(material(g, 0, off))
+    assert material_rating(g, 0, W)[0] != material_rating(g, 0, W, escape_command=COMMAND)[0]
+
+
+def test_evaluator_declares_escape_weights():
+    assert EVALUATOR_WEIGHTS["material"][-2:] == ("trapped", "needs_navigate")

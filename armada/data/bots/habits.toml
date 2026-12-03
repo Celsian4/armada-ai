@@ -17,3 +17,4 @@ pass_when_nothing_useful = true   # pass the activation instead of choosing a po
 dial_far = "navigate"             # command dial while the closest enemy is out of range
 dial_near = "concentrate_fire"    # command dial once an enemy is in range
 dial_repair = "repair"            # command dial when shields are low
+escape_command = "navigate"       # command the search evaluator counts on to turn a ship away from the table edge

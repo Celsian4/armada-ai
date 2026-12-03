@@ -116,3 +116,15 @@ def test_aggression_out_of_range_rejected(tmp_path, key, value):
 def test_extreme_aggression_allowed(tmp_path, value):
     bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.M))
     assert load_profile(bad).search.aggression == value
+
+
+def test_escape_command_is_read_and_checked(tmp_path):
+    assert load_habits().escape_command == "navigate"
+    bad = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad.write_text(good.replace('escape_command = "navigate"', ""))
+    with pytest.raises(ValueError, match="escape_command"):
+        load_habits(bad)
+    bad.write_text(good.replace('escape_command = "navigate"', "escape_command = 3"))
+    with pytest.raises(ValueError, match="escape_command"):
+        load_habits(bad)
