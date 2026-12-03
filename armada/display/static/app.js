@@ -906,6 +906,7 @@ function buildStaticControls() {
 async function init() {
   const opts = await api("/api/options");
   S.options = opts;
+  $("geometry").textContent = `geometry: ${opts.geometry}`;
   S.config = opts.config;
   S.overlays = { ...opts.config.overlays };
   applyConfigStyle(S.config);

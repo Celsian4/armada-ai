@@ -18,6 +18,7 @@ from armada.display.server import make_server
 from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Chance, Decision
+from armada.geometry import compiled
 from armada.rules.flow.maneuver import COURSE
 from armada.seats.registry import HUMAN, seat_names, seat_styles
 
@@ -75,6 +76,11 @@ def run_to_human(srv, view=0):
         _, out = call(srv, "/api/advance", {"view": view})
         if out["scene"]["waiting_for_human"]:
             return out
+
+
+def test_options_report_geometry(server):
+    _, opts = call(server, "/api/options")
+    assert opts["geometry"] == ("compiled" if compiled() else "pure")
 
 
 def test_new_advance_state_round_trip(server):

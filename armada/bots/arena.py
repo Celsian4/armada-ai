@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from armada.engine.game import Game
 from armada.engine.records import replay
+from armada.geometry import compiled
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat, split_seat, validate_seat_name
 from armada.seats.runner import DEFAULT_RULESET, play
@@ -88,6 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _check(name)
         except ValueError as e:
             ap.error(str(e))
+    print(f"geometry: {'compiled' if compiled() else 'pure'}")
     r = arena(args.seat_a, args.seat_b, args.games, args.seed, args.scenario)
     print(f"{r.seats[0]} vs {r.seats[1]}: {r.games} games, wins {r.wins[0]}-{r.wins[1]}, "
           f"{r.seats[0]} win rate {r.wins[0] / r.games:.2f}, mean margin {r.mean_margin_a:+.1f}")

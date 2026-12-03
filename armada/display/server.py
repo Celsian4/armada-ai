@@ -23,6 +23,7 @@ from armada.display.scene import ALL, scene
 from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Decision
+from armada.geometry import compiled
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import RulesetError
 from armada.scenarios import scenario as _scenario_module
@@ -133,7 +134,8 @@ def _options(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     c = srv.config
     seats = seat_names()
     styles = {name: [list(choice) for choice in seat_styles(name)] for name in seats}
-    return {"scenarios": scenario_names(), "rulesets": ruleset_ids(), "seats": seats,
+    return {"geometry": "compiled" if compiled() else "pure",
+            "scenarios": scenario_names(), "rulesets": ruleset_ids(), "seats": seats,
             "styles": {name: choices for name, choices in styles.items() if choices},
             "config": {**c.page, "playback_speeds": list(c.playback_speeds),
                        "follow_deciding_human": c.follow_deciding_human}}
