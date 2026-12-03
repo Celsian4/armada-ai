@@ -24,7 +24,7 @@
 
 1. A ship already at speed 0, or whose speed chart lacks `speed + by`: the check must not index a missing chart row; expected `FREE` at speed 0, and only legal speeds tried. (Task 1 test.)
 2. A destroyed ship: evaluator and habits must skip it (it is already scored). (Task 2 test.)
-3. A ruleset without `command.navigate` (or a renamed escape command): the check degrades to `FREE`/`TRAPPED` with no navigate tier, and profile loading names the problem only if the configured command is missing from `ruleset.rules.commands`. (Task 1 test.)
+3. A ruleset without `command.navigate` (or a renamed escape command): the check degrades to `FREE`/`TRAPPED` with no navigate tier instead of failing. (Task 1 test.)
 4. An ordering callback that returns options not in the decision, or misses some: the search must still offer every legal option exactly once. (Task 4 test.)
 5. A decision with fewer options than iterations: ordering must not change which option wins when visits differ, only ties and the expansion sequence. (Task 4 test.)
 
