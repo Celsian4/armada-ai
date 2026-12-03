@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib.machinery
+import importlib.metadata
 import json
 import os
+import platform
 import sys
 import warnings
 from pathlib import Path
@@ -32,28 +34,74 @@ def source_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _build_is_current(build: Path) -> bool:
+_REFUSED = "compiling is disabled for this platform"
+
+
+def platform_tag() -> str:
+    return f"{sys.platform}-{platform.machine()}"
+
+
+def mypy_version() -> str | None:
+    """The installed mypy (which provides mypyc), or None when it is not installed."""
+    try:
+        return importlib.metadata.version("mypy")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def build_facts() -> dict[str, object]:
+    """What a build depends on besides its sources; recorded in manifest.json and checked at load."""
+    from armada.data.config import load_performance
+
+    return {
+        "platform": platform_tag(),
+        "python": sys.version,
+        "extra_compile_args": list(load_performance().extra_compile_args),
+        "mypy": mypy_version(),
+    }
+
+
+def _stale_reason(build: Path) -> str | None:
+    """None when the build matches this checkout and interpreter, else why it must not be loaded."""
+    from armada.data.config import load_performance
+
+    if platform_tag() in load_performance().refuse_platforms:
+        return f"{_REFUSED} ({platform_tag()}, see armada/data/performance.toml)"
     try:
         manifest = json.loads((build / "manifest.json").read_text())
         sources = manifest["sources"]
-        if manifest["python"] != sys.version or not sources:
-            return False
-        return all(source_hash(_HERE / name) == digest for name, digest in sources.items())
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
+        if not sources:
+            return "manifest lists no sources"
+        changed = [name for name, digest in sources.items() if source_hash(_HERE / name) != digest]
+        if changed:
+            return "sources changed since the build: " + ", ".join(changed)
+        for key, current in build_facts().items():
+            if key == "mypy" and current is None:
+                continue  # mypy is only needed to build; without it we cannot compare
+            if manifest.get(key) != current:
+                return f"built for {key} {manifest.get(key)!r}, now {current!r}"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"unreadable manifest ({e})"
+    return None
+
+
+def _build_is_current(build: Path) -> bool:
+    return _stale_reason(build) is None
 
 
 def _choose() -> None:
     build = build_dir()
     if os.environ.get("ARMADA_PURE_GEOMETRY") == "1" or not (build / "manifest.json").exists():
         return
-    if _build_is_current(build):
+    reason = _stale_reason(build)
+    if reason is None:
         __path__.insert(0, str(build))  # the compiled module files shadow the .py sources
         sys.path.append(str(build))  # mypyc's shared group library is a top-level module
     else:
         warnings.warn(
-            f"compiled geometry in {build} is stale (sources or Python changed); using pure Python. "
-            "Run python -m armada.build_fast (or python -m armada.build_fast --clean)",
+            f"compiled geometry in {build} is stale or not usable here ({reason}); using pure Python. "
+            "Run python -m armada.build_fast --clean"
+            + ("" if reason.startswith(_REFUSED) else " (or python -m armada.build_fast to rebuild)"),
             StaleGeometryBuildWarning,
             stacklevel=2,
         )

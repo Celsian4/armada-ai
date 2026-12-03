@@ -42,6 +42,42 @@ def test_stale_manifest_falls_back_to_pure(tmp_path):
     assert "armada.build_fast" in out.stderr
 
 
+def _matching_manifest(**overrides: object) -> dict[str, object]:
+    import armada.geometry as g
+
+    geometry = REPO / "armada" / "geometry"
+    sources = {f"{m}.py": g.source_hash(geometry / f"{m}.py") for m in ("primitives", "arcs")}
+    return {"sources": sources, **g.build_facts(), **overrides}
+
+
+def test_matching_manifest_is_accepted(tmp_path):
+    # Control for the mismatch tests below: a fully matching manifest gives no warning (and, with no
+    # extension files in the folder, the .py modules still load).
+    (tmp_path / "manifest.json").write_text(json.dumps(_matching_manifest()))
+    out = _probe(ARMADA_GEOMETRY_BUILD_DIR=str(tmp_path))
+    assert json.loads(out.stdout) is False
+    assert "StaleGeometryBuildWarning" not in out.stderr
+
+
+@pytest.mark.parametrize("field, value", [
+    ("python", "other"),
+    ("platform", "other-arch"),
+    ("extra_compile_args", ["-O0"]),
+    ("mypy", "0.0.0"),
+])
+def test_foreign_build_falls_back_to_pure(tmp_path, field, value):
+    import armada.geometry as g
+
+    if field == "mypy" and g.mypy_version() is None:
+        pytest.skip("mypy is not installed, so its version is not compared")
+    (tmp_path / "manifest.json").write_text(json.dumps(_matching_manifest(**{field: value})))
+    out = _probe(ARMADA_GEOMETRY_BUILD_DIR=str(tmp_path))
+    assert json.loads(out.stdout) is False
+    assert "StaleGeometryBuildWarning" in out.stderr
+    assert field in out.stderr
+    assert "armada.build_fast" in out.stderr
+
+
 def test_env_forces_pure():
     import armada.geometry as g
 
@@ -76,3 +112,42 @@ def test_build_without_mypy_exits_cleanly(tmp_path, monkeypatch, capsys):
     assert build_fast.main([]) == 1
     assert ".[fast]" in capsys.readouterr().out
     assert not build.exists()
+
+
+def test_build_refuses_unparsable_cflags(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ARMADA_GEOMETRY_BUILD_DIR", str(tmp_path / "_build"))
+    monkeypatch.setenv("CFLAGS", "-O2 '-unterminated")
+    assert build_fast.main([]) == 1
+    assert "CFLAGS" in capsys.readouterr().out
+    assert not (tmp_path / "_build").exists()
+
+
+def test_failed_compile_leaves_build_untouched(tmp_path, monkeypatch, capsys):
+    build = tmp_path / "_build"
+    build.mkdir()
+    (build / "manifest.json").write_text("{}")
+    before = _snapshot(build)
+    monkeypatch.setenv("ARMADA_GEOMETRY_BUILD_DIR", str(build))
+    monkeypatch.delenv("CFLAGS", raising=False)
+    monkeypatch.delenv("CPPFLAGS", raising=False)
+    monkeypatch.setattr(build_fast, "_mypyc_available", lambda: True)
+    monkeypatch.setattr(build_fast, "_compiler_available", lambda: True)
+
+    def boom(perf, work):
+        raise RuntimeError("compiler exploded")
+
+    monkeypatch.setattr(build_fast, "_compile", boom)
+    assert build_fast.main([]) == 1
+    assert "compiler exploded" in capsys.readouterr().out
+    assert _snapshot(build) == before
+    assert not (tmp_path / "_build.tmp").exists()
+
+
+def test_clean_removes_leftover_staging(tmp_path, monkeypatch):
+    build = tmp_path / "_build"
+    for d in (build, tmp_path / "_build.tmp"):
+        d.mkdir()
+        (d / "x.so").write_text("")
+    monkeypatch.setenv("ARMADA_GEOMETRY_BUILD_DIR", str(build))
+    assert build_fast.main(["--clean"]) == 0
+    assert list(tmp_path.iterdir()) == []
