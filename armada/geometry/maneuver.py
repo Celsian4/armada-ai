@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Literal
+from typing import Literal, cast
 
 from armada.data.config import ManeuverTool
 
@@ -63,23 +63,23 @@ def _check(speed: int, clicks: tuple[int, ...], tool: ManeuverTool) -> None:
         raise ValueError(f"the tool has no joint for speed {speed}")
 
 
-def final_pose(placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side, tool: ManeuverTool) -> Pose:
+def final_pose(placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side | None, tool: ManeuverTool) -> Pose:
     _check(speed, clicks, tool)
     if speed == 0:
         return placed.pose
-    g0 = guide_offset(placed.shape, tool, side)
+    g0 = guide_offset(placed.shape, tool, cast(Side, side))
     final_guides = placed.pose.compose(g0).compose(guide_frames(tool, clicks)[-1])
     return final_guides.compose(g0.inverse())
 
 
 def tool_footprint(
-    placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side, tool: ManeuverTool
+    placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side | None, tool: ManeuverTool
 ) -> tuple[Polygon, ...]:
     """Rectangles covered by the tool up to the final joint, in world coordinates."""
     _check(speed, clicks, tool)
     if speed == 0:
         return ()
-    world_g0 = placed.pose.compose(guide_offset(placed.shape, tool, side))
+    world_g0 = placed.pose.compose(guide_offset(placed.shape, tool, cast(Side, side)))
     frames = guide_frames(tool, clicks)
     half_w = tool.segment_width_mm / 2
     lengths = (tool.start_length_mm, *tool.segment_lengths_mm[: speed - 1])
@@ -92,7 +92,7 @@ def tool_footprint(
 
 
 def tool_overlaps_final(
-    placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side, tool: ManeuverTool, eps: float
+    placed: PlacedShip, speed: int, clicks: tuple[int, ...], side: Side | None, tool: ManeuverTool, eps: float
 ) -> bool:
     """True if the ship's final base would overlap the tool, so the other side must be used."""
     end = PlacedShip(placed.shape, final_pose(placed, speed, clicks, side, tool))

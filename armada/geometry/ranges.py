@@ -75,11 +75,11 @@ def component_distance(a: Component, b: Component) -> float:
         for pb in component_parts(b):
             if pa[0] == "poly" and pb[0] == "poly":
                 d = polygon_distance(pa[1], pb[1])
-            elif pa[0] == "poly":
+            elif pa[0] == "poly" and pb[0] == "circle":
                 d = circle_polygon_distance(pb[1], pb[2], pa[1])
-            elif pb[0] == "poly":
+            elif pb[0] == "poly" and pa[0] == "circle":
                 d = circle_polygon_distance(pa[1], pa[2], pb[1])
-            else:
+            elif pa[0] == "circle" and pb[0] == "circle":
                 d = max(0.0, math.dist(pa[1], pb[1]) - pa[2] - pb[2])
             if d < best:
                 best = d

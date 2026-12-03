@@ -51,7 +51,11 @@ def line_of_sight(
     """
     defender, defending_zone = (None, None) if isinstance(target, PlacedSquadron) else target
     a = _point(attacker, attacker_zone)
-    b = target.centre if isinstance(target, PlacedSquadron) else defender.targeting[defending_zone]
+    if isinstance(target, PlacedSquadron):
+        b = target.centre
+    else:
+        assert defender is not None and defending_zone is not None
+        b = defender.targeting[defending_zone]
 
     if defender is not None:
         for z, poly in defender.zones.items():

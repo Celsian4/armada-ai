@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Literal
 
 from armada.data.config import Measurements, ObstacleSpec, ShipGeometry
 
@@ -273,7 +274,7 @@ class Obstacle:
 
 
 Component = PlacedShip | PlacedSquadron | Obstacle
-Part = tuple[str, Polygon] | tuple[str, Point, float]  # ("poly", polygon) or ("circle", centre, radius)
+Part = tuple[Literal["poly"], Polygon] | tuple[Literal["circle"], Point, float]  # ("poly", polygon) or ("circle", centre, radius)
 
 
 def component_parts(c: Component) -> tuple[Part, ...]:

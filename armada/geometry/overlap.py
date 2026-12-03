@@ -17,11 +17,11 @@ def components_overlap(a: Component, b: Component, eps: float) -> bool:
         for pb in component_parts(b):
             if pa[0] == "poly" and pb[0] == "poly":
                 hit = polygons_overlap(pa[1], pb[1], eps)
-            elif pa[0] == "poly":
+            elif pa[0] == "poly" and pb[0] == "circle":
                 hit = circle_overlaps_polygon(pb[1], pb[2], pa[1], eps)
-            elif pb[0] == "poly":
+            elif pb[0] == "poly" and pa[0] == "circle":
                 hit = circle_overlaps_polygon(pa[1], pa[2], pb[1], eps)
-            else:
+            elif pa[0] == "circle" and pb[0] == "circle":
                 hit = math.dist(pa[1], pb[1]) < pa[2] + pb[2] - eps
             if hit:
                 return True
