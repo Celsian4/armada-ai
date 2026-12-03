@@ -104,6 +104,20 @@ def test_movement_habits_are_read_and_checked(tmp_path):
         load_habits(bad)
 
 
+def test_leave_table_penalty_is_read_and_checked(tmp_path):
+    habits = load_habits()
+    assert habits.leave_table_penalty > habits.offboard_penalty
+    bad = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    line = next(ln for ln in good.splitlines() if ln.startswith("leave_table_penalty"))
+    for text, match in ((good.replace(line, ""), "leave_table_penalty"),
+                        (good.replace(line, 'leave_table_penalty = "big"'), "leave_table_penalty"),
+                        (good.replace(line, "leave_table_penalty = -1.0"), "leave_table_penalty")):
+        bad.write_text(text)
+        with pytest.raises(ValueError, match=match):
+            load_habits(bad)
+
+
 @pytest.mark.parametrize("key", ["aggression", "opponent_aggression"])
 @pytest.mark.parametrize("value", ["1.5", "-1.5"])
 def test_aggression_out_of_range_rejected(tmp_path, key, value):

@@ -23,10 +23,12 @@ opponent_aggression = 0.0         # the aggression the search assumes for its op
 habit_only = ["set_dial"]         # decision kinds answered by the habit policy without search. set_dial takes effect
                                   # in later rounds, past the round-end cutoff: searching it lost to the habit bot
                                   # (4-16, margin -50) where the habit dial did better (8-12, -24), both at temperature 0.5
-ordered_kinds = ["course"]        # decision kinds whose options the search tries in the habit's order, best first, instead of
-                                  # list order. A course decision has up to 144 options against 60 iterations, so each
-                                  # gets at most one visit and the first one tried was the one picked: the hardest right
-                                  # turn, which often flew off the table
+ordered_kinds = ["course"]        # decision kinds whose options the search tries safest first (fewest course penalties, ties in
+                                  # list order) instead of list order. A course decision has up to 144 options against 60
+                                  # iterations, so each gets at most one visit and the first one tried was the one picked:
+                                  # the hardest right turn, which often flew off the table. Ordering by the habit's full
+                                  # score (with the enemy distance) steered the beginner into the habit's charge and lost
+                                  # strength (8/20 against the habit bot, against 18/20 ordering by safety alone)
 # time_cap_s is optional: leave it out for no wall-clock cap
 
 [search.weights]                  # evaluator weights

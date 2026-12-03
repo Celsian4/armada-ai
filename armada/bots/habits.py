@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from armada.bots.escape import SIDES, Escape, escape_level, navigate_ready
 from armada.data.cards import BATTERY_COLORS
 from armada.geometry.maneuver import final_pose
+from armada.geometry.overlap import inside_play_area
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import CHOOSE_NONE
@@ -128,10 +129,12 @@ def _edge_gap(game: Game, ship: ShipState) -> float:
     return min(min(x, y, area.width_mm - x, area.depth_mm - y) for x, y in pts)
 
 
-def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
-    """Score of the ship's end position after ``payload``: nearer the enemy is better; ending near the table edge,
-    overlapping a ship, or (``escape_course``) where the ship cannot stay on the table next round, or only with a
-    navigate it does not hold, costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
+def _course_outcome(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> tuple[float, Game]:
+    """The penalty of the ship's end position after ``payload`` and the clone it was measured on.
+
+    Leaving the table costs ``leave_table_penalty``; ending near the table edge, overlapping a ship, or
+    (``escape_course``) where the ship cannot stay on the table next round, or only with a navigate it does not hold,
+    costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
     c = game.clone()
     c.apply(payload)  # the ship's Move is now the top step and nothing past it has run
     step = c.state.stack.pop()
@@ -147,6 +150,19 @@ def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> 
         level = escape_level(c.ctx, ship, cfg.escape_command)
         penalty += cfg.offboard_penalty * (level is Escape.TRAPPED or (
             level is Escape.NEEDS_NAVIGATE and not navigate_ready(ship, cfg.escape_command)))
+    if not inside_play_area(ship.placed(c.ctx.shapes), c.ctx.play_area, c.ctx.measurements.epsilon_mm):
+        penalty += cfg.leave_table_penalty
+    return penalty, c
+
+
+def _course_penalty(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
+    """How unsafe the ship's end position after ``payload`` is: 0 is safe, larger is worse (see ``_course_outcome``)."""
+    return _course_outcome(game, uid, payload, cfg)[0]
+
+
+def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
+    """Score of the ship's end position after ``payload``: nearer the enemy is better, less the course's penalty."""
+    penalty, c = _course_outcome(game, uid, payload, cfg)
     return -penalty - (d if (d := nearest_enemy_distance(c, uid)) != math.inf else 0.0)
 
 
@@ -335,6 +351,16 @@ def course_ranking(game: Game, decision: Decision, cfg: HabitConfig) -> list[Has
     return [decision.options[i].payload for i in best_first]
 
 
+def course_safety_ranking(game: Game, decision: Decision, cfg: HabitConfig) -> list[Hashable]:
+    """Every course payload, safest end position first (lowest penalty); equals stay in option order.
+
+    Ignores the distance to the enemy, so it orders the search without steering it toward the habit's charge."""
+    uid = _context(decision)["ship"]
+    penalties = [_course_penalty(game, uid, o.payload, cfg) for o in decision.options]
+    safest_first = sorted(range(len(penalties)), key=lambda i: penalties[i])  # stable: ties keep option order
+    return [decision.options[i].payload for i in safest_first]
+
+
 def course(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """The course whose end position scores best (one-step lookahead); the first of equals."""
     return course_ranking(game, decision, cfg)[0]
@@ -401,8 +427,9 @@ RULES: dict[str, Rule] = {
 }
 
 
-# decision kinds whose habit can rank every option, best first (the search expands in that order)
-KIND_RANKINGS: dict[str, Callable[[Game, Decision, HabitConfig], list[Hashable]]] = {"course": course_ranking}
+# decision kinds the search can expand in a ranked order, best first (safest first for a course; the distance to the
+# enemy is left to the search to judge)
+KIND_RANKINGS: dict[str, Callable[[Game, Decision, HabitConfig], list[Hashable]]] = {"course": course_safety_ranking}
 
 
 def habit_choice(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:

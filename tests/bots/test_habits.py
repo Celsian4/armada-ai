@@ -7,7 +7,10 @@ from dataclasses import replace
 import pytest
 
 from armada.bots.habits import (
+    KIND_RANKINGS,
+    _course_penalty,
     course_ranking,
+    course_safety_ranking,
     RULES,
     _edge_gap,
     _wanted_dial,
@@ -20,6 +23,7 @@ from armada.bots.profiles import load_habits
 from armada.data.cards import BATTERY_COLORS
 from armada.engine.steps import Chance, Decision, Option
 from armada.geometry.maneuver import final_pose
+from armada.geometry.overlap import inside_play_area
 from armada.geometry.ranges import distance_band_of
 from armada.rules.attack import ATTACK
 from armada.rules.blocks import CHOOSE_NONE
@@ -670,3 +674,62 @@ def test_escape_switches_off_ignore_a_trapped_end(game_at):
     trapped = next(o.payload for o in d.options if level_after(g, uid, o.payload) is Escape.TRAPPED)
     put_enemies_beyond(g, uid, trapped)
     assert habit_choice(g, d, off, random.Random(0)) == trapped
+
+
+# ---- leaving the table, and the safety ranking ----
+
+EDGE_SCENE = (2, math.pi / 2, 60.0, None)  # (speed, heading, x, y): one course ends on the table near the edge, the rest off it
+
+
+def on_table(g, uid, payload):
+    ship, c = end_of(g, uid, payload)
+    return inside_play_area(ship.placed(c.ctx.shapes), c.ctx.play_area, c.ctx.measurements.epsilon_mm)
+
+
+def leaving_scene(game_at):
+    """A course decision with on-table and off-table ends, all carrying the edge penalty, and the enemies placed
+    beyond an off-table end so that the distance term favours it."""
+    speed, heading, x, y = EDGE_SCENE
+    g, d = game_at("course", seed=0)
+    uid = dict(d.context)["ship"]
+    ship = ship_by(g, uid)
+    d = place_ship(g, ship, x, speed, heading, y)
+    inside = [o.payload for o in d.options if on_table(g, uid, o.payload)]
+    outside = [o.payload for o in d.options if not on_table(g, uid, o.payload)]
+    assert inside and outside  # the test's premise
+    put_enemies_beyond(g, uid, outside[0])
+    return g, d, uid, inside, outside
+
+
+def test_leaving_the_table_ranks_below_every_on_table_course(game_at):
+    g, d, uid, inside, outside = leaving_scene(game_at)
+    assert ask(g, d) in inside
+    free = replace(CFG, leave_table_penalty=0.0)  # without the new term the nearer, off-table end ties and wins
+    assert habit_choice(g, d, free, random.Random(0)) in outside
+    worst_inside = max(_course_penalty(g, uid, p, CFG) for p in inside)
+    assert worst_inside > 0  # the on-table ends carry the other penalties
+    assert all(_course_penalty(g, uid, p, CFG) >= worst_inside + CFG.leave_table_penalty for p in outside)
+
+
+def test_safety_ranking_is_every_course_lowest_penalty_first_in_option_order(game_at):
+    for seed in range(3):
+        g, d = game_at("course", seed=seed)
+        uid = dict(d.context)["ship"]
+        ranking = course_safety_ranking(g, d, CFG)
+        assert sorted(map(repr, ranking)) == sorted(repr(o.payload) for o in d.options)
+        penalties = {o.payload: _course_penalty(g, uid, o.payload, CFG) for o in d.options}
+        assert [penalties[p] for p in ranking] == sorted(penalties.values())
+        zero = [o.payload for o in d.options if penalties[o.payload] == 0]
+        assert ranking[:len(zero)] == zero  # the safe ones come first, in option order
+
+
+def test_safety_ranking_ignores_the_enemy_distance(game_at):
+    g, d, uid, inside, outside = leaving_scene(game_at)
+    near = course_safety_ranking(g, d, CFG)
+    put_enemies_beyond(g, uid, inside[0])
+    assert course_safety_ranking(g, d, CFG) == near
+    assert course_ranking(g, d, CFG) != near  # the habit's own order does follow the distance
+
+
+def test_search_orders_courses_by_safety():
+    assert KIND_RANKINGS["course"] is course_safety_ranking

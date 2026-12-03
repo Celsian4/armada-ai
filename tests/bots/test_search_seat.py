@@ -8,7 +8,7 @@ import shutil
 import pytest
 
 from armada.bots import seats as seats_module
-from armada.bots.habits import course_ranking
+from armada.bots.habits import course_safety_ranking
 from armada.bots.profiles import BOTS_DIR, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.seats import (
@@ -312,7 +312,7 @@ def test_beginner_orders_course():
     assert "course" in load_profile("beginner").search.ordered_kinds
 
 
-def test_seat_orders_course_by_habit(game_at, tmp_path):
+def test_seat_orders_course_by_safety(game_at, tmp_path):
     iterations = 1
     profile = _profile_with(tmp_path, iterations=iterations, ordered_kinds='["course"]')
     assert profile.search.iterations == iterations
@@ -321,5 +321,5 @@ def test_seat_orders_course_by_habit(game_at, tmp_path):
         g, d = game_at("course", seed)
         seat = SearchSeat(seed, profile)
         seat.begin_game(g.ctx, d.player)
-        want = course_ranking(g, d, profile.habits)[0]
+        want = course_safety_ranking(g, d, profile.habits)[0]
         assert seat.choose(observe(g, d.player), d) == want

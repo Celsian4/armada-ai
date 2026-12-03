@@ -24,6 +24,7 @@ class HabitConfig:
     repair_shield_fraction: float
     edge_margin_mm: float
     offboard_penalty: float  # score taken off a course that ends near the table edge or overlaps a ship (mm)
+    leave_table_penalty: float  # score taken off a course whose end base is not on the table (mm); above every other penalty
     use_yaw: bool  # take added yaw (from navigate) on the first joint instead of declining it
     brace_damage_threshold: int
     token_order: tuple[str, ...]
@@ -52,7 +53,7 @@ class SearchConfig:
     aggression: float  # -1 (hyperpassive) to 1 (hyperaggressive): weight of the overall-score term in the reward
     opponent_aggression: float  # the aggression the search assumes for the opponent's own tree
     habit_only: tuple[str, ...]
-    ordered_kinds: tuple[str, ...]  # decision kinds whose options the search expands in the habit's order
+    ordered_kinds: tuple[str, ...]  # decision kinds whose options the search expands safest first (see course_safety_ranking)
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
 
@@ -120,7 +121,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     _check_keys(raw, path, "", fields)
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
-    for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
+    for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty", "leave_table_penalty"):
         _typed(raw, path, key, float)
     for key in ("pass_when_nothing_useful", "use_yaw", "escape_dial", "escape_course"):
         _typed(raw, path, key, bool)
@@ -132,6 +133,8 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         raise ValueError(f"{path}: key 'edge_margin_mm' must be >= 0")
     if raw["offboard_penalty"] < 0:
         raise ValueError(f"{path}: key 'offboard_penalty' must be >= 0")
+    if raw["leave_table_penalty"] < 0:
+        raise ValueError(f"{path}: key 'leave_table_penalty' must be >= 0")
     if raw["brace_damage_threshold"] < 0:
         raise ValueError(f"{path}: key 'brace_damage_threshold' must be >= 0")
     if not 0 <= raw["repair_shield_fraction"] <= 1:
@@ -141,6 +144,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         repair_shield_fraction=float(raw["repair_shield_fraction"]),
         edge_margin_mm=float(raw["edge_margin_mm"]),
         offboard_penalty=float(raw["offboard_penalty"]),
+        leave_table_penalty=float(raw["leave_table_penalty"]),
         use_yaw=raw["use_yaw"],
         brace_damage_threshold=raw["brace_damage_threshold"],
         token_order=_strings(raw, path, "token_order"),
