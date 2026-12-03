@@ -31,3 +31,18 @@ Measured on main @ 8f5d111, Python 3.13, one core, beginner (60 iterations) vs h
 - NumPy: slower than plain Python per call for 4-corner shapes; already used in batch.py for many options at once.
 - Numba: same libm hypot issue, heavy LLVM dependency, JIT warm-up, tuples-of-tuples awkward.
 - Config: compiled code still takes all values from TOML at runtime; no hardcoding needed.
+
+## Final timings (2026-12-03)
+4 parity games (seeds 100-103, beginner vs habit, `tests/geometry/parity_games.py`), wall-clock, one run each
+(compiled runs repeated once: 41.2/41.0 s and 37.6/38.8 s), x86_64, Python 3.13. Game-record hash identical in all four
+configurations: `96e07597699c6ab6...` (same prefix as the spike).
+
+| Configuration | Wall time | Speed-up vs pure, no cache |
+|---|---|---|
+| Pure, no cache | 56.1 s | 1.00x |
+| Pure + cache | 41.9 s | 1.34x |
+| Compiled, no cache | 41.2 s | 1.36x |
+| Compiled + cache | 37.6 s | 1.49x |
+
+The full compiled build (all 7 modules, `-ffp-contract=off`) is slower than the spike's primitives+arcs-only build
+(30.3 s vs pure 53.5 s); the remaining modules' type checks and boundary conversions apparently cost more than they save.

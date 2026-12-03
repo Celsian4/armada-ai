@@ -18,6 +18,20 @@ python3 -m venv .venv
 ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/geometry/test_benchmarks.py --benchmark-only   # fail if slow
 ```
 
+## Faster geometry (optional)
+
+The geometry can be compiled with mypyc for a speed-up; results are bit-identical to the pure Python code.
+
+```bash
+pip install -e '.[fast]'            # adds mypy (mypyc)
+python -m armada.build_fast         # compile armada/geometry in place (needs a C compiler)
+python -m armada.build_fast --clean # remove the build
+ARMADA_PURE_GEOMETRY=1 ...          # ignore the build and run pure Python
+pytest -m parity                    # compiled vs pure games must give identical records
+```
+
+On macOS install the compiler first with `xcode-select --install`.
+
 ## Playing against the bots
 
 Two bots play from what their side can see (hidden dials and the damage deck stay hidden): `habit`, a fixed set of
