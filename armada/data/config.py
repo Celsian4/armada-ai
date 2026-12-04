@@ -237,3 +237,30 @@ def load_obstacles(path: Path | None = None) -> dict[str, ObstacleSpec]:
             radius_mm=float(table["radius_mm"]) if "radius_mm" in table else None,
         )
     return out
+
+
+@dataclass(frozen=True)
+class Performance:
+    """Settings for the opt-in compiled geometry build and the maneuver-tool cache."""
+
+    modules: tuple[str, ...]
+    extra_compile_args: tuple[str, ...]
+    forbidden_flags: tuple[str, ...]
+    refuse_platforms: tuple[str, ...]
+    tool_overlap_cache_entries: int
+
+
+@lru_cache(maxsize=None)
+def load_performance(path: Path | None = None) -> Performance:
+    raw = _read(path or DATA_DIR / "performance.toml")
+    b = raw["build"]
+    entries = int(raw["cache"]["tool_overlap_entries"])
+    if entries < 0:
+        raise ValueError(f"cache.tool_overlap_entries must be >= 0 (0 disables the cache), got {entries}")
+    return Performance(
+        modules=tuple(str(x) for x in b["modules"]),
+        extra_compile_args=tuple(str(x) for x in b["extra_compile_args"]),
+        forbidden_flags=tuple(str(x) for x in b["forbidden_flags"]),
+        refuse_platforms=tuple(str(x) for x in b["refuse_platforms"]),
+        tool_overlap_cache_entries=entries,
+    )

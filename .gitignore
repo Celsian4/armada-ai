@@ -5,3 +5,6 @@ __pycache__/
 .hypothesis/
 .benchmarks/
 *.egg-info/
+armada/geometry/_build/
+armada/geometry/_build.tmp/
+build/

@@ -69,3 +69,27 @@ def test_obstacles_load():
     assert obs
     for spec in obs.values():
         assert spec.pieces or spec.radius_mm
+
+
+def test_load_performance():
+    from armada.data.config import load_performance
+
+    p = load_performance()
+    assert p.modules == ("primitives", "arcs", "ranges", "sight", "overlap", "maneuver")
+    assert "batch" not in p.modules
+    assert p.extra_compile_args == ("-ffp-contract=off",)
+    assert p.forbidden_flags == ("-ffast-math", "-Ofast", "-ffp-contract=fast", "-ffp-contract=on")
+    assert p.refuse_platforms == ()
+    assert p.tool_overlap_cache_entries == 4096
+
+
+def test_load_performance_rejects_negative_cache_entries(tmp_path):
+    import pytest
+
+    from armada.data.config import DATA_DIR, load_performance
+
+    text = (DATA_DIR / "performance.toml").read_text().replace("tool_overlap_entries = 4096", "tool_overlap_entries = -1")
+    bad = tmp_path / "performance.toml"
+    bad.write_text(text)
+    with pytest.raises(ValueError, match="tool_overlap_entries"):
+        load_performance(bad)

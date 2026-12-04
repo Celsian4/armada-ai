@@ -10,6 +10,7 @@ import pytest
 from armada.bots.arena import arena, damage_dealt, main
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
+from armada.geometry import compiled
 from armada.seats.random_seat import RandomSeat
 from armada.seats.registry import make_seat
 from armada.seats.runner import DEFAULT_RULESET, play
@@ -96,6 +97,11 @@ def test_arena_cli(capsys):
     out = capsys.readouterr().out
     assert "random vs random" in out
     assert "mean destroyed" in out and "damage dealt" in out
+
+
+def test_arena_prints_geometry_mode(capsys):
+    assert main(["random", "random", "--games", "1"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"geometry: {'compiled' if compiled() else 'pure'}"
 
 
 @pytest.mark.slow
