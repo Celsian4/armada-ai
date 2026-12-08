@@ -50,6 +50,9 @@ class RawRuleset:
     ref: str = ""  # how to load this ruleset again: a builtin's id, otherwise the leaf folder's absolute path
     features: tuple[tuple[str, bool], ...] = ()  # every feature declared in the chain with its switch, by name
 
+    def __hash__(self) -> int:  # dict fields make the default hash fail
+        return hash(self.content_hash)
+
 
 @dataclass(frozen=True)
 class FeatureInfo:
@@ -58,9 +61,6 @@ class FeatureInfo:
     description: str
     default: bool
     requires: tuple[str, ...]
-
-    def __hash__(self) -> int:  # dict fields make the default hash fail
-        return hash(self.content_hash)
 
 
 def merge(base: dict, overlay: dict) -> dict:
@@ -228,12 +228,23 @@ def _read_chain(ref: str | Path, search: Sequence[Path]) -> tuple[Path, list[Pat
     return leaf, folders, seen, manifests
 
 
+_LAYERED_KEYS = ("data", "rules", "flow_replace", "flow_add")
+
+
 def _merged_features(folders: list[Path], manifests: dict[Path, dict]) -> dict[str, dict]:
-    """The features tables of the chain merged base first (scalars and lists replace)."""
+    """The features tables of the chain merged base first (tables by key, scalars and lists replace).
+
+    The result also carries ``_origin``: for each of ``data``, ``rules``, ``flow_replace`` and ``flow_add``
+    that a feature names, the layer folder that named it last (its files are read relative to that folder).
+    """
     out: dict[str, dict] = {}
     for folder in reversed(folders):
         for name, table in manifests[folder].get("features", {}).items():
-            out[name] = {**out.get(name, {}), **copy.deepcopy(table)}
+            merged = out.setdefault(name, {"_origin": {}})
+            for key, value in table.items():
+                merged[key] = copy.deepcopy(value)
+                if key in _LAYERED_KEYS:
+                    merged["_origin"][key] = folder
     return out
 
 
@@ -268,17 +279,16 @@ def _resolve_switches(merged: dict[str, dict], chosen: Mapping[str, bool] | None
     return on
 
 
-def _off_feature_entries(folders: list[Path], manifests: dict[Path, dict], on: dict[str, bool]) -> frozenset[str]:
+def _off_feature_entries(merged: dict[str, dict], on: dict[str, bool]) -> frozenset[str]:
     """Ids ("kind.name") defined by the rules files of features that are off."""
     ids: set[str] = set()
-    for folder in folders:
-        manifest_path = folder / MANIFEST_NAME
-        for name, table in manifests[folder].get("features", {}).items():
-            if not on[name]:
-                for path in _file_list(table, "rules", folder, manifest_path):
-                    for kind, entries in _read_toml(path).items():
-                        if isinstance(entries, dict):
-                            ids.update(f"{kind}.{entry}" for entry in entries)
+    for name, table in merged.items():
+        if not on[name] and "rules" in table:
+            folder = table["_origin"]["rules"]
+            for path in _file_list(table, "rules", folder, folder / MANIFEST_NAME):
+                for kind, entries in _read_toml(path).items():
+                    if isinstance(entries, dict):
+                        ids.update(f"{kind}.{entry}" for entry in entries)
     return frozenset(ids)
 
 
@@ -291,8 +301,9 @@ def load_raw_ruleset(
     ``features`` switches the named features on or off; the rest keep their declared default.
     """
     leaf, folders, seen, manifests = _read_chain(ref, search)
-    on = _resolve_switches(_merged_features(folders, manifests), features, leaf)
-    off_entries = _off_feature_entries(folders, manifests, on)
+    merged_features = _merged_features(folders, manifests)
+    on = _resolve_switches(merged_features, features, leaf)
+    off_entries = _off_feature_entries(merged_features, on)
 
     data: dict = {}
     rules: dict = {}
@@ -313,16 +324,18 @@ def load_raw_ruleset(
             rules = merge(rules, text)
             _record_sources(sources, text, path)
         flow = _apply_flow(flow, manifest, manifest_path)
-        for fname, table in manifest.get("features", {}).items():
+        for fname in manifest.get("features", {}):  # in this layer's order; only the lists this layer named last
+            table = merged_features[fname]
             if not on[fname]:
                 continue
-            for path in _file_list(table, "data", folder, manifest_path):
+            mine = {k: table[k] for k in _LAYERED_KEYS if table["_origin"].get(k) == folder}
+            for path in _file_list(mine, "data", folder, manifest_path):
                 data = merge(data, _read_toml(path))
-            for path in _file_list(table, "rules", folder, manifest_path):
+            for path in _file_list(mine, "rules", folder, manifest_path):
                 text = _read_toml(path)
                 rules = merge(rules, text)
                 _record_sources(sources, text, path)
-            flow = _apply_flow(flow, {k: table[k] for k in ("flow_replace", "flow_add") if k in table}, manifest_path)
+            flow = _apply_flow(flow, {k: mine[k] for k in ("flow_replace", "flow_add") if k in mine}, manifest_path)
         py = folder / "python"
         if py.is_dir():
             if not allow_python and not folder.resolve().is_relative_to(BUILTIN_DIR):

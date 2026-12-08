@@ -77,7 +77,7 @@ def test_overlay_feature_files_relative_to_overlay(tmp_path):
          **{"more.toml": "[defense_token.more_thing]\nkind = 3\n"})
     raw = load_raw_ruleset("ov", search=[tmp_path])
     assert "more_thing" in raw.rules["defense_token"]
-    assert "extra_thing" in raw.rules["defense_token"]  # the base layer still contributes its own list
+    assert "extra_thing" not in raw.rules["defense_token"]  # lists replace, as everywhere in a manifest
     assert raw.sources["defense_token.more_thing"].startswith(str(tmp_path / "ov"))
 
 
@@ -86,8 +86,8 @@ def test_overlay_remove_of_entry_in_off_feature_is_skipped(tmp_path):
     make(tmp_path, "ov", 'extends = "fb"\nremove = ["defense_token.extra_thing"]\n')
     raw = load_raw_ruleset("ov", search=[tmp_path], features={"extra": False})
     assert "extra_thing" not in raw.rules["defense_token"]
+    make(tmp_path, "ov2", 'extends = "fb"\nremove = ["defense_token.ghost"]\n')
     with pytest.raises(RulesetError):  # still an error for an id no feature defines
-        make(tmp_path, "ov2", 'extends = "fb"\nremove = ["defense_token.ghost"]\n')
         load_raw_ruleset("ov2", search=[tmp_path], features={"extra": False})
 
 
@@ -110,3 +110,8 @@ def test_list_features_builtin():
     infos = list_features("amg-1.6.0")
     desc = "Face-up damage cards apply their printed effects. Off: they only count as damage."
     assert FeatureInfo("damage_effects", "Damage card effects", desc, True, ()) in infos
+
+
+def test_raw_ruleset_is_hashable():
+    raw = load_raw_ruleset("amg-1.6.0")
+    assert hash(raw) == hash(raw.content_hash)
