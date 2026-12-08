@@ -42,6 +42,8 @@ REDIRECT_AMOUNT = registry.decision_kind("redirect_amount")
 SPEND_POINTS = registry.decision_kind("spend_points")
 CHANGE_SPEED = registry.decision_kind("change_speed")
 
+DISCARDED = "discarded"  # a defense token state
+
 
 # ---- running blocks ----
 
@@ -179,9 +181,15 @@ def run_deferred(g: GameState, ctx: EngineContext, moment: str, bindings: Bindin
 # ---- shared lookups ----
 
 def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
-    """A ``who`` role: a ship-valued name means that ship's owner; ``owner`` is the owner binding."""
+    """A ``who`` role: a ship-valued name means that ship's owner; ``owner`` is the owner binding; ``opponent`` is
+    the other player."""
     if who == "owner":
         return env["owner"]
+    if who == registry.OPPONENT:
+        others = [p.index for p in g.players if p.index != env["owner"]]
+        if len(others) != 1:
+            raise ValueError(f"'opponent' needs exactly one other player, not {len(others)}")
+        return others[0]
     if who in ("attacker", "defender", "ship"):
         return _ship(g, env[who]).owner
     raise ValueError(f"unknown role {who!r}")
@@ -243,6 +251,41 @@ def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     return tuple(Option(i, f"joint {i + 1}") for i in range(_subject(g, env).speed))
 
 
+# Damage card choices (the ship is the card's ship).
+
+COMM_NOISE_SPEED, COMM_NOISE_DIAL = "speed", "dial"  # Comm Noise's two effects
+
+
+@registry.choice("comm_noise", frozenset({registry.SUBJECT}))
+def _comm_noise(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    """Lower the ship's speed (if above the ruleset's minimum), or change its next unrevealed dial (if it has one)."""
+    s = _subject(g, env)
+    options = []
+    if s.speed > ctx.ruleset.rules.min_speed:
+        options.append(Option(COMM_NOISE_SPEED, "reduce speed"))
+    if s.dials:
+        options.append(Option(COMM_NOISE_DIAL, "change top dial"))
+    return tuple(options)
+
+
+@registry.choice("command")
+def _commands(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    """Every command a dial can show, whatever any dial shows now."""
+    return tuple(Option(c, c) for c in ctx.ruleset.rules.commands)
+
+
+@registry.choice("own_defense_token", frozenset({registry.SUBJECT}))
+def _own_tokens(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    return tuple(Option(i, f"{t} ({state})") for i, (t, state) in enumerate(_subject(g, env).tokens)
+                 if state != DISCARDED)
+
+
+@registry.choice("shielded_hull_zone", frozenset({registry.SUBJECT}))
+def _shielded_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    s = _subject(g, env)
+    return _zones(tuple(z for z in ctx.ruleset.rules.hull_zones if s.shields[z] > 0))
+
+
 # ---- control blocks (compiled specially by the compiler; schemas listed for completeness) ----
 
 # The payload of declining an optional choose.
@@ -289,6 +332,15 @@ class If(BlockImpl):
         return Outcome(steps=(RunBlocks(r.entry_id, f"{r.here}.{branch}", 0, r.bindings),))
 
 
+@block("group", {"group": ParamType.STEPS}, frozenset())
+class Group(BlockImpl):
+    """Run ``group`` as a list of its own, like a branch of ``if``: a declined or empty ``choose`` in it ends only
+    the group, and the list it is in goes on. Names saved inside stay inside. (Compiled as an ordinary block.)"""
+
+    def do(self, r, g, ctx, args, env):
+        return Outcome(steps=(RunBlocks(r.entry_id, f"{r.here}.group", 0, r.bindings),))
+
+
 @block("at", {"at": ParamType.STR, "do": ParamType.STEPS}, frozenset())
 class At(BlockImpl):
     """Defer ``do`` to a later moment of the current attack (slice 1 has attack scope only)."""
@@ -317,6 +369,35 @@ class ChangeSpeed(BlockImpl):
 
     def answer(self, r, g, ctx, args, env, payload):
         _ship(g, env["ship"]).speed = payload
+        return Outcome()
+
+
+def speed_changed(g: GameState, ship_uid: int) -> tuple[Step, ...]:
+    """The steps to run after ship ``ship_uid``'s speed dial changed (none yet)."""
+    return ()
+
+
+@block("reduce_speed", {"by": ParamType.INT}, frozenset({registry.SUBJECT}))
+class ReduceSpeed(BlockImpl):
+    """Lower the ship's speed by ``by``, not below the ruleset's minimum."""
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        speed = max(ctx.ruleset.rules.min_speed, s.speed - args.get("by"))
+        if speed == s.speed:
+            return Outcome()
+        s.speed = speed
+        return Outcome(steps=speed_changed(g, s.uid))
+
+
+@block("set_top_dial", {"command": ParamType.NAME}, frozenset({registry.SUBJECT}))
+class SetTopDial(BlockImpl):
+    """Set the ship's next unrevealed dial (the one ``RevealDial`` takes next) to the command bound to ``command``."""
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        if s.dials:
+            s.dials[0] = env[args.get("command")]
         return Outcome()
 
 
@@ -438,7 +519,25 @@ class DiscardSpentToken(BlockImpl):
         d = _ship(g, attack_state(g).defender)
         for i in attack_state(g).spent_tokens:
             if d.tokens[i][0] == args.get("type"):
-                d.tokens[i] = (d.tokens[i][0], "discarded")
+                d.tokens[i] = (d.tokens[i][0], DISCARDED)
+        return Outcome()
+
+
+@block("discard_defense_token", {"token": ParamType.NAME}, frozenset({registry.SUBJECT}))
+class DiscardDefenseToken(BlockImpl):
+    """Discard the ship's defense token at the index bound to ``token`` (an ``own_defense_token`` choice)."""
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        i = env[args.get("token")]
+        s.tokens[i] = (s.tokens[i][0], DISCARDED)
+        return Outcome()
+
+
+@block("discard_command_tokens", {}, frozenset({registry.SUBJECT}))
+class DiscardCommandTokens(BlockImpl):
+    def do(self, r, g, ctx, args, env):
+        _subject(g, env).command_tokens.clear()
         return Outcome()
 
 
@@ -557,4 +656,42 @@ class RecoverShield(BlockImpl):
 
     def answer(self, r, g, ctx, args, env, payload):
         _ship(g, env["ship"]).shields[payload] += 1
+        return Outcome()
+
+
+@block("lose_shields", {"zone": ParamType.NAME, "amount": ParamType.INT}, frozenset({registry.SUBJECT}))
+class LoseShields(BlockImpl):
+    """The zone bound to ``zone`` loses ``amount`` shields (not below 0)."""
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        zone = env[args.get("zone")]
+        s.shields[zone] = max(0, s.shields[zone] - args.get("amount"))
+        return Outcome()
+
+
+@block("lose_most_shielded_zone", {}, frozenset({registry.SUBJECT}))
+class LoseMostShieldedZone(BlockImpl):
+    """The zone with the most shields loses them all; the ship's owner picks among tied zones. With no shields
+    left anywhere nothing happens."""
+
+    def _most(self, g: GameState, ctx: EngineContext, s: ShipState) -> tuple[str, ...]:
+        top = max(s.shields.values(), default=0)
+        return tuple(z for z in ctx.ruleset.rules.hull_zones if top > 0 and s.shields[z] == top)
+
+    def ask(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        zones = self._most(g, ctx, s)
+        if len(zones) < 2:
+            return None
+        return Decision(s.owner, BLOCK_CHOICE, "lose_most_shielded_zone", _zones(zones), context=r.bindings)
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        for z in self._most(g, ctx, s):  # one zone at most
+            s.shields[z] = 0
+        return Outcome()
+
+    def answer(self, r, g, ctx, args, env, payload):
+        _subject(g, env).shields[payload] = 0
         return Outcome()

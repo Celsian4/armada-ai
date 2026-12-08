@@ -83,6 +83,10 @@ class ChoiceSpec:
 SUBJECT = "subject"
 SUBJECT_ROLES = ("ship", "defender")
 
+# A ``who`` role worked out from a bound name: ``opponent`` is the other player of the ``owner`` binding.
+OPPONENT = "opponent"
+DERIVED_ROLES = {OPPONENT: "owner"}
+
 
 def unmet(needs: frozenset[str] | set[str], names: frozenset[str] | set[str]) -> list[str]:
     """The needs that ``names`` does not meet, sorted; ``SUBJECT`` is met by any of ``SUBJECT_ROLES``."""

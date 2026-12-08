@@ -6,6 +6,47 @@
 when  = "damage_card.dealt_faceup"
 steps = [ { deal_damage_card = { faceup = false, count = 1 } }, { flip_facedown = {} } ]
 
+# Comm Noise: your opponent may either reduce your speed by 1 or choose a new command on your top command dial
+# (the next dial the ship reveals). Then flip this card facedown.
+[damage_card.comm_noise]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [
+            { choose = "comm_noise", who = "opponent", save_as = "pick", optional = true },
+            { if = { saved = { name = "pick", is = "speed" } }, then = [ { reduce_speed = { by = 1 } } ] },
+            { if = { saved = { name = "pick", is = "dial" } }, then = [
+                { choose = "command", who = "opponent", save_as = "cmd" }, { set_top_dial = { command = "cmd" } } ] } ] },
+          { flip_facedown = {} } ]
+
+# Injured Crew: choose and discard 1 of your defense tokens. Then flip this card facedown.
+[damage_card.injured_crew]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [ { choose = "own_defense_token", who = "owner", save_as = "token" },
+                      { discard_defense_token = { token = "token" } } ] },
+          { flip_facedown = {} } ]
+
+# Life Support Failure: discard all of your command tokens. You cannot have any command tokens. (It stays face up.)
+[damage_card.life_support_failure]
+when     = "damage_card.dealt_faceup"
+steps    = [ { discard_command_tokens = {} } ]
+standing = { cannot = "have_command_tokens" }
+
+# Projector Misaligned: your hull zone with the most remaining shields loses all of its shields. If multiple hull
+# zones are tied, choose between the tied hull zones. Then flip this card face down.
+[damage_card.projector_misaligned]
+when  = "damage_card.dealt_faceup"
+steps = [ { lose_most_shielded_zone = {} }, { flip_facedown = {} } ]
+
+# Shield Failure: your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield.
+# Then flip this card facedown.
+[damage_card.shield_failure]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [
+            { choose = "shielded_hull_zone", who = "opponent", save_as = "first", optional = true },
+            { lose_shields = { zone = "first", amount = 1 } },
+            { choose = "shielded_hull_zone", who = "opponent", save_as = "second", exclude = "first", optional = true },
+            { lose_shields = { zone = "second", amount = 1 } } ] },
+          { flip_facedown = {} } ]
+
 # Standing cards: while face up, the flow's checks (armada/rules/checks.py) read these rules.
 
 # Blinded Gunners: while attacking, you cannot spend accuracy icons. (The vendored JSON says "[Scatter] icons", a typo: the printed

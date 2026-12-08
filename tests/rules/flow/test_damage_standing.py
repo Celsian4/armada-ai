@@ -343,7 +343,8 @@ def test_thrust_control_never_below_zero():
 def test_standing_entries_never_run_at_moments():
     g = game()
     standing = [t for t in g.ctx.ruleset.entries.values() if t.standing is not None]
-    assert len(standing) >= 10 and all(t.when is None for t in standing)
+    # Only Life Support Failure also has a one-shot half (its steps at dealt_faceup); the standing half never runs.
+    assert len(standing) >= 10 and all(t.when is None for t in standing if t.id != "damage_card.life_support_failure")
     assert all(isinstance(t.standing, tuple) for t in standing)
     assert len(rules(g, "capacitor_failure")) == 2
 

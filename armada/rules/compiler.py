@@ -6,7 +6,8 @@ its moment's context or was bound earlier by ``save_as``. Errors are ``RulesetEr
 file, the entry (``"kind.name"``) and the field path (``steps[0].zone``, ``then[0].menu[2].do``).
 
 Control blocks ``choose``, ``if`` and ``at`` are compiled here rather than registered as blocks:
-their shapes are not one-key calls, and they change which names are in scope. Templates hold
+their shapes are not one-key calls, and they change which names are in scope (``group``, a nested
+list, compiles as an ordinary block with a steps parameter). Templates hold
 ``BlockCall``s and frozen tables (``Table``) so they are immutable and hashable; ``thaw`` turns a
 frozen condition or value back into the plain shape the evaluators in ``conditions`` take.
 """
@@ -21,7 +22,8 @@ from typing import Any
 from armada.rules.checks import STATS, YAW_JOINTS
 from armada.rules.conditions import ROUNDINGS, check_condition, check_param
 from armada.rules.registry import (
-    ALL, BLOCKS, CHOICES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack, unmet,
+    ALL, BLOCKS, CHOICES, DERIVED_ROLES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack,
+    unmet,
 )
 from armada.rulesets.data import (
     DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
@@ -230,8 +232,9 @@ class _Checker:
         missing = unmet(what.needs, context | bound)
         if missing:
             raise self.err(f"choose {what.name!r} needs {missing}, not available here", f"{f}.choose")
-        if not isinstance(call["who"], str) or call["who"] not in context | bound:
-            raise self.err(f"who {call['who']!r} is not bound here (bound: {sorted(context | bound)})", f"{f}.who")
+        who, names = call["who"], context | bound  # a derived role (opponent) needs the name it comes from
+        if not isinstance(who, str) or (who not in names and DERIVED_ROLES.get(who) not in names):
+            raise self.err(f"who {who!r} is not bound here (bound: {sorted(names)})", f"{f}.who")
         if "exclude" in call and (not isinstance(call["exclude"], str) or call["exclude"] not in context | bound):
             raise self.err(f"exclude {call['exclude']!r} is not bound here (bound: {sorted(context | bound)})",
                            f"{f}.exclude")

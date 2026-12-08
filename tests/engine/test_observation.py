@@ -172,12 +172,14 @@ def test_observation_hashable(states):
 
 
 def test_no_damage_card_ids_on_the_stack_or_in_bindings(states):
-    """No step or binding holds a damage card id: face-down cards are named by position, never identity."""
+    """No step or binding holds a hidden damage card id: face-down cards are named by position, never identity.
+    A face-up card is public: a one-shot card's window names it while its entry asks (Shield Failure, Comm Noise)."""
     cards = set(states[0].ctx.ruleset.deck.cards)
     for g in states:
+        hidden = cards - {c for s in g.state.ships for c in s.faceup}
         obs = observe(g, 0)
-        assert not cards & set(strings(obs.stack)), obs.stack
-        assert not cards & set(strings(obs.bindings)), obs.bindings
+        assert not hidden & set(strings(obs.stack)), obs.stack
+        assert not hidden & set(strings(obs.bindings)), obs.bindings
 
 
 def test_pending_decision_shows_no_facedown_identity(states):

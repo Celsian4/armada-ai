@@ -1,7 +1,7 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``,
-``attacker_size``, ``has_token``) or a combinator (``all``, ``any``, ``not``). A value is a
+``attacker_size``, ``has_token``, ``saved``) or a combinator (``all``, ``any``, ``not``). A value is a
 number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
 are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
 the only entry points the compiler and blocks need.
@@ -71,6 +71,12 @@ def _check_has_token(arg: Any, field: str) -> None:
         raise _bad(f"has_token must be a token type, got {arg!r}", field)
 
 
+def _check_saved(arg: Any, field: str) -> set[str]:
+    if not isinstance(arg, dict) or set(arg) != {"name", "is"} or not isinstance(arg["name"], str):
+        raise _bad(f"saved needs exactly 'name' (a saved name) and 'is', got {arg!r}", field)
+    return {arg["name"]}
+
+
 def _subconditions(arg: Any, name: str, field: str = "if") -> list:
     if not isinstance(arg, list) or not arg:
         raise _bad(f"{name} needs a non-empty list of conditions", field)
@@ -122,6 +128,13 @@ def _has_token(g, ctx, bindings, arg) -> bool:
     return any(t == arg and state != "discarded" for t, state in _subject(g, bindings).tokens)
 
 
+@condition("saved", {"saved": ParamType.STR})
+def _saved(g, ctx, bindings, arg) -> bool:
+    """Whether the name ``arg["name"]`` (bound by an earlier ``save_as``) holds ``arg["is"]``."""
+    _check_saved(arg, "if")
+    return bindings[arg["name"]] == arg["is"]
+
+
 @condition("all", {"all": ParamType.CONDITION})
 def _all(g, ctx, bindings, arg) -> bool:
     return all(eval_condition(c, g, ctx, bindings) for c in _subconditions(arg, "all"))
@@ -137,8 +150,9 @@ def _not(g, ctx, bindings, arg) -> bool:
     return not eval_condition(arg, g, ctx, bindings)
 
 
+# Each checks its argument; ``saved`` also gives the name it reads.
 _ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "attacker_size": _check_attacker_size,
-               "has_token": _check_has_token}
+               "has_token": _check_has_token, "saved": _check_saved}
 
 
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:
@@ -160,7 +174,7 @@ def check_condition(spec: Any, field: str = "if") -> frozenset[str]:
     elif name == "not":
         needs |= check_condition(arg, f"{field}.not")
     elif name in _ARG_CHECKS:
-        _ARG_CHECKS[name](arg, field)
+        needs |= _ARG_CHECKS[name](arg, field) or set()
     else:
         for ptype in CONDITIONS[name].params.values():
             needs |= check_param(ptype, arg, field)
