@@ -17,3 +17,14 @@ pass_when_nothing_useful = true   # pass the activation instead of choosing a po
 dial_far = "navigate"             # command dial while the closest enemy is out of range
 dial_near = "concentrate_fire"    # command dial once an enemy is in range
 dial_repair = "repair"            # command dial when shields are low
+
+[damage_cards]  # choices the damage card effects add (first guesses, not tuned by arena: the strength numbers are pinned to the core game)
+# Injured Crew makes its owner discard a defense token: give up what helps least against the attacks a ship meets.
+# Evade only works at long range, redirect spends shields the ship may need, brace halves any big hit and is kept longest.
+injured_crew_token_order = ["evade", "redirect", "brace"]
+# Projector Misaligned empties one of several equally shielded zones: lose the zone least likely to face an enemy; a
+# ship usually closes head-on, so the rear first, then the sides, then the front.
+projector_tie_zone_order = ["rear", "left", "right", "front"]
+# Crew Panic: suffer one damage (it lands on a shield) while some zone holds at least this many shields, otherwise
+# discard the dial about to be revealed rather than strip the last shields: 2 keeps a zone from being emptied.
+crew_panic_discard_when_shields_below = 2

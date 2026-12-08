@@ -36,7 +36,7 @@ def check(benchmark, name, per=1):
 
 def _new(seed):
     s = random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
-    return new_game(load_ruleset(RS), s, seed)
+    return new_game(load_ruleset(RS, features={"damage_effects": False}), s, seed)
 
 
 def _play(g, seed):
