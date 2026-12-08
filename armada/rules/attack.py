@@ -77,6 +77,8 @@ def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple
     one, everyone (its owner too) seeing only that the ship was dealt a face-down card. Right after a face-up
     card is placed, the ``DEALT_FACEUP`` moment opens for it, before the rest of the deal.
     """
+    if ship.destroyed:  # a card dealt to a ship that is already destroyed does nothing
+        return ()
     i = g.deck_of_player[ship.owner]
     everyone = tuple(range(len(g.players)))
     for dealt in range(count):

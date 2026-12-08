@@ -116,6 +116,26 @@ def test_structural_damage_that_destroys_scores_once():
     assert g.current() is not None  # the game goes on: player 1 still has a ship
 
 
+def test_cards_dealt_to_a_ship_destroyed_mid_deal_do_nothing():
+    """Structural Damage destroys the ship mid-deal; the rest of the deal deals nothing and no card is lost."""
+    g = game()
+    cr90 = uid_of(g, CR90)
+    ship = _find(g.state, cr90)
+    deck = deck_of(g, cr90)
+    total = len(deck.draw)
+    hull = load_ship_card(CR90).hull
+    ship.facedown = [c for c in deck.draw if c != SD][:hull - deals_facedown(g)]
+    for c in ship.facedown:
+        deck.draw.remove(c)
+    total_before = len(deck.draw) + len(ship.facedown) + len(deck.discard_faceup) + len(deck.discard_facedown)
+    on_top(g, cr90, [SD, filler(g), filler(g)])
+    deal(g, cr90, amount=hull + 2, faceup=1)
+    assert ship.destroyed
+    assert ship.faceup == [] and ship.facedown == []
+    assert len(deck.draw) + len(deck.discard_faceup) + len(deck.discard_facedown) == total_before
+    assert total_before == total
+
+
 def test_chained_structural_damage():
     """Two Structural Damage then a filler; 2 damage, the first card face up: the first deals the second face down
     (no effect), flips, then the rest of the damage deals the filler."""
