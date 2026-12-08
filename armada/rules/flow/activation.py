@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
-from armada.rules.blocks import Bindings, RunBlocks, no_reveal
+from armada.rules.blocks import Bindings, RunBlocks, no_reveal, speed_changed
 from armada.rules.conditions import _ship, eval_value
 from armada.rules.flow import enter
 from armada.rules.windows import OpenMoment
@@ -101,7 +101,25 @@ class ResolveCommand(Step):
         entry_id = f"{COMMAND}.{self.command}"
         t = ctx.ruleset.entries[entry_id]
         seqs = [s for s in (*spent, "then") if getattr(t, s)]
+        g.stack.append(SpeedChangedSince(self.ship, ship.speed))
         g.stack.extend(reversed([RunBlocks(entry_id, s, 0, self.bindings) for s in seqs]))
+
+
+@dataclass(frozen=True)
+class SpeedChangedSince(Step):
+    """After a command resolves: open ``ship.speed_changed`` once if the ship's speed differs from ``before``.
+
+    The halves of one resolution change speed as one change: +1 then +1 is one change, +1 then -1 none.
+    """
+
+    ship: int
+    before: int
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        ship = _ship(g, self.ship)
+        if ship.speed != self.before and not ship.destroyed:
+            g.stack.extend(reversed(speed_changed(g, ship.uid)))
+        return None
 
 
 @registry.entry_steps(COMMAND)

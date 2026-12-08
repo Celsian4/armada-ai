@@ -388,11 +388,10 @@ class ChangeSpeed(BlockImpl):
                         context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
-        s = _ship(g, env["ship"])
-        if payload == s.speed:
-            return Outcome()
-        s.speed = payload
-        return Outcome(steps=speed_changed(g, s.uid))
+        # Opens no ``ship.speed_changed``: the command resolving this block (both halves are one resolution)
+        # opens it once, after it resolves, if the speed then differs from before (flow.activation.ResolveCommand).
+        _ship(g, env["ship"]).speed = payload
+        return Outcome()
 
 
 def speed_changed(g: GameState, ship_uid: int) -> tuple[Step, ...]:

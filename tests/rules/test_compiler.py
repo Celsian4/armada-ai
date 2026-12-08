@@ -350,3 +350,17 @@ def test_cache_keeps_overlay_identity(scratch_registry, tmp_path):
     assert b.raw.id == "scen"
     assert b.raw.chain == ("amg-1.6.0", "scen")
     assert load_ruleset(folder) is b
+
+
+def test_builtins_registered_without_engine_setup():
+    """Importing the built-in blocks and flow modules registers every built-in entry kind (damage cards too), so
+    compiling the base ruleset never depends on whether engine setup was imported first."""
+    import subprocess
+    import sys
+    code = ("import sys, armada.rules.blocks, armada.rules.flow\n"
+            "assert 'armada.engine.setup' not in sys.modules\n"
+            "from armada.rules.compiler import load_ruleset\n"
+            "load_ruleset('amg-1.6.0')\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parents[2])
+    assert out.returncode == 0, out.stderr

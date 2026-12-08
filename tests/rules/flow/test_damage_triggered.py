@@ -221,17 +221,19 @@ def test_ruptured_engine_only_above_speed_1():
 
 # ---- Thruster Fissure ----
 
-def navigate_game(speed):
-    g = start([place(CR90, Pose(X, Y, UP), speed)], [place(CR90, FAR)], dials={0: ("navigate",)})
+def navigate_game(speed, half="dial"):
+    """Ship 0 (Thruster Fissure face up, a navigate dial and token) at ``speed``, resolving navigate's ``half``."""
+    g = start([place(CR90, Pose(X, Y, UP), speed)], [place(CR90, FAR)], dials={0: ("navigate",)},
+              tokens={0: ("navigate",)})
     faceup(g, 0, TF)
     to_maneuver(g)
-    answer(g, "use_command", "dial")
+    answer(g, "use_command", half)
     return g
 
 
 def test_thruster_fissure_on_navigate_change_not_on_overlap_retry():
     low = min(load_ship_card(CR90).speed_chart)
-    g = navigate_game(low)
+    g = navigate_game(low)  # dial only, +1: one damage, once the command has resolved
     s = _find(g.state, 0)
     pick(g, low + 1)
     zone, before = suffer_on_shields(g, 0, TF)
@@ -248,6 +250,29 @@ def test_thruster_fissure_on_navigate_change_not_on_overlap_retry():
     to_maneuver(g)
     steer(g, (0, 0), "left")  # moves at a lower speed; the dial does not change
     assert ask(g, "activate_ship")
+
+
+def test_thruster_fissure_once_for_navigate_dial_and_token():
+    """Dial and token together are one resolution: changing speed by both halves is one change, one damage."""
+    low = min(load_ship_card(CR90).speed_chart)
+    g = navigate_game(low, "both")
+    s = _find(g.state, 0)
+    pick(g, low + 1)
+    ask(g, "change_speed")  # no damage between the halves
+    pick(g, low + 2)
+    zone, before = suffer_on_shields(g, 0, TF)
+    assert s.shields[zone] == before - amount(g, TF) and s.speed == low + 2
+    ask(g, "add_yaw")  # only once
+
+
+def test_thruster_fissure_not_when_navigate_halves_cancel_out():
+    low = min(load_ship_card(CR90).speed_chart)
+    g = navigate_game(low, "both")
+    s = _find(g.state, 0)
+    pick(g, low + 1)
+    pick(g, low)
+    ask(g, "add_yaw")
+    assert s.speed == low
 
 
 def test_thruster_fissure_on_comm_noise_speed():
