@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
-from armada.rules import registry
+from armada.rules import checks, registry
 from armada.rules.blocks import Bindings, RunBlocks
 from armada.rules.conditions import _ship, eval_value
 from armada.rules.flow import enter
@@ -41,6 +41,9 @@ SHIP_ROLES = ("ship", "attacker")
 
 
 def _token_cap(g: GameState, ctx: EngineContext, ship: ShipState) -> int:
+    """The most command tokens the ship may hold: none if its standing rules say it cannot have any."""
+    if not checks.may_gain_command_token(g, ctx, ship):
+        return 0
     return eval_value(ctx.ruleset.rules.max_command_tokens, g, ctx, {"ship": ship.uid})
 
 
@@ -130,7 +133,8 @@ class CapTokens(Step):
 
 @dataclass(frozen=True)
 class DialOrToken(Step):
-    """Keep the revealed dial, or spend it for its command token (offered only if the ship lacks that token)."""
+    """Keep the revealed dial, or spend it for its command token (offered only if the ship lacks that token and
+    may gain one)."""
 
     ship: int
 
@@ -140,7 +144,7 @@ class DialOrToken(Step):
         if command is None:
             return None
         options = (Option(DIAL, "keep the dial"),)
-        if command not in ship.command_tokens:
+        if command not in ship.command_tokens and checks.may_gain_command_token(g, ctx, ship):
             options += (Option(TOKEN, f"spend it for a {command} token"),)
         return Decision(ship.owner, DIAL_OR_TOKEN, command, options, context=(("ship", ship.uid),))
 

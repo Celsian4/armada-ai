@@ -188,10 +188,10 @@ steps = [ { at = "attack.apply_damage", do = [ { redirect_damage = { to = "defen
 def test_standing_entry(toy_blocks, tmp_path):
     rules = """
 [damage_card.t]
-standing = { cannot = "spend_accuracy" }
+standing = { cannot = "ready_defense_tokens" }
 """
     out = compile_ruleset(raw_with(tmp_path, rules))
-    assert out.entries["damage_card.t"].standing == Table((("cannot", "spend_accuracy"),))
+    assert out.entries["damage_card.t"].standing == (Table((("cannot", "ready_defense_tokens"),)),)
     assert out.entries["damage_card.t"].when is None
 
 

@@ -5,3 +5,48 @@
 [damage_card.structural_damage]
 when  = "damage_card.dealt_faceup"
 steps = [ { deal_damage_card = { faceup = false, count = 1 } }, { flip_facedown = {} } ]
+
+# Standing cards: while face up, the flow's checks (armada/rules/checks.py) read these rules.
+
+# Blinded Gunners: while attacking, you cannot spend accuracy icons. (The vendored JSON says "[Scatter] icons", a typo: the printed
+# card reads "accuracy icons", and scatter is a defense token, not a die icon.)
+[damage_card.blinded_gunners]
+standing = { cannot = "spend_icon", icon = "accuracy" }
+
+# Capacitor Failure: if a hull zone has no remaining shields, you cannot recover shields in it nor move shields to
+# it. If that hull zone is defending, you cannot spend redirect tokens.
+[damage_card.capacitor_failure]
+standing = [ { cannot = "shield_into_empty_zone" }, { cannot = "redirect_from_empty_zone" } ]
+
+# Compartment Fire: you cannot ready your defense tokens.
+[damage_card.compartment_fire]
+standing = { cannot = "ready_defense_tokens" }
+
+# Coolant Discharge: only one attack you perform each round can target a ship.
+[damage_card.coolant_discharge]
+standing = { cannot = "more_ship_attacks_per_round", max = 1 }
+
+# Depowered Armament: you cannot attack at long range.
+[damage_card.depowered_armament]
+standing = { cannot = "attack_at_range", range = "long" }
+
+# Disengaged Fire Control: when declaring the target of an attack, you cannot choose a target against whom the
+# attack would be obstructed.
+[damage_card.disengaged_fire_control]
+standing = { cannot = "target_obstructed" }
+
+# Faulty Countermeasures: you cannot spend exhausted defense tokens.
+[damage_card.faulty_countermeasures]
+standing = { cannot = "spend_exhausted_tokens" }
+
+# Power Failure: your engineering value is reduced to half its value, rounded down.
+[damage_card.power_failure]
+standing = { modify = { stat = "engineering", half = "down" } }
+
+# Targeter Disruption: while attacking, you cannot resolve critical effects.
+[damage_card.targeter_disruption]
+standing = { cannot = "resolve_critical" }
+
+# Thrust-Control Malfunction: the yaw value for the last adjustable joint at your current speed is reduced by 1.
+[damage_card.thrust_control_malfunction]
+standing = { modify = { yaw = "last_adjustable", add = -1 } }

@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from armada.rules.conditions import check_condition, check_param
+from armada.rules.checks import STATS, YAW_JOINTS
+from armada.rules.conditions import ROUNDINGS, check_condition, check_param
 from armada.rules.registry import (
-    ALL, BLOCKS, CHOICES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, ParamType, in_attack, unmet,
+    ALL, BLOCKS, CHOICES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack, unmet,
 )
 from armada.rulesets.data import (
     DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
@@ -92,7 +93,7 @@ class EntryTemplate:
     limit: str | None
     python: str | None  # always None: python entries are not supported yet (compile_entry rejects them)
     summary: str | None
-    standing: object | None
+    standing: tuple | None  # the standing rules, as frozen tables
 
 
 @dataclass(frozen=True)
@@ -270,6 +271,54 @@ def _optional_str(c: _Checker, body: dict, key: str) -> str | None:
     return value
 
 
+def _standing(c: _Checker, spec: Any) -> tuple[Table, ...]:
+    """Check ``standing``: one rule table or a non-empty list of them; each says ``cannot`` (a registered standing
+    rule, with exactly its parameters) or ``modify`` (a card stat halved or added to, or a yaw joint added to)."""
+    rules = spec if isinstance(spec, list) else [spec]
+    if not rules or not all(isinstance(r, dict) for r in rules):
+        raise c.err(f"standing must be a table or a non-empty list of tables, got {spec!r}", "standing")
+    for i, rule in enumerate(rules):
+        f = f"standing[{i}]" if isinstance(spec, list) else "standing"
+        heads = [k for k in ("cannot", "modify") if k in rule]
+        if len(heads) != 1:
+            raise c.err("a standing rule has exactly one of 'cannot' or 'modify'", f)
+        if heads == ["cannot"]:
+            _cannot(c, rule, f)
+        else:
+            c.keys(rule, f, {"modify"})
+            _modify(c, rule["modify"], f"{f}.modify")
+    return tuple(freeze(r) for r in rules)
+
+
+def _cannot(c: _Checker, rule: dict, f: str) -> None:
+    name = rule["cannot"]
+    if not isinstance(name, str) or name not in STANDING:
+        raise c.err(f"unknown standing rule {name!r}; rules are {sorted(STANDING)}", f"{f}.cannot")
+    c.keys(rule, f, {"cannot", *STANDING[name]})
+    for key in STANDING[name]:
+        if not isinstance(rule[key], (str, int)):
+            raise c.err(f"{key} must be a string or an integer, got {rule[key]!r}", f"{f}.{key}")
+
+
+def _modify(c: _Checker, m: Any, f: str) -> None:
+    if not isinstance(m, dict):
+        raise c.err(f"modify must be a table, got {m!r}", f)
+    if "yaw" in m:
+        c.keys(m, f, {"yaw", "add"})
+        if m["yaw"] not in YAW_JOINTS:
+            raise c.err(f"unknown yaw joint {m['yaw']!r}; joints are {list(YAW_JOINTS)}", f"{f}.yaw")
+    else:
+        if len({"half", "add"} & set(m)) != 1:
+            raise c.err("modify of a stat has exactly one of 'half' or 'add'", f)
+        c.keys(m, f, {"stat", *({"half", "add"} & set(m))})
+        if m["stat"] not in STATS:
+            raise c.err(f"unknown card stat {m['stat']!r}; stats are {list(STATS)}", f"{f}.stat")
+        if "half" in m and m["half"] not in ROUNDINGS:
+            raise c.err(f"half rounds {list(ROUNDINGS)}, got {m['half']!r}", f"{f}.half")
+    if "add" in m:
+        c.static(check_param, ParamType.INT, m["add"], f"{f}.add")
+
+
 def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTemplate:
     c = _Checker(file, f"{kind}.{name}")
     if kind not in ENTRY_KINDS:
@@ -294,9 +343,7 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     limit, summary = (_optional_str(c, body, k) for k in ("limit", "summary"))
     if limit is not None and limit not in LIMITS:
         raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
-    standing = body.get("standing")
-    if standing is not None and not isinstance(standing, dict):
-        raise c.err(f"standing must be a table, got {standing!r}", "standing")
+    standing = _standing(c, body["standing"]) if "standing" in body else None
 
     context = MOMENTS[when].context if when else frozenset()
     condition = c.condition(body["if"], "if", context) if "if" in body else None
@@ -306,7 +353,7 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     return EntryTemplate(
         id=c.entry, kind=kind, when=when, condition=condition, optional=optional, cost=cost, steps=steps,
         dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=None,
-        summary=summary, standing=freeze(standing),
+        summary=summary, standing=standing,
     )
 
 

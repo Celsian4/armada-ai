@@ -211,7 +211,8 @@ def test_faceup_entries_in_card_order():
     ship = _find(g.state, vsd)
     fill = filler(g)
     ship.faceup = [fill, SD, SD]
-    assert faceup_entries(g.state, g.ctx, ship) == (sd_entry(g), sd_entry(g))
+    entries = (g.ctx.ruleset.entries.get(f"damage_card.{fill}"), sd_entry(g), sd_entry(g))
+    assert faceup_entries(g.state, g.ctx, ship) == tuple(t for t in entries if t is not None)
     ship.destroyed = True
     assert faceup_entries(g.state, g.ctx, ship) == ()
     ship.destroyed = False

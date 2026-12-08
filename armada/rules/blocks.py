@@ -505,14 +505,22 @@ def _below_max(ctx: EngineContext, s: ShipState, zones: tuple[str, ...]) -> tupl
     return tuple(z for z in zones if s.shields[z] < top[z])
 
 
+def _shield_targets(g: GameState, ctx: EngineContext, s: ShipState, source: str) -> tuple[str, ...]:
+    """The zones adjacent to ``source`` that may take a moved shield: below their maximum, and allowed by the
+    ship's standing rules."""
+    tos = _below_max(ctx, s, _adjacent(ctx.ruleset.rules.hull_zones, source))
+    return tuple(z for z in tos if checks.may_move_shield_to(g, ctx, s, z))
+
+
 @block("move_shield", {}, frozenset({"ship"}))
 class MoveShield(BlockImpl):
-    """Move 1 shield from a zone to an adjacent zone not at its maximum: choose from, then to."""
+    """Move 1 shield from a zone to an adjacent zone not at its maximum (and allowed by the ship's standing rules):
+    choose from, then to."""
 
     def ask(self, r, g, ctx, args, env):
         s = _ship(g, env["ship"])
         zones = ctx.ruleset.rules.hull_zones
-        froms = tuple(z for z in zones if s.shields[z] > 0 and _below_max(ctx, s, _adjacent(zones, z)))
+        froms = tuple(z for z in zones if s.shields[z] > 0 and _shield_targets(g, ctx, s, z))
         if not froms:
             return None
         return Decision(s.owner, BLOCK_CHOICE, "move_shield from", _zones(froms), context=r.bindings)
@@ -528,7 +536,7 @@ class MoveShieldTo(Step):
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         s = _ship(g, self.ship)
-        tos = _below_max(ctx, s, _adjacent(ctx.ruleset.rules.hull_zones, self.source))
+        tos = _shield_targets(g, ctx, s, self.source)
         return Decision(s.owner, BLOCK_CHOICE, "move_shield to", _zones(tos), context=(("from", self.source),))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
@@ -543,7 +551,8 @@ class RecoverShield(BlockImpl):
         s = _ship(g, env["ship"])
         if not checks.may_recover_shields(g, ctx, s):
             return None
-        zones = _below_max(ctx, s, ctx.ruleset.rules.hull_zones)
+        zones = tuple(z for z in _below_max(ctx, s, ctx.ruleset.rules.hull_zones)
+                      if checks.may_recover_shields(g, ctx, s, z))
         return Decision(s.owner, BLOCK_CHOICE, "recover_shield", _zones(zones), context=r.bindings) if zones else None
 
     def answer(self, r, g, ctx, args, env, payload):

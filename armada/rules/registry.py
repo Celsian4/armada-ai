@@ -110,6 +110,8 @@ GATHERERS: dict[str, Callable[..., tuple]] = {}
 # Entry kind -> step builder (template, object_key, bindings) -> steps: how a gathered entry of that kind runs.
 # A kind with no builder runs its blocks (``entries.entries_for`` builds a RunBlocks).
 ENTRY_STEPS: dict[str, Callable[..., tuple]] = {}
+# Standing rule name -> its parameter names: what ``standing = { cannot = <name>, <param> = ... }`` may say.
+STANDING: dict[str, tuple[str, ...]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -124,6 +126,7 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "limit": LIMITS,
     "entry gatherer": GATHERERS,
     "entry step builder": ENTRY_STEPS,
+    "standing rule": STANDING,
 })
 
 
@@ -183,6 +186,11 @@ def entry_kind(name: str) -> str:
 
 def limit(name: str) -> str:
     _add("limit", name, name)
+    return name
+
+
+def standing(name: str, *params: str) -> str:
+    _add("standing rule", name, tuple(params))
     return name
 
 

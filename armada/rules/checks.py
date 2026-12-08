@@ -1,38 +1,153 @@
-"""Standing checks the flow asks at fixed points (spec 12.5).
+"""Standing checks the flow asks at fixed points (spec 5, 12.5).
 
-Slice 1 has no standing entries, so the checks return the card's own answer. Slice 2 folds
-standing entries (``cannot`` / ``modify``) in at the marked hook points.
+Each check gives the card's own answer, then folds in the standing entries on the ship's face-up damage cards
+(``armada.rules.damage_cards.faceup_entries``): ``{ cannot = <name>, <param> = ... }`` forbids what the check asks
+about; ``{ modify = ... }`` changes a card stat (``stat``) or the yaw chart (``yaw_limits``). The names a standing
+entry may use are registered here with ``registry.standing``; the compiler checks entries against them.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterator, Mapping
+from dataclasses import fields
+from typing import TYPE_CHECKING, Any
+
+from armada.data.cards import ShipCard
+from armada.rules import registry
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
     from armada.engine.state import GameState, ShipState
 
+# Standing rule names, with their parameter names.
+SPEND_ICON = registry.standing("spend_icon", "icon")
+READY_DEFENSE_TOKENS = registry.standing("ready_defense_tokens")
+SPEND_EXHAUSTED_TOKENS = registry.standing("spend_exhausted_tokens")
+ATTACK_AT_RANGE = registry.standing("attack_at_range", "range")
+TARGET_OBSTRUCTED = registry.standing("target_obstructed")
+RESOLVE_CRITICAL = registry.standing("resolve_critical")
+SHIELD_INTO_EMPTY_ZONE = registry.standing("shield_into_empty_zone")
+REDIRECT_FROM_EMPTY_ZONE = registry.standing("redirect_from_empty_zone")
+MORE_SHIP_ATTACKS_PER_ROUND = registry.standing("more_ship_attacks_per_round", "max")
+HAVE_COMMAND_TOKENS = registry.standing("have_command_tokens")
+
+# ``modify`` targets: the numeric ship card stats, and the yaw chart joints a rule may change.
+STATS = tuple(f.name for f in fields(ShipCard) if f.type in (int, "int"))
+LAST_ADJUSTABLE = "last_adjustable"  # the last joint at the current speed whose yaw is above 0
+YAW_JOINTS = (LAST_ADJUSTABLE,)
+
+ACCURACY = "accuracy"  # the die icon accuracy (dice.toml)
+REDIRECT = "redirect"  # the defense token type (defense_tokens.toml)
+EXHAUSTED = "exhausted"  # a defense token state
+# g.bindings[(SHIP_ATTACKS, uid)]: the attacks ship ``uid`` declared against ships this round (Status Phase clears).
+SHIP_ATTACKS = "ship_attacks"
+
+
+def standing_rules(g: GameState, ctx: EngineContext, ship: ShipState) -> Iterator[Mapping[str, Any]]:
+    """Each standing rule (a frozen table) on the ship's face-up cards, in card order."""
+    from armada.rules.damage_cards import faceup_entries  # damage_cards imports blocks, which imports this module
+
+    for t in faceup_entries(g, ctx, ship):
+        yield from t.standing or ()
+
+
+def cannot(g: GameState, ctx: EngineContext, ship: ShipState, name: str, **params: Any) -> bool:
+    """Whether a face-up standing entry on ``ship`` says ``cannot = name`` with each of ``params`` equal."""
+    return any(r.get("cannot") == name and all(r.get(k) == v for k, v in params.items())
+               for r in standing_rules(g, ctx, ship))
+
+
+def _modifies(g: GameState, ctx: EngineContext, ship: ShipState, key: str, target: str) -> Iterator[Mapping[str, Any]]:
+    for r in standing_rules(g, ctx, ship):
+        m = r.get("modify")
+        if m is not None and m.get(key) == target:
+            yield m
+
+
+# ---- attacks ----
 
 def may_spend_accuracy(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    # Slice-2 hook: false when a standing entry on this ship says { cannot = "spend_accuracy" }.
-    return True
+    return not cannot(g, ctx, ship, SPEND_ICON, icon=ACCURACY)
 
+
+def may_attack_at(g: GameState, ctx: EngineContext, ship: ShipState, band: str) -> bool:
+    return not cannot(g, ctx, ship, ATTACK_AT_RANGE, range=band)
+
+
+def may_target(g: GameState, ctx: EngineContext, ship: ShipState, obstructed: bool) -> bool:
+    return not (obstructed and cannot(g, ctx, ship, TARGET_OBSTRUCTED))
+
+
+def may_attack_ship(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
+    """Whether the ship may declare another attack against a ship this round (Coolant Discharge's count)."""
+    done = g.bindings.get((SHIP_ATTACKS, ship.uid), 0)
+    return all(done < r.get("max") for r in standing_rules(g, ctx, ship)
+               if r.get("cannot") == MORE_SHIP_ATTACKS_PER_ROUND)
+
+
+def may_resolve_critical(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
+    return not cannot(g, ctx, ship, RESOLVE_CRITICAL)
+
+
+# ---- defense tokens ----
 
 def may_spend_defense_tokens(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
     """RRG Defense Tokens: a ship at speed 0 cannot spend defense tokens."""
-    # Slice-2 hook: false when a standing entry on this ship says { cannot = "spend_defense_tokens" }.
     return ship.speed != 0
 
 
-def may_recover_shields(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    # Slice-2 hook: false when a standing entry on this ship says { cannot = "recover_shields" }.
-    return True
+def may_spend_token(g: GameState, ctx: EngineContext, ship: ShipState, token_type: str, state: str,
+                    zone: str) -> bool:
+    """Whether the defender may spend a token of ``token_type`` in ``state``, defending with hull zone ``zone``."""
+    if state == EXHAUSTED and cannot(g, ctx, ship, SPEND_EXHAUSTED_TOKENS):
+        return False
+    return not (token_type == REDIRECT and ship.shields[zone] == 0 and cannot(g, ctx, ship, REDIRECT_FROM_EMPTY_ZONE))
 
+
+def may_ready_tokens(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
+    return not cannot(g, ctx, ship, READY_DEFENSE_TOKENS)
+
+
+# ---- shields and command tokens ----
+
+def may_recover_shields(g: GameState, ctx: EngineContext, ship: ShipState, zone: str | None = None) -> bool:
+    """Whether the ship may recover shields (in ``zone``, if given)."""
+    return zone is None or may_move_shield_to(g, ctx, ship, zone)
+
+
+def may_move_shield_to(g: GameState, ctx: EngineContext, ship: ShipState, zone: str) -> bool:
+    return not (ship.shields[zone] == 0 and cannot(g, ctx, ship, SHIELD_INTO_EMPTY_ZONE))
+
+
+def may_gain_command_token(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
+    return not cannot(g, ctx, ship, HAVE_COMMAND_TOKENS)
+
+
+# ---- modified values ----
 
 def stat(g: GameState, ctx: EngineContext, ship: ShipState, name: str) -> int:
-    """The ship's value for a numeric card stat, such as "engineering" or "command"."""
+    """The ship's value for a numeric card stat, such as "engineering" or "command", with each standing
+    ``modify = { stat = name, half = "up" | "down" }`` or ``{ stat = name, add = n }`` applied in card order."""
     value = getattr(ctx.cards[ship.card_id], name, None)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{name!r} is not a numeric ship card stat")
-    # Slice-2 hook: add each standing { modify = { stat = name, add = ... } } entry here.
+    for m in _modifies(g, ctx, ship, "stat", name):
+        if m.get("half") is not None:
+            value = (value + 1) // 2 if m.get("half") == "up" else value // 2
+        else:
+            value += m.get("add")
     return value
+
+
+def yaw_limits(g: GameState, ctx: EngineContext, ship: ShipState,
+               chart: Mapping[int, tuple[int, ...]]) -> dict[int, tuple[int, ...]]:
+    """``chart`` with each standing ``modify = { yaw = "last_adjustable", add = n }`` applied at the ship's speed,
+    in card order: the last joint whose yaw is above 0 changes by ``n``, never below 0."""
+    out = dict(chart)
+    for m in _modifies(g, ctx, ship, "yaw", LAST_ADJUSTABLE):
+        joints = out.get(ship.speed, ())
+        adjustable = [j for j, n in enumerate(joints) if n > 0]
+        if adjustable:
+            last = adjustable[-1]
+            out[ship.speed] = tuple(max(0, n + m.get("add")) if j == last else n for j, n in enumerate(joints))
+    return out
