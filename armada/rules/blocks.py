@@ -26,12 +26,12 @@ from typing import TYPE_CHECKING, Any
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_samplers re-exported)
-    ATTACK, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, set_attack,
+    ATTACK, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, remove_die_to_roll, set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
 from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
 from armada.rules.registry import ParamType, block
-from armada.rules.windows import DONE
+from armada.rules.windows import DONE, OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -43,6 +43,14 @@ SPEND_POINTS = registry.decision_kind("spend_points")
 CHANGE_SPEED = registry.decision_kind("change_speed")
 
 DISCARDED = "discarded"  # a defense token state
+SPEED_CHANGED = "ship.speed_changed"  # moment: the ship's speed dial changed value
+NO_REVEAL = "no_reveal"  # g.bindings key head: the ship reveals no dial this activation (see ``no_reveal``)
+
+
+def no_reveal(uid: int) -> tuple[str, int]:
+    """The ``g.bindings`` key set when ship ``uid`` reveals no dial this activation (its dial was discarded); the
+    activation flow skips the reveal and clears the key when the activation ends."""
+    return (NO_REVEAL, uid)
 
 
 # ---- running blocks ----
@@ -254,6 +262,7 @@ def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
 # Damage card choices (the ship is the card's ship).
 
 COMM_NOISE_SPEED, COMM_NOISE_DIAL = "speed", "dial"  # Comm Noise's two effects
+CREW_PANIC_DAMAGE, CREW_PANIC_DISCARD = "damage", "discard_dial"  # Crew Panic's two effects
 
 
 @registry.choice("comm_noise", frozenset({registry.SUBJECT}))
@@ -266,6 +275,17 @@ def _comm_noise(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ..
     if s.dials:
         options.append(Option(COMM_NOISE_DIAL, "change top dial"))
     return tuple(options)
+
+
+@registry.choice("crew_panic", frozenset({registry.SUBJECT}))
+def _crew_panic(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
+    """Suffer damage, or discard the dial about to be revealed (if it has one); nothing once a dial was discarded
+    this activation, as no dial will be revealed."""
+    s = _subject(g, env)
+    if g.bindings.get(no_reveal(s.uid)):
+        return ()
+    return (Option(CREW_PANIC_DAMAGE, "suffer damage"),) + ((Option(CREW_PANIC_DISCARD, "discard the dial"),)
+                                                            if s.dials else ())
 
 
 @registry.choice("command")
@@ -368,13 +388,17 @@ class ChangeSpeed(BlockImpl):
                         context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
-        _ship(g, env["ship"]).speed = payload
-        return Outcome()
+        s = _ship(g, env["ship"])
+        if payload == s.speed:
+            return Outcome()
+        s.speed = payload
+        return Outcome(steps=speed_changed(g, s.uid))
 
 
 def speed_changed(g: GameState, ship_uid: int) -> tuple[Step, ...]:
-    """The steps to run after ship ``ship_uid``'s speed dial changed (none yet)."""
-    return ()
+    """The steps to run after ship ``ship_uid``'s speed dial changed value: its ``ship.speed_changed`` moment."""
+    s = _ship(g, ship_uid)
+    return (OpenMoment(SPEED_CHANGED, (("owner", s.owner), ("ship", s.uid))),)
 
 
 @block("reduce_speed", {"by": ParamType.INT}, frozenset({registry.SUBJECT}))
@@ -398,6 +422,18 @@ class SetTopDial(BlockImpl):
         s = _subject(g, env)
         if s.dials:
             s.dials[0] = env[args.get("command")]
+        return Outcome()
+
+
+@block("discard_top_dial", {}, frozenset({registry.SUBJECT}))
+class DiscardTopDial(BlockImpl):
+    """Discard the ship's next unrevealed dial, unseen, and reveal no dial this activation."""
+
+    def do(self, r, g, ctx, args, env):
+        s = _subject(g, env)
+        if s.dials:
+            s.dials.pop(0)
+            g.bindings[no_reveal(s.uid)] = True
         return Outcome()
 
 
@@ -428,6 +464,22 @@ class AddDice(BlockImpl):
         attack_state(g)
         color = _color(ctx, args.get("color"), env)
         return Outcome(steps=tuple(RollDie(color) for _ in range(args.get("count"))))
+
+
+@block("remove_die_to_roll", {}, frozenset({"pool"}))
+class RemoveDieToRoll(BlockImpl):
+    """Before the roll, the attacker removes one die of a color of their choice from the dice to roll."""
+
+    def ask(self, r, g, ctx, args, env):
+        a = attack_state(g)
+        if not a.to_roll:
+            return None
+        options = tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in a.to_roll)
+        return Decision(_ship(g, a.attacker).owner, BLOCK_CHOICE, "remove_die_to_roll", options, context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        set_attack(g, remove_die_to_roll(attack_state(g), payload))
+        return Outcome()
 
 
 def _unlocked(g: GameState, index: int) -> AttackState:

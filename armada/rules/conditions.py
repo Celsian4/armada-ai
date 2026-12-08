@@ -1,6 +1,6 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
-A condition is a TOML table with one key: a registered name (``range``, ``speed``,
+A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
 ``attacker_size``, ``has_token``, ``saved``) or a combinator (``all``, ``any``, ``not``). A value is a
 number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
 are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
@@ -108,6 +108,12 @@ def _speed(g, ctx, bindings, arg) -> bool:
     return _subject(g, bindings).speed == arg
 
 
+@condition("speed_above", {"speed_above": ParamType.INT}, needs=frozenset({SUBJECT}))
+def _speed_above(g, ctx, bindings, arg) -> bool:
+    _check_speed(arg, "if")
+    return _subject(g, bindings).speed > arg
+
+
 @condition("attacker_size", {"attacker_size": ParamType.STR}, needs=frozenset({"attacker", "defender"}))
 def _attacker_size(g, ctx, bindings, arg) -> bool:
     _check_attacker_size(arg, "if")
@@ -151,8 +157,8 @@ def _not(g, ctx, bindings, arg) -> bool:
 
 
 # Each checks its argument; ``saved`` also gives the name it reads.
-_ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "attacker_size": _check_attacker_size,
-               "has_token": _check_has_token, "saved": _check_saved}
+_ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "speed_above": _check_speed,
+               "attacker_size": _check_attacker_size, "has_token": _check_has_token, "saved": _check_saved}
 
 
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:

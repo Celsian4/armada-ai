@@ -185,6 +185,18 @@ steps = [ { at = "attack.apply_damage", do = [ { redirect_damage = { to = "defen
     compile_ruleset(raw_with(tmp_path, rules))
 
 
+def test_when_list_entry(toy_blocks, tmp_path):
+    rules = """
+[obstacle.t]
+when = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]
+steps = [ { move_shield = {} } ]
+"""
+    t = compile_ruleset(raw_with(tmp_path, rules)).entries["obstacle.t"]
+    assert t.when == ("ship.overlaps_obstacle", "ship.overlaps_ship") and t.moments == t.when
+    assert compile_ruleset(raw_with(tmp_path, SPEC_EXAMPLES)).entries["obstacle.debris"].moments == (
+        "ship.overlaps_obstacle",)
+
+
 def test_standing_entry(toy_blocks, tmp_path):
     rules = """
 [damage_card.t]
@@ -285,6 +297,15 @@ standing = { cannot = "ready_defense_tokens" }
     ('[defense_token.t]\nwhen = "attack.declared"\nsteps = [ { at = "round.end", do = [] } ]\n', "defense_token.t", "steps[0].at"),
     ('[command.t]\nwhen = "activation.after_reveal"\nthen = [ { at = "attack.end", do = [] } ]\n', "command.t", "then[0].at"),
     ('[damage_card.t]\nstanding = "cannot"\n', "damage_card.t", "standing"),
+    # when: a moment or a non-empty list of distinct moments; the steps read only names every one of them binds
+    ('[obstacle.t]\nwhen = []\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.nope" ]\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_obstacle" ]\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = 1\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]\nsteps = [ { redirect_damage = "obstacle" } ]\n',
+     "obstacle.t", "steps[0]"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]\nsteps = [ { suffer_damage = { zone = "obstacle", amount = 1 } } ]\n',
+     "obstacle.t", "steps[0].zone"),
 ])
 def test_errors_name_file_entry_field(toy_blocks, tmp_path, rules, entry, field):
     err = compile_error(tmp_path, rules)

@@ -91,3 +91,42 @@ standing = { cannot = "resolve_critical" }
 # Thrust-Control Malfunction: the yaw value for the last adjustable joint at your current speed is reduced by 1.
 [damage_card.thrust_control_malfunction]
 standing = { modify = { yaw = "last_adjustable", add = -1 } }
+
+# Triggered cards: while face up, an ordinary entry at the card's moment, for the ship holding it (at attack moments,
+# the attacker). "Suffer 1 damage" with no hull zone named: the ship's owner picks the zone (RRG Damage).
+
+# Crew Panic: before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard
+# it, do not reveal a dial this round. (The moment opens only while the ship has a dial left to reveal.)
+[damage_card.crew_panic]
+when  = "activation.before_reveal"
+steps = [ { choose = "crew_panic", who = "owner", save_as = "pick" },
+          { if = { saved = { name = "pick", is = "damage" } }, then = [
+              { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ] },
+          { if = { saved = { name = "pick", is = "discard_dial" } }, then = [ { discard_top_dial = {} } ] } ]
+
+# Damaged Controls: when you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all
+# other obstacle effects). Only the moving ship overlaps (the ``ship`` binding at ship.overlaps_ship).
+[damage_card.damaged_controls]
+when  = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]
+steps = [ { deal_damage_card = { faceup = false, count = 1 } } ]
+
+# Damaged Munitions: when attacking a ship, before you roll your attack pool, remove 1 die of your choice.
+# (Before an obstructed attack's die is removed; with no dice left there is no attack.)
+[damage_card.damaged_munitions]
+when  = "attack.before_roll"
+steps = [ { remove_die_to_roll = {} } ]
+
+# Point-Defense Failure: when attacking a squadron, before you roll your attack pool, remove 1 die of your choice.
+# No entry yet: it waits for squadrons (then, like Damaged Munitions: remove_die_to_roll before a squadron attack's roll).
+
+# Ruptured Engine: after you execute a maneuver, if the speed on your speed dial is greater than "1," suffer 1 damage.
+[damage_card.ruptured_engine]
+when  = "maneuver.executed"
+if    = { speed_above = 1 }
+steps = [ { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ]
+
+# Thruster Fissure: when you change your speed by 1 or more, suffer 1 damage. (When the speed dial's value changes:
+# Navigate's dial or token, Comm Noise; not the slower move while a ship overlaps another.)
+[damage_card.thruster_fissure]
+when  = "ship.speed_changed"
+steps = [ { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ]

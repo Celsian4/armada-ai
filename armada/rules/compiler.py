@@ -84,7 +84,7 @@ class BlockCall:
 class EntryTemplate:
     id: str
     kind: str
-    when: str | None
+    when: str | tuple[str, ...] | None  # a moment, or several (``when = [...]``) where the same rule applies
     condition: object | None
     optional: bool
     cost: tuple
@@ -96,6 +96,11 @@ class EntryTemplate:
     python: str | None  # always None: python entries are not supported yet (compile_entry rejects them)
     summary: str | None
     standing: tuple | None  # the standing rules, as frozen tables
+
+    @property
+    def moments(self) -> tuple[str, ...]:
+        """The moments the entry runs at."""
+        return () if self.when is None else (self.when,) if isinstance(self.when, str) else self.when
 
 
 @dataclass(frozen=True)
@@ -115,7 +120,7 @@ class CompiledRuleset:
 class _Checker:
     """Checks one entry; every error names its file, entry and field."""
 
-    def __init__(self, file: str | None, entry: str, when: str | None = None):
+    def __init__(self, file: str | None, entry: str, when: tuple[str, ...] = ()):
         self.file, self.entry, self.when = file, entry, when
 
     def err(self, message: str, field: str | None) -> RulesetError:
@@ -257,9 +262,9 @@ class _Checker:
             raise self.err(f"unknown moment {call['at']!r}", f"{f}.at")
         if not in_attack(later.name):
             raise self.err(f"'at' defers within an attack; {later.name!r} is not an attack moment", f"{f}.at")
-        if self.when is None or not in_attack(self.when):
-            raise self.err(f"'at' defers within an attack; the entry's moment {self.when!r} is not an attack moment",
-                           f"{f}.at")
+        if not self.when or not all(in_attack(m) for m in self.when):
+            raise self.err(f"'at' defers within an attack; the entry's moments {list(self.when)} are not all attack "
+                           "moments", f"{f}.at")
         clash = sorted(later.context & bound)
         if clash:
             raise self.err(f"save_as names {clash} clash with moment {later.name!r}", f"{f}.at")
@@ -272,6 +277,20 @@ def _optional_str(c: _Checker, body: dict, key: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise c.err(f"{key} must be a string, got {value!r}", key)
     return value
+
+
+def _when(c: _Checker, body: dict) -> str | tuple[str, ...] | None:
+    """``when``: a moment, or a non-empty list of distinct moments (a tuple); each must be registered."""
+    when = body.get("when")
+    if when is None:
+        return None
+    names = when if isinstance(when, list) else [when]
+    if not names or not all(isinstance(m, str) for m in names) or len(set(names)) != len(names):
+        raise c.err(f"when must be a moment or a non-empty list of distinct moments, got {when!r}", "when")
+    for m in names:
+        if m not in MOMENTS:
+            raise c.err(f"unknown moment {m!r}", "when")
+    return tuple(names) if isinstance(when, list) else when
 
 
 def _standing(c: _Checker, spec: Any) -> tuple[Table, ...]:
@@ -334,12 +353,10 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
             raise c.err(f"unknown key {key!r} for a {kind} entry", key)
     if "python" in body:  # the escape hatch (spec 12.1) is a later task
         raise c.err("python entries are not supported yet", "python")
-    when = _optional_str(c, body, "when")
-    c.when = when
+    when = _when(c, body)
+    c.when = () if when is None else (when,) if isinstance(when, str) else when
     if when is None and "standing" not in body:
         raise c.err("an entry needs 'when' (or 'standing')", "when")
-    if when is not None and when not in MOMENTS:
-        raise c.err(f"unknown moment {when!r}", "when")
     optional = body.get("optional", OPTIONAL_DEFAULT.get(kind, False))
     if not isinstance(optional, bool):
         raise c.err(f"optional must be true or false, got {optional!r}", "optional")
@@ -348,7 +365,8 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
         raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
     standing = _standing(c, body["standing"]) if "standing" in body else None
 
-    context = MOMENTS[when].context if when else frozenset()
+    # Names every one of the entry's moments binds.
+    context = frozenset.intersection(*(MOMENTS[m].context for m in c.when)) if c.when else frozenset()
     condition = c.condition(body["if"], "if", context) if "if" in body else None
     cost, bound = c.steps(body.get("cost", []), "cost", context, frozenset())
     steps = c.steps(body.get("steps", []), "steps", context, bound)[0]  # names chosen while paying carry on

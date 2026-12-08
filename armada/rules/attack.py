@@ -52,6 +52,13 @@ class AttackState:
     locked_tokens: tuple[int, ...] = ()  # defender token indexes that cannot be spent this attack (accuracy)
     spent_tokens: tuple[int, ...] = ()  # defender token indexes spent this attack, in order
     critical: str | None = None  # the critical effect the attacker resolves, if any
+    to_roll: tuple[str, ...] = ()  # the dice gathered to roll, one color each (dice may be removed before the roll)
+
+
+def remove_die_to_roll(a: AttackState, color: str) -> AttackState:
+    """``a`` with one die of ``color`` removed from the dice still to roll."""
+    i = a.to_roll.index(color)
+    return replace(a, to_roll=a.to_roll[:i] + a.to_roll[i + 1:])
 
 
 def attack_state(g: GameState) -> AttackState:

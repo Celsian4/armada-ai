@@ -6,7 +6,8 @@ defending hull zone. A target is legal when the defending zone is in the attacki
 no farther than the zone's battery dice reach, and line of sight is not blocked (obstructed marks the attack).
 Then the attack's moments open in spec 12.7 order, each first running the steps deferred to it (``at``):
 
-declared; remove an obstructed die; roll the zone's dice usable at that range as one chance event; dice_rolled;
+declared; before_roll (the zone's dice usable at that range are gathered in ``to_roll``; an entry may remove
+some); remove an obstructed die; roll what is left as one chance event (none left: no attack); dice_rolled;
 resolve_attack_effects (commands such as concentrate fire), then spend accuracy icons, each locking one defender
 token; spend_defense_tokens, then the defender spends tokens (a token's entry runs its blocks); resolve_damage,
 after the attacker picks a critical effect; the damage is totaled; damage_totaled; apply_damage, then the damage
@@ -29,7 +30,7 @@ from armada.geometry.arcs import in_arc
 from armada.geometry.ranges import attack_range
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks, registry
-from armada.rules.attack import ATTACK, AttackState, RollPool, attack_state, set_attack
+from armada.rules.attack import ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack
 from armada.rules.blocks import RunBlocks, holds, run_deferred
 from armada.rules.conditions import RANGE_BANDS, _ship
 from armada.rules.flow import enter
@@ -195,13 +196,14 @@ class ChooseDefendingZone(Step):
         set_attack(g, AttackState(
             attacker=self.ship, defender=self.defender, attacking_zone=self.zone, defending_zone=t.zone,
             range=t.range, obstructed=t.obstructed, pool=(), locked=(), spent_types=(), damage=None, redirects=(),
-            deferred=()))
+            deferred=(), to_roll=_dice_at(ctx, _battery(ctx, _ship(g, self.ship), self.zone), t.range)))
         key = (checks.SHIP_ATTACKS, self.ship)  # an attack on a ship is declared
         g.bindings[key] = g.bindings.get(key, 0) + 1
-        dice = _dice_at(ctx, _battery(ctx, _ship(g, self.ship), self.zone), t.range)
         steps = [
             AttackMoment("attack.declared"),
-            RemoveObstructedDie(dice) if t.obstructed else RollPool(dice),
+            AttackMoment("attack.before_roll"),
+            *((RemoveObstructedDie(),) if t.obstructed else ()),
+            RollGathered(),
             AttackMoment("attack.dice_rolled"),
             AttackMoment("attack.resolve_attack_effects"),
             SpendAccuracy(),
@@ -233,23 +235,31 @@ class AttackMoment(Step):
 
 @dataclass(frozen=True)
 class RemoveObstructedDie(Step):
-    """Obstructed: the attacker removes one die (by color) before rolling. With no dice left, no attack."""
-
-    dice: tuple[str, ...]
+    """Obstructed: the attacker removes one die (by color) from the dice to roll. With none left, nothing to ask."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        options = tuple(Option(("die", c), c) for c in BATTERY_COLORS if c in self.dice)
+        if not a.to_roll:
+            return None
+        options = tuple(Option(("die", c), c) for c in BATTERY_COLORS if c in a.to_roll)
         return Decision(_ship(g, a.attacker).owner, REMOVE_OBSTRUCTED_DIE, "remove a die (obstructed)", options,
                         context=_bindings(a))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
-        i = self.dice.index(payload[1])  # type: ignore[index]
-        dice = self.dice[:i] + self.dice[i + 1:]
-        if dice:
-            g.stack.append(RollPool(dice))
+        set_attack(g, remove_die_to_roll(attack_state(g), payload[1]))  # type: ignore[index]
+
+
+@dataclass(frozen=True)
+class RollGathered(Step):
+    """Roll the dice left to roll; with none left the attack is cancelled."""
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        a = attack_state(g)
+        if a.to_roll:
+            g.stack.append(RollPool(a.to_roll))
         else:
-            _drop_attack(g)  # no dice: the attack is cancelled
+            _drop_attack(g)
+        return None
 
 
 # ---- attack effects and defense tokens ----
