@@ -1,0 +1,35 @@
+import json
+
+import pytest
+
+from armada.bots.arena import arena_games
+from armada.engine.records import replay
+from armada.seats.runner import main
+
+FEATURE = "damage_effects"
+
+
+def test_runner_without_flag_records_switch(tmp_path):
+    path = tmp_path / "game.json"
+    assert main(["--seats", "random", "random", "--without", FEATURE, "--record", str(path)]) == 0
+    assert json.loads(path.read_text())["features"] == {FEATURE: False}
+
+
+def test_runner_with_flag_records_switch(tmp_path):
+    path = tmp_path / "game.json"
+    assert main(["--seats", "random", "random", "--with", FEATURE, "--record", str(path)]) == 0
+    assert json.loads(path.read_text())["features"] == {FEATURE: True}
+
+
+def test_runner_unknown_switch_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--with", "no_such_feature"])
+    assert e.value.code == 2
+    assert "no_such_feature" in capsys.readouterr().err
+
+
+def test_arena_passes_switches():
+    games = list(arena_games("random", "random", 2, 0, without=[FEATURE]))
+    assert len(games) == 2
+    for _, record in games:
+        assert dict(replay(record).ctx.ruleset.raw.features)[FEATURE] is False

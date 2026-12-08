@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import random
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,6 +32,7 @@ from armada.geometry.primitives import Pose
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
 from armada.rules.flow.maneuver import COURSE
+from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
@@ -80,11 +81,17 @@ class Session:
 
     @classmethod
     def new(cls, ruleset: CompiledRuleset | str, scenario: str | Scenario, seed: int, seats: Sequence[str],
-            config: DisplayConfig, *, seat_factory: SeatFactory = make_seat) -> Session:
-        compiled = load_ruleset(ruleset) if isinstance(ruleset, str) else ruleset
-        if isinstance(scenario, str):
-            return cls(compiled, load_scenario(scenario), scenario, seed, seats, config, seat_factory)
-        return cls(compiled, scenario, INLINE_SCENARIO, seed, seats, config, seat_factory)
+            config: DisplayConfig, *, features: Mapping[str, bool] | None = None,
+            seat_factory: SeatFactory = make_seat) -> Session:
+        """A new game. ``features`` switch features on or off over the ruleset's defaults and the scenario's pins;
+        they apply when ``ruleset`` is an id (a compiled ruleset is used as it is)."""
+        loaded = load_scenario(scenario) if isinstance(scenario, str) else scenario
+        if isinstance(ruleset, str):
+            asked = features or {}
+            ruleset = load_ruleset(ruleset, features=resolve_switches(
+                ruleset, loaded, [n for n, v in asked.items() if v], [n for n, v in asked.items() if not v]))
+        return cls(ruleset, loaded, scenario if isinstance(scenario, str) else INLINE_SCENARIO, seed, seats,
+                   config, seat_factory)
 
     @classmethod
     def from_record(cls, record: GameRecord, config: DisplayConfig, seats: Sequence[str] | None = None,

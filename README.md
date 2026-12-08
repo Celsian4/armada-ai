@@ -71,6 +71,14 @@ the values are in each file's comments. Adding a style is adding a file. The sty
 The habit bot has no styles (measured, they made no difference or the opposite one), so `habit@aggressive` is
 rejected.
 
+## Feature switches
+
+Optional rules (for example `damage_effects`, the printed effects of face-up damage cards) are switches that the
+ruleset declares with a default. The runner, the arena and the display take `--with NAME` and `--without NAME`
+(repeatable) to turn one on or off for that run, e.g. `python -m armada.seats.runner --without damage_effects`.
+A scenario may pin a switch, and a flag that contradicts a pin is refused. The display's New game bar has one
+checkbox per switch. Records keep the switches they were played with.
+
 ## Game display
 
 A browser page for watching, playing and replaying games, to check that the engine behaves. Standard library only, works offline.

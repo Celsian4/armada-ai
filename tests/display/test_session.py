@@ -325,3 +325,10 @@ def test_loads_from_different_save_points_reseed_differently(tiny):
     a, b = full.length // 3, full.length // 2
     assert reseeded_state(a) == reseeded_state(a)
     assert reseeded_state(a) != reseeded_state(b)
+
+
+def test_session_new_with_features(tiny):
+    off = Session.new(RS, SCEN, SEED, ("random", "random"), tiny, features={"damage_effects": False})
+    assert off.record().features == (("damage_effects", False),)
+    default = _random(tiny)
+    assert default.record().features == (("damage_effects", True),)

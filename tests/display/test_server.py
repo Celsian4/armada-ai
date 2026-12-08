@@ -317,3 +317,27 @@ def test_styled_seats_are_accepted_and_bad_styles_rejected(server):
     _, rec = call(server, "/api/record")
     status, out = call(server, "/api/load", {"record": rec, "seats": ["beginner@nope", "random"], "view": "all"})
     assert status == 400 and "nope" in out["error"]
+
+
+def test_new_game_with_features(server):
+    status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": 0, "seats": BOTS,
+                                            "view": "all", "features": {"damage_effects": False}})
+    assert status == 200, out
+    _, rec = call(server, "/api/record")
+    assert rec["features"] == {"damage_effects": False}
+
+
+def test_new_game_rejects_bad_features(server):
+    for features in ({"no_such_feature": True}, {"damage_effects": "yes"}, ["damage_effects"]):
+        status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": 0, "seats": BOTS,
+                                                "view": "all", "features": features})
+        assert status == 400 and "error" in out
+
+
+def test_page_lists_feature_checkboxes(server):
+    _, opts = call(server, "/api/options")
+    listed = {f["name"]: f for f in opts["features"][RS]}
+    assert listed["damage_effects"]["title"] == "Damage card effects"
+    assert listed["damage_effects"]["default"] is True
+    _, page = call(server, "/static/app.js")
+    assert "feature-boxes" in page
