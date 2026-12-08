@@ -33,3 +33,24 @@ def test_arena_passes_switches():
     assert len(games) == 2
     for _, record in games:
         assert dict(replay(record).ctx.ruleset.raw.features)[FEATURE] is False
+
+
+def test_runner_unknown_ruleset_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--ruleset", "no-such-ruleset"])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "no-such-ruleset" in err and "Traceback" not in err
+
+
+def test_arena_unknown_ruleset_is_a_usage_error(capsys, monkeypatch):
+    from dataclasses import replace
+
+    from armada.bots import arena as arena_module
+
+    real = arena_module.load_scenario
+    monkeypatch.setattr(arena_module, "load_scenario", lambda name: replace(real(name), ruleset="no-such-ruleset"))
+    with pytest.raises(SystemExit) as e:
+        arena_module.main(["random", "random", "--games", "1"])
+    assert e.value.code == 2
+    assert "no-such-ruleset" in capsys.readouterr().err

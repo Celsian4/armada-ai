@@ -364,3 +364,32 @@ def test_builtins_registered_without_engine_setup():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          cwd=Path(__file__).resolve().parents[2])
     assert out.returncode == 0, out.stderr
+
+
+# ---- standing parameter values: each is checked against its source (range bands, die icons) ----
+
+@pytest.mark.parametrize(("standing", "field"), [
+    ('{ cannot = "more_ship_attacks_per_round", max = "1" }', "standing.max"),
+    ('{ cannot = "more_ship_attacks_per_round", max = true }', "standing.max"),
+    ('{ cannot = "attack_at_range", range = "longg" }', "standing.range"),
+    ('{ cannot = "attack_at_range", range = 3 }', "standing.range"),
+    ('[ { cannot = "target_obstructed" }, { cannot = "spend_icon", icon = "acuracy" } ]', "standing[1].icon"),
+    ('{ cannot = "spend_icon", icon = 1 }', "standing.icon"),
+])
+def test_standing_parameter_values_are_checked(toy_blocks, tmp_path, standing, field):
+    err = compile_error(tmp_path, f"[damage_card.t]\nstanding = {standing}\n")
+    assert (err.entry, err.field) == ("damage_card.t", field), str(err)
+
+
+def test_standing_parameter_values_from_their_sources_compile(toy_blocks, tmp_path):
+    from armada.rules.conditions import RANGE_BANDS
+    from armada.rulesets.data import ICON_NAMES
+
+    rules = "".join(
+        f'[damage_card.r{i}]\nstanding = {{ cannot = "attack_at_range", range = "{band}" }}\n'
+        for i, band in enumerate(RANGE_BANDS)) + "".join(
+        f'[damage_card.i{i}]\nstanding = {{ cannot = "spend_icon", icon = "{icon}" }}\n'
+        for i, icon in enumerate(ICON_NAMES)) + (
+        '[damage_card.m]\nstanding = { cannot = "more_ship_attacks_per_round", max = 2 }\n')
+    out = compile_ruleset(raw_with(tmp_path, rules))
+    assert len(out.entries) == len(RANGE_BANDS) + len(ICON_NAMES) + 1

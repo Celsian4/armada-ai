@@ -1,4 +1,5 @@
 import dataclasses
+import json
 
 import pytest
 
@@ -7,6 +8,7 @@ from armada.display.session import CourseEntry, Session
 from armada.engine.records import GameRecord, replay
 from armada.engine.steps import Chance, Decision
 from armada.rules.flow import maneuver
+from armada.rulesets.loader import list_features
 from armada.seats.random_seat import factory as random_factory
 from armada.seats.registry import HUMAN, make_seat
 from armada.seats.runner import play
@@ -332,3 +334,28 @@ def test_session_new_with_features(tiny):
     assert off.record().features == (("damage_effects", False),)
     default = _random(tiny)
     assert default.record().features == (("damage_effects", True),)
+
+
+def _off_record(tiny):
+    s = Session.new(RS, SCEN, SEED, ("random", "random"), tiny, features={"damage_effects": False})
+    for _ in range(40):
+        assert s.advance()
+    return s.record()
+
+
+def test_from_record_opens_a_record_made_with_a_feature_off(tiny):
+    rec = _off_record(tiny)
+    assert rec.features == (("damage_effects", False),)
+    loaded = Session.from_record(GameRecord.from_json(rec.to_json()), tiny)
+    assert loaded.length == len(rec.answers)
+    assert loaded.record().features == rec.features
+    assert loaded.game.ctx.ruleset.raw.content_hash == rec.ruleset_hash
+
+
+def test_from_record_opens_a_legacy_record_without_features(tiny):
+    rec = dataclasses.replace(_off_record(tiny), features=None)
+    legacy = json.loads(rec.to_json())
+    del legacy["features"]
+    loaded = Session.from_record(GameRecord.from_json(json.dumps(legacy)), tiny)
+    assert loaded.length == len(rec.answers)
+    assert loaded.game.ctx.ruleset.raw.features == tuple((f.name, False) for f in list_features(RS))

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from armada.engine.game import Game
 from armada.engine.records import GameRecord, replay
 from armada.geometry import compiled
+from armada.rulesets.loader import RulesetError
 from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import load_scenario
 from armada.seats.base import Seat
@@ -110,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         r = arena(args.seat_a, args.seat_b, args.games, args.seed, args.scenario, with_=args.with_,
                   without=args.without)
-    except ValueError as e:
+    except (ValueError, RulesetError) as e:
         ap.error(str(e))
     print(f"{r.seats[0]} vs {r.seats[1]}: {r.games} games, wins {r.wins[0]}-{r.wins[1]}, "
           f"{r.seats[0]} win rate {r.wins[0] / r.games:.2f}, mean margin {r.mean_margin_a:+.1f}")

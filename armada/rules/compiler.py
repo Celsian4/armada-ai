@@ -20,13 +20,13 @@ from types import MappingProxyType
 from typing import Any
 
 from armada.rules.checks import STATS, YAW_JOINTS
-from armada.rules.conditions import ROUNDINGS, check_condition, check_param
+from armada.rules.conditions import RANGE_BANDS, ROUNDINGS, check_condition, check_param
 from armada.rules.registry import (
     ALL, BLOCKS, CHOICES, DERIVED_ROLES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack,
     unmet,
 )
 from armada.rulesets.data import (
-    DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
+    ICON_NAMES, DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
 )
 from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
 
@@ -318,8 +318,20 @@ def _cannot(c: _Checker, rule: dict, f: str) -> None:
         raise c.err(f"unknown standing rule {name!r}; rules are {sorted(STANDING)}", f"{f}.cannot")
     c.keys(rule, f, {"cannot", *STANDING[name]})
     for key in STANDING[name]:
-        if not isinstance(rule[key], (str, int)):
-            raise c.err(f"{key} must be a string or an integer, got {rule[key]!r}", f"{f}.{key}")
+        if key not in _STANDING_PARAMS:
+            raise c.err(f"standing rule {name!r} has parameter {key!r}, which the compiler cannot check", f"{f}.{key}")
+        expected, ok = _STANDING_PARAMS[key]
+        if not ok(rule[key]):
+            raise c.err(f"{key} must be {expected}, got {rule[key]!r}", f"{f}.{key}")
+
+
+# Standing rule parameter name -> (what it must be, its check). Values come from their sources: the range bands
+# conditions use and the icon names dice faces count.
+_STANDING_PARAMS: dict[str, tuple[str, Any]] = {
+    "max": ("an integer", lambda v: isinstance(v, int) and not isinstance(v, bool)),
+    "range": (f"a range band, one of {list(RANGE_BANDS)}", lambda v: isinstance(v, str) and v in RANGE_BANDS),
+    "icon": (f"a die icon, one of {list(ICON_NAMES)}", lambda v: isinstance(v, str) and v in ICON_NAMES),
+}
 
 
 def _modify(c: _Checker, m: Any, f: str) -> None:

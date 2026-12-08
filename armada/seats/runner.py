@@ -10,6 +10,7 @@ from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import CompiledRuleset, load_ruleset
+from armada.rulesets.loader import RulesetError
 from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
@@ -88,7 +89,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         scenario = load_scenario(args.scenario)
         ruleset = args.ruleset or scenario.ruleset
         features = resolve_switches(ruleset, scenario, args.with_, args.without)
-    except ValueError as e:
+        load_ruleset(ruleset, features=features)  # a bad ruleset or switch is a usage error (play reuses the compile)
+    except (ValueError, RulesetError) as e:
         ap.error(str(e))
     record = play(ruleset, args.scenario, seats, args.seed, features=features)
     r = record.result

@@ -25,7 +25,7 @@ from typing import Any
 
 from armada.display.config import DisplayConfig
 from armada.engine.game import EngineContext, Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_switches
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.geometry.primitives import Pose
@@ -97,7 +97,8 @@ class Session:
     def from_record(cls, record: GameRecord, config: DisplayConfig, seats: Sequence[str] | None = None,
                     scenario: Scenario | None = None, *, seat_factory: SeatFactory = make_seat) -> Session:
         """The record's game with the cursor at its end; seats default to the record's, else two humans."""
-        compiled = load_ruleset(record.ruleset_ref or record.ruleset_id)
+        ref = record.ruleset_ref or record.ruleset_id
+        compiled = load_ruleset(ref, features=record_switches(record, ref))
         if compiled.raw.content_hash != record.ruleset_hash:
             raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
                              f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")

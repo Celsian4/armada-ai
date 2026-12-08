@@ -23,6 +23,7 @@ from armada.rules.compiler import load_ruleset
 from armada.rules.flow.activation import DIAL_REVEALED
 from armada.rules.flow.command_phase import DIAL_SET, SET_DIAL
 from armada.rules.flow.end import OVER
+from armada.rules.windows import OpenMoment
 from armada.scenarios.scenario import load_scenario
 
 BASE = "amg-1.6.0"
@@ -171,15 +172,30 @@ def test_observation_hashable(states):
             hash(observe(g, player))
 
 
+def _strip_faceup_refs(key, g, cards):
+    """``key`` with each ``(slug, ship uid, face-up index)`` naming the face-up card at that position cut out."""
+    if isinstance(key, tuple):
+        if (len(key) == 3 and key[0] in cards and all(isinstance(x, int) for x in key[1:])
+                and g.state.ships[key[1]].faceup[key[2]] == key[0]):
+            return ()
+        return tuple(_strip_faceup_refs(x, g, cards) for x in key)
+    return key
+
+
 def test_no_damage_card_ids_on_the_stack_or_in_bindings(states):
-    """No step or binding holds a hidden damage card id: face-down cards are named by position, never identity.
-    A face-up card is public: a one-shot card's window names it while its entry asks (Shield Failure, Comm Noise)."""
+    """No step or binding holds a damage card id: cards are named by position, never identity. The one exception is
+    a window's ``done`` key for a face-up card's entry, which holds ``(slug, ship uid, face-up index)`` naming the
+    face-up card at that position (a one-shot card's window, such as Shield Failure or Comm Noise)."""
     cards = set(states[0].ctx.ruleset.deck.cards)
     for g in states:
-        hidden = cards - {c for s in g.state.ships for c in s.faceup}
         obs = observe(g, 0)
-        assert not hidden & set(strings(obs.stack)), obs.stack
-        assert not hidden & set(strings(obs.bindings)), obs.bindings
+        for s in obs.stack:
+            if isinstance(s, OpenMoment):
+                done = tuple(_strip_faceup_refs(k, g, cards) for k in s.done)
+                assert not cards & set(strings(done)), s.done
+                s = dataclasses.replace(s, done=())
+            assert not cards & set(strings(s)), s
+        assert not cards & set(strings(obs.bindings)), obs.bindings
 
 
 def test_pending_decision_shows_no_facedown_identity(states):

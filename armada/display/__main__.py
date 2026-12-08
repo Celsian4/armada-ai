@@ -36,6 +36,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--port", type=int, help="default: the configured port, or a free one if it is taken")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args(argv)
+    if args.record is not None and (args.with_ or args.without):
+        ap.error("--with and --without cannot be used with --record: a record replays with its own switches")
     config = load_display_config()
     try:
         with warnings.catch_warnings(record=True) as caught:

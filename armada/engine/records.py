@@ -91,6 +91,13 @@ def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed:
                       compiled.raw.ref or None, None if seats is None else tuple(seats), compiled.raw.features)
 
 
+def record_switches(record: GameRecord, ref: str | Path) -> dict[str, bool]:
+    """The feature switches to load ``ref`` with to replay ``record``: the record's own switches, and off for
+    every feature it does not name (one added since the record was made, or every feature in a record made
+    before switches existed)."""
+    return {f.name: False for f in list_features(ref)} | dict(record.features or ())
+
+
 def replay(record: GameRecord, scenario: Scenario | None = None,
            ruleset: CompiledRuleset | str | Path | None = None, *, partial: bool = False) -> Game:
     """The finished game of ``record``, or with ``partial`` the game as far as the record goes.
@@ -99,16 +106,13 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
 
     The ruleset is loaded from the record's ref (its id for older records) unless ``ruleset`` (compiled, an id
     or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match. A
-    compiled ``ruleset`` is used as given; otherwise it is loaded with the record's feature switches (every
-    feature off for a record that has none).
+    compiled ``ruleset`` is used as given; otherwise it is loaded with ``record_switches``.
     """
     if isinstance(ruleset, CompiledRuleset):
         compiled = ruleset
     else:
         ref = ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id
-        switches = dict(record.features) if record.features is not None else {
-            f.name: False for f in list_features(ref)}
-        compiled = load_ruleset(ref, features=switches)
+        compiled = load_ruleset(ref, features=record_switches(record, ref))
     if compiled.raw.content_hash != record.ruleset_hash:
         raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
                          f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
