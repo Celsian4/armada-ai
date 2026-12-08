@@ -339,12 +339,12 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
-def load_ruleset(ref: Any, **kw: Any) -> CompiledRuleset:
+def load_ruleset(ref: Any, *, features: Mapping[str, bool] | None = None, **kw: Any) -> CompiledRuleset:
     """Load ``ref`` (see ``load_raw_ruleset``) and compile it, reusing an earlier compile of the same content."""
-    raw = load_raw_ruleset(ref, **kw)
+    raw = load_raw_ruleset(ref, features=features, **kw)
     names = tuple(tuple(sorted(reg)) for _, reg in sorted(ALL.items()))
     key = (raw.id, raw.ref, raw.chain, raw.content_hash, raw.flow, raw.python_dirs, tuple(raw.sources.items()),
-           names)
+           raw.features, names)
     if key not in _CACHE:
         _CACHE[key] = compile_ruleset(raw)
     return _CACHE[key]
