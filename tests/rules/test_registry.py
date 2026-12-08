@@ -8,7 +8,7 @@ SLICE_1_MOMENTS = (
     "attack.declared", "attack.dice_rolled", "attack.resolve_attack_effects",
     "attack.spend_defense_tokens", "attack.resolve_damage", "attack.damage_totaled",
     "attack.apply_damage", "attack.end", "maneuver.determine_course", "maneuver.executed",
-    "ship.overlaps_obstacle", "ship.overlaps_ship", "status_phase.start", "round.end",
+    "ship.overlaps_obstacle", "ship.overlaps_ship", "damage_card.dealt_faceup", "status_phase.start", "round.end",
 )
 ATTACK = frozenset({"attacker", "defender", "attacking_zone", "defending_zone", "pool", "range"})
 
@@ -80,5 +80,6 @@ def test_moment_context_declared():
             assert MOMENTS[name].context == ATTACK
     assert MOMENTS["ship.overlaps_obstacle"].context == frozenset({"ship", "owner", "obstacle"})
     assert MOMENTS["ship.overlaps_ship"].context == frozenset({"ship", "owner", "other_ship"})
+    assert MOMENTS["damage_card.dealt_faceup"].context == frozenset({"ship", "owner", "card"})
     for name in ("command_phase.start", "ship_phase.start", "status_phase.start", "round.end"):
         assert MOMENTS[name].context == frozenset({"round"})

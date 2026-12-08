@@ -15,6 +15,7 @@ from armada.engine.deck import draw_card, refill
 from armada.engine.events import Event
 from armada.engine.steps import Chance, RunResult, Step
 from armada.rules.conditions import _ship
+from armada.rules.windows import OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -27,6 +28,7 @@ ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool 
 ATTACK = "attack"  # g.bindings key of the current AttackState
 DAMAGE_CARD_DEALT = "damage_card_dealt"  # event kind
 FACEUP, FACEDOWN = "faceup", "facedown"
+DEALT_FACEUP = "damage_card.dealt_faceup"  # moment: a card was just dealt face up (binds ship, owner, card)
 
 
 # ---- attack state ----
@@ -65,13 +67,15 @@ def set_attack(g: GameState, a: AttackState) -> None:
 
 # ---- damage card helpers (the damage flow, armada.rules.flow.damage, builds on these) ----
 # They change state now and return the steps still to run, in order (as ``Outcome.steps``): when the
-# damage deck runs out mid-deal, a reshuffle, then the rest of the deal. The caller pushes them.
+# damage deck runs out mid-deal, a reshuffle, then the rest of the deal; after a face-up card, its moment, then
+# the rest of the deal. The caller pushes them.
 
 def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple[Step, ...]:
     """Deal ``count`` cards from the top of the ship owner's damage deck, reshuffling first if it runs out.
 
     Each card logs a ``DAMAGE_CARD_DEALT`` event: a face-up card is public; a face-down card is visible to no
-    one, everyone (its owner too) seeing only that the ship was dealt a face-down card.
+    one, everyone (its owner too) seeing only that the ship was dealt a face-down card. Right after a face-up
+    card is placed, the ``DEALT_FACEUP`` moment opens for it, before the rest of the deal.
     """
     i = g.deck_of_player[ship.owner]
     everyone = tuple(range(len(g.players)))
@@ -82,15 +86,18 @@ def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple
         if faceup:
             ship.faceup.append(card)
             g.events.append(Event(DAMAGE_CARD_DEALT, everyone, (ship.uid, FACEUP, card)))
-        else:
-            ship.facedown.append(card)
-            g.events.append(Event(DAMAGE_CARD_DEALT, (), (ship.uid, FACEDOWN, card), (ship.uid, FACEDOWN)))
+            window = OpenMoment(DEALT_FACEUP, (("card", len(ship.faceup) - 1), ("owner", ship.owner),
+                                               ("ship", ship.uid)))
+            rest = count - dealt - 1
+            return (window,) + ((DealCards(ship.uid, rest, faceup),) if rest else ())
+        ship.facedown.append(card)
+        g.events.append(Event(DAMAGE_CARD_DEALT, (), (ship.uid, FACEDOWN, card), (ship.uid, FACEDOWN)))
     return ()
 
 
 @dataclass(frozen=True)
 class DealCards(Step):
-    """The rest of a deal that waited for a reshuffle."""
+    """The rest of a deal that waited for a reshuffle or for a face-up card's moment."""
 
     ship: int  # uid
     count: int

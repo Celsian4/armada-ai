@@ -19,6 +19,7 @@ from armada.engine.observation import Observation, ShipView, determinize, determ
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.attack import DAMAGE_CARD_DEALT, FACEDOWN, FACEUP, deal_cards
+from armada.rules.compiler import load_ruleset
 from armada.rules.flow.activation import DIAL_REVEALED
 from armada.rules.flow.command_phase import DIAL_SET, SET_DIAL
 from armada.rules.flow.end import OVER
@@ -41,9 +42,9 @@ def step(g, pick):
         g.apply(pick.choice(p.options).payload)
 
 
-def snapshots(seed):
+def snapshots(seed, damage_effects=True):
     """A clone of the game at every point where it asks something, until it ends."""
-    g = new_game(BASE, scenario(), seed)
+    g = new_game(load_ruleset(BASE, features={"damage_effects": damage_effects}), scenario(), seed)
     pick = random.Random(seed)
     out = []
     while g.current() is not None:
@@ -53,19 +54,20 @@ def snapshots(seed):
     return out
 
 
-_STATES = []
+_STATES: dict[bool, list] = {}
 
 
-def all_states():
-    """Snapshots of a few whole games, built once (Hypothesis tests cannot take fixtures per example)."""
-    if not _STATES:
-        _STATES.extend(s for seed in SEEDS for s in snapshots(seed))
-    return _STATES
+def all_states(damage_effects=True):
+    """Snapshots of a few whole games, built once per feature switch (Hypothesis tests cannot take fixtures per
+    example)."""
+    if damage_effects not in _STATES:
+        _STATES[damage_effects] = [s for seed in SEEDS for s in snapshots(seed, damage_effects)]
+    return _STATES[damage_effects]
 
 
-@pytest.fixture
-def states():
-    return all_states()
+@pytest.fixture(params=[True, False], ids=["damage_effects", "no_damage_effects"])
+def states(request):
+    return all_states(request.param)
 
 
 def first(states, cond):
@@ -255,10 +257,11 @@ def test_reshuffle_event_is_public_without_order():
 
 # ---- hidden changes leave the observation unchanged ----
 
+@pytest.mark.parametrize("damage_effects", [True, False])
 @SETTINGS
 @given(st.data())
-def test_hidden_changes_do_not_change_observation(data):
-    states = all_states()
+def test_hidden_changes_do_not_change_observation(damage_effects, data):
+    states = all_states(damage_effects)
     g = states[data.draw(st.integers(0, len(states) - 1), label="state")]
     player = data.draw(st.sampled_from((0, 1)), label="player")
     rng = random.Random(data.draw(st.integers(0, 2**32), label="perturbation"))

@@ -8,6 +8,7 @@ from functools import lru_cache
 from types import MappingProxyType
 
 import armada.rules.blocks  # noqa: F401  (registers the blocks rule entries call)
+import armada.rules.damage_cards  # noqa: F401  (registers the damage card entry kind and its blocks)
 import armada.rules.flow  # noqa: F401  (registers the built-in flow modules)
 from armada.data.cards import load_ship_card
 from armada.data.config import Measurements, PlayArea, load_measurements, load_obstacles, load_ship_geometry

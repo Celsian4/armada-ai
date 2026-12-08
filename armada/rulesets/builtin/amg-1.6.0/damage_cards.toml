@@ -1,1 +1,7 @@
-# Damage card effects (feature damage_effects). Filled in by a later task.
+# Damage card effects (feature damage_effects): one entry per card type, [damage_card.<slug>], the slug made
+# from the card title (armada/rulesets/data.py). An entry applies while its card is face up on a ship.
+
+# Structural Damage: when dealt face up, deal 1 face-down damage card to this ship; then flip this card face down.
+[damage_card.structural_damage]
+when  = "damage_card.dealt_faceup"
+steps = [ { deal_damage_card = { faceup = false, count = 1 } }, { flip_facedown = {} } ]
