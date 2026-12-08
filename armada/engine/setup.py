@@ -80,6 +80,11 @@ def new_game(ruleset: CompiledRuleset | str, scenario: Scenario, seed: int, *, a
     shuffled with the game's own rng, seeded with ``seed``.
     """
     compiled = load_ruleset(ruleset) if isinstance(ruleset, str) else ruleset
+    switched = dict(compiled.raw.features)
+    for name, pinned in sorted(scenario.features.items()):
+        if switched.get(name) != pinned:
+            raise ValueError(f"scenario pins feature {name!r} {'on' if pinned else 'off'} but the ruleset "
+                             f"{compiled.raw.id!r} was loaded with it {'on' if switched.get(name) else 'off'}")
     ctx = build_context(compiled, (p.card_id for fleet in scenario.fleets for p in fleet), scenario.play_area)
     rng = random.Random(seed)
     placements = [(owner, p) for owner, fleet in enumerate(scenario.fleets) for p in fleet]

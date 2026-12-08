@@ -23,6 +23,7 @@ from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
+from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import Scenario, load_scenario
 
 INLINE_SCENARIO = "<inline>"
@@ -42,6 +43,9 @@ class GameRecord:
     ruleset_ref: str | None = None
     # Who played each player index (free-form seat names); None when not recorded.
     seats: tuple[str, ...] | None = None
+    # The feature switches the ruleset was loaded with, by name; None in records made before switches existed,
+    # which replay with every feature off.
+    features: tuple[tuple[str, bool], ...] | None = None
 
     def to_json(self) -> str:
         res = self.result
@@ -53,6 +57,7 @@ class GameRecord:
                 "scores": list(res.scores), "winner": res.winner, "margin": res.margin,
                 "tournament_points": None if res.tournament_points is None else list(res.tournament_points)},
             "seats": None if self.seats is None else list(self.seats),
+            "features": None if self.features is None else dict(self.features),
         })
 
     @classmethod
@@ -63,9 +68,11 @@ class GameRecord:
             tuple(r["scores"]), r["winner"], r["margin"],
             None if r.get("tournament_points") is None else tuple(r["tournament_points"]))
         seats = d.get("seats")
+        features = d.get("features")
         return cls(d["ruleset_id"], d["ruleset_hash"], d["scenario"], d["seed"], d["engine_version"],
                    _decode(d["answers"]), result, d.get("ruleset_ref"),
-                   None if seats is None else tuple(seats))
+                   None if seats is None else tuple(seats),
+                   None if features is None else tuple(sorted(features.items())))
 
 
 def _encode(v: Any) -> Any:
@@ -81,7 +88,7 @@ def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed:
     """The record of ``game`` so far; its result is None while the game is not over."""
     return GameRecord(compiled.raw.id, compiled.raw.content_hash, scenario_name, seed, __version__,
                       tuple(game.state.history), game.result() if game.is_over() else None,
-                      compiled.raw.ref or None, None if seats is None else tuple(seats))
+                      compiled.raw.ref or None, None if seats is None else tuple(seats), compiled.raw.features)
 
 
 def replay(record: GameRecord, scenario: Scenario | None = None,
@@ -91,12 +98,17 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
     ``scenario`` is needed only for a record of an inline scenario.
 
     The ruleset is loaded from the record's ref (its id for older records) unless ``ruleset`` (compiled, an id
-    or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match.
+    or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match. A
+    compiled ``ruleset`` is used as given; otherwise it is loaded with the record's feature switches (every
+    feature off for a record that has none).
     """
     if isinstance(ruleset, CompiledRuleset):
         compiled = ruleset
     else:
-        compiled = load_ruleset(ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id)
+        ref = ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id
+        switches = dict(record.features) if record.features is not None else {
+            f.name: False for f in list_features(ref)}
+        compiled = load_ruleset(ref, features=switches)
     if compiled.raw.content_hash != record.ruleset_hash:
         raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
                          f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
