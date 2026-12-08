@@ -317,3 +317,65 @@ def test_styled_seats_are_accepted_and_bad_styles_rejected(server):
     _, rec = call(server, "/api/record")
     status, out = call(server, "/api/load", {"record": rec, "seats": ["beginner@nope", "random"], "view": "all"})
     assert status == 400 and "nope" in out["error"]
+
+
+def test_new_game_with_features(server):
+    status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": 0, "seats": BOTS,
+                                            "view": "all", "features": {"damage_effects": False}})
+    assert status == 200, out
+    _, rec = call(server, "/api/record")
+    assert rec["features"] == {"damage_effects": False}
+
+
+def test_new_game_rejects_bad_features(server):
+    for features in ({"no_such_feature": True}, {"damage_effects": "yes"}, ["damage_effects"]):
+        status, out = call(server, "/api/new", {"scenario": SCEN, "ruleset": RS, "seed": 0, "seats": BOTS,
+                                                "view": "all", "features": features})
+        assert status == 400 and "error" in out
+
+
+def test_page_lists_feature_checkboxes(server):
+    _, opts = call(server, "/api/options")
+    listed = {f["name"]: f for f in opts["features"][RS]}
+    assert listed["damage_effects"]["title"] == "Damage card effects"
+    assert listed["damage_effects"]["default"] is True
+    _, page = call(server, "/static/app.js")
+    assert "feature-boxes" in page
+
+
+def _feature_off_record(config):
+    s = Session.new(RS, SCEN, 1, BOTS, config, features={"damage_effects": False})
+    for _ in range(20):
+        assert s.advance()
+    return s.record()
+
+
+def test_load_route_opens_a_feature_off_and_a_legacy_record(server, config):
+    rec = json.loads(_feature_off_record(config).to_json())
+    for body in (rec, {k: v for k, v in rec.items() if k != "features"}):
+        status, out = call(server, "/api/load", {"record": body, "view": "all"})
+        assert status == 200, out
+        assert out["scene"]["length"] == len(rec["answers"])
+
+
+def test_main_record_opens_a_feature_off_record(tmp_path, config, monkeypatch):
+    path = tmp_path / "off.json"
+    path.write_text(_feature_off_record(config).to_json())
+    opened = {}
+
+    def stop(srv):
+        opened["features"] = srv.session.record().features
+
+    monkeypatch.setattr(cli, "serve", stop)
+    assert cli.main(["--record", str(path), "--no-browser", "--port", "0"]) == 0
+    assert opened["features"] == (("damage_effects", False),)
+
+
+@pytest.mark.parametrize("flag", ["--with", "--without"])
+def test_main_refuses_feature_flags_with_record(tmp_path, config, capsys, flag):
+    path = tmp_path / "off.json"
+    path.write_text(_feature_off_record(config).to_json())
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--record", str(path), flag, "damage_effects", "--no-browser", "--port", "0"])
+    assert e.value.code == 2
+    assert "--record" in capsys.readouterr().err

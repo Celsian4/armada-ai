@@ -7,6 +7,7 @@ engine refusals, 404 for unknown routes, 500 for anything unexpected (the server
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import threading
@@ -24,8 +25,7 @@ from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Decision
 from armada.geometry import compiled
-from armada.rules.compiler import load_ruleset
-from armada.rulesets.loader import RulesetError
+from armada.rulesets.loader import RulesetError, list_features
 from armada.scenarios import scenario as _scenario_module
 from armada.seats.registry import HUMAN, seat_names, seat_styles, validate_seat_name
 
@@ -136,6 +136,7 @@ def _options(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     styles = {name: [list(choice) for choice in seat_styles(name)] for name in seats}
     return {"geometry": "compiled" if compiled() else "pure",
             "scenarios": scenario_names(), "rulesets": ruleset_ids(), "seats": seats,
+            "features": {r: [dataclasses.asdict(f) for f in list_features(r)] for r in ruleset_ids()},
             "styles": {name: choices for name, choices in styles.items() if choices},
             "config": {**c.page, "playback_speeds": list(c.playback_speeds),
                        "follow_deciding_human": c.follow_deciding_human}}
@@ -153,9 +154,12 @@ def _new(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     if scenario not in scenario_names() or ruleset not in ruleset_ids():
         raise BadRequest("unknown scenario or ruleset")
     _check_seats(seats)
+    features = body.get("features", {})
+    if not isinstance(features, dict) or not all(isinstance(v, bool) for v in features.values()):
+        raise BadRequest("features must map feature names to true or false")
     try:
-        srv.session = Session.new(load_ruleset(ruleset), scenario, _int(body, "seed"), seats, srv.config)
-    except RulesetError as e:
+        srv.session = Session.new(ruleset, scenario, _int(body, "seed"), seats, srv.config, features=features)
+    except (RulesetError, ValueError) as e:
         raise BadRequest(str(e)) from e
     return _scene_reply(srv, _view(body.get("view")))
 

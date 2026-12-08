@@ -1,0 +1,132 @@
+# Damage card effects (feature damage_effects): one entry per card type, [damage_card.<slug>], the slug made
+# from the card title (armada/rulesets/data.py). An entry applies while its card is face up on a ship.
+
+# Structural Damage: when dealt face up, deal 1 face-down damage card to this ship; then flip this card face down.
+[damage_card.structural_damage]
+when  = "damage_card.dealt_faceup"
+steps = [ { deal_damage_card = { faceup = false, count = 1 } }, { flip_facedown = {} } ]
+
+# Comm Noise: your opponent may either reduce your speed by 1 or choose a new command on your top command dial
+# (the next dial the ship reveals). Then flip this card facedown.
+[damage_card.comm_noise]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [
+            { choose = "comm_noise", who = "opponent", save_as = "pick", optional = true },
+            { if = { saved = { name = "pick", is = "speed" } }, then = [ { reduce_speed = { by = 1 } } ] },
+            { if = { saved = { name = "pick", is = "dial" } }, then = [
+                { choose = "command", who = "opponent", save_as = "cmd" }, { set_top_dial = { command = "cmd" } } ] } ] },
+          { flip_facedown = {} } ]
+
+# Injured Crew: choose and discard 1 of your defense tokens. Then flip this card facedown.
+[damage_card.injured_crew]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [ { choose = "own_defense_token", who = "owner", save_as = "token" },
+                      { discard_defense_token = { token = "token" } } ] },
+          { flip_facedown = {} } ]
+
+# Life Support Failure: discard all of your command tokens. You cannot have any command tokens. (It stays face up.)
+[damage_card.life_support_failure]
+when     = "damage_card.dealt_faceup"
+steps    = [ { discard_command_tokens = {} } ]
+standing = { cannot = "have_command_tokens" }
+
+# Projector Misaligned: your hull zone with the most remaining shields loses all of its shields. If multiple hull
+# zones are tied, choose between the tied hull zones. Then flip this card face down.
+[damage_card.projector_misaligned]
+when  = "damage_card.dealt_faceup"
+steps = [ { lose_most_shielded_zone = {} }, { flip_facedown = {} } ]
+
+# Shield Failure: your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield.
+# Then flip this card facedown.
+[damage_card.shield_failure]
+when  = "damage_card.dealt_faceup"
+steps = [ { group = [
+            { choose = "shielded_hull_zone", who = "opponent", save_as = "first", optional = true },
+            { lose_shields = { zone = "first", amount = 1 } },
+            { choose = "shielded_hull_zone", who = "opponent", save_as = "second", exclude = "first", optional = true },
+            { lose_shields = { zone = "second", amount = 1 } } ] },
+          { flip_facedown = {} } ]
+
+# Standing cards: while face up, the flow's checks (armada/rules/checks.py) read these rules.
+
+# Blinded Gunners: while attacking, you cannot spend accuracy icons. (The vendored JSON says "[Scatter] icons", a typo: the printed
+# card reads "accuracy icons", and scatter is a defense token, not a die icon.)
+[damage_card.blinded_gunners]
+standing = { cannot = "spend_icon", icon = "accuracy" }
+
+# Capacitor Failure: if a hull zone has no remaining shields, you cannot recover shields in it nor move shields to
+# it. If that hull zone is defending, you cannot spend redirect tokens.
+[damage_card.capacitor_failure]
+standing = [ { cannot = "shield_into_empty_zone" }, { cannot = "redirect_from_empty_zone" } ]
+
+# Compartment Fire: you cannot ready your defense tokens.
+[damage_card.compartment_fire]
+standing = { cannot = "ready_defense_tokens" }
+
+# Coolant Discharge: only one attack you perform each round can target a ship.
+[damage_card.coolant_discharge]
+standing = { cannot = "more_ship_attacks_per_round", max = 1 }
+
+# Depowered Armament: you cannot attack at long range.
+[damage_card.depowered_armament]
+standing = { cannot = "attack_at_range", range = "long" }
+
+# Disengaged Fire Control: when declaring the target of an attack, you cannot choose a target against whom the
+# attack would be obstructed.
+[damage_card.disengaged_fire_control]
+standing = { cannot = "target_obstructed" }
+
+# Faulty Countermeasures: you cannot spend exhausted defense tokens.
+[damage_card.faulty_countermeasures]
+standing = { cannot = "spend_exhausted_tokens" }
+
+# Power Failure: your engineering value is reduced to half its value, rounded down.
+[damage_card.power_failure]
+standing = { modify = { stat = "engineering", half = "down" } }
+
+# Targeter Disruption: while attacking, you cannot resolve critical effects.
+[damage_card.targeter_disruption]
+standing = { cannot = "resolve_critical" }
+
+# Thrust-Control Malfunction: the yaw value for the last adjustable joint at your current speed is reduced by 1.
+[damage_card.thrust_control_malfunction]
+standing = { modify = { yaw = "last_adjustable", add = -1 } }
+
+# Triggered cards: while face up, an ordinary entry at the card's moment, for the ship holding it (at attack moments,
+# the attacker). "Suffer 1 damage" with no hull zone named: the ship's owner picks the zone (RRG Damage).
+
+# Crew Panic: before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard
+# it, do not reveal a dial this round. (The moment opens only while the ship has a dial left to reveal.)
+[damage_card.crew_panic]
+when  = "activation.before_reveal"
+steps = [ { choose = "crew_panic", who = "owner", save_as = "pick" },
+          { if = { saved = { name = "pick", is = "damage" } }, then = [
+              { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ] },
+          { if = { saved = { name = "pick", is = "discard_dial" } }, then = [ { discard_top_dial = {} } ] } ]
+
+# Damaged Controls: when you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all
+# other obstacle effects). Only the moving ship overlaps (the ``ship`` binding at ship.overlaps_ship).
+[damage_card.damaged_controls]
+when  = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]
+steps = [ { deal_damage_card = { faceup = false, count = 1 } } ]
+
+# Damaged Munitions: when attacking a ship, before you roll your attack pool, remove 1 die of your choice.
+# (Before an obstructed attack's die is removed; with no dice left there is no attack.)
+[damage_card.damaged_munitions]
+when  = "attack.before_roll"
+steps = [ { remove_die_to_roll = {} } ]
+
+# Point-Defense Failure: when attacking a squadron, before you roll your attack pool, remove 1 die of your choice.
+# No entry yet: it waits for squadrons (then, like Damaged Munitions: remove_die_to_roll before a squadron attack's roll).
+
+# Ruptured Engine: after you execute a maneuver, if the speed on your speed dial is greater than "1," suffer 1 damage.
+[damage_card.ruptured_engine]
+when  = "maneuver.executed"
+if    = { speed_above = 1 }
+steps = [ { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ]
+
+# Thruster Fissure: when you change your speed by 1 or more, suffer 1 damage. (When the speed dial's value changes:
+# Navigate's dial or token, Comm Noise; not the slower move while a ship overlaps another.)
+[damage_card.thruster_fissure]
+when  = "ship.speed_changed"
+steps = [ { choose = "hull_zone", who = "owner", save_as = "zone" }, { suffer_damage = { zone = "zone", amount = 1 } } ]

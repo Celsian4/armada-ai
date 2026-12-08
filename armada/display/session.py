@@ -19,19 +19,20 @@ from __future__ import annotations
 
 import dataclasses
 import random
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from armada.display.config import DisplayConfig
 from armada.engine.game import EngineContext, Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_switches
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.geometry.primitives import Pose
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
 from armada.rules.flow.maneuver import COURSE
+from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
@@ -80,17 +81,24 @@ class Session:
 
     @classmethod
     def new(cls, ruleset: CompiledRuleset | str, scenario: str | Scenario, seed: int, seats: Sequence[str],
-            config: DisplayConfig, *, seat_factory: SeatFactory = make_seat) -> Session:
-        compiled = load_ruleset(ruleset) if isinstance(ruleset, str) else ruleset
-        if isinstance(scenario, str):
-            return cls(compiled, load_scenario(scenario), scenario, seed, seats, config, seat_factory)
-        return cls(compiled, scenario, INLINE_SCENARIO, seed, seats, config, seat_factory)
+            config: DisplayConfig, *, features: Mapping[str, bool] | None = None,
+            seat_factory: SeatFactory = make_seat) -> Session:
+        """A new game. ``features`` switch features on or off over the ruleset's defaults and the scenario's pins;
+        they apply when ``ruleset`` is an id (a compiled ruleset is used as it is)."""
+        loaded = load_scenario(scenario) if isinstance(scenario, str) else scenario
+        if isinstance(ruleset, str):
+            asked = features or {}
+            ruleset = load_ruleset(ruleset, features=resolve_switches(
+                ruleset, loaded, [n for n, v in asked.items() if v], [n for n, v in asked.items() if not v]))
+        return cls(ruleset, loaded, scenario if isinstance(scenario, str) else INLINE_SCENARIO, seed, seats,
+                   config, seat_factory)
 
     @classmethod
     def from_record(cls, record: GameRecord, config: DisplayConfig, seats: Sequence[str] | None = None,
                     scenario: Scenario | None = None, *, seat_factory: SeatFactory = make_seat) -> Session:
         """The record's game with the cursor at its end; seats default to the record's, else two humans."""
-        compiled = load_ruleset(record.ruleset_ref or record.ruleset_id)
+        ref = record.ruleset_ref or record.ruleset_id
+        compiled = load_ruleset(ref, features=record_switches(record, ref))
         if compiled.raw.content_hash != record.ruleset_hash:
             raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
                              f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")

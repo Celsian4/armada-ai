@@ -185,13 +185,25 @@ steps = [ { at = "attack.apply_damage", do = [ { redirect_damage = { to = "defen
     compile_ruleset(raw_with(tmp_path, rules))
 
 
+def test_when_list_entry(toy_blocks, tmp_path):
+    rules = """
+[obstacle.t]
+when = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]
+steps = [ { move_shield = {} } ]
+"""
+    t = compile_ruleset(raw_with(tmp_path, rules)).entries["obstacle.t"]
+    assert t.when == ("ship.overlaps_obstacle", "ship.overlaps_ship") and t.moments == t.when
+    assert compile_ruleset(raw_with(tmp_path, SPEC_EXAMPLES)).entries["obstacle.debris"].moments == (
+        "ship.overlaps_obstacle",)
+
+
 def test_standing_entry(toy_blocks, tmp_path):
     rules = """
 [damage_card.t]
-standing = { cannot = "spend_accuracy" }
+standing = { cannot = "ready_defense_tokens" }
 """
     out = compile_ruleset(raw_with(tmp_path, rules))
-    assert out.entries["damage_card.t"].standing == Table((("cannot", "spend_accuracy"),))
+    assert out.entries["damage_card.t"].standing == (Table((("cannot", "ready_defense_tokens"),)),)
     assert out.entries["damage_card.t"].when is None
 
 
@@ -285,6 +297,15 @@ standing = { cannot = "spend_accuracy" }
     ('[defense_token.t]\nwhen = "attack.declared"\nsteps = [ { at = "round.end", do = [] } ]\n', "defense_token.t", "steps[0].at"),
     ('[command.t]\nwhen = "activation.after_reveal"\nthen = [ { at = "attack.end", do = [] } ]\n', "command.t", "then[0].at"),
     ('[damage_card.t]\nstanding = "cannot"\n', "damage_card.t", "standing"),
+    # when: a moment or a non-empty list of distinct moments; the steps read only names every one of them binds
+    ('[obstacle.t]\nwhen = []\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.nope" ]\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_obstacle" ]\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = 1\n', "obstacle.t", "when"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]\nsteps = [ { redirect_damage = "obstacle" } ]\n',
+     "obstacle.t", "steps[0]"),
+    ('[obstacle.t]\nwhen = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]\nsteps = [ { suffer_damage = { zone = "obstacle", amount = 1 } } ]\n',
+     "obstacle.t", "steps[0].zone"),
 ])
 def test_errors_name_file_entry_field(toy_blocks, tmp_path, rules, entry, field):
     err = compile_error(tmp_path, rules)
@@ -329,3 +350,46 @@ def test_cache_keeps_overlay_identity(scratch_registry, tmp_path):
     assert b.raw.id == "scen"
     assert b.raw.chain == ("amg-1.6.0", "scen")
     assert load_ruleset(folder) is b
+
+
+def test_builtins_registered_without_engine_setup():
+    """Importing the built-in blocks and flow modules registers every built-in entry kind (damage cards too), so
+    compiling the base ruleset never depends on whether engine setup was imported first."""
+    import subprocess
+    import sys
+    code = ("import sys, armada.rules.blocks, armada.rules.flow\n"
+            "assert 'armada.engine.setup' not in sys.modules\n"
+            "from armada.rules.compiler import load_ruleset\n"
+            "load_ruleset('amg-1.6.0')\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parents[2])
+    assert out.returncode == 0, out.stderr
+
+
+# ---- standing parameter values: each is checked against its source (range bands, die icons) ----
+
+@pytest.mark.parametrize(("standing", "field"), [
+    ('{ cannot = "more_ship_attacks_per_round", max = "1" }', "standing.max"),
+    ('{ cannot = "more_ship_attacks_per_round", max = true }', "standing.max"),
+    ('{ cannot = "attack_at_range", range = "longg" }', "standing.range"),
+    ('{ cannot = "attack_at_range", range = 3 }', "standing.range"),
+    ('[ { cannot = "target_obstructed" }, { cannot = "spend_icon", icon = "acuracy" } ]', "standing[1].icon"),
+    ('{ cannot = "spend_icon", icon = 1 }', "standing.icon"),
+])
+def test_standing_parameter_values_are_checked(toy_blocks, tmp_path, standing, field):
+    err = compile_error(tmp_path, f"[damage_card.t]\nstanding = {standing}\n")
+    assert (err.entry, err.field) == ("damage_card.t", field), str(err)
+
+
+def test_standing_parameter_values_from_their_sources_compile(toy_blocks, tmp_path):
+    from armada.rules.conditions import RANGE_BANDS
+    from armada.rulesets.data import ICON_NAMES
+
+    rules = "".join(
+        f'[damage_card.r{i}]\nstanding = {{ cannot = "attack_at_range", range = "{band}" }}\n'
+        for i, band in enumerate(RANGE_BANDS)) + "".join(
+        f'[damage_card.i{i}]\nstanding = {{ cannot = "spend_icon", icon = "{icon}" }}\n'
+        for i, icon in enumerate(ICON_NAMES)) + (
+        '[damage_card.m]\nstanding = { cannot = "more_ship_attacks_per_round", max = 2 }\n')
+    out = compile_ruleset(raw_with(tmp_path, rules))
+    assert len(out.entries) == len(RANGE_BANDS) + len(ICON_NAMES) + 1
