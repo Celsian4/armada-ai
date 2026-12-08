@@ -1,6 +1,6 @@
 # Feature switches and damage card effects: design
 
-Status: draft for Carter's review (2026-12-08). Builder check done; its four questions are settled in 4.1, 4.3 and 5.4.
+Status: approved by Carter 2026-12-08. Builder check done; its four questions are settled in 4.1, 4.3 and 5.4.
 
 ## 1. Intent
 
