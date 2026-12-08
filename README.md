@@ -79,6 +79,14 @@ ruleset declares with a default. The runner, the arena and the display take `--w
 A scenario may pin a switch, and a flag that contradicts a pin is refused. The display's New game bar has one
 checkbox per switch. Records keep the switches they were played with.
 
+Damage card effects (`damage_effects`) are on by default: a face-up damage card applies its printed effect, and the
+22 core cards are data in `armada/rulesets/builtin/amg-1.6.0/damage_cards.toml`. To play without them, pass
+`--without damage_effects` (for example `python -m armada.seats.runner --without damage_effects`); with it off a
+face-up card only counts as damage, and the content hash matches the plain `amg-1.6.0` ruleset. The bot strength
+and benchmark tests are pinned to this switch being off, so their thresholds do not move when the effects change;
+the default suite and the bot habits for damage cards still run with it on. Design:
+[docs/superpowers/specs/2026-12-08-feature-switches-and-damage-effects-design.md](docs/superpowers/specs/2026-12-08-feature-switches-and-damage-effects-design.md).
+
 ## Game display
 
 A browser page for watching, playing and replaying games, to check that the engine behaves. Standard library only, works offline.
