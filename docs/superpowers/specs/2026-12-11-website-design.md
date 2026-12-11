@@ -89,6 +89,9 @@ browser (Svelte app)  <-- HTTPS + WebSocket -->  Caddy (TLS, domain)  -->  armad
   live game.
 - `web/` (new, repo root): the Svelte + TypeScript app built with Vite. Its build output is served by
   `armada.web`; build output is not committed.
+- Base branch (builder's call): start from `main`; when the damage-effects work (feature switches, record
+  changes) merges, merge it in before the shared scene code is split out of the display. `deploy.sh` deploys
+  `main` by default.
 - The dev display is untouched. Shared logic it already has (per-player scene, course limits, previews) moves
   into a module both can import, without changing the display's behaviour or tests.
 
@@ -103,6 +106,11 @@ browser (Svelte app)  <-- HTTPS + WebSocket -->  Caddy (TLS, domain)  -->  armad
 - A seat is a person or a bot (registry name and play style). The host can put a bot in an empty seat, and can
   remove a player who left before the game starts.
 - Both players mark "ready" to move from fleets to setup.
+- Fleet legality (builder's call until the engine has fleet-building rules): within the points limit, and every
+  ship and squadron of the chosen side's faction. The check lives in the rules data (a `fleet` section of the
+  ruleset, read by the server), not in the browser, so community rulesets can change it. Commanders, flagship,
+  duplicate and squadron-share limits come with commanders and squadrons in the engine.
+- Only cards the engine can play are offered (ships with geometry data; squadrons once the engine has them).
 
 ### 4.2 Live game protocol
 
@@ -194,7 +202,13 @@ the website switches to it.
   `deploy.sh`, the one command Carter runs: fetch the chosen branch, install Python deps, build the front end,
   run a quick smoke check, restart the service. It keeps the previous build to roll back to.
 - Unfinished games survive a deploy (4.3).
-- Secrets: none needed beyond what the VPS has; no keys in the repo.
+- The repository is private: the install script sets up a read-only deploy key on the VPS (Carter adds it in
+  GitHub once). No keys in the repo.
+- Engine changes and unfinished games (builder's call): games are rebuilt by replaying their record, which
+  refuses a record whose ruleset hash changed and can drift silently after an engine change. So `deploy.sh`
+  lists unfinished games and asks before deploying a version that changes the engine or rulesets; games that no
+  longer replay are marked "ended by an update" and their players see that message, rather than continuing on
+  a wrong position.
 
 ## 8. Tests
 
