@@ -12,11 +12,10 @@ import subprocess
 import signal
 import sys
 import threading
-import warnings
 
-import httpx
+import httpx2
 import pytest
-from starlette.exceptions import StarletteDeprecationWarning
+from starlette.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
@@ -24,22 +23,23 @@ from websockets.sync.client import connect
 from armada.data.config import load_measurements
 from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
 from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
-from armada.web.__main__ import HideTokens
+from armada.web import __main__ as entry_point
+from armada.web.__main__ import HIDDEN, HideTokens, log_config
 from armada.web.app import (BUILD_COMMAND, INDEX_FILE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG, WS_NO_SEAT,
-                            WS_TOO_SLOW, make_app)
+                            WS_SERVER_FAULT, WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
 from armada.web.fleets import catalog, fleet_rules
-from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES
+from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
 from armada.web.lobby import GUEST_SEAT, MM_PER_INCH
-
-with warnings.catch_warnings():  # Starlette wants its test client on httpx2; the project's test extra has httpx
-    warnings.simplefilter("ignore", StarletteDeprecationWarning)
-    from starlette.testclient import TestClient
 
 INDEX_HTML = "<!doctype html><title>Armada</title><p>the built front end</p>"
 SITE = "https://armada.example.com"
 ELSEWHERE = "https://elsewhere.example.com"
 START_TIMEOUT_S = 60.0  # how long the entry point may take to say it is running
+STOP_TIMEOUT_S = 20.0  # how long it may take to stop when told to, before it is killed
+CLOSE_TIMEOUT_S = 10.0  # how long the server may take to close a socket it has reason to close
+LONG_NAME_CHARS = 5000  # longer than any file system lets one name be
+MANY_SEGMENTS = 3000  # a path longer than any file system follows
 STARTED = re.compile(r"Uvicorn running on (http://\S+)")
 
 
@@ -281,6 +281,30 @@ def test_removed_player_is_closed_4401_at_their_next_message(cfg, tmp_path):
             assert closed.value.code == WS_NO_SEAT
 
 
+def test_a_fault_while_connecting_closes_the_socket_and_the_game_goes_on(cfg, tmp_path, monkeypatch, caplog):
+    real_connect = Hub.connect
+    faults = [RuntimeError("the state could not be built")]
+
+    async def connect_once_broken(self, passcode, token, send):
+        if faults:
+            raise faults.pop()
+        return await real_connect(self, passcode, token, send)
+
+    monkeypatch.setattr(Hub, "connect", connect_once_broken)
+    with serve(cfg, tmp_path) as client:
+        seat = create(client, cfg)
+        with caplog.at_level(logging.ERROR, logger="armada.web"):
+            assert closed_with(client, ws_url(seat)) == WS_SERVER_FAULT
+        assert not faults
+        failures = [r for r in caplog.records if r.name.startswith("armada.web") and r.exc_info]
+        assert len(failures) == 1 and seat["passcode"] in failures[0].getMessage()
+        assert seat["token"] not in caplog.text
+        with client.websocket_connect(ws_url(seat)) as ws:  # the next try is an ordinary connection
+            assert ws.receive_json()["type"] == "lobby"
+            ws.send_text("not a message")  # and the only one: the failed one left nothing behind to send to
+            assert ws.receive_json() == {"type": "error", "message": NOT_A_MESSAGE}
+
+
 def test_wrong_origin_refused(cfg, tmp_path):
     with serve(dataclasses.replace(cfg, public_origin=SITE), tmp_path) as client:
         seat = create(client, cfg)
@@ -351,6 +375,8 @@ def test_oversized_frame_closes_the_socket(cfg, tmp_path):
 def test_full_queue_closes_the_connection(cfg, tmp_path, monkeypatch):
     """A browser that takes nothing in: its queue fills, it is closed, and the lobby goes on for the others."""
     stalled = threading.Event()  # set once the server is stuck sending to the slow browser
+    closing = threading.Event()  # set once the server closes the slow browser's socket
+    real_close = WebSocket.close
 
     async def never_sent(self, data: str) -> None:
         if "slow=1" in str(self.url):
@@ -358,7 +384,13 @@ def test_full_queue_closes_the_connection(cfg, tmp_path, monkeypatch):
             await asyncio.Event().wait()
         await self.send({"type": "websocket.send", "text": data})
 
+    async def seen_closing(self, code: int = 1000, reason: str | None = None) -> None:
+        if "slow=1" in str(self.url):
+            closing.set()
+        await real_close(self, code, reason)
+
     monkeypatch.setattr(WebSocket, "send_text", never_sent)
+    monkeypatch.setattr(WebSocket, "close", seen_closing)
     with serve(cfg, tmp_path) as client:
         seat = create(client, cfg)
         with client.websocket_connect(ws_url(seat)) as healthy:
@@ -367,6 +399,8 @@ def test_full_queue_closes_the_connection(cfg, tmp_path, monkeypatch):
                 assert stalled.wait(START_TIMEOUT_S)  # the opening lobby message is on its way and stuck
                 for _ in range(cfg.ws_send_queue + 1):  # each is answered with an error it never takes
                     slow.send_text("not a message")
+                # one more than the queue holds has been asked for: a queue that took them all is not bounded
+                assert closing.wait(CLOSE_TIMEOUT_S), "the queue took more than ws_send_queue messages"
                 with pytest.raises(WebSocketDisconnect) as closed:
                     slow.receive_json()
                 assert closed.value.code == WS_TOO_SLOW
@@ -396,18 +430,51 @@ def test_index_fallback(cfg, tmp_path):
         assert client.get("/api/options").status_code == 200
 
 
+def test_paths_no_file_system_takes_are_answered_like_any_unknown_path(cfg, tmp_path):
+    long_name = "a" * LONG_NAME_CHARS
+    deep = "/".join("a" * MANY_SEGMENTS)
+    screens = ("/%00", f"/lobby/%00", f"/{long_name}", f"/{deep}")
+    files = ("/a%00b.js", f"/{long_name}.js", f"/{deep}/app.js")
+    with serve(cfg, tmp_path, static_dir=built(tmp_path)) as client:
+        for path in screens:  # no dot in the last part: one of the page's own addresses
+            response = client.get(path)
+            assert response.status_code == 200 and response.text == INDEX_HTML, path[:20]
+        for path in files:
+            assert client.get(path).status_code == 404, path[:20]
+    with serve(cfg, tmp_path) as client:  # and with no front end built
+        for path in (*screens, *files):
+            assert client.get(path).status_code == 503, path[:20]
+
+
+def exactly(client: TestClient, path: str) -> str:
+    """The address that asks for ``path`` as written: on its own, a path that begins ``//`` is read as a host."""
+    return f"{str(client.base_url).rstrip('/')}{path}"
+
+
+def allowed(response) -> set[str]:
+    """The methods a 405 answer says the address takes."""
+    return {method.strip() for method in response.headers["allow"].split(",")}
+
+
 def test_unknown_api_path_is_json_404_even_with_static_files(cfg, tmp_path):
     for static in (built(tmp_path), tmp_path / "no-static"):
         with serve(cfg, tmp_path, static_dir=static) as client:
-            for path in ("/api/nope", "/api", "/api/", "/api/lobbies/ABC234", "/api/options/more"):
-                response = client.get(path)
+            for path in ("/api/nope", "/api", "/api/", "/api/lobbies/ABC234", "/api/options/more", "//api/nope",
+                         "//api", "///api/options", "//api/lobbies"):
+                response = client.get(exactly(client, path))
                 assert response.status_code == 404, path
                 assert response.headers["content-type"] == "application/json" and response.json()["error"], path
             assert client.post("/api/nope", json={}).status_code == 404
             assert client.post("/api/nope", json={}).json()["error"]
+            assert client.post(exactly(client, "//api/nope"), json={}).status_code == 404
+            assert client.post(exactly(client, "//api/nope"), json={}).json()["error"]
             wrong_method = client.post("/api/options", json={})
             assert wrong_method.status_code == 405 and wrong_method.json()["error"]
-            assert client.get("/api/lobbies").status_code == 405
+            assert "GET" in allowed(wrong_method) and "POST" not in allowed(wrong_method)
+            for path in ("/api/lobbies", "/api/join"):
+                wrong_method = client.get(path)
+                assert wrong_method.status_code == 405 and wrong_method.json()["error"], path
+                assert allowed(wrong_method) == {"POST"}, path
 
 
 def test_app_works_with_no_static_dir(cfg, tmp_path):
@@ -436,48 +503,127 @@ def test_log_lines_lose_their_tokens():
                                (("127.0.0.1", 5), f"{SOCKET_PATH}?passcode=ABC234&{TOKEN_PARAM}=s3cr-et_x"), None)
     assert HideTokens().filter(record)
     line = record.getMessage()
-    assert "s3cr-et_x" not in line and "passcode=ABC234" in line and line.endswith('" [accepted]')
+    assert "s3cr-et_x" not in line and line.endswith(f'"WebSocket {SOCKET_PATH}?{HIDDEN}" [accepted]')
     text = f"GET /x?{TOKEN_PARAM}=abc&y=1 and %d"
     plain = logging.LogRecord("uvicorn.error", logging.INFO, __file__, 1, text, (7,), None)
     HideTokens().filter(plain)
     assert "abc" not in plain.getMessage() and plain.getMessage().endswith("&y=1 and 7")
 
 
+def test_a_socket_address_loses_its_whole_query_however_the_key_is_spelled():
+    spelled = "".join(f"%{ord(c):02x}" for c in TOKEN_PARAM[:1]) + TOKEN_PARAM[1:]  # the same key to the server
+    path = "/" + "".join(f"%{ord(c):02X}" for c in SOCKET_PATH[1:2]) + SOCKET_PATH[2:]  # and the same address
+    assert spelled != TOKEN_PARAM and path != SOCKET_PATH
+    for address in (f"{SOCKET_PATH}?{spelled}=s3cr-et_x&passcode=ABC234", f"{path}?{spelled}=s3cr-et_x",
+                    f"{path}?passcode=ABC234&{TOKEN_PARAM.upper()}=s3cr-et_x"):
+        for message, args in (('%s - "WebSocket %s" [accepted]', ("127.0.0.1:5", address)),
+                              ('%s - "%s %s HTTP/%s" %d', ("127.0.0.1:5", "GET", address, "1.1", 404)),
+                              (f"a socket at {address} failed", ())):
+            record = logging.LogRecord("uvicorn.error", logging.INFO, __file__, 1, message, args, None)
+            HideTokens().filter(record)
+            line = record.getMessage()
+            assert "s3cr-et_x" not in line and f"?{HIDDEN}" in line, line
+    other = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '"GET %s"', ("/api/options?x=1",), None)
+    HideTokens().filter(other)
+    assert other.getMessage() == '"GET /api/options?x=1"'  # only a socket's address is touched
+
+
+def test_the_apps_own_log_is_written_like_the_servers_and_without_tokens():
+    """``armada.web`` loggers: INFO is written, with the server's formatter, by a handler that hides tokens."""
+    config = log_config()
+    ours, server = config["loggers"]["armada.web"], config["loggers"]["uvicorn"]
+    assert ours["handlers"] == server["handlers"] and ours["level"] == server["level"]
+    assert all(handler["filters"] for handler in config["handlers"].values())
+    script = ("import logging, logging.config\n"
+              "from armada.web.__main__ import log_config\n"
+              "logging.config.dictConfig(log_config())\n"
+              "log = logging.getLogger('armada.web.app')\n"
+              f"log.info('told: %s', '{SOCKET_PATH}?%74oken=s3cr-et_x')\n"
+              "try:\n    raise RuntimeError('a fault')\n"
+              f"except RuntimeError:\n    log.exception('game ABC234: failed, {TOKEN_PARAM}=s3cr-et_x')\n"
+              "logging.getLogger('uvicorn.error').info('the server says')\n")
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=START_TIMEOUT_S,
+                          env={**os.environ, "NO_COLOR": "1"})
+    assert done.returncode == 0, done.stderr
+    lines = done.stderr.splitlines()
+    told = next(line for line in lines if "told:" in line)
+    failed = next(line for line in lines if "game ABC234" in line)
+    server_line = next(line for line in lines if "the server says" in line)
+    prefix = server_line[:server_line.index("the server says")]  # how the server's own INFO lines begin
+    assert told == f"{prefix}told: {SOCKET_PATH}?{HIDDEN}"
+    assert failed.startswith("ERROR") and "RuntimeError: a fault" in done.stderr
+    assert "s3cr-et_x" not in done.stderr + done.stdout
+
+
+def test_entry_point_gives_the_server_the_configs_limits(monkeypatch, tmp_path):
+    """What ``python -m armada.web`` asks of uvicorn; the message limit there stops a huge message being read
+    at all (the app's own check comes after the read)."""
+    asked: list[dict] = []
+    monkeypatch.setattr(entry_point.uvicorn, "run", lambda app, **kw: asked.append({"app": app, **kw}))
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path / "data"))
+    cfg = load_web_config()
+    entry_point.main([])
+    entry_point.main(["--port", "0"])
+    for call in asked:
+        assert call["ws_max_size"] == cfg.max_message_bytes
+        assert call["workers"] == 1 and call["proxy_headers"] is False
+        assert call["host"] == cfg.host and call["log_config"] == log_config()
+    assert [call["port"] for call in asked] == [cfg.port, 0]
+
+
 def test_entry_point_starts(tmp_path):
     env = {**os.environ, DATA_DIR_ENV: str(tmp_path / "data")}
     server = subprocess.Popen([sys.executable, "-m", "armada.web", "--port", "0"], env=env, text=True,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)  # both logs, as one
     lines: list[str] = []
-    started = threading.Event()
+    addresses: list[str] = []
+    settled = threading.Event()  # it says it is running, or it has ended
 
     def read() -> None:
-        for line in server.stderr:
+        for line in server.stdout:
             lines.append(line)
-            if STARTED.search(line):
-                started.set()
+            found = STARTED.search(line)
+            if found:
+                addresses.append(found.group(1))
+                settled.set()
+        settled.set()  # its output ended: it has stopped
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    stopped: int | None = None
     try:
-        assert started.wait(START_TIMEOUT_S), "".join(lines)
-        address = STARTED.search(lines[-1]).group(1)
+        assert settled.wait(START_TIMEOUT_S), "it did not start in time:\n" + "".join(lines)
+        assert addresses, "it stopped before it was running:\n" + "".join(lines)
+        address = addresses[0]
         assert not address.endswith(":0")  # it took a free port
         cfg = load_web_config()
         assert address.startswith(f"http://{cfg.host}:")
-        with httpx.Client(base_url=address, trust_env=False) as client:
+        with httpx2.Client(base_url=address, trust_env=False) as client:
             assert client.get("/api/options").json()["default_ruleset"] == cfg.default_ruleset
             made = client.post("/api/lobbies", json={"name": "Carter", "settings": settings(cfg)})
             assert made.status_code == 201
             seat = made.json()
-        with connect(address.replace("http", "ws", 1) + ws_url(seat), proxy=None) as ws:
+        socket_address = address.replace("http", "ws", 1)
+        with connect(socket_address + ws_url(seat), proxy=None) as ws:
             assert json.loads(ws.recv(START_TIMEOUT_S))["lobby"]["passcode"] == seat["passcode"]
             ws.send("x" * (cfg.max_message_bytes + 1))  # the server itself refuses a message this large
             with pytest.raises(ConnectionClosed) as closed:
                 ws.recv(START_TIMEOUT_S)
             assert closed.value.rcvd.code == WS_MESSAGE_TOO_BIG
-    finally:
+        spelled = f"%{ord(TOKEN_PARAM[0]):02x}{TOKEN_PARAM[1:]}"  # the key written another way: the same seat
+        with connect(f"{socket_address}{SOCKET_PATH}?passcode={seat['passcode']}&{spelled}={seat['token']}",
+                     proxy=None) as ws:
+            assert json.loads(ws.recv(START_TIMEOUT_S))["type"] == "lobby"
+    finally:  # nothing here raises: a failure above is the one that is reported
         server.terminate()
-        assert server.wait(START_TIMEOUT_S) in (0, -signal.SIGTERM)
-        reader.join(START_TIMEOUT_S)
+        try:
+            stopped = server.wait(STOP_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+        reader.join(STOP_TIMEOUT_S)
+    assert stopped in (0, -signal.SIGTERM), f"it had to be killed, or failed ({stopped}):\n" + "".join(lines)
     assert (tmp_path / "data" / seat["passcode"]).is_dir()
-    assert seat["token"] not in "".join(lines)  # a seat's secret is not written to the log
+    log = "".join(lines)
+    assert f'"WebSocket {SOCKET_PATH}?{HIDDEN}" [accepted]' in log  # the line is there, without its query
+    assert seat["token"] not in log  # a seat's secret is not written to the log

@@ -10,12 +10,13 @@ Routes::
     GET  anything else   a file of the built front end, or its ``index.html`` for the page's own addresses
 
 A refused request is answered with ``{"error": sentence}``: 400 for a request the hub refuses or that is not a
-JSON object, 404 for an unknown passcode or ``/api`` address, 413 for a body over ``max_message_bytes``, 429 for
-too many attempts to join a game or to make one.
+JSON object, 404 for an unknown passcode or ``/api`` address, 405 (with ``Allow``) for an ``/api`` address asked
+the wrong way, 413 for a body over ``max_message_bytes``, 429 for too many attempts to join a game or to make one.
 
 The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
 otherwise an address of this machine (or absent: a program, not a browser). A socket for an unknown passcode or
-token is accepted and then closed with ``WS_NO_SEAT``, so the page can tell that from a lost connection. The hub
+token is accepted and then closed with ``WS_NO_SEAT``, so the page can tell that from a lost connection; one
+whose state the server fails to build is closed with ``WS_SERVER_FAULT``. The hub
 sends while it holds the lobby's lock, so sending never waits for a browser: each connection has a queue of
 ``ws_send_queue`` messages and a task that writes them out. A browser that falls a whole queue behind is closed
 with ``WS_TOO_SLOW``; when it connects again it gets the current state. Text that is not JSON goes to the hub
@@ -177,6 +178,21 @@ def _client_address(connection: HTTPConnection, cfg: WebConfig) -> str:
     return connection.client.host if connection.client else UNKNOWN_ADDRESS
 
 
+def _is_api(path: str) -> bool:
+    """Whether a request's path is one of the API's, whose answers are JSON: its first part is ``api``, however
+    many slashes come before it. The one rule, for the page route and for Starlette's own refusals."""
+    return path.strip("/").split("/")[0] == API_PREFIX
+
+
+def _is_file_under(wanted: Path, folder: Path) -> bool:
+    """Whether ``wanted`` is a file inside ``folder``. A path the file system will not even look up (a null
+    byte, a name or path too long) is no file."""
+    try:
+        return wanted.is_relative_to(folder) and wanted.is_file()
+    except (ValueError, OSError):
+        return False
+
+
 def _origin_allowed(origin: str | None, cfg: WebConfig) -> bool:
     """Whether a WebSocket from a page at ``origin`` is let in (``None``: no ``Origin`` header was sent)."""
     if cfg.public_origin:
@@ -291,15 +307,20 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
     async def page(request: Request) -> Response:
         """A file of the built front end; for any other address the page itself, which shows the right screen."""
         path = request.path_params["path"]
-        if request.url.path in api_paths:  # an API address that is not for reading
-            raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED)
-        if path.split("/")[0] == API_PREFIX:
+        asked = request.scope["path"]  # as it was asked for; ``request.url`` reads "//api" as a host's name
+        if asked in api_methods:  # an API address that is not for reading
+            raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED,
+                                headers={"Allow": ", ".join(sorted(api_methods[asked]))})
+        if _is_api(asked):
             return _error(status.HTTP_404_NOT_FOUND, NO_SUCH_ADDRESS)
         index = static / INDEX_FILE
         if not index.is_file():
             return PlainTextResponse(NOT_BUILT, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-        wanted = (static / path).resolve()
-        if wanted != index and wanted.is_relative_to(static) and wanted.is_file():
+        try:
+            wanted = (static / path).resolve()
+        except (ValueError, OSError):  # a null byte, a name too long: nothing the file system holds
+            wanted = None
+        if wanted is not None and wanted != index and _is_file_under(wanted, static):
             return FileResponse(wanted)
         if wanted != index and "." in path.rsplit("/", 1)[-1]:  # a file that is not there, not a screen
             return PlainTextResponse(NO_SUCH_FILE, status_code=status.HTTP_404_NOT_FOUND)
@@ -318,6 +339,10 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
             connection = await hub.connect(passcode, token, outbox.send)
         except NotFound:
             await _close(websocket, WS_NO_SEAT)
+            return
+        except Exception:  # the state could not be built; the hub has kept nothing of this connection
+            log.exception("game %s: a player's socket could not be connected", passcode)
+            await _close(websocket, WS_SERVER_FAULT)
             return
         ended: list[int | None] = []  # how each finished part of the connection says the socket should close
 
@@ -367,16 +392,16 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         Route(f"/{API_PREFIX}/lobbies", create_lobby, methods=["POST"]),
         Route(f"/{API_PREFIX}/join", join_lobby, methods=["POST"]),
     ]
-    api_paths = {route.path for route in api}
+    api_methods = {route.path: route.methods or set() for route in api}  # what ``Allow`` says of each address
 
     async def http_error(request: Request, error: Exception) -> Response:
         """Starlette's own refusals: JSON under ``/api`` like every other answer there. A wrong method is 405
         only for an address the API has; for any other it is the same 404 as with the right method."""
         assert isinstance(error, HTTPException)
-        path = request.url.path
-        if path.strip("/").split("/")[0] != API_PREFIX:
+        path = request.scope["path"]
+        if not _is_api(path):
             return PlainTextResponse(error.detail, status_code=error.status_code, headers=error.headers)
-        if error.status_code == status.HTTP_405_METHOD_NOT_ALLOWED and path not in api_paths:
+        if error.status_code == status.HTTP_405_METHOD_NOT_ALLOWED and path not in api_methods:
             return _error(status.HTTP_404_NOT_FOUND, NO_SUCH_ADDRESS)
         return JSONResponse({"error": error.detail}, status_code=error.status_code, headers=error.headers)
 

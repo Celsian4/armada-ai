@@ -3,8 +3,9 @@
 One process with one worker: every lobby and game lives in its memory. The address to listen on comes from the
 config; ``--port`` replaces the config's port (``0`` takes any free one).
 
-The server's log names each request's address, and a socket's address carries the seat's secret token, so the
-token is struck from every log line before it is written.
+The server's log names each request's address, and a socket's address carries the seat's secret token, so a
+socket address loses its whole query, and any ``token=...`` its value, in every log line before it is written.
+The app's own log (``armada.web``) is written by the same handler, in the same form.
 """
 
 from __future__ import annotations
@@ -15,19 +16,32 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
-from armada.web.app import TOKEN_PARAM, make_app
+from armada.web.app import SOCKET_PATH, TOKEN_PARAM, make_app
 from armada.web.config import load_web_config
 
 HIDDEN = "hidden"
+APP_LOGGER = "armada.web"  # the parent of every logger of the website's own modules
+SERVER_LOGGER = "uvicorn"  # the app's log is written as this one's is
 _TOKEN = re.compile(rf"(\b{TOKEN_PARAM}=)[^&\s\"']+")
+_ADDRESS = re.compile(r"(/[^\s\"'?]*)\?[^\s\"']+")  # a path and its query, anywhere in a line
+
+
+def _without_socket_query(found: re.Match[str]) -> str:
+    """A socket's address without its query. The key of the token can be spelled in ways the server reads and a
+    pattern does not (``%74oken=``), and so can the path, so the path is read as the server reads it."""
+    path = found.group(1)
+    return f"{path}?{HIDDEN}" if unquote(path).rstrip("/").endswith(SOCKET_PATH) else found.group(0)
 
 
 def _without_token(value: object) -> object:
-    return _TOKEN.sub(rf"\g<1>{HIDDEN}", value) if isinstance(value, str) else value
+    if not isinstance(value, str):
+        return value
+    return _TOKEN.sub(rf"\g<1>{HIDDEN}", _ADDRESS.sub(_without_socket_query, value))
 
 
 class HideTokens(logging.Filter):
@@ -41,11 +55,13 @@ class HideTokens(logging.Filter):
 
 
 def log_config() -> dict[str, Any]:
-    """Uvicorn's own logging, with tokens hidden by every handler."""
+    """Uvicorn's own logging with tokens hidden by every handler, and the app's log written like the server's:
+    the same handler, so the same form and the same filter, from the same level up."""
     config = copy.deepcopy(LOGGING_CONFIG)
     config["filters"] = {"hide_tokens": {"()": HideTokens}}
     for handler in config["handlers"].values():
         handler["filters"] = ["hide_tokens"]
+    config["loggers"][APP_LOGGER] = copy.deepcopy(config["loggers"][SERVER_LOGGER])
     return config
 
 
