@@ -7,6 +7,7 @@
   The invite link carries the passcode only. The seat's token is never shown or put in an address.
 -->
 <script lang="ts">
+  import RemovePlayer from '../components/RemovePlayer.svelte'
   import { INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
@@ -151,11 +152,7 @@
               {/if}
             </p>
             {#if $lobby.is_host && !seat.is_you}
-              <div>
-                <Button size="small" disabled={!connected} onclick={() => send({ type: 'remove_player', seat: index })}>
-                  Remove {seatName(seat)}
-                </Button>
-              </div>
+              <div><RemovePlayer seat={index} name={seatName(seat)} disabled={!connected} {send} /></div>
             {/if}
           {:else}
             <p class="name muted">Waiting for a friend to join</p>

@@ -27,6 +27,12 @@
   --color-maneuver: #f4e19a; /* the maneuver tool and its previews */
   --color-alert: #f5a49d; /* refusals and lost connections (not a side's colour) */
 
+  /* ---- colour: the game's own (always with a name or a number beside them, never colour alone) ---- */
+  --color-die-red: #d9483b; /* the three attack dice, drawn as pips; their count and colour are also in words */
+  --color-die-blue: #3d7dd8;
+  --color-die-black: #1c1c1c; /* drawn with a --color-line-strong edge so it shows on a panel */
+  --color-engine-glow: #cfeeff; /* a ship drawing's exhausts */
+
   /* ---- type ---- */
   --font-display: 'Chakra Petch', 'Trebuchet MS', 'Segoe UI', sans-serif; /* headings, labels, numbers */
   --font-body: 'Barlow', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; /* running text */
@@ -72,6 +78,19 @@
   --field-width-short: 8rem; /* an input for a number */
   --mark-size: 0.5rem; /* the mark of the chosen one in a group of choices */
   --opacity-disabled: 0.45;
+  --meter-height: 0.625rem; /* the fleet points bar */
+  --die-size: 0.75rem; /* one die of a battery, as a pip */
+  --shield-size: 2.25rem; /* the hexagon holding a hull zone's shields */
+  --zone-width: 5.5rem; /* a hull zone's shields and dice, beside the base */
+  --stat-width: 7rem; /* one value of a ship (hull, command...) with its name */
+  --cell-min: 2.5rem; /* a cell of the navigation chart */
+
+  /* ---- ship drawings: screen length of one millimetre of a base, the same for every ship ---- */
+  --ship-mm-row: 0.85px; /* in a list row */
+  --ship-mm-card: min(2px, 0.36vw); /* on the detail card: smaller on a phone, so the hull zones fit beside the base */
+  --ship-deck-opacity: 0.16; /* how much lighter each deck is than what it lies on */
+  --ship-recess-opacity: 0.8;
+  --ship-line-opacity: 0.5;
   --status-mark-size: 0.625rem;
   --status-mark-closed-turn: 45deg; /* a square stood on its corner: the mark of a closed connection */
 

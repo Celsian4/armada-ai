@@ -26,6 +26,15 @@ export const PLAYER_NAME_STORAGE_KEY = 'armada.name'
 /** The invite link's query parameter: `/?join=PASSCODE` opens the home screen with the passcode filled in. */
 export const INVITE_PARAM = 'join'
 
+/**
+ * The edge colour (a `Panel` tone) that goes with each side's name, as the cards spell the sides.
+ * A side this page does not know gets the plain tone; the side's name is always written out.
+ */
+export const SIDE_TONES: Readonly<Record<string, 'empire' | 'rebels'>> = {
+  'Galactic Empire': 'empire',
+  'Rebel Alliance': 'rebels',
+}
+
 /** Unit conversion, for naming a play area as players do ("3 × 3 ft"). */
 export const INCHES_PER_FOOT = 12
 

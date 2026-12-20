@@ -43,7 +43,7 @@ describe('App', () => {
     expect(screen.getByRole('status').textContent).toContain(TEXT.status.open)
     const expected: [Stage, string][] = [
       ['lobby', 'Game lobby'],
-      ['fleets', 'Fleets'],
+      ['fleets', 'Build your fleet'],
       ['setup', 'Setup'],
       ['playing', 'Game table'],
       ['finished', 'After the battle'],
