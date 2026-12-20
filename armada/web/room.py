@@ -240,14 +240,15 @@ class GameRoom:
         if isinstance(p, Chance):
             g.resolve_chance(payload)
             return
-        entry = None
+        moved = None  # the ship a course moves and where it stood, read before the answer changes it
         if isinstance(p, Decision) and p.kind == COURSE:
             uid = dict(p.context)["ship"]
-            ship = next(s for s in g.state.ships if s.uid == uid)
-            entry = CourseEntry(len(g.state.history), uid, ship.pose, payload[1], payload[2])  # type: ignore[index]
-        g.apply(payload)  # refuses a payload that is not offered, before anything changes
-        if entry is not None:
-            self._last_course = entry
+            moved = uid, next(s for s in g.state.ships if s.uid == uid).pose
+        step = len(g.state.history)
+        g.apply(payload)  # refuses a payload that is not offered with ValueError, before anything changes
+        if moved is not None:
+            _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
+            self._last_course = CourseEntry(step, *moved, clicks, side)
 
     def _settle(self) -> None:
         """Take every step nobody chooses: chance, and decisions with a single option."""

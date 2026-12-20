@@ -28,6 +28,9 @@ TEXT = scenario_to_toml(SCENARIO)
 NOT_INDEXES = [None, True, 1.0, "0", [0], {"a": 1}, 10**30, -1]
 NOT_CLICKS = [None, "12", 3, {"a": 1}, [[1], [2]], [1.5], [True], ["1"], [None]]
 NOT_SIDES = [3, True, ["left"], {"side": "left"}, 1.5]
+# What a corrupt record, or a bot gone wrong, may hold where an answer is expected.
+NOT_PAYLOADS = [7, None, 1.5, "nothing offered", (), [0], {"a": 1}]
+NOT_COURSE_PAYLOADS = [(COURSE,), (COURSE, (0,)), (COURSE, 3, "left"), (COURSE, (10**30,), "left"), COURSE]
 
 
 def room(seats=(HUMAN, HUMAN), seed=SEED) -> GameRoom:
@@ -317,6 +320,17 @@ def test_bot_move_refused_on_a_persons_decision():
     assert r.view(0)["answered"] == n
 
 
+@pytest.mark.parametrize("bad", NOT_PAYLOADS + NOT_COURSE_PAYLOADS)
+def test_bot_answer_that_is_not_offered_is_a_value_error(bad, monkeypatch):
+    """A bot is the server's own code: its bad answer is the engine's ValueError, not a player's RoomError."""
+    r = course_room((BOT, BOT))
+    n, trace = r.view(0)["answered"], r.view(0)["scene"]["trace"]
+    monkeypatch.setattr(r._bots[r.waiting_on], "choose", lambda observation, decision: bad)
+    with pytest.raises(ValueError):
+        r.bot_move()
+    assert r.view(0)["answered"] == n and r.view(0)["scene"]["trace"] == trace and at_course(r)
+
+
 def test_person_against_bot_takes_turns():
     r = room((HUMAN, BOT))
     pick = random.Random(SEED)
@@ -357,7 +371,9 @@ def test_record_round_trip():
 
 def test_reloaded_room_plays_to_the_end():
     r = room((HUMAN, BOT))
-    play(r, random.Random(SEED), lambda r: len(r.game.state.history) > 40)
+    first_round = r.game.state.round
+    play(r, random.Random(SEED), lambda r: r.game.state.round != first_round)  # a whole round in, dice included
+    assert not r.over
     rec = r.record()
     ends = []
     for _ in range(2):
@@ -380,3 +396,44 @@ def test_from_record_refuses_a_changed_ruleset():
     rec = room().record()
     with pytest.raises(ValueError):
         GameRoom.from_record(dataclasses.replace(rec, ruleset_hash="changed"), TEXT)
+
+
+def test_from_record_refuses_a_record_without_seats():
+    rec = room().record()
+    with pytest.raises(ValueError):
+        GameRoom.from_record(dataclasses.replace(rec, seats=None), TEXT)
+
+
+def _with_answer(rec: GameRecord, answer) -> GameRecord:
+    return dataclasses.replace(rec, answers=rec.answers + (answer,))
+
+
+@pytest.mark.parametrize("bad", NOT_PAYLOADS + NOT_COURSE_PAYLOADS)
+def test_from_record_refuses_an_answer_that_does_not_fit_a_course(bad):
+    rec = course_room().record()
+    with pytest.raises(ValueError):
+        GameRoom.from_record(_with_answer(rec, bad), TEXT)
+
+
+@pytest.mark.parametrize("bad", NOT_PAYLOADS + NOT_COURSE_PAYLOADS)
+def test_from_record_refuses_an_answer_that_does_not_fit_a_choice(bad):
+    r = room()
+    assert not at_course(r)
+    with pytest.raises(ValueError):
+        GameRoom.from_record(_with_answer(r.record(), bad), TEXT)
+
+
+def test_from_record_refuses_an_option_index_in_place_of_an_answer():
+    """A record holds the options' payloads; an index, in range or past the end, is not one of them."""
+    r = room()
+    options = pending(r).options
+    assert not any(isinstance(o.payload, int) for o in options)
+    for index in (0, len(options)):
+        with pytest.raises(ValueError):
+            GameRoom.from_record(_with_answer(r.record(), index), TEXT)
+
+
+def test_from_record_refuses_answers_after_the_game_is_over():
+    rec = _finished((BOT, BOT), SEED).record()
+    with pytest.raises(ValueError):
+        GameRoom.from_record(_with_answer(rec, rec.answers[-1]), TEXT)
