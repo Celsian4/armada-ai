@@ -22,6 +22,7 @@ class WebConfig:
     passcode_length: int
     passcode_alphabet: str
     name_max_chars: int
+    fleet_max_cards: int  # a longer fleet list is refused outright
     join_attempts_per_minute: int
     bot_workers: int
     points_presets: tuple[int, ...]
@@ -34,8 +35,8 @@ class WebConfig:
     default_ruleset: str
 
 
-_WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "join_attempts_per_minute",
-                  "bot_workers", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in")
+_WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "fleet_max_cards",
+                  "join_attempts_per_minute", "bot_workers", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in")
 _NAMES = ("host", "data_dir", "default_ruleset")  # text that may not be empty
 _NAME_LISTS = ("play_area_presets", "obstacle_kinds")
 _BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"))

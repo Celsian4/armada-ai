@@ -138,8 +138,12 @@ def _seat_of(lobby: Lobby, token: object) -> int | None:
     """The seat ``token`` belongs to. A bot's seat has no token, so nothing matches it."""
     if not isinstance(token, str) or not token:
         return None
+    try:
+        offered = token.encode()
+    except UnicodeEncodeError:  # e.g. a lone surrogate from JSON; no token we issue looks like that
+        return None
     for index, seat in enumerate(lobby.seats):
-        if seat.token is not None and secrets.compare_digest(seat.token.encode(), token.encode()):
+        if seat.token is not None and secrets.compare_digest(seat.token.encode(), offered):
             return index
     return None
 
@@ -246,8 +250,11 @@ def rejoin(lobby: Lobby, token: str) -> int:
     return seat
 
 
-def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str]) -> None:
-    """Save a player's side and cards; the seat is no longer ready. The fleet may still be illegal (over the limit)."""
+def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], cfg: WebConfig) -> None:
+    """Save a player's side and cards; the seat is no longer ready.
+
+    The fleet may still be illegal (over the points limit), but not longer than the config's card limit.
+    """
     seat = lobby.seats[rejoin(lobby, token)]
     _require_open(lobby, "Fleets can no longer be changed.")
     factions = fleet_rules(lobby.settings.ruleset).factions
@@ -256,6 +263,8 @@ def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str]) -
     known = _cards_by_id()
     if isinstance(card_ids, str) or not isinstance(card_ids, Sequence):
         raise LobbyError("A fleet is a list of cards.")
+    if len(card_ids) > cfg.fleet_max_cards:
+        raise LobbyError(f"A fleet can have at most {cfg.fleet_max_cards} cards.")
     for card_id in card_ids:
         if not isinstance(card_id, str) or card_id not in known:
             raise LobbyError(f"{card_id!r} is not a card you can play.")
@@ -266,11 +275,13 @@ def set_ready(lobby: Lobby, token: str, ready: bool) -> None:
     """Mark a player ready (only with a legal fleet) or not ready; the game moves to setup when both are ready."""
     seat = lobby.seats[rejoin(lobby, token)]
     _require_open(lobby, "The game has already moved on from fleet building.")
+    if not isinstance(ready, bool):
+        raise LobbyError("Ready is either yes or no.")
     if ready:
         problems = _fleet_problems(lobby, seat) if seat.faction else ["Choose a side and build a fleet first."]
         if problems:
             raise LobbyError("Your fleet is not ready: " + " ".join(problems))
-    seat.ready = bool(ready)
+    seat.ready = ready
     _advance(lobby)
 
 

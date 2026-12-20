@@ -13,7 +13,8 @@ from armada.rulesets.loader import BUILTIN_DIR
 from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_config
 
 INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "bot_workers",
-              "finished_games_kept", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in")
+              "finished_games_kept", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
+              "fleet_max_cards")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset")
 EASILY_CONFUSED = "0O1IL"
 

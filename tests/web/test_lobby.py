@@ -16,6 +16,9 @@ from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyEr
                               set_ready)
 
 
+LONE_SURROGATE = "\ud800"  # text JSON can carry that cannot be encoded as UTF-8
+
+
 @pytest.fixture
 def cfg():
     return load_web_config()
@@ -54,6 +57,17 @@ def _too_big_fleet(lobby: Lobby, faction: str) -> list[str]:
 def _two_players(settings, cfg, rng) -> tuple[Lobby, str, str]:
     lobby, host = new_lobby(settings, "Carter", cfg, rng)
     return lobby, host, join(lobby, "Sam", cfg, rng)
+
+
+def _keys_and_values_in(data) -> tuple[set[str], list]:
+    """Every key and every non-container value anywhere in JSON data."""
+    if isinstance(data, dict):
+        parts = [_keys_and_values_in(v) for v in data.values()]
+        return set(data).union(*(keys for keys, _ in parts)), [v for _, values in parts for v in values]
+    if isinstance(data, list):
+        parts = [_keys_and_values_in(v) for v in data]
+        return set().union(*(keys for keys, _ in parts)), [v for _, values in parts for v in values]
+    return set(), [data]
 
 
 def _tokens_in(data) -> set[str]:
@@ -126,9 +140,26 @@ def test_rejoin_by_token(settings, cfg, rng):
     assert lobby.host_token == host
     assert rejoin(lobby, host) == HOST_SEAT
     assert rejoin(lobby, guest) == GUEST_SEAT
-    for unknown in ("not-a-token", "", None):
+    for unknown in ("not-a-token", "", None, LONE_SURROGATE, host + LONE_SURROGATE, 7, [host]):
         with pytest.raises(LobbyError):
             rejoin(lobby, unknown)
+
+
+def test_token_that_cannot_be_encoded_is_no_seat(settings, cfg, rng, rules, bot_name):
+    """JSON can carry a lone surrogate (``"\\ud800"``); such a token is a stranger's, never a crash."""
+    assert json.loads('"\\ud800"') == LONE_SURROGATE
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    faction = rules.factions[0]
+    for request in (lambda: rejoin(lobby, LONE_SURROGATE),
+                    lambda: set_fleet(lobby, LONE_SURROGATE, faction, _legal_fleet(lobby, faction), cfg),
+                    lambda: set_ready(lobby, LONE_SURROGATE, False),
+                    lambda: set_bot(lobby, LONE_SURROGATE, GUEST_SEAT, bot_name, faction),
+                    lambda: remove_player(lobby, LONE_SURROGATE, GUEST_SEAT)):
+        with pytest.raises(LobbyError):
+            request()
+    view = lobby.to_json(LONE_SURROGATE)
+    assert not view["is_host"] and not any(seat["is_you"] for seat in view["seats"])
+    assert view == lobby.to_json(None)
 
 
 def test_bot_seat_cannot_be_rejoined(settings, cfg, rng, rules, bot_name):
@@ -152,11 +183,25 @@ def test_tokens_not_leaked(settings, cfg, rng):
     assert not any(s["is_you"] for s in lobby.to_json(None)["seats"])
 
 
+def test_view_never_holds_seed_or_host_token(settings, cfg, rng, rules, bot_name):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    with_bot, bot_host = new_lobby(settings, "Carter", cfg, rng)
+    set_bot(with_bot, bot_host, GUEST_SEAT, bot_name, rules.factions[0])
+    for shown, viewers in ((lobby, (host, guest, None, "a-stranger")), (with_bot, (bot_host, None))):
+        secret_keys = set(shown.to_storage()) & {"seed", "host_token", "token"}
+        assert secret_keys == {"seed", "host_token"}  # the names storage uses for them
+        for viewer in viewers:
+            keys, values = _keys_and_values_in(json.loads(json.dumps(shown.to_json(viewer))))
+            assert not keys & {"seed", "host_token", "token"}
+            assert shown.host_token not in values
+            assert shown.seed not in values and str(shown.seed) not in values
+
+
 def test_opponent_fleet_hidden_while_building(settings, cfg, rng, rules):
     lobby, host, guest = _two_players(settings, cfg, rng)
     fleets = [_legal_fleet(lobby, f) for f in rules.factions[:2]]
-    set_fleet(lobby, host, rules.factions[0], fleets[0])
-    set_fleet(lobby, guest, rules.factions[1], fleets[1])
+    set_fleet(lobby, host, rules.factions[0], fleets[0], cfg)
+    set_fleet(lobby, guest, rules.factions[1], fleets[1], cfg)
     points = {c.id: c.points for c in catalog()}
     mine, theirs = lobby.to_json(host)["seats"]
     assert mine["fleet"] == list(fleets[0])
@@ -174,10 +219,10 @@ def test_view_lists_own_fleet_problems(settings, cfg, rng, rules):
     lobby, host, guest = _two_players(settings, cfg, rng)
     faction = rules.factions[0]
     too_big = _too_big_fleet(lobby, faction)
-    set_fleet(lobby, host, faction, too_big)
+    set_fleet(lobby, host, faction, too_big, cfg)
     assert lobby.to_json(host)["problems"] == check_fleet(too_big, faction, settings.points_limit, rules)
     assert lobby.to_json(host)["problems"]
-    set_fleet(lobby, guest, faction, _legal_fleet(lobby, faction))
+    set_fleet(lobby, guest, faction, _legal_fleet(lobby, faction), cfg)
     assert lobby.to_json(guest)["problems"] == []
     assert lobby.to_json(None)["problems"] == []
 
@@ -227,8 +272,8 @@ def test_stage_flow(settings, cfg, rng, rules):
     assert lobby.stage is Stage.LOBBY
     guest = join(lobby, "Sam", cfg, rng)
     assert lobby.stage is Stage.FLEETS
-    set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0]))
-    set_fleet(lobby, guest, rules.factions[0], _legal_fleet(lobby, rules.factions[0]))  # mirror match is fine
+    set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0]), cfg)
+    set_fleet(lobby, guest, rules.factions[0], _legal_fleet(lobby, rules.factions[0]), cfg)  # mirror match is fine
     set_ready(lobby, host, True)
     assert lobby.stage is Stage.FLEETS
     set_ready(lobby, host, False)
@@ -237,7 +282,7 @@ def test_stage_flow(settings, cfg, rng, rules):
     set_ready(lobby, host, True)
     assert lobby.stage is Stage.SETUP
     for change in (lambda: set_ready(lobby, host, False),
-                   lambda: set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0])),
+                   lambda: set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0]), cfg),
                    lambda: remove_player(lobby, host, GUEST_SEAT)):
         with pytest.raises(LobbyError):
             change()
@@ -247,11 +292,55 @@ def test_stage_flow(settings, cfg, rng, rules):
 def test_setting_fleet_clears_ready(settings, cfg, rng, rules):
     lobby, host, _guest = _two_players(settings, cfg, rng)
     faction = rules.factions[0]
-    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction))
+    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction), cfg)
     set_ready(lobby, host, True)
     assert lobby.seats[HOST_SEAT].ready
-    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction))
+    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction), cfg)
     assert not lobby.seats[HOST_SEAT].ready
+
+
+def test_ready_must_be_true_or_false(settings, cfg, rng, rules):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    faction = rules.factions[0]
+    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction), cfg)
+    for not_a_bool in (1, 0, "true", "", None, [True]):
+        with pytest.raises(LobbyError):
+            set_ready(lobby, host, not_a_bool)
+        assert lobby.seats[HOST_SEAT].ready is False
+    set_ready(lobby, host, True)
+    for not_a_bool in (0, "", None):
+        with pytest.raises(LobbyError):
+            set_ready(lobby, host, not_a_bool)
+        assert lobby.seats[HOST_SEAT].ready is True
+
+
+def test_fleet_with_too_many_cards_refused(settings, cfg, rng, rules):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    faction = rules.factions[0]
+    card = next(c for c in catalog() if c.faction == faction)
+    at_limit = [card.id] * cfg.fleet_max_cards
+    set_fleet(lobby, host, faction, at_limit, cfg)  # stored even though it is over the points limit
+    assert lobby.seats[HOST_SEAT].fleet == tuple(at_limit)
+    with pytest.raises(LobbyError) as refusal:
+        set_fleet(lobby, host, faction, at_limit + [card.id], cfg)
+    assert str(cfg.fleet_max_cards) in str(refusal.value)
+    with pytest.raises(LobbyError):  # refused for its length before its cards are looked at
+        set_fleet(lobby, host, faction, ["no-such-card"] * (cfg.fleet_max_cards + 1), cfg)
+    assert lobby.seats[HOST_SEAT].fleet == tuple(at_limit)
+
+
+def test_bot_fleets_fit_the_card_limit(cfg):
+    """The card limit never refuses a fleet the server itself would build."""
+    rules = fleet_rules(cfg.default_ruleset)
+    for faction in rules.factions:
+        assert len(auto_fleet(faction, cfg.points_max, rules)) <= cfg.fleet_max_cards
+
+
+def test_custom_table_is_at_least_the_smallest_preset(cfg):
+    """Obstacles do not fit on a table much smaller than the core set's, so a custom table may not be smaller."""
+    areas = load_measurements().play_areas
+    smallest = min(min(areas[name].width_mm, areas[name].depth_mm) for name in cfg.play_area_presets)
+    assert cfg.custom_area_min_in >= round(smallest / MM_PER_INCH)
 
 
 def test_illegal_fleet_blocks_ready(settings, cfg, rng, rules):
@@ -260,13 +349,13 @@ def test_illegal_fleet_blocks_ready(settings, cfg, rng, rules):
     with pytest.raises(LobbyError):  # no fleet yet
         set_ready(lobby, host, True)
     too_big = _too_big_fleet(lobby, faction)
-    set_fleet(lobby, host, faction, too_big)
+    set_fleet(lobby, host, faction, too_big, cfg)
     with pytest.raises(LobbyError) as refusal:
         set_ready(lobby, host, True)
     for problem in check_fleet(too_big, faction, settings.points_limit, rules):
         assert problem in str(refusal.value)
     assert not lobby.seats[HOST_SEAT].ready
-    set_fleet(lobby, guest, faction, _legal_fleet(lobby, faction))
+    set_fleet(lobby, guest, faction, _legal_fleet(lobby, faction), cfg)
     set_ready(lobby, guest, True)
     assert lobby.stage is Stage.FLEETS
 
@@ -275,13 +364,13 @@ def test_unknown_faction_or_card_refused(settings, cfg, rng, rules):
     lobby, host, _guest = _two_players(settings, cfg, rng)
     faction = rules.factions[0]
     with pytest.raises(LobbyError):
-        set_fleet(lobby, host, "Hutt Cartel", _legal_fleet(lobby, faction))
+        set_fleet(lobby, host, "Hutt Cartel", _legal_fleet(lobby, faction), cfg)
     with pytest.raises(LobbyError):
-        set_fleet(lobby, host, faction, ["no-such-card"])
+        set_fleet(lobby, host, faction, ["no-such-card"], cfg)
     with pytest.raises(LobbyError):
-        set_fleet(lobby, host, faction, [7])
+        set_fleet(lobby, host, faction, [7], cfg)
     with pytest.raises(LobbyError):
-        set_fleet(lobby, "not-a-token", faction, _legal_fleet(lobby, faction))
+        set_fleet(lobby, "not-a-token", faction, _legal_fleet(lobby, faction), cfg)
     assert lobby.seats[HOST_SEAT].fleet == ()
 
 
@@ -302,7 +391,7 @@ def test_only_host_sets_bot(settings, cfg, rng, rules, bot_name):
     assert lobby.stage is Stage.FLEETS
     seat_json = lobby.to_json(host)["seats"][GUEST_SEAT]
     assert seat_json["is_bot"] and seat_json["bot"] == bot_name
-    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction))
+    set_fleet(lobby, host, faction, _legal_fleet(lobby, faction), cfg)
     set_ready(lobby, host, True)
     assert lobby.stage is Stage.SETUP
 
@@ -351,7 +440,7 @@ def test_host_removes_guest(settings, cfg, rng, rules):
 def test_json_round_trip(settings, cfg, rng, rules, bot_name):
     custom = Settings(settings.ruleset, settings.points_limit, (cfg.custom_area_min_in, cfg.custom_area_max_in))
     lobby, host, guest = _two_players(custom, cfg, rng)
-    set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0]))
+    set_fleet(lobby, host, rules.factions[0], _legal_fleet(lobby, rules.factions[0]), cfg)
     set_ready(lobby, host, True)
     with_bot, bot_host = new_lobby(settings, "Carter", cfg, rng)
     set_bot(with_bot, bot_host, GUEST_SEAT, bot_name, rules.factions[1])
@@ -370,7 +459,7 @@ def test_json_round_trip(settings, cfg, rng, rules, bot_name):
 def test_view_survives_a_saved_card_that_is_gone(settings, cfg, rng, rules):
     lobby, host, _guest = _two_players(settings, cfg, rng)
     fleet = _legal_fleet(lobby, rules.factions[0])
-    set_fleet(lobby, host, rules.factions[0], fleet)
+    set_fleet(lobby, host, rules.factions[0], fleet, cfg)
     stored = lobby.to_storage()
     stored["seats"][HOST_SEAT]["fleet"].append("a-card-removed-by-an-update")
     view = Lobby.from_storage(stored).to_json(host)
