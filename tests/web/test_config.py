@@ -14,7 +14,7 @@ from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_
 
 INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "bot_workers",
               "finished_games_kept", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
-              "fleet_max_cards")
+              "fleet_max_cards", "max_message_bytes", "ws_send_queue")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset")
 EASILY_CONFUSED = "0O1IL"
 
@@ -119,6 +119,14 @@ def test_default_ruleset_exists():
 def test_whole_numbers_must_be_positive(tmp_path, key, bad):
     with pytest.raises(ValueError, match=key):
         load_web_config(_write(tmp_path, **{key: bad}))
+
+
+def test_trust_proxy_is_off_unless_asked_and_must_be_yes_or_no(tmp_path):
+    assert load_web_config().trust_proxy is False  # a forwarded address is believed only when the config says so
+    assert load_web_config(_write(tmp_path, trust_proxy=True)).trust_proxy is True
+    for bad in (0, 1, "true", "", []):
+        with pytest.raises(ValueError, match="trust_proxy"):
+            load_web_config(_write(tmp_path, trust_proxy=bad))
 
 
 def test_points_presets_must_be_positive_whole_numbers(tmp_path):

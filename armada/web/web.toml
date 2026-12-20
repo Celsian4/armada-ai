@@ -4,6 +4,15 @@
 host = "127.0.0.1"
 port = 8780
 public_origin = ""                  # the site's address, e.g. "https://armada.example.com"; empty = any localhost origin
+trust_proxy = false                 # true only behind a proxy on this machine (Caddy on the VPS): a visitor's address is
+                                    # then the last entry of X-Forwarded-For, which the proxy writes. When false the
+                                    # header is ignored (anyone could write it) and the connection's own address is used.
+
+# What a browser may send, and how far it may fall behind.
+max_message_bytes = 65536           # the largest request body or WebSocket message taken; a larger one is refused
+ws_send_queue = 64                  # messages that may wait for one browser; a browser further behind is disconnected
+                                    # (it connects again and gets the current state). Must hold the few messages
+                                    # sent at once when a player connects.
 
 # Saved lobbies and games (JSON). A relative path is resolved against this file's folder;
 # the environment variable ARMADA_WEB_DATA overrides it.

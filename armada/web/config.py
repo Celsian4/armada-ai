@@ -20,6 +20,9 @@ class WebConfig:
     host: str
     port: int
     public_origin: str  # the site's address; empty = any localhost origin
+    trust_proxy: bool  # the server is behind a proxy on this machine: a visitor's address is the one it forwards
+    max_message_bytes: int  # the largest request body or WebSocket message taken from a browser
+    ws_send_queue: int  # messages that may wait for one browser before it is disconnected
     data_dir: Path  # saved lobbies and games
     finished_games_kept: int
     passcode_length: int
@@ -39,8 +42,10 @@ class WebConfig:
 
 
 _WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "fleet_max_cards",
-                  "join_attempts_per_minute", "bot_workers", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in")
+                  "join_attempts_per_minute", "bot_workers", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
+                  "max_message_bytes", "ws_send_queue")
 _NAMES = ("host", "data_dir", "default_ruleset")  # text that may not be empty
+_YES_NO = ("trust_proxy",)
 _NAME_LISTS = ("play_area_presets", "obstacle_kinds")
 _BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"))
 
@@ -57,6 +62,9 @@ def _check(raw: dict[str, Any]) -> None:
     for key in _NAMES:
         if not isinstance(raw[key], str) or not raw[key]:
             raise ValueError(f"{key} must be non-empty text")
+    for key in _YES_NO:
+        if type(raw[key]) is not bool:
+            raise ValueError(f"{key} must be true or false")
     if not isinstance(raw["public_origin"], str):
         raise ValueError("public_origin must be text (empty for any localhost origin)")
     alphabet = raw["passcode_alphabet"]

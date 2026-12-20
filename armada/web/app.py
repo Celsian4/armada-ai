@@ -1,0 +1,382 @@
+"""The website's app: the hub behind HTTP routes, one WebSocket per player, and the built front end's files.
+
+Routes::
+
+    GET  /api/options    what a new game can be: rules, fleet points, tables, bots (from config and the game's data)
+    GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules
+    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area}} -> 201 {passcode, token}
+    POST /api/join       {passcode, name} -> {passcode, token}
+    WS   /ws?passcode=&token=    the hub's messages as JSON text (see ``armada.web.hub``)
+    GET  anything else   a file of the built front end, or its ``index.html`` for the page's own addresses
+
+A refused request is answered with ``{"error": sentence}``: 400 for a request the hub refuses or that is not a
+JSON object, 404 for an unknown passcode or ``/api`` address, 413 for a body over ``max_message_bytes``, 429 for
+too many join attempts.
+
+The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
+otherwise an address of this machine (or absent: a program, not a browser). A socket for an unknown passcode or
+token is accepted and then closed with ``WS_NO_SEAT``, so the page can tell that from a lost connection. The hub
+sends while it holds the lobby's lock, so sending never waits for a browser: each connection has a queue of
+``ws_send_queue`` messages and a task that writes them out. A browser that falls a whole queue behind is closed
+with ``WS_TOO_SLOW``; when it connects again it gets the current state. Text that is not JSON goes to the hub
+as no message at all, which the hub answers with an ``error``; a message over ``max_message_bytes`` closes the
+socket with ``WS_MESSAGE_TOO_BIG``.
+
+The front end is built into ``static/`` beside this file (``BUILD_COMMAND``); until it is, every page answers
+with a line saying so and the API works as usual.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import tomllib
+from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import anyio
+from starlette import status
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.requests import HTTPConnection, Request
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from armada.data.config import load_measurements
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
+from armada.web.config import WebConfig
+from armada.web.fleets import catalog, fleet_rules
+from armada.web.hub import Hub, HubError, NotFound, RateLimited
+from armada.web.lobby import MM_PER_INCH
+from armada.web.store import Store
+
+log = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).with_name("static")  # the built front end (build output, not in the repository)
+INDEX_FILE = "index.html"
+BUILD_COMMAND = "npm --prefix web run build"
+API_PREFIX = "api"
+SOCKET_PATH = "/ws"
+TOKEN_PARAM = "token"  # the seat's secret in the socket's address; kept out of the log by ``python -m armada.web``
+PASSCODE_PARAM = "passcode"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # origins let in when no public origin is set
+FORWARDED_FOR = "x-forwarded-for"
+UNKNOWN_ADDRESS = "unknown"  # a connection whose address the server was not told
+BOT_THREAD_PREFIX = "armada-bot"
+
+# WebSocket close codes. 4401 is the website's own (the private range): no such game, or no seat in it.
+WS_NO_SEAT = 4401
+WS_WRONG_ORIGIN = status.WS_1008_POLICY_VIOLATION
+WS_MESSAGE_TOO_BIG = status.WS_1009_MESSAGE_TOO_BIG
+WS_SERVER_FAULT = status.WS_1011_INTERNAL_ERROR
+WS_TOO_SLOW = status.WS_1013_TRY_AGAIN_LATER
+
+NOT_BUILT = ("The website's pages have not been built yet. Build them with:\n\n"
+             f"    {BUILD_COMMAND}\n\nThe server itself is running.\n")
+NO_SUCH_ADDRESS = "There is nothing at this address."
+NO_SUCH_FILE = "There is no such file."
+NOT_JSON = "The request must be a JSON object."
+TOO_LARGE = "The request is too large."
+NAME_AND_SETTINGS = "A new game needs your name and its settings."
+PASSCODE_AND_NAME = "Joining a game needs its passcode and your name."
+
+
+class _Refused(Exception):
+    """A request that is answered with an error: the HTTP status and a sentence for the player."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _error(status_code: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status_code)
+
+
+# ---- what a new game can be ----
+
+def _rulesets() -> list[dict[str, str]]:
+    """The built-in rulesets by id, each with the title its manifest gives it."""
+    found = []
+    for manifest in sorted(BUILTIN_DIR.glob(f"*/{MANIFEST_NAME}")):
+        with manifest.open("rb") as f:
+            title = tomllib.load(f).get("title")
+        ruleset = manifest.parent.name
+        found.append({"id": ruleset, "title": title if isinstance(title, str) and title else ruleset})
+    return found
+
+
+def _bots() -> list[dict[str, Any]]:
+    """Every seat of the registry a bot can take; a styled bot is asked for by a style's ``name``."""
+    return [{"name": bot, "styles": [{"name": f"{bot}{STYLE_SEP}{style}", "style": style, "label": label}
+                                     for style, label in seat_styles(bot)]}
+            for bot in seat_names() if bot != HUMAN]
+
+
+def options(cfg: WebConfig) -> dict[str, Any]:
+    """What the lobby screens offer, from the config, the rulesets and the seat registry. Nothing about the
+    server itself (addresses, folders) belongs here: every visitor can read it."""
+    areas = load_measurements().play_areas
+    return {
+        "rulesets": _rulesets(),
+        "default_ruleset": cfg.default_ruleset,
+        "points": {"presets": list(cfg.points_presets), "min": cfg.points_min, "max": cfg.points_max},
+        "play_areas": {
+            "presets": [{"name": name, "width_in": areas[name].width_mm / MM_PER_INCH,
+                         "length_in": areas[name].depth_mm / MM_PER_INCH} for name in cfg.play_area_presets],
+            "custom": {"min_in": cfg.custom_area_min_in, "max_in": cfg.custom_area_max_in},
+        },
+        "bots": _bots(),
+        "name_max_chars": cfg.name_max_chars,
+        "passcode_length": cfg.passcode_length,
+        "passcode_alphabet": cfg.passcode_alphabet,
+    }
+
+
+def _catalog(rulesets: list[dict[str, str]]) -> dict[str, Any]:
+    return {"cards": [card.to_json() for card in catalog()],
+            "fleet_rules": {r["id"]: fleet_rules(r["id"]).to_json() for r in rulesets}}
+
+
+# ---- requests ----
+
+async def _json_object(request: Request, cfg: WebConfig) -> dict[str, Any]:
+    """The request's body as a JSON object; ``_Refused`` when it is too large or is not one."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > cfg.max_message_bytes:
+        raise _Refused(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE)
+    body = bytearray()
+    async for chunk in request.stream():  # read with a limit: the declared length may be absent or untrue
+        body += chunk
+        if len(body) > cfg.max_message_bytes:
+            raise _Refused(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE)
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise _Refused(status.HTTP_400_BAD_REQUEST, NOT_JSON)
+    return data
+
+
+def _client_address(connection: HTTPConnection, cfg: WebConfig) -> str:
+    """Whose request this is, for the join limit. Behind a trusted proxy, the last address of
+    ``X-Forwarded-For``: the one the proxy saw and wrote (earlier entries are the visitor's to invent)."""
+    if cfg.trust_proxy:
+        hops = [hop.strip() for value in connection.headers.getlist(FORWARDED_FOR) for hop in value.split(",")]
+        hops = [hop for hop in hops if hop]
+        if hops:
+            return hops[-1]
+    return connection.client.host if connection.client else UNKNOWN_ADDRESS
+
+
+def _origin_allowed(origin: str | None, cfg: WebConfig) -> bool:
+    """Whether a WebSocket from a page at ``origin`` is let in (``None``: no ``Origin`` header was sent)."""
+    if cfg.public_origin:
+        return origin == cfg.public_origin.rstrip("/")
+    if origin is None:  # not a browser; only this machine reaches a server with no public origin
+        return True
+    try:
+        return urlsplit(origin).hostname in LOCAL_HOSTS
+    except ValueError:
+        return False
+
+
+# ---- one player's socket ----
+
+class _Outbox:
+    """The messages still to be written to one browser. ``send`` is what the hub is given: it only queues."""
+
+    def __init__(self, size: int) -> None:
+        self._queue: asyncio.Queue[str] = asyncio.Queue(size)
+        self.overflowed = asyncio.Event()  # the browser fell a whole queue behind; the connection is closed
+
+    async def send(self, message: dict[str, Any]) -> None:
+        """Queue ``message`` as it is now, without waiting. ``ConnectionError`` once the queue is full, which
+        makes the hub forget the connection."""
+        if not self.overflowed.is_set():
+            try:
+                self._queue.put_nowait(json.dumps(message, separators=(",", ":")))
+                return
+            except asyncio.QueueFull:
+                self.overflowed.set()
+        raise ConnectionError("the browser is not keeping up")
+
+    async def write_to(self, socket: WebSocket) -> None:
+        """Write queued messages to ``socket`` for as long as it takes them."""
+        while True:
+            await socket.send_text(await self._queue.get())
+
+
+async def _read(socket: WebSocket, hub: Hub, passcode: str, token: str, connection: int,
+                cfg: WebConfig) -> int | None:
+    """Pass the browser's messages to the hub until the browser leaves (``None``) or the socket must be closed
+    (the close code). ``hub.handle`` may wait for a bot's answer; that is not a dead connection."""
+    while True:
+        frame = await socket.receive()
+        if frame["type"] == "websocket.disconnect":
+            return None
+        text, data = frame.get("text"), frame.get("bytes")
+        if len(text.encode() if text is not None else data or b"") > cfg.max_message_bytes:
+            return WS_MESSAGE_TOO_BIG
+        try:
+            message = json.loads(text) if text is not None else None  # the hub's messages are JSON text
+        except (ValueError, RecursionError):
+            message = None  # not a message: the hub says so to this connection
+        try:
+            await hub.handle(passcode, token, message, connection=connection)
+        except NotFound:  # the host removed this player
+            return WS_NO_SEAT
+
+
+async def _close(socket: WebSocket, code: int) -> None:
+    with contextlib.suppress(RuntimeError, OSError, WebSocketDisconnect):  # it may be gone already
+        await socket.close(code)
+
+
+# ---- the app ----
+
+def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | None = None) -> Starlette:
+    """The website's app. Games are saved under ``store_root`` (default: the config's ``data_dir``) and the
+    built front end is read from ``static_dir`` (default: ``static/`` beside this file, which need not exist).
+
+    The hub is made when the app starts, on the server's event loop; all lobbies live in this one process.
+    """
+    static = (static_dir or STATIC_DIR).resolve()
+    rulesets = _rulesets()
+    offered = options(cfg)
+    cards = _catalog(rulesets)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        executor = ThreadPoolExecutor(cfg.bot_workers, thread_name_prefix=BOT_THREAD_PREFIX)
+        try:
+            hub = Hub(cfg, Store(store_root or cfg.data_dir), executor)
+            await hub.start()
+            app.state.hub = hub
+            yield
+        finally:  # a bot still thinking is asked again when the server next starts
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    async def get_options(request: Request) -> Response:
+        return JSONResponse(offered)
+
+    async def get_catalog(request: Request) -> Response:
+        return JSONResponse(cards)
+
+    async def create_lobby(request: Request) -> Response:
+        body = await _json_object(request, cfg)
+        if not {"name", "settings"} <= set(body):
+            raise _Refused(status.HTTP_400_BAD_REQUEST, NAME_AND_SETTINGS)
+        seat = await request.app.state.hub.create(body["settings"], body["name"])
+        return JSONResponse(seat, status_code=status.HTTP_201_CREATED)
+
+    async def join_lobby(request: Request) -> Response:
+        body = await _json_object(request, cfg)
+        if not {"passcode", "name"} <= set(body):
+            raise _Refused(status.HTTP_400_BAD_REQUEST, PASSCODE_AND_NAME)
+        seat = await request.app.state.hub.join(body["passcode"], body["name"], _client_address(request, cfg))
+        return JSONResponse(seat)
+
+    async def page(request: Request) -> Response:
+        """A file of the built front end; for any other address the page itself, which shows the right screen."""
+        path = request.path_params["path"]
+        if request.url.path in api_paths:  # an API address that is not for reading
+            raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED)
+        if path.split("/")[0] == API_PREFIX:
+            return _error(status.HTTP_404_NOT_FOUND, NO_SUCH_ADDRESS)
+        index = static / INDEX_FILE
+        if not index.is_file():
+            return PlainTextResponse(NOT_BUILT, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        wanted = (static / path).resolve()
+        if wanted != index and wanted.is_relative_to(static) and wanted.is_file():
+            return FileResponse(wanted)
+        if wanted != index and "." in path.rsplit("/", 1)[-1]:  # a file that is not there, not a screen
+            return PlainTextResponse(NO_SUCH_FILE, status_code=status.HTTP_404_NOT_FOUND)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})  # always the page of the last build
+
+    async def socket(websocket: WebSocket) -> None:
+        if not _origin_allowed(websocket.headers.get("origin"), cfg):
+            await websocket.close(WS_WRONG_ORIGIN)  # before it is accepted: the browser sees a refused request
+            return
+        hub: Hub = websocket.app.state.hub
+        passcode = websocket.query_params.get(PASSCODE_PARAM, "")
+        token = websocket.query_params.get(TOKEN_PARAM, "")
+        await websocket.accept()
+        outbox = _Outbox(cfg.ws_send_queue)
+        try:
+            connection = await hub.connect(passcode, token, outbox.send)
+        except NotFound:
+            await _close(websocket, WS_NO_SEAT)
+            return
+        ended: list[int | None] = []  # how each finished part of the connection says the socket should close
+
+        async def read() -> int | None:
+            try:
+                return await _read(websocket, hub, passcode, token, connection, cfg)
+            except Exception:  # a fault of the server's: this player connects again, the others play on
+                log.exception("game %s: a player's socket failed", passcode)
+                return WS_SERVER_FAULT
+
+        async def write() -> None:
+            with contextlib.suppress(RuntimeError, OSError, WebSocketDisconnect):  # the browser is gone
+                await outbox.write_to(websocket)
+
+        async def fall_behind() -> int:
+            await outbox.overflowed.wait()
+            return WS_TOO_SLOW
+
+        try:
+            async with anyio.create_task_group() as parts:  # the first part to end stops the other two
+                async def run(part: Callable[[], Awaitable[int | None]]) -> None:
+                    ended.append(await part())
+                    parts.cancel_scope.cancel()
+
+                for part in (read, write, fall_behind):
+                    parts.start_soon(run, part)
+        finally:
+            hub.disconnect(passcode, connection)
+        code = WS_TOO_SLOW if outbox.overflowed.is_set() else next((c for c in ended if c is not None), None)
+        if code is not None:
+            await _close(websocket, code)
+
+    async def refused(request: Request, refusal: Exception) -> Response:
+        assert isinstance(refusal, _Refused)
+        return _error(refusal.status_code, str(refusal))
+
+    async def hub_refused(request: Request, refusal: Exception) -> Response:
+        if isinstance(refusal, NotFound):
+            return _error(status.HTTP_404_NOT_FOUND, str(refusal))
+        if isinstance(refusal, RateLimited):
+            return _error(status.HTTP_429_TOO_MANY_REQUESTS, str(refusal))
+        return _error(status.HTTP_400_BAD_REQUEST, str(refusal))
+
+    api = [
+        Route(f"/{API_PREFIX}/options", get_options, methods=["GET"]),
+        Route(f"/{API_PREFIX}/catalog", get_catalog, methods=["GET"]),
+        Route(f"/{API_PREFIX}/lobbies", create_lobby, methods=["POST"]),
+        Route(f"/{API_PREFIX}/join", join_lobby, methods=["POST"]),
+    ]
+    api_paths = {route.path for route in api}
+
+    async def http_error(request: Request, error: Exception) -> Response:
+        """Starlette's own refusals: JSON under ``/api`` like every other answer there. A wrong method is 405
+        only for an address the API has; for any other it is the same 404 as with the right method."""
+        assert isinstance(error, HTTPException)
+        path = request.url.path
+        if path.strip("/").split("/")[0] != API_PREFIX:
+            return PlainTextResponse(error.detail, status_code=error.status_code, headers=error.headers)
+        if error.status_code == status.HTTP_405_METHOD_NOT_ALLOWED and path not in api_paths:
+            return _error(status.HTTP_404_NOT_FOUND, NO_SUCH_ADDRESS)
+        return JSONResponse({"error": error.detail}, status_code=error.status_code, headers=error.headers)
+
+    routes = [*api, WebSocketRoute(SOCKET_PATH, socket), Route("/{path:path}", page, methods=["GET"])]
+    handlers = {_Refused: refused, HubError: hub_refused, HTTPException: http_error}
+    return Starlette(routes=routes, lifespan=lifespan, exception_handlers=handlers)
