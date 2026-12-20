@@ -20,7 +20,6 @@ from __future__ import annotations
 import dataclasses
 import random
 from collections.abc import Callable, Hashable, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from armada.display.config import DisplayConfig
@@ -28,26 +27,15 @@ from armada.engine.game import EngineContext, Game
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
-from armada.geometry.primitives import Pose
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
+from armada.view.scene import CourseEntry
 
 SeatFactory = Callable[[str, int, int], "Seat | None"]
-
-
-@dataclass(frozen=True)
-class CourseEntry:
-    """The course answered at timeline index ``index``: the ship, where it started, and the course."""
-
-    index: int
-    ship: int
-    start: Pose
-    clicks: tuple[int, ...]
-    side: str | None
 
 
 class Session:
