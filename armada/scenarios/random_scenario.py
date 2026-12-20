@@ -52,7 +52,13 @@ def _obstacle_ok(o: Obstacle, placed: Sequence[Obstacle], pa: PlayArea, m: Measu
     return True
 
 
-def _place_obstacles(kinds: Sequence[str], pa: PlayArea, rng: random.Random, m: Measurements):
+def place_obstacles(kinds: Sequence[str], play_area: PlayArea, rng: random.Random,
+                    m: Measurements) -> tuple[list[Obstacle], tuple[tuple[str, Pose], ...]]:
+    """Each of ``kinds`` at a random legal pose: the placed obstacles, and their (name, pose) pairs for a scenario.
+
+    ``ValueError`` for an unknown kind, or if one cannot be placed within the attempt bound.
+    """
+    pa = play_area
     specs = load_obstacles()
     placed: list[Obstacle] = []
     out: list[tuple[str, Pose]] = []
@@ -72,8 +78,14 @@ def _place_obstacles(kinds: Sequence[str], pa: PlayArea, rng: random.Random, m: 
     return placed, tuple(out)
 
 
-def _place_ship(card_id: str, player: int, pa: PlayArea, rng: random.Random, m: Measurements,
-                taken: Sequence[Component]) -> tuple[ShipPlacement, PlacedShip]:
+def random_ship_placement(card_id: str, player: int, play_area: PlayArea, rng: random.Random, m: Measurements,
+                          taken: Sequence[Component]) -> tuple[ShipPlacement, PlacedShip]:
+    """A random legal placement (pose and speed) of one ship in ``player``'s deployment zone, clear of ``taken``.
+
+    Returns the placement and the placed ship, for the caller to add to ``taken``; ``ValueError`` if no legal
+    place is found within the attempt bound.
+    """
+    pa = play_area
     shape = ShipShape.build(load_ship_geometry(card_id), m)
     chart = sorted(load_ship_card(card_id).speed_chart)
     facing = math.pi / 2 if player == 0 else -math.pi / 2
@@ -99,12 +111,12 @@ def random_scenario(ruleset: str, fleets: tuple[tuple[str, ...], tuple[str, ...]
         raise ValueError(f"needs one fleet per player ({PLAYERS}), got {len(fleets)}")
     m = load_measurements()
     taken: list[Component]
-    taken, obstacles = _place_obstacles(obstacle_kinds, play_area, rng, m)
+    taken, obstacles = place_obstacles(obstacle_kinds, play_area, rng, m)
     placements: list[tuple[ShipPlacement, ...]] = []
     for player, fleet in enumerate(fleets):
         mine = []
         for card_id in fleet:
-            placement, ship = _place_ship(card_id, player, play_area, rng, m, taken)
+            placement, ship = random_ship_placement(card_id, player, play_area, rng, m, taken)
             taken.append(ship)
             mine.append(placement)
         placements.append(tuple(mine))
