@@ -1,0 +1,30 @@
+# Player website settings. Every number, limit and path the web server uses lives here.
+
+# Where the server listens. Caddy on the VPS forwards the public HTTPS address to this.
+host = "127.0.0.1"
+port = 8780
+public_origin = ""                  # the site's address, e.g. "https://armada.example.com"; empty = any localhost origin
+
+# Saved lobbies and games (JSON). A relative path is resolved against this file's folder;
+# the environment variable ARMADA_WEB_DATA overrides it.
+data_dir = "data"
+finished_games_kept = 50            # older finished games are deleted
+
+# Lobbies
+passcode_length = 6
+passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
+name_max_chars = 24                 # display names are trimmed to this
+join_attempts_per_minute = 10       # per connection; guards passcode guessing
+
+# Bots think on their own threads, never on the server's event loop.
+bot_workers = 2
+
+# Game options offered in the lobby
+points_presets = [180, 400, 500]    # fleet point limits offered as buttons
+points_min = 100                    # bounds of a custom fleet point limit
+points_max = 1000
+play_area_presets = ["core", "standard"]  # names in armada/data/measurements.toml
+custom_area_min_in = 24             # bounds of a custom table's width and length, inches
+custom_area_max_in = 72
+obstacle_kinds = ["station", "asteroid_field_1", "debris_field_1"]  # names in armada/data/obstacles.toml
+default_ruleset = "amg-1.6.0"

@@ -1,0 +1,96 @@
+"""Web server settings from ``web.toml``."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CONFIG = Path(__file__).with_name("web.toml")
+DATA_DIR_ENV = "ARMADA_WEB_DATA"  # when set, replaces ``data_dir``
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    host: str
+    port: int
+    public_origin: str  # the site's address; empty = any localhost origin
+    data_dir: Path  # saved lobbies and games
+    finished_games_kept: int
+    passcode_length: int
+    passcode_alphabet: str
+    name_max_chars: int
+    join_attempts_per_minute: int
+    bot_workers: int
+    points_presets: tuple[int, ...]
+    points_min: int
+    points_max: int
+    play_area_presets: tuple[str, ...]  # names in armada/data/measurements.toml
+    custom_area_min_in: int  # bounds of a custom table's width and length
+    custom_area_max_in: int
+    obstacle_kinds: tuple[str, ...]  # names in armada/data/obstacles.toml
+    default_ruleset: str
+
+
+_WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "join_attempts_per_minute",
+                  "bot_workers", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in")
+_NAMES = ("host", "data_dir", "default_ruleset")  # text that may not be empty
+_NAME_LISTS = ("play_area_presets", "obstacle_kinds")
+_BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"))
+
+
+def _is_positive_int(value: Any) -> bool:
+    return type(value) is int and value > 0  # ``type is``: true/false are not numbers here
+
+
+def _check(raw: dict[str, Any]) -> None:
+    """Raise ``ValueError`` naming the first setting whose value makes no sense."""
+    for key in _WHOLE_NUMBERS:
+        if not _is_positive_int(raw[key]):
+            raise ValueError(f"{key} must be a positive whole number")
+    for key in _NAMES:
+        if not isinstance(raw[key], str) or not raw[key]:
+            raise ValueError(f"{key} must be non-empty text")
+    if not isinstance(raw["public_origin"], str):
+        raise ValueError("public_origin must be text (empty for any localhost origin)")
+    alphabet = raw["passcode_alphabet"]
+    if not isinstance(alphabet, str) or not alphabet or len(set(alphabet)) != len(alphabet):
+        raise ValueError("passcode_alphabet must be non-empty text with no repeated characters")
+    for key in _NAME_LISTS:
+        names = raw[key]
+        if (not isinstance(names, list) or not names or len(set(names)) != len(names)
+                or not all(isinstance(n, str) and n for n in names)):
+            raise ValueError(f"{key} must be a non-empty list of different names")
+    for low, high in _BOUNDS:
+        if raw[low] > raw[high]:
+            raise ValueError(f"{low} must not be greater than {high}")
+    presets = raw["points_presets"]
+    if not isinstance(presets, list) or not presets or not all(_is_positive_int(p) for p in presets):
+        raise ValueError("points_presets must be a non-empty list of positive whole numbers")
+    if not all(raw["points_min"] <= p <= raw["points_max"] for p in presets):
+        raise ValueError("points_presets must lie between points_min and points_max")
+
+
+def load_web_config(path: Path | None = None) -> WebConfig:
+    """Read ``path`` (default: the packaged ``web.toml``); unknown, missing or senseless settings are errors.
+
+    A relative ``data_dir`` is resolved against the config file's folder; the environment variable
+    ``ARMADA_WEB_DATA`` replaces it.
+    """
+    path = path or DEFAULT_CONFIG
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    names = [f.name for f in fields(WebConfig)]
+    unknown = sorted(set(raw) - set(names))
+    if unknown:
+        raise ValueError(f"unknown web settings: {', '.join(unknown)}")
+    missing = [n for n in names if n not in raw]
+    if missing:
+        raise ValueError(f"missing web settings: {', '.join(missing)}")
+    _check(raw)
+    override = os.environ.get(DATA_DIR_ENV)
+    data_dir = Path(override) if override else path.parent / raw["data_dir"]
+    values = {**raw, "data_dir": data_dir, **{k: tuple(raw[k]) for k in ("points_presets", *_NAME_LISTS)}}
+    return WebConfig(**values)
