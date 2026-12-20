@@ -1,0 +1,85 @@
+/*
+ * The look of the site ("Fleet Command" console), as tokens. Every colour, font, size, spacing,
+ * chamfer and duration a component uses is one of these custom properties: components hold no
+ * values of their own. Colours are the ones approved in the mockups (design doc, section 5.3).
+ *
+ * Contrast (checked by src/theme.test.ts): every text colour is at least 4.5:1 on --color-ground,
+ * --color-panel and --color-panel-raised. Nothing but --color-text goes on --color-line.
+ */
+:root {
+  /* ---- colour: surfaces ---- */
+  --color-ground: #0e1626; /* the page */
+  --color-panel: #16213a; /* panels on the page */
+  --color-panel-raised: #19253f; /* a panel or control under the pointer */
+  --color-line: #2c3b5c; /* panel edges and dividers (decoration, never the only cue) */
+  --color-line-strong: #7f92b8; /* edges that must be seen: inputs, secondary buttons */
+
+  /* ---- colour: text ---- */
+  --color-text: #dce6f5;
+  --color-text-muted: #93a3bf;
+  --color-on-accent: #0e1626; /* text on an accent-coloured control */
+
+  /* ---- colour: meaning ---- */
+  --color-accent: #6fc3df; /* the interface itself: primary buttons, focus, links */
+  --color-accent-bright: #9bd8ec; /* an accent control under the pointer */
+  --color-empire: #e2675e; /* always with the side's name or mark, never colour alone */
+  --color-rebels: #f0b14a;
+  --color-maneuver: #f4e19a; /* the maneuver tool and its previews */
+  --color-alert: #f5a49d; /* refusals and lost connections (not a side's colour) */
+
+  /* ---- type ---- */
+  --font-display: 'Chakra Petch', 'Trebuchet MS', 'Segoe UI', sans-serif; /* headings, labels, numbers */
+  --font-body: 'Barlow', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; /* running text */
+  --weight-body: 400;
+  --weight-body-strong: 600;
+  --weight-display: 500;
+  --weight-display-strong: 700;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+  --leading-tight: 1.15; /* headings */
+  --leading-body: 1.5;
+  --tracking-label: 0.08em; /* upper-case labels and buttons */
+  --tracking-title: 0.04em;
+
+  /* ---- spacing scale ---- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* ---- shape ---- */
+  --chamfer-size: 14px; /* the cut corners of a panel */
+  --chamfer-size-small: 8px; /* the cut corners of a button or other control */
+  --border-width: 1px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 3px;
+  --focus-ring-color: var(--color-maneuver); /* unlike any control's own colour, so it shows on all of them */
+  --control-height: 2.75rem; /* buttons and inputs: a comfortable touch target */
+  --control-height-small: 2rem;
+  --content-width: 72rem; /* the widest a screen's content grows */
+  --content-width-narrow: 34rem; /* a single column of text or a form */
+  --opacity-disabled: 0.45;
+  --status-mark-size: 0.625rem;
+
+  /* ---- motion (only ever answering an action) ---- */
+  --motion-duration: 160ms;
+  --motion-duration-slow: 360ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+}
+
+/* People who ask for less motion get none: the durations every component uses become zero. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration: 0ms;
+    --motion-duration-slow: 0ms;
+  }
+}

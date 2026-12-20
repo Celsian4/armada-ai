@@ -1,0 +1,200 @@
+/**
+ * The live connection to one seat of one game.
+ *
+ * `connect(passcode, token)` opens a WebSocket and keeps Svelte stores of the last state the server
+ * sent. The server sends a seat its whole current state whenever it connects, so after a drop the
+ * page only connects again (waiting the delays of `RECONNECT_DELAYS_MS`) and sends nothing again.
+ *
+ * What the stores hold. `lobby` always, once connected. Then by stage: `setup` during setup; `game`
+ * while playing; when finished `game` and `summary`, or `summary` alone when the rules changed
+ * since the game was played (`game` stays null). `ended` is the server's sentence when the game was
+ * ended by an update or the host removed this player. When the lobby's stage changes, everything
+ * of the old stage is dropped; the server sends the new stage's state right after.
+ *
+ * `status`: `connecting` (also while waiting to try again), `open`, or `closed` (for good: `close()`
+ * was called or the server said this seat does not exist).
+ */
+import { type Readable, get, writable } from 'svelte/store'
+
+import { RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import type {
+  ClientMessage,
+  ConnectionStatus,
+  GameView,
+  Lobby,
+  PlayerIndex,
+  PreviewResult,
+  ServerMessage,
+  SetupView,
+  Summary,
+} from './types'
+
+export interface Connection {
+  readonly lobby: Readable<Lobby | null>
+  readonly setup: Readable<SetupView | null>
+  readonly game: Readable<GameView | null>
+  readonly summary: Readable<Summary | null>
+  /** The server's sentence when the game was ended by an update, or the host removed this player. */
+  readonly ended: Readable<string | null>
+  /** The player whose bot is thinking, or null. */
+  readonly thinking: Readable<PlayerIndex | null>
+  /** The answer to the last `preview` message sent. */
+  readonly preview: Readable<PreviewResult | null>
+  /** The last refusal, as a sentence for the player; stays until `clearError()` or a new stage. */
+  readonly lastError: Readable<string | null>
+  readonly status: Readable<ConnectionStatus>
+  /** Send a message if the connection is open. False (and nothing sent, now or later) when it is not. */
+  send(message: ClientMessage): boolean
+  clearError(): void
+  /** Stop for good. */
+  close(): void
+}
+
+export interface ConnectOptions {
+  /** Called once when the server says the seat does not exist (it will not connect again). */
+  onNoSeat?: () => void
+}
+
+function socketAddress(passcode: string, token: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const query = new URLSearchParams({ passcode, token })
+  return `${scheme}//${location.host}${WS_PATH}?${query}`
+}
+
+function parse(text: unknown): ServerMessage | null {
+  if (typeof text !== 'string') return null
+  try {
+    const data: unknown = JSON.parse(text)
+    const isMessage = typeof data === 'object' && data !== null && typeof (data as { type?: unknown }).type === 'string'
+    return isMessage ? (data as ServerMessage) : null
+  } catch {
+    return null
+  }
+}
+
+/** The player the view is waiting on for a decision, or null. */
+function waitingOn(view: GameView): PlayerIndex | null {
+  const pending = view.scene?.pending
+  return pending?.type === 'decision' ? pending.player : null
+}
+
+export function connect(passcode: string, token: string, options: ConnectOptions = {}): Connection {
+  const lobby = writable<Lobby | null>(null)
+  const setup = writable<SetupView | null>(null)
+  const game = writable<GameView | null>(null)
+  const summary = writable<Summary | null>(null)
+  const ended = writable<string | null>(null)
+  const thinking = writable<PlayerIndex | null>(null)
+  const preview = writable<PreviewResult | null>(null)
+  const lastError = writable<string | null>(null)
+  const status = writable<ConnectionStatus>('connecting')
+
+  const address = socketAddress(passcode, token)
+  let socket: WebSocket | null = null
+  let retry: ReturnType<typeof setTimeout> | null = null
+  let failures = 0 // closes since the last successful open
+  let done = false
+
+  function dropStageState(): void {
+    for (const store of [setup, game, summary, ended, thinking, preview, lastError]) store.set(null)
+  }
+
+  function receive(message: ServerMessage): void {
+    switch (message.type) {
+      case 'lobby':
+        if (get(lobby) !== null && get(lobby)?.stage !== message.lobby.stage) dropStageState()
+        lobby.set(message.lobby)
+        break
+      case 'setup':
+        setup.set(message.setup)
+        break
+      case 'game':
+        game.set(message.view)
+        // A bot that is still to move stays "thinking" (the server says so again after each view,
+        // and clearing in between would make the notice flicker); anything else ends it.
+        if (get(thinking) !== waitingOn(message.view)) thinking.set(null)
+        preview.set(null) // a preview belongs to the view it was asked for
+        break
+      case 'summary':
+        summary.set(message.summary)
+        break
+      case 'ended':
+        ended.set(message.message)
+        break
+      case 'thinking':
+        thinking.set(message.player)
+        break
+      case 'preview':
+        preview.set(message.result)
+        break
+      case 'error':
+        lastError.set(message.message)
+        break
+      // Any other type is from a newer server than this page: ignored.
+    }
+  }
+
+  function open(): void {
+    const mine = new WebSocket(address)
+    socket = mine
+    // Events of a socket that is no longer the current one (closed by the page) are ignored.
+    const current = () => socket === mine && !done
+    mine.onopen = () => {
+      if (!current()) return
+      failures = 0
+      status.set('open')
+    }
+    mine.onmessage = (event: MessageEvent) => {
+      if (!current()) return
+      const message = parse(event.data)
+      if (message) receive(message)
+    }
+    mine.onclose = (event: CloseEvent) => {
+      if (!current()) return
+      socket = null
+      if (event.code === WS_CLOSE.noSeat) {
+        done = true
+        status.set('closed')
+        options.onNoSeat?.()
+        return
+      }
+      if (event.code === WS_CLOSE.messageTooBig) lastError.set(TEXT.messageTooBig)
+      status.set('connecting')
+      const delay = RECONNECT_DELAYS_MS[Math.min(failures, RECONNECT_DELAYS_MS.length - 1)]
+      failures += 1
+      retry = setTimeout(() => {
+        retry = null
+        open()
+      }, delay)
+    }
+  }
+
+  open()
+
+  return {
+    lobby,
+    setup,
+    game,
+    summary,
+    ended,
+    thinking,
+    preview,
+    lastError,
+    status,
+    send(message) {
+      if (done || socket === null || get(status) !== 'open') return false
+      socket.send(JSON.stringify(message))
+      return true
+    },
+    clearError: () => lastError.set(null),
+    close() {
+      if (done) return
+      done = true
+      if (retry !== null) clearTimeout(retry)
+      retry = null
+      socket?.close()
+      socket = null
+      status.set('closed')
+    },
+  }
+}

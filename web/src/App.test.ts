@@ -1,0 +1,88 @@
+import { render, screen } from '@testing-library/svelte'
+import { tick } from 'svelte'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import App from './App.svelte'
+import { TEXT, WS_CLOSE } from './config'
+import { enter, leave } from './lib/session'
+import { FakeSocket, installFakeSocket, removeFakeSocket } from './lib/testing'
+import type { Lobby, Stage } from './lib/types'
+
+const lobbyAt = (stage: Stage) => ({ passcode: 'ABC234', stage, seats: [] }) as unknown as Lobby
+const heading = () => screen.getByRole('heading', { level: 1 }).textContent
+
+beforeEach(() => {
+  installFakeSocket()
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))) // the home screen asks the server; never answered here
+})
+afterEach(() => {
+  leave()
+  removeFakeSocket()
+})
+
+describe('App', () => {
+  it('shows the home screen when this browser is in no game', () => {
+    render(App)
+    expect(heading()).toBe('Armada')
+  })
+
+  it('shows the screen of each stage as the server announces it', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    expect(heading()).toBe('Connecting to the game')
+    expect(screen.getByRole('status').textContent).toContain(TEXT.status.connecting)
+    FakeSocket.last.open()
+    await tick()
+    expect(screen.getByRole('status').textContent).toContain(TEXT.status.open)
+    const expected: [Stage, string][] = [
+      ['lobby', 'Lobby'],
+      ['fleets', 'Fleets'],
+      ['setup', 'Setup'],
+      ['playing', 'Game table'],
+      ['finished', 'After the battle'],
+      ['ended_by_update', 'Game ended'],
+    ]
+    for (const [stage, name] of expected) {
+      FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt(stage) })
+      await tick()
+      expect(heading(), stage).toBe(name)
+    }
+  })
+
+  it('shows the server\'s sentence when the game was ended', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') })
+    FakeSocket.last.receive({ type: 'ended', message: 'The host removed you from this game.' })
+    await tick()
+    expect(heading()).toBe('Game ended')
+    expect(screen.getByText('The host removed you from this game.')).toBeTruthy()
+  })
+
+  it('shows a refusal from the server', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'error', message: 'It is not your turn.' })
+    await tick()
+    expect(screen.getByRole('alert').textContent).toBe('It is not your turn.')
+  })
+
+  it('goes home and says why when the seat is gone', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    FakeSocket.last.drop(WS_CLOSE.noSeat)
+    await tick()
+    expect(heading()).toBe('Armada')
+    expect(screen.getByRole('alert').textContent).toBe(TEXT.seatGone)
+  })
+
+  it('the leave button goes back to the home screen', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    screen.getByRole('button', { name: 'Leave game' }).click()
+    await tick()
+    expect(heading()).toBe('Armada')
+  })
+})
