@@ -157,3 +157,12 @@ def test_text_and_name_lists_checked(tmp_path):
         for bad in ([], [1], "core", ["a", "a"]):
             with pytest.raises(ValueError, match=key):
                 load_web_config(_write(tmp_path, **{key: bad}))
+
+
+def test_unknown_names_refused(tmp_path):
+    raw = _raw()
+    for key in ("play_area_presets", "obstacle_kinds"):
+        with pytest.raises(ValueError, match=f"{key}.*no_such_name"):
+            load_web_config(_write(tmp_path, **{key: [*raw[key], "no_such_name"]}))
+    with pytest.raises(ValueError, match="default_ruleset.*no_such_name"):
+        load_web_config(_write(tmp_path, default_ruleset="no_such_name"))

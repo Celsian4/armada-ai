@@ -71,7 +71,7 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None) -> dic
         "result": None if result is None else {"scores": list(result.scores), "winner": result.winner,
                                                "margin": result.margin},
         "play_area": {"width": ctx.play_area.width_mm, "depth": ctx.play_area.depth_mm},
-        "obstacles": [_obstacle(o) for o in obstacles],
+        "obstacles": [obstacle_shape(o) for o in obstacles],
         "round": facts.round, "phase": facts.phase, "first_player": facts.first_player,
         "turn_player": facts.turn_player,
         "players": [{"index": i, "score": score, "pass_tokens": tokens} for i, score, tokens in player_rows],
@@ -102,7 +102,7 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None) -> dict[s
         "dials": None if v.dials is None else list(v.dials), "dial_count": v.dial_count,
         "revealed_dial": v.revealed_dial, "command_tokens": list(v.command_tokens), "faceup": list(v.faceup),
         "facedown_count": v.facedown_count, "destroyed": v.destroyed, "activated": v.activated,
-        "base": _poly(placed.base), "zones": _by_zone(placed.zones, _poly), "arcs": _by_zone(placed.arc_regions, _poly),
+        "base": poly(placed.base), "zones": _by_zone(placed.zones, poly), "arcs": _by_zone(placed.arc_regions, poly),
         "targeting": _by_zone(placed.targeting, list),
     }
     if facedown is not None:
@@ -110,8 +110,9 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None) -> dict[s
     return out
 
 
-def _obstacle(o: Obstacle) -> dict[str, Any]:
-    return {"name": o.name, "kind": o.kind, "pieces": [_poly(p) for p in o.pieces],
+def obstacle_shape(o: Obstacle) -> dict[str, Any]:
+    """An obstacle as the page draws it; the setup stage shows obstacles with this too."""
+    return {"name": o.name, "kind": o.kind, "pieces": [poly(p) for p in o.pieces],
             "circle": None if o.circle is None else [list(o.circle[0]), o.circle[1]]}
 
 
@@ -138,15 +139,19 @@ def _trace(ctx: EngineContext, course: CourseEntry, now: ShipView) -> dict[str, 
     side: Side = course.side  # type: ignore[assignment]  # None only at speed 0, where the tool is unused
     planned: Pose = final_pose(start, speed, course.clicks, side, tool)
     return {
-        "ship": course.ship, "start": _poly(start.base),
-        "tool": [_poly(r) for r in tool_footprint(start, speed, course.clicks, side, tool)],
-        "planned": _poly(PlacedShip(shape, planned).base), "actual": _poly(PlacedShip(shape, now.pose).base),
+        "ship": course.ship, "start": poly(start.base),
+        "tool": [poly(r) for r in tool_footprint(start, speed, course.clicks, side, tool)],
+        "planned": poly(PlacedShip(shape, planned).base), "actual": poly(PlacedShip(shape, now.pose).base),
         "differs": planned != now.pose,
     }
 
 
-def _poly(poly: Polygon) -> list[list[float]]:
-    return [list(p) for p in poly]
+def poly(polygon: Polygon) -> list[list[float]]:
+    """A polygon as JSON data: the one encoding of shapes every page message uses."""
+    return [list(p) for p in polygon]
+
+
+_poly, _obstacle = poly, obstacle_shape  # the names armada/display and its tests import
 
 
 def _by_zone(by_zone: Mapping[str, Any], encode: Any) -> list[list[Any]]:

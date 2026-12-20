@@ -114,6 +114,13 @@ def test_obstacles_that_do_not_fit_are_refused(cfg):
         _start(cfg, tiny)
 
 
+def test_unknown_obstacle_kind_is_a_config_error_not_a_player_message(cfg, pa):
+    typo = replace(cfg, obstacle_kinds=(*cfg.obstacle_kinds, "no_such_obstacle"))
+    with pytest.raises(ValueError, match="no_such_obstacle") as error:
+        _start(typo, pa)
+    assert not isinstance(error.value, LobbyError)
+
+
 def test_unknown_ship_refused(cfg, pa):
     with pytest.raises(LobbyError, match="not a ship"):
         _start(cfg, pa, fleets=((SMALL,), ("no-such-ship",)))
@@ -203,7 +210,8 @@ def test_bad_speed_refused(cfg, pa):
             place(state, player, x, y, _facing_deg(player), speed)
 
 
-@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, "12", None, True, [1.0]])
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, pytest.param(10**400, id="huge"),
+                                 pytest.param(-10**400, id="-huge"), "12", None, True, [1.0]])
 def test_bad_numbers_refused(cfg, pa, bad):
     state = _start(cfg, pa)
     player = state.to_place
@@ -260,6 +268,7 @@ def test_to_json(cfg, pa):
         assert (min(ys), max(ys)) == (low, high)
     assert [o["name"] for o in data["obstacles"]] == list(cfg.obstacle_kinds)
     for shown, real in zip(data["obstacles"], _obstacles(state)):
+        assert shown["kind"] == real.kind
         assert shown["pieces"] == [[list(p) for p in piece] for piece in real.pieces]
         assert shown["circle"] == (None if real.circle is None else [list(real.circle[0]), real.circle[1]])
     (ship,) = data["ships"]

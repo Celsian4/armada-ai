@@ -20,7 +20,7 @@ from armada.engine.steps import Decision
 from armada.geometry.maneuver import final_pose, tool_footprint, tool_overlaps_final
 from armada.geometry.shapes import PlacedShip
 from armada.rules.flow.maneuver import COURSE, SIDES, ChooseCourse, added_yaw, yaw_chart
-from armada.view.scene import _poly
+from armada.view.scene import poly
 
 WRONG_JOINTS = "wrong number of joints"
 BEYOND_CHART = "beyond the speed chart"
@@ -57,9 +57,9 @@ def _max_clicks(game: Game, ship: ShipState, step: ChooseCourse) -> list[int]:
 def _end_base(game: Game, ship: ShipState, clicks: tuple[int, ...], side: Any) -> list[list[float]]:
     placed = ship.placed(game.ctx.shapes)
     if ship.speed == 0:
-        return _poly(placed.base)
+        return poly(placed.base)
     end = final_pose(placed, ship.speed, clicks, side, game.ctx.measurements.tool)
-    return _poly(PlacedShip(placed.shape, end).base)
+    return poly(PlacedShip(placed.shape, end).base)
 
 
 def ghosts(game: Game) -> list[dict[str, Any]]:
@@ -132,11 +132,11 @@ def _geometry(game: Game, ship: ShipState, clicks: tuple[int, ...], side: Any) -
     """Planned base, tool rectangles and whether the tool overlaps the end; (None, [], False) if not computable."""
     placed = ship.placed(game.ctx.shapes)
     if ship.speed == 0:
-        return _poly(placed.base), [], False
+        return poly(placed.base), [], False
     tool = game.ctx.measurements.tool
     try:
         planned = _end_base(game, ship, clicks, side)
-        rects = [_poly(r) for r in tool_footprint(placed, ship.speed, clicks, side, tool)]
+        rects = [poly(r) for r in tool_footprint(placed, ship.speed, clicks, side, tool)]
         overlaps = tool_overlaps_final(placed, ship.speed, clicks, side, tool, game.ctx.measurements.epsilon_mm)
     except (OverflowError, ValueError):  # clicks too large for floats; a speed the tool has no joint for
         return None, [], False
@@ -155,4 +155,4 @@ def _actual(game: Game, uid: int, payload: Hashable) -> tuple[dict[str, Any], An
     g.apply(payload)
     g.current()
     ship = next(s for s in g.state.ships if s.uid == uid)
-    return {"base": _poly(ship.placed(g.ctx.shapes).base), "destroyed": ship.destroyed}, ship.pose
+    return {"base": poly(ship.placed(g.ctx.shapes).base), "destroyed": ship.destroyed}, ship.pose

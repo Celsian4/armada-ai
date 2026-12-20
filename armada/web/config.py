@@ -8,6 +8,9 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from armada.data.config import load_measurements, load_obstacles
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+
 DEFAULT_CONFIG = Path(__file__).with_name("web.toml")
 DATA_DIR_ENV = "ARMADA_WEB_DATA"  # when set, replaces ``data_dir``
 
@@ -74,8 +77,21 @@ def _check(raw: dict[str, Any]) -> None:
         raise ValueError("points_presets must lie between points_min and points_max")
 
 
+def _check_names_exist(raw: dict[str, Any]) -> None:
+    """Raise ``ValueError`` naming the setting that names a table, obstacle or ruleset the game does not have."""
+    known = {"play_area_presets": load_measurements().play_areas, "obstacle_kinds": load_obstacles()}
+    for key, names in known.items():
+        unknown = [n for n in raw[key] if n not in names]
+        if unknown:
+            raise ValueError(f"{key} has unknown names: {', '.join(unknown)}; known are {', '.join(sorted(names))}")
+    ruleset = raw["default_ruleset"]
+    if not (BUILTIN_DIR / ruleset / MANIFEST_NAME).is_file():
+        raise ValueError(f"default_ruleset must be a built-in ruleset, not {ruleset!r}")
+
+
 def load_web_config(path: Path | None = None) -> WebConfig:
-    """Read ``path`` (default: the packaged ``web.toml``); unknown, missing or senseless settings are errors.
+    """Read ``path`` (default: the packaged ``web.toml``); unknown, missing or senseless settings are errors,
+    and so is a table preset, obstacle kind or default ruleset the game does not have.
 
     A relative ``data_dir`` is resolved against the config file's folder; the environment variable
     ``ARMADA_WEB_DATA`` replaces it.
@@ -91,6 +107,7 @@ def load_web_config(path: Path | None = None) -> WebConfig:
     if missing:
         raise ValueError(f"missing web settings: {', '.join(missing)}")
     _check(raw)
+    _check_names_exist(raw)
     override = os.environ.get(DATA_DIR_ENV)
     data_dir = Path(override) if override else path.parent / raw["data_dir"]
     values = {**raw, "data_dir": data_dir, **{k: tuple(raw[k]) for k in ("points_presets", *_NAME_LISTS)}}

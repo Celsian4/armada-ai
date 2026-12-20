@@ -40,3 +40,21 @@ def test_game_scene_hides_dials():
 
 def test_course_entry_is_shared():
     assert DisplayCourseEntry is CourseEntry
+
+
+def test_shape_encoders_are_public():
+    from armada.data.config import load_obstacles
+    from armada.geometry.primitives import Pose
+    from armada.geometry.shapes import Obstacle
+    from armada.view import scene as view_scene
+
+    square = ((0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0))
+    assert view_scene.poly(square) == [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]
+    for spec in load_obstacles().values():
+        placed = Obstacle.place(spec, Pose(0.0, 0.0, 0.0))
+        shown = view_scene.obstacle_shape(placed)
+        assert (shown["name"], shown["kind"]) == (placed.name, placed.kind)
+        assert shown["pieces"] == [view_scene.poly(p) for p in placed.pieces]
+        assert shown["circle"] == (None if placed.circle is None else [list(placed.circle[0]), placed.circle[1]])
+    # the old names stay, for the dev display and its tests
+    assert view_scene._poly is view_scene.poly and view_scene._obstacle is view_scene.obstacle_shape

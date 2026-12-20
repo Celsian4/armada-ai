@@ -21,7 +21,7 @@ from armada.geometry.primitives import Polygon, Pose
 from armada.geometry.shapes import Obstacle, PlacedShip, ShipShape
 from armada.scenarios.random_scenario import place_obstacles, random_ship_placement
 from armada.scenarios.scenario import PLAYERS, Scenario, ShipPlacement
-from armada.view.scene import _obstacle, _poly  # the page's one encoding of shapes, shared with the game scene
+from armada.view.scene import obstacle_shape, poly  # the page's one encoding of shapes, shared with the game scene
 from armada.web.config import WebConfig
 from armada.web.fleets import catalog
 from armada.web.lobby import LobbyError
@@ -64,11 +64,11 @@ class SetupState:
         nxt = self.next_card
         return {
             "play_area": {"width_mm": pa.width_mm, "depth_mm": pa.depth_mm},
-            "zones": [_poly(_zone(pa, player, m)) for player in range(PLAYERS)],
-            "obstacles": [_obstacle(o) for o in _placed_obstacles(self)],
+            "zones": [poly(_zone(pa, player, m)) for player in range(PLAYERS)],
+            "obstacles": [obstacle_shape(o) for o in _placed_obstacles(self)],
             "ships": [{"card_id": p.card_id, "name": load_ship_card(p.card_id).name, "owner": owner,
                        "x": p.pose.x, "y": p.pose.y, "heading_deg": math.degrees(p.pose.heading), "speed": p.speed,
-                       "base": _poly(_placed_ship(p, m).base)}
+                       "base": poly(_placed_ship(p, m).base)}
                       for owner, fleet in enumerate(self.placed) for p in fleet],
             "first_player": self.first_player,
             "to_place": self.to_place,
@@ -154,9 +154,16 @@ def _card_to_place(state: SetupState, player: int) -> str:
 
 def _number(value: object, what: str) -> float:
     """A finite number from a browser's message."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise LobbyError(f"the ship's {what} must be a number")
-    return float(value)
+    refusal = LobbyError(f"the ship's {what} must be a number")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise refusal
+    try:
+        number = float(value)
+    except OverflowError:  # a whole number too large for a float
+        raise refusal from None
+    if not math.isfinite(number):
+        raise refusal
+    return number
 
 
 def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str]], seed: int,
@@ -164,7 +171,8 @@ def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str
     """The table before any ship is placed: ``cfg.obstacle_kinds`` at random legal places, and a first player.
 
     Both come from ``seed`` alone. ``LobbyError`` when a fleet holds a card that is not a playable ship, or
-    the obstacles do not fit on the table.
+    the obstacles do not fit on the table. ``ValueError`` for an obstacle kind that does not exist: a mistake
+    in the settings (``load_web_config`` refuses it), not something a player can put right.
     """
     if len(fleets) != PLAYERS:
         raise ValueError(f"needs one fleet per player ({PLAYERS}), got {len(fleets)}")
@@ -173,10 +181,13 @@ def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str
         for card_id in fleet:
             if card_id not in ships:
                 raise LobbyError(f"{card_id} is not a ship that can be placed")
+    unknown = sorted(set(cfg.obstacle_kinds) - set(load_obstacles()))
+    if unknown:
+        raise ValueError(f"unknown obstacle kinds in the web settings: {', '.join(unknown)}")
     try:
         _, obstacles = place_obstacles(cfg.obstacle_kinds, play_area, random.Random(f"{seed}:setup"),
                                        load_measurements())
-    except ValueError:
+    except ValueError:  # every kind exists, so this is ``place_obstacles`` finding no legal place
         raise LobbyError("the obstacles do not fit on this table; choose a larger one") from None
     first = random.Random(f"{seed}:first").randrange(PLAYERS)
     return SetupState(ruleset, play_area, obstacles, (tuple(fleets[0]), tuple(fleets[1])), ((), ()), first)
