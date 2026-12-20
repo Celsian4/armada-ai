@@ -1,8 +1,8 @@
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECONNECT_DELAYS_MS, SEAT_STORAGE_KEY, TEXT, WS_CLOSE } from '../config'
-import { connection, enter, leave, notice, resume, seat } from './session'
+import { INVITE_PARAM, RECONNECT_DELAYS_MS, SEAT_STORAGE_KEY, TEXT, WS_CLOSE } from '../config'
+import { connection, enter, leave, notice, resume, resumeSetAside, seat, setAside } from './session'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
 
 const saved = { passcode: 'ABC234', token: 'my-token' }
@@ -10,6 +10,7 @@ const saved = { passcode: 'ABC234', token: 'my-token' }
 beforeEach(installFakeSocket)
 afterEach(() => {
   leave()
+  history.replaceState(null, '', '/')
   removeFakeSocket()
 })
 
@@ -105,5 +106,60 @@ describe('session', () => {
     enter(saved)
     expect(get(seat)).toEqual(saved)
     expect(FakeSocket.instances).toHaveLength(1)
+  })
+})
+
+describe('session: an invite link and a saved seat', () => {
+  const invite = (passcode: string) => history.replaceState(null, '', `/?${INVITE_PARAM}=${passcode}`)
+  const savedText = () => JSON.parse(localStorage.getItem(SEAT_STORAGE_KEY) ?? 'null')
+
+  it('an invite to another game wins: the saved seat is set aside, not entered and not thrown away', () => {
+    localStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify(saved))
+    invite('XYZ789')
+    resume()
+    expect(get(seat)).toBeNull()
+    expect(get(connection)).toBeNull()
+    expect(FakeSocket.instances).toHaveLength(0)
+    expect(get(setAside)).toEqual(saved)
+    expect(savedText()).toEqual(saved)
+    expect(location.search).toBe(`?${INVITE_PARAM}=XYZ789`) // the home screen still reads the invite
+  })
+
+  it.each(['ABC234', 'abc 234'])('an invite to the saved seat\'s own game (%s) resumes it', (typed) => {
+    localStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify(saved))
+    invite(encodeURIComponent(typed))
+    resume()
+    expect(get(seat)).toEqual(saved)
+    expect(get(setAside)).toBeNull()
+    expect(new URL(FakeSocket.last.url).searchParams.get('token')).toBe(saved.token)
+    expect(location.search).toBe('') // the invite has done its work
+  })
+
+  it('the player can go back to the seat that was set aside', () => {
+    localStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify(saved))
+    invite('XYZ789')
+    resume()
+    resumeSetAside()
+    expect(get(seat)).toEqual(saved)
+    expect(get(setAside)).toBeNull()
+    expect(location.search).toBe('')
+    expect(new URL(FakeSocket.last.url).searchParams.get('passcode')).toBe(saved.passcode)
+  })
+
+  it('taking a seat in the new game replaces the one set aside', () => {
+    localStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify(saved))
+    invite('XYZ789')
+    resume()
+    const other = { passcode: 'XYZ789', token: 'other' }
+    enter(other)
+    expect(get(setAside)).toBeNull()
+    expect(savedText()).toEqual(other)
+  })
+
+  it('an invite with nothing saved leaves the page at home with nothing set aside', () => {
+    invite('XYZ789')
+    resume()
+    expect(get(seat)).toBeNull()
+    expect(get(setAside)).toBeNull()
   })
 })

@@ -143,7 +143,7 @@
   const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
 </script>
 
-<main class="fleets">
+<div class="fleets">
   <header class="top">
     <div>
       <h1>Build your fleet</h1>
@@ -304,7 +304,7 @@
   {:else}
     <div><Button onclick={leave}>Leave game</Button></div>
   {/if}
-</main>
+</div>
 
 <style>
   .fleets {

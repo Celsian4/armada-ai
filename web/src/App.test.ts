@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.svelte'
 import { TEXT, WS_CLOSE } from './config'
 import { enter, leave } from './lib/session'
-import { FakeSocket, installFakeSocket, removeFakeSocket } from './testing/fakes'
+import { FakeSocket, installFakeSocket, removeFakeSocket, settle } from './testing/fakes'
 import type { Lobby, Stage } from './lib/types'
 
 const lobbyAt = (stage: Stage): Lobby => ({
@@ -91,5 +91,86 @@ describe('App', () => {
     screen.getByRole('button', { name: 'Leave game' }).click()
     await tick()
     expect(heading()).toBe('Armada')
+  })
+})
+
+const STAGES: Stage[] = ['lobby', 'fleets', 'setup', 'playing', 'finished', 'ended_by_update']
+
+describe('App: landmarks', () => {
+  const count = (selector: string) => document.querySelectorAll(selector).length
+
+  it('the home screen has exactly one main landmark and one main heading', () => {
+    render(App)
+    expect(count('main')).toBe(1)
+    expect(count('h1')).toBe(1)
+    expect(document.querySelector('main')?.contains(document.querySelector('h1'))).toBe(true)
+  })
+
+  it('so has every screen of a game', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    expect([count('main'), count('h1')], 'connecting').toEqual([1, 1])
+    FakeSocket.last.open()
+    for (const stage of STAGES) {
+      FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt(stage) })
+      await settle()
+      expect([count('main'), count('h1')], stage).toEqual([1, 1])
+      expect(document.querySelector('main')?.contains(document.querySelector('h1')), stage).toBe(true)
+    }
+  })
+})
+
+describe('App: keyboard focus follows the screen', () => {
+  const mainHeading = () => screen.getByRole('heading', { level: 1 })
+
+  it('does not take focus when the page first shows', async () => {
+    render(App)
+    await settle()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('does not take focus when a reload comes back into a game', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    await settle()
+    expect(document.activeElement).toBe(document.body)
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // the game as it stands: still the page's first screen
+    await settle()
+    expect(document.activeElement).toBe(document.body)
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('setup') }) // from here on a new screen takes focus
+    await settle()
+    expect(document.activeElement).toBe(mainHeading())
+  })
+
+  it('moves focus to the main heading of each new screen', async () => {
+    render(App)
+    enter({ passcode: 'ABC234', token: 't' }) // as after "Create game" or "Join game"
+    await settle()
+    FakeSocket.last.open()
+    for (const stage of STAGES) {
+      FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt(stage) })
+      await settle()
+      expect(document.activeElement, stage).toBe(mainHeading())
+      expect(mainHeading().getAttribute('tabindex'), stage).toBe('-1') // focusable from script, not a tab stop
+    }
+    leave()
+    await settle()
+    expect(mainHeading().textContent).toBe('Armada')
+    expect(document.activeElement).toBe(mainHeading())
+  })
+
+  it('leaves focus alone when the server only sends news of the same stage', async () => {
+    render(App)
+    enter({ passcode: 'ABC234', token: 't' })
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('lobby') })
+    await settle()
+    const button = screen.getByRole('button', { name: 'Leave game' })
+    button.focus()
+    FakeSocket.last.receive({ type: 'lobby', lobby: { ...lobbyAt('lobby'), problems: ['Something new.'] } })
+    FakeSocket.last.receive({ type: 'error', message: 'It is not your turn.' })
+    await settle()
+    expect(document.activeElement).toBe(button)
   })
 })

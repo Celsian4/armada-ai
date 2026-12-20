@@ -1,14 +1,19 @@
 <!--
   The home screen: create a game (rules, fleet points, play area), join one with a passcode, or go
   back into a recent one. What a new game can be set to comes from the server (`api.options()`);
-  what the server refuses is shown, in its own words, beside the form that was sent.
+  what the server refuses is shown, in its own words, beside the form that was sent, and the field
+  the sentence is about (when it says which) is marked and tied to it. Only one of the two forms is
+  asked at a time.
+
+  Opened from an invite link (`/?join=PASSCODE`) the join form comes first, filled in. If this
+  browser still holds a seat in another game (`setAside`), a line offers the way back to it.
 -->
 <script lang="ts">
-  import { INVITE_PARAM, PLAYER_NAME_STORAGE_KEY } from '../config'
+  import { FIELD_OF_ERROR, PLAYER_NAME_STORAGE_KEY } from '../config'
   import { api } from '../lib/api'
   import { presetLabel, sentenceOf, tidyPasscode } from '../lib/format'
   import { type RecentGame, loadRecentGames, recentGames, rememberGame } from '../lib/recent'
-  import { enter, notice } from '../lib/session'
+  import { enter, forgetInvite, invitedTo, notice, resumeSetAside, setAside } from '../lib/session'
   import type { NewSettings, Options, Seat } from '../lib/types'
   import { Button, ChoicePills, Panel, TextField } from '../lib/ui'
 
@@ -24,13 +29,15 @@
     }
   }
 
-  /** The passcode of an invite link (`/?join=PASSCODE`), if the page was opened from one. */
-  function invitedTo(): string {
-    return tidyPasscode(new URLSearchParams(location.search).get(INVITE_PARAM) ?? '')
-  }
-
   const invited = invitedTo() !== ''
   let name = $state(savedName())
+  const uid = $props.id()
+
+  /** The field a refusal is about, when its sentence says so; null when it is about the whole form. */
+  type Field = keyof typeof FIELD_OF_ERROR
+  function fieldOf(sentence: string | null, among: readonly Field[]): Field | null {
+    return among.find((field) => sentence !== null && FIELD_OF_ERROR[field].test(sentence)) ?? null
+  }
 
   // ---- what the server offers ----
   let options = $state<Options | null>(null)
@@ -75,13 +82,20 @@
       // The browser refuses storage: the name is typed again next time.
     }
     rememberGame(seat, used)
-    // An invite link has done its work: a reload must not offer to join again.
-    if (invited) history.replaceState(null, '', location.pathname)
+    forgetInvite() // an invite link has done its work: a reload must not offer to join again
     enter(seat)
   }
 
-  let creating = $state(false)
+  /** True while either form is being asked: neither can be sent until the server has answered. */
+  let busy = $state(false)
   let createError = $state<string | null>(null)
+  let joinError = $state<string | null>(null)
+  const createErrorId = `${uid}-create-error`
+  const joinErrorId = `${uid}-join-error`
+  const createAbout = $derived(fieldOf(createError, ['name', 'points', 'size']))
+  const joinAbout = $derived(fieldOf(joinError, ['name', 'passcode']))
+  /** The id of the sentence that says what is wrong with the name, whichever form it stands in. */
+  const nameErrorId = $derived(createAbout === 'name' ? createErrorId : joinAbout === 'name' ? joinErrorId : null)
 
   function settings(): NewSettings {
     // An empty number field is sent as it is (null): the server says what it must be.
@@ -95,40 +109,49 @@
 
   async function create(event: SubmitEvent): Promise<void> {
     event.preventDefault()
+    if (busy) return
     createError = null
     notice.set(null)
-    creating = true
+    busy = true
     try {
       take(await api.createLobby(settings(), name))
     } catch (error) {
       createError = sentenceOf(error)
     } finally {
-      creating = false
+      busy = false
     }
   }
 
   let passcode = $state(invitedTo())
-  let joining = $state(false)
-  let joinError = $state<string | null>(null)
 
+  /**
+   * Show the passcode as the server spells one (upper case, no blanks, no longer than its passcodes)
+   * while it is typed. The caret stays where the player is typing: writing a new value into an input
+   * sends it to the end, so it is put back after what was typed before it.
+   */
   function passcodeTyped(event: Event & { currentTarget: HTMLInputElement }): void {
     const input = event.currentTarget
-    const tidy = tidyPasscode(input.value)
-    if (input.value !== tidy) input.value = tidy
+    const tidy = tidyPasscode(input.value).slice(0, options?.passcode_length)
+    if (input.value !== tidy) {
+      const caret = Math.min(tidyPasscode(input.value.slice(0, input.selectionStart ?? input.value.length)).length, tidy.length)
+      input.value = tidy
+      input.setSelectionRange(caret, caret)
+    }
     passcode = tidy
   }
 
   async function join(event: SubmitEvent): Promise<void> {
     event.preventDefault()
+    if (busy) return
     joinError = null
     notice.set(null)
-    joining = true
+    busy = true
     try {
       take(await api.join(passcode, name))
     } catch (error) {
       joinError = sentenceOf(error)
     } finally {
-      joining = false
+      busy = false
     }
   }
 
@@ -156,9 +179,17 @@
     </Panel>
   {/if}
 
+  {#if $setAside}
+    <p class="aside">
+      <span>You are still in game <span class="number code">{$setAside.passcode}</span>.</span>
+      <Button size="small" onclick={resumeSetAside}>Return to it</Button>
+    </p>
+  {/if}
+
   <div class="name">
     <TextField
       label="Your name"
+      errorId={nameErrorId}
       bind:value={name}
       maxlength={options?.name_max_chars}
       autocomplete="nickname"
@@ -198,6 +229,7 @@
                   min={options.points.min}
                   max={options.points.max}
                   bind:value={customPoints}
+                  errorId={createAbout === 'points' ? createErrorId : null}
                   hint="From {options.points.min} to {options.points.max}."
                 />
               {/if}
@@ -227,6 +259,7 @@
                     min={options.play_areas.custom.min_in}
                     max={options.play_areas.custom.max_in}
                     bind:value={customWidth}
+                    errorId={createAbout === 'size' ? createErrorId : null}
                   />
                   <span class="times muted" aria-hidden="true">×</span>
                   <TextField
@@ -238,6 +271,7 @@
                     min={options.play_areas.custom.min_in}
                     max={options.play_areas.custom.max_in}
                     bind:value={customLength}
+                    errorId={createAbout === 'size' ? createErrorId : null}
                   />
                 </div>
                 <p class="muted small">
@@ -247,8 +281,8 @@
               {/if}
             </div>
 
-            {#if createError}<p class="error" role="alert">{createError}</p>{/if}
-            <div><Button variant="primary" type="submit" disabled={creating}>Create game</Button></div>
+            {#if createError}<p class="error" role="alert" id={createErrorId}>{createError}</p>{/if}
+            <div><Button variant="primary" type="submit" disabled={busy}>Create game</Button></div>
           </form>
         {:else if optionsError}
           <div class="rows">
@@ -274,9 +308,10 @@
             autocapitalize="characters"
             spellcheck={false}
             hint="The host of the game has it."
+            errorId={joinAbout === 'passcode' ? joinErrorId : null}
           />
-          {#if joinError}<p class="error" role="alert">{joinError}</p>{/if}
-          <div><Button variant={invited ? 'primary' : 'secondary'} type="submit" disabled={joining}>Join game</Button></div>
+          {#if joinError}<p class="error" role="alert" id={joinErrorId}>{joinError}</p>{/if}
+          <div><Button variant={invited ? 'primary' : 'secondary'} type="submit" disabled={busy}>Join game</Button></div>
         </form>
       </Panel>
 
@@ -323,17 +358,24 @@
   }
 
   .mark {
-    width: var(--text-2xl);
-    height: var(--text-2xl);
+    width: var(--logo-size);
+    height: var(--logo-size);
     fill: none;
     stroke: var(--color-accent);
-    stroke-width: var(--focus-ring-width);
+    stroke-width: var(--logo-stroke-width);
     stroke-linejoin: round;
   }
 
   .lead {
     max-width: var(--content-width-narrow);
     font-size: var(--text-lg);
+  }
+
+  .aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
   }
 
   .name {
@@ -349,13 +391,13 @@
   }
 
   .main {
-    flex: 3 1 var(--column-main-min);
+    flex: var(--column-main-grow) 1 var(--column-main-min);
     min-width: 0;
   }
 
   .side {
     display: grid;
-    flex: 1 1 var(--column-side-min);
+    flex: var(--column-side-grow) 1 var(--column-side-min);
     gap: var(--space-5);
     min-width: 0;
   }

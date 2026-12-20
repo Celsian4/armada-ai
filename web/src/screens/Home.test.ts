@@ -2,11 +2,18 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { INVITE_PARAM, RECENT_GAMES_MAX, RECENT_GAMES_STORAGE_KEY, WS_CLOSE } from '../config'
+import {
+  INVITE_PARAM,
+  PLAYER_NAME_STORAGE_KEY,
+  RECENT_GAMES_MAX,
+  RECENT_GAMES_STORAGE_KEY,
+  SEAT_STORAGE_KEY,
+  WS_CLOSE,
+} from '../config'
 import { options as realOptions } from '../lib/fixtures'
 import { presetLabel } from '../lib/format'
 import { rememberGame } from '../lib/recent'
-import { leave, seat } from '../lib/session'
+import { leave, resume, seat } from '../lib/session'
 import { FakeSocket, OPTIONS, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Home from './Home.svelte'
 
@@ -277,5 +284,243 @@ describe('Home: recent games', () => {
     await press(`Return to game ${SEAT.passcode}`)
     FakeSocket.last.drop()
     expect(savedRecent()).toHaveLength(1)
+  })
+})
+
+describe('Home: one request at a time', () => {
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+  const asked = (requests: { path: string }[]) => requests.map((request) => request.path).filter((path) => path !== '/options')
+
+  it('while a join is being asked, neither form can be sent', async () => {
+    const requests = await home({ ...created, '/join': { status: 200, body: SEAT } })
+    await press('Join game') // asked, not yet answered
+    expect(button('Join game').disabled).toBe(true)
+    expect(button('Create game').disabled).toBe(true)
+    fireEvent.submit(screen.getByRole('form', { name: 'New game' })) // Enter in a field does not need the button
+    button('Create game').click()
+    await settle()
+    expect(asked(requests)).toEqual(['/join'])
+  })
+
+  it('while a new game is being asked, neither form can be sent; after a refusal both can again', async () => {
+    const requests = await home({ '/lobbies': { status: 400, body: { error: 'Not like that.' } } })
+    await press('Create game')
+    expect(button('Create game').disabled).toBe(true)
+    expect(button('Join game').disabled).toBe(true)
+    fireEvent.submit(screen.getByRole('form', { name: 'Join a game' }))
+    await settle()
+    expect(asked(requests)).toEqual(['/lobbies'])
+    expect(button('Create game').disabled).toBe(false)
+    expect(button('Join game').disabled).toBe(false)
+  })
+})
+
+describe('Home: an error that is about one field', () => {
+  /** The sentences that describe a field, by the ids in its aria-describedby. */
+  const described = (label: string) =>
+    (field(label).getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent)
+  const invalid = (label: string) => field(label).getAttribute('aria-invalid') === 'true'
+
+  it('an unknown passcode marks the passcode field and ties it to the sentence', async () => {
+    const sentence = 'There is no game with that passcode.'
+    await home({ '/join': { status: 404, body: { error: sentence } } })
+    expect(invalid('Passcode')).toBe(false)
+    await type('Passcode', 'zzz999')
+    await press('Join game')
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe(sentence)
+    expect(invalid('Passcode')).toBe(true)
+    expect(described('Passcode')).toContain(sentence)
+    expect(invalid('Your name')).toBe(false)
+  })
+
+  it('a refused name marks the name field, whichever form was sent', async () => {
+    const sentence = 'Please enter a name.'
+    await home({ '/join': { status: 400, body: { error: sentence } } })
+    await press('Join game')
+    await settle()
+    expect(invalid('Your name')).toBe(true)
+    expect(described('Your name')).toContain(sentence)
+    expect(invalid('Passcode')).toBe(false)
+  })
+
+  it('refused custom points mark the points field', async () => {
+    const sentence = 'Fleet points must be a whole number from 90 to 700.'
+    await home({ '/lobbies': { status: 400, body: { error: sentence } } })
+    await choose('Fleet points', 'Custom')
+    await type('Points for each fleet', '5')
+    await press('Create game')
+    await settle()
+    expect(invalid('Points for each fleet')).toBe(true)
+    expect(described('Points for each fleet')).toContain(sentence)
+    expect(invalid('Your name')).toBe(false)
+  })
+
+  it('a refused custom size marks both of its fields', async () => {
+    const sentence = "A custom table's width and length must each be from 30 to 80 inches."
+    await home({ '/lobbies': { status: 400, body: { error: sentence } } })
+    await choose('Play area', 'Custom size')
+    await press('Create game')
+    await settle()
+    for (const label of ['Width (inches)', 'Length (inches)']) {
+      expect(invalid(label), label).toBe(true)
+      expect(described(label), label).toContain(sentence)
+    }
+  })
+
+  it('a sentence about no field in particular marks none: the form\'s alert says it', async () => {
+    const sentence = 'Too many new games from here; wait a minute and try again.'
+    await home({ '/lobbies': { status: 429, body: { error: sentence } } })
+    await choose('Fleet points', 'Custom')
+    await choose('Play area', 'Custom size')
+    await press('Create game')
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe(sentence)
+    expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(0)
+  })
+
+  it('a stale error is cleared by a retry that works', async () => {
+    let attempts = 0
+    await home({
+      '/join': () => (++attempts === 1 ? { status: 404, body: { error: 'There is no game with that passcode.' } } : { status: 200, body: SEAT }),
+    })
+    await type('Passcode', 'abc234')
+    await press('Join game')
+    await settle()
+    expect(screen.getByRole('alert')).toBeTruthy()
+    await press('Join game')
+    await settle()
+    expect(attempts).toBe(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(0)
+    expect(get(seat)).toEqual(SEAT)
+  })
+})
+
+describe('Home: typing a passcode', () => {
+  /** What the browser does when a key is typed: the value changes, the caret stands after the new character. */
+  async function typedAt(input: HTMLInputElement, value: string, caret: number) {
+    input.value = value
+    input.setSelectionRange(caret, caret)
+    await fireEvent.input(input)
+  }
+
+  it('tidying a character typed in the middle keeps the caret where it was', async () => {
+    await home()
+    await type('Passcode', 'AB234')
+    await typedAt(field('Passcode'), 'ABc234', 3)
+    expect(field('Passcode').value).toBe('ABC234')
+    expect(field('Passcode').selectionStart).toBe(3)
+    expect(field('Passcode').selectionEnd).toBe(3)
+  })
+
+  it('a blank typed in the middle is taken out and the caret stays before what followed it', async () => {
+    await home()
+    await typedAt(field('Passcode'), 'AB C234', 3)
+    expect(field('Passcode').value).toBe('ABC234')
+    expect(field('Passcode').selectionStart).toBe(2)
+  })
+
+  it('is cut to the length the server\'s passcodes have', async () => {
+    const requests = await home({ '/join': { status: 200, body: SEAT } })
+    await type('Passcode', 'abc 234 xyz')
+    expect(field('Passcode').value).toBe('ABC234XYZ'.slice(0, OPTIONS.passcode_length))
+    await press('Join game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({ passcode: 'ABC234' })
+  })
+})
+
+describe('Home: what is kept and what is never shown', () => {
+  it('the seat tokens of recent games are nowhere in the page or the address', async () => {
+    const tokens = [0, 1, 2].map((i) => `seat-secret-${i}`)
+    tokens.forEach((token, i) => rememberGame({ passcode: `GAME${i}`, token }, 'Ada', i))
+    await home(created)
+    for (const token of tokens) {
+      expect(document.body.innerHTML).not.toContain(token)
+      expect(location.href).not.toContain(token)
+    }
+    await press('Create game')
+    await settle()
+    expect(document.body.innerHTML).not.toContain(SEAT.token)
+    expect(location.href).not.toContain(SEAT.token)
+  })
+
+  it('the invite is taken off the address once a seat is taken', async () => {
+    history.replaceState(null, '', `/?${INVITE_PARAM}=abc234`)
+    await home({ '/join': { status: 200, body: SEAT } })
+    await press('Join game')
+    await settle()
+    expect(get(seat)).toEqual(SEAT)
+    expect(location.search).toBe('')
+    expect(location.pathname).toBe('/')
+  })
+
+  it('a refused join leaves the invite in the address', async () => {
+    history.replaceState(null, '', `/?${INVITE_PARAM}=abc234`)
+    await home({ '/join': { status: 404, body: { error: 'There is no game with that passcode.' } } })
+    await press('Join game')
+    await settle()
+    expect(location.search).toBe(`?${INVITE_PARAM}=abc234`)
+  })
+
+  it('the name used is remembered for the next visit', async () => {
+    const first = render(Home)
+    installFakeApi(created)
+    await settle()
+    first.unmount()
+    await home(created)
+    expect(field('Your name').value).toBe('')
+    await type('Your name', '  Ada ')
+    await press('Create game')
+    await settle()
+    expect(localStorage.getItem(PLAYER_NAME_STORAGE_KEY)).toBe('Ada')
+    leave()
+    render(Home)
+    await settle()
+    expect((screen.getAllByLabelText('Your name') as HTMLInputElement[]).at(-1)?.value).toBe('Ada')
+  })
+})
+
+describe('Home: an invite link while this browser holds a seat in another game', () => {
+  const OLD = { passcode: 'OLD234', token: 'old-token' }
+  const NEW = { passcode: 'XYZ789', token: 'new-token' }
+
+  async function invitedWithSavedSeat(answers: Parameters<typeof installFakeApi>[0] = {}) {
+    localStorage.setItem(SEAT_STORAGE_KEY, JSON.stringify(OLD))
+    history.replaceState(null, '', `/?${INVITE_PARAM}=${NEW.passcode}`)
+    resume()
+    return home(answers)
+  }
+
+  it('shows the join form filled in, and offers the way back to the saved game', async () => {
+    await invitedWithSavedSeat()
+    expect(get(seat)).toBeNull()
+    expect(field('Passcode').value).toBe(NEW.passcode)
+    expect(document.body.textContent).toContain(`You are still in game ${OLD.passcode}.`)
+    expect(document.body.innerHTML).not.toContain(OLD.token)
+    await press('Return to it')
+    expect(get(seat)).toEqual(OLD)
+    expect(new URL(FakeSocket.last.url).searchParams.get('token')).toBe(OLD.token)
+    expect(location.search).toBe('')
+  })
+
+  it('the saved seat is kept until the new game is joined', async () => {
+    await invitedWithSavedSeat({ '/join': { status: 200, body: NEW } })
+    const savedSeat = () => JSON.parse(localStorage.getItem(SEAT_STORAGE_KEY) ?? 'null')
+    expect(savedSeat()).toEqual(OLD)
+    await type('Your name', 'Grace')
+    await press('Join game')
+    await settle()
+    expect(get(seat)).toEqual(NEW)
+    expect(savedSeat()).toEqual(NEW)
+  })
+
+  it('says nothing of the kind when no seat was set aside', async () => {
+    history.replaceState(null, '', `/?${INVITE_PARAM}=${NEW.passcode}`)
+    resume()
+    await home()
+    expect(document.body.textContent).not.toContain('You are still in game')
+    expect(screen.queryByRole('button', { name: 'Return to it' })).toBeNull()
   })
 })

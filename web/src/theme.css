@@ -75,6 +75,10 @@
   --content-width-narrow: 34rem; /* a single column of text or a form */
   --column-main-min: 30rem; /* a screen's main column: narrower than this and the side column goes below it */
   --column-side-min: 18rem; /* a side column, and a seat's card */
+  --column-main-grow: 3; /* how spare width is shared between the main column and the side column */
+  --column-side-grow: 1;
+  --logo-size: 2.5rem; /* the mark beside the game's name on the home screen */
+  --logo-stroke-width: 2px;
   --field-width-short: 8rem; /* an input for a number */
   --mark-size: 0.5rem; /* the mark of the chosen one in a group of choices */
   --opacity-disabled: 0.45;

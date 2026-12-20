@@ -19,7 +19,7 @@
   const { lobby, lastError, status } = $derived(connection)
 </script>
 
-<main class="placeholder">
+<div class="placeholder">
   <Panel title="Stage">
     <div class="rows">
       <h1>{name}</h1>
@@ -31,7 +31,7 @@
       <div><Button onclick={leave}>Leave game</Button></div>
     </div>
   </Panel>
-</main>
+</div>
 
 <style>
   .placeholder {

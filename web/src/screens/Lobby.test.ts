@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { INVITE_PARAM } from '../config'
+import { COPY_NOTE_MS, INVITE_PARAM, SEND_PENDING_MS, TEXT } from '../config'
 import { lobbyOpen, lobbyWithBot, options as realOptions } from '../lib/fixtures'
 import { presetLabel } from '../lib/format'
 import { connection, enter, leave, seat } from '../lib/session'
@@ -220,5 +220,146 @@ describe('Lobby', () => {
     await lobby(asHost())
     await press('Leave game')
     expect(get(seat)).toBeNull()
+  })
+})
+
+describe('Lobby: keyboard focus in the bot form', () => {
+  it('opening the form moves focus to its first control, cancelling moves it back to the button', async () => {
+    await lobby(asHost())
+    await press('Fill with a bot')
+    await settle()
+    expect(document.activeElement).toBe(radios('Bot').find((radio) => radio.checked))
+    await press('Cancel')
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill with a bot' }))
+  })
+})
+
+describe('Lobby: one message at a time', () => {
+  const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+  it('a double click on "Add bot" sends once, and the button waits for the answer', async () => {
+    await lobby(asHost())
+    await press('Fill with a bot')
+    const form = screen.getByRole('form', { name: 'Fill this seat with a bot' })
+    fireEvent.submit(form) // twice before the page has drawn anything
+    fireEvent.submit(form)
+    await settle()
+    expect(sent()).toHaveLength(1)
+    expect(button('Add bot').disabled).toBe(true)
+    await press('Add bot')
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('the next lobby message ends the wait', async () => {
+    await lobby(asHost())
+    await press('Fill with a bot')
+    await press('Add bot')
+    expect(button('Add bot').disabled).toBe(true)
+    FakeSocket.last.receive({ type: 'lobby', lobby: asHost() })
+    await settle()
+    expect(button('Add bot').disabled).toBe(false)
+    await press('Add bot')
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('a refusal ends the wait', async () => {
+    await lobby(asHost())
+    await press('Fill with a bot')
+    await press('Add bot')
+    FakeSocket.last.receive({ type: 'error', message: 'No Eastern Fleet ship fits within 90 points.' })
+    await settle()
+    expect(button('Add bot').disabled).toBe(false)
+  })
+
+  it('with no answer at all the wait ends by itself', async () => {
+    await lobby(asHost())
+    await press('Fill with a bot')
+    await press('Add bot')
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS - 1)
+    expect(button('Add bot').disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(button('Add bot').disabled).toBe(false)
+  })
+
+  it('a double click on "Remove" sends once', async () => {
+    await lobby(asHost(bot('cadet@bold')))
+    const remove = button(/^Remove /)
+    remove.click() // twice before the page has drawn anything
+    remove.click()
+    await settle()
+    expect(sent()).toEqual([{ type: 'remove_player', seat: 1 }])
+    expect(remove.disabled).toBe(true)
+    FakeSocket.last.receive({ type: 'lobby', lobby: asHost(bot('cadet@bold')) })
+    await settle()
+    expect(button(/^Remove /).disabled).toBe(false)
+  })
+})
+
+describe('Lobby: what the page says', () => {
+  it('a failure to ask what the server offers is an alert', async () => {
+    const sentence = 'The server is being updated.'
+    installFakeApi({ '/options': { status: 503, body: { error: sentence } } })
+    enter(SEAT)
+    render(Lobby, { connection: get(connection)! })
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: asHost() })
+    await settle()
+    await press('Fill with a bot')
+    await settle()
+    expect(screen.getByRole('alert').textContent).toBe(sentence)
+  })
+
+  it('says so when the server has no bots, instead of waiting for them', async () => {
+    await lobby(asHost(), { offered: { ...OPTIONS, bots: [] } })
+    expect(seatItem(1).getByText(/no bots/i)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fill with a bot' })).toBeNull()
+    expect(screen.queryByText(/asking the game server/i)).toBeNull()
+  })
+
+  it('the copy confirmation goes away after a while, and a second copy is announced again', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } })
+    await lobby(asHost())
+    const note = screen.getByRole('status', { name: 'Copying the link' })
+    await press('Copy invite link')
+    await settle()
+    expect(note.textContent).toMatch(/copied/i)
+    await vi.advanceTimersByTimeAsync(COPY_NOTE_MS - 1)
+    expect(note.textContent).toMatch(/copied/i)
+    // A second copy while the sentence still shows: the sentence is put in anew, so it is read out again.
+    let changes = 0
+    const watcher = new MutationObserver((records) => (changes += records.length))
+    watcher.observe(note, { childList: true, characterData: true, subtree: true })
+    await press('Copy invite link')
+    await settle()
+    watcher.disconnect()
+    expect(changes).toBeGreaterThan(0)
+    expect(note.textContent).toMatch(/copied/i)
+    // The delay counts from the last copy.
+    await vi.advanceTimersByTimeAsync(COPY_NOTE_MS - 1)
+    expect(note.textContent).toMatch(/copied/i)
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+    expect(note.textContent).toBe('')
+  })
+
+  it('says that a message was not sent, until the connection is open again', async () => {
+    await lobby(asHost(), { open: false })
+    await press('Fill with a bot')
+    fireEvent.submit(screen.getByRole('form', { name: 'Fill this seat with a bot' })) // Enter does not need the button
+    await settle()
+    expect(sent()).toEqual([])
+    expect(screen.getByRole('alert').textContent).toBe(TEXT.notSent)
+    FakeSocket.last.open()
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Add bot' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('the host tag is on the host\'s seat for the host and for a guest', async () => {
+    await lobby(asGuest())
+    expect(seatItem(0).queryByText('Host')).toBeTruthy()
+    expect(seatItem(1).queryByText('Host')).toBeNull()
+    expect(seatItem(1).queryByText('You')).toBeTruthy()
   })
 })

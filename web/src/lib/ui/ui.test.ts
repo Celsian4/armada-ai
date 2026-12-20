@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import Button from './Button.svelte'
 import Panel from './Panel.svelte'
+import TextField from './TextField.svelte'
 
 const text = (words: string) => createRawSnippet(() => ({ render: () => `<span>${words}</span>` }))
 
@@ -43,5 +44,32 @@ describe('Panel', () => {
     expect(container.querySelector('aside.panel')).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Your fleet' })).toBeTruthy()
     expect(screen.getByText('Inside')).toBeTruthy()
+  })
+})
+
+describe('TextField', () => {
+  const input = () => screen.getByLabelText('Passcode') as HTMLInputElement
+
+  it('is not marked invalid unless the form names an error', () => {
+    render(TextField, { label: 'Passcode', hint: 'The host has it.' })
+    expect(input().getAttribute('aria-invalid')).toBeNull()
+    expect(document.getElementById(input().getAttribute('aria-describedby')!)?.textContent).toBe('The host has it.')
+  })
+
+  it('with an error it is invalid and described by the error sentence as well as its hint', () => {
+    const sentence = document.createElement('p')
+    sentence.id = 'the-error'
+    sentence.textContent = 'There is no game with that passcode.'
+    document.body.append(sentence)
+    render(TextField, { label: 'Passcode', hint: 'The host has it.', errorId: 'the-error' })
+    expect(input().getAttribute('aria-invalid')).toBe('true')
+    const described = input().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent)
+    expect(described).toEqual(['The host has it.', 'There is no game with that passcode.'])
+    sentence.remove()
+  })
+
+  it('with an error and no hint it is described by the error sentence alone', () => {
+    render(TextField, { label: 'Passcode', errorId: 'the-error' })
+    expect(input().getAttribute('aria-describedby')).toBe('the-error')
   })
 })

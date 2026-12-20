@@ -1,7 +1,9 @@
 <!--
   The host's "Remove <name>" for the other seat (a player who left, or a bot). The server empties
   the seat and the game waits in the lobby for someone to fill it again. Shown by the lobby and
-  the fleets screen; whoever shows it decides that the viewer is the host and the seat is not theirs.
+  the fleets screen; whoever shows it decides that the viewer is the host and the seat is not theirs,
+  and disables it while it cannot be sent (not connected, or an earlier message still awaits its
+  answer: `send` of `lib/sender` sends nothing then).
 -->
 <script lang="ts">
   import type { ClientMessage } from '../lib/types'
@@ -12,7 +14,7 @@
     seat: number
     name: string
     disabled?: boolean
-    send: (message: ClientMessage) => void
+    send: (message: ClientMessage) => unknown
   }
 
   let { seat, name, disabled = false, send }: Props = $props()

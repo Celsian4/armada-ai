@@ -27,6 +27,33 @@ export const PLAYER_NAME_STORAGE_KEY = 'armada.name'
 export const INVITE_PARAM = 'join'
 
 /**
+ * The seat of the player who made the game (`HOST_SEAT` in armada/web/lobby.py). A lobby message says
+ * whether its reader is the host (`is_host`) but not which seat the host has, so for a guest the
+ * page goes by this.
+ */
+export const HOST_SEAT = 0
+
+/**
+ * Which field of the home screen a refusal of the server is about, by a word of its sentence (the
+ * server sends a sentence only, no field). A sentence that matches none is about the whole form.
+ */
+export const FIELD_OF_ERROR = {
+  name: /\bname\b/i,
+  passcode: /\bpasscode\b/i,
+  points: /\bpoints\b/i,
+  size: /\b(width|length)\b/i,
+} as const
+
+/** How long "Invite link copied." stays after a copy. */
+export const COPY_NOTE_MS = 4000
+
+/**
+ * How long a control waits for the server's answer to a message it sent before it can be used
+ * again. The answer (the game's new state, or a refusal) normally ends the wait long before this.
+ */
+export const SEND_PENDING_MS = 5000
+
+/**
  * The edge colour (a `Panel` tone) that goes with each side's name, as the cards spell the sides.
  * A side this page does not know gets the plain tone; the side's name is always written out.
  */

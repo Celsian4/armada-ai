@@ -51,7 +51,12 @@ export function loadRecentGames(): void {
   games.set(read())
 }
 
-/** Put a game at the top of the list, in place of any entry for the same passcode. */
+/**
+ * Put a game at the top of the list, in place of any entry for the same passcode.
+ *
+ * The list is keyed by passcode on purpose: one seat per game per browser. A browser that takes a
+ * second seat in the same game (two tabs playing both sides) keeps only the seat taken last.
+ */
 export function rememberGame(seat: Seat, name: string, when: number = Date.now()): void {
   const others = read().filter((game) => game.passcode !== seat.passcode)
   keep([{ passcode: seat.passcode, token: seat.token, name, when }, ...others].slice(0, RECENT_GAMES_MAX))

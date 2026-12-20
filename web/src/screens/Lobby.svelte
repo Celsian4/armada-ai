@@ -5,16 +5,22 @@
   both seats are filled, so there is nothing to mark ready here: "ready" is taken once a fleet is built.
 
   The invite link carries the passcode only. The seat's token is never shown or put in an address.
+
+  A message of the host's is sent once: its control waits for the server's answer (`lib/sender`).
+  "Fill with a bot" is replaced by the bot form and back, so focus is moved along with it.
 -->
 <script lang="ts">
+  import { tick } from 'svelte'
+
   import RemovePlayer from '../components/RemovePlayer.svelte'
-  import { INVITE_PARAM, TEXT } from '../config'
+  import { COPY_NOTE_MS, HOST_SEAT, INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
   import { botLabel, factionName, playAreaLabel, sentenceOf } from '../lib/format'
+  import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import type { ClientMessage, LobbySeat, Options } from '../lib/types'
-  import { Button, ChoicePills, ConnectionStatus, Panel, TextField } from '../lib/ui'
+  import type { LobbySeat, Options } from '../lib/types'
+  import { Button, ChoicePills, ConnectionStatus, Panel, TextField, focusFirst } from '../lib/ui'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, lastError, status } = $derived(connection)
@@ -34,13 +40,10 @@
   void askOffer()
 
   // ---- sending ----
-  let notSent = $state(false)
+  const outbox = sender(() => connection)
   const connected = $derived($status === 'open')
-
-  function send(message: ClientMessage): void {
-    connection.clearError()
-    notSent = !connection.send(message)
-  }
+  /** A control that sends can be used: the page is connected and no earlier message awaits its answer. */
+  const canSend = $derived(connected && !outbox.pending)
 
   // ---- the invite link ----
   function inviteLink(passcode: string): string {
@@ -52,21 +55,40 @@
   const link = $derived($lobby ? inviteLink($lobby.passcode) : '')
   let linkField = $state<HTMLInputElement>()
   let copyNote = $state('')
+  let copyNoteTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Say how the copy went, for `COPY_NOTE_MS`. Said anew each time, so a second copy is read out again. */
+  async function sayCopy(sentence: string): Promise<void> {
+    clearTimeout(copyNoteTimer)
+    copyNote = ''
+    await tick() // the sentence leaves the page first: a live region reads out only what changes
+    copyNote = sentence
+    copyNoteTimer = setTimeout(() => (copyNote = ''), COPY_NOTE_MS)
+  }
+  $effect(() => () => clearTimeout(copyNoteTimer))
 
   async function copyLink(): Promise<void> {
     try {
       await navigator.clipboard.writeText(link)
-      copyNote = 'Invite link copied.'
+      await sayCopy('Invite link copied.')
     } catch {
       // No clipboard here (an old browser, or a page not served over HTTPS): the player copies it.
       linkField?.focus()
       linkField?.select()
-      copyNote = 'This browser would not copy the link. It is selected: copy it from the field.'
+      await sayCopy('This browser would not copy the link. It is selected: copy it from the field.')
     }
   }
 
   // ---- filling the empty seat with a bot ----
   let botFormOpen = $state(false)
+  /** Holds "Fill with a bot" or what replaces it, so focus can follow from the one to the other. */
+  let botArea = $state<HTMLElement>()
+
+  async function showBotForm(open: boolean): Promise<void> {
+    botFormOpen = open
+    await tick()
+    focusFirst(botArea) // the form's first control, or back on "Fill with a bot"
+  }
   let botWanted = $state('')
   let styleWanted = $state('')
   let sideWanted = $state('')
@@ -89,13 +111,20 @@
 
   function addBot(event: SubmitEvent, seat: number): void {
     event.preventDefault()
-    send({ type: 'set_bot', seat, bot: botAsked, faction: side })
+    outbox.send({ type: 'set_bot', seat, bot: botAsked, faction: side })
   }
+
+  /**
+   * Whether a seat is the host's. The lobby message says only whether its reader is the host
+   * (`is_host`), so the host knows their own seat from the message; for a guest no field names the
+   * host's seat, and the page goes by the server's rule that the host has seat `HOST_SEAT`.
+   */
+  const isHostSeat = (seat: LobbySeat, index: number) => ($lobby?.is_host ? seat.is_you : !seat.is_you && index === HOST_SEAT)
 
   const seatName = (seat: LobbySeat) => (seat.bot === null ? seat.name : botLabel(seat.bot, options))
 </script>
 
-<main class="lobby">
+<div class="lobby">
   <header class="top">
     <h1>Game lobby</h1>
     <ConnectionStatus {status} />
@@ -138,7 +167,7 @@
         <li class={['seat', { open: !seat.taken, yours: seat.is_you }]}>
           <p class="who">
             <span class="muted small">Seat {index + 1}</span>
-            {#if index === 0}<span class="tag">Host</span>{/if}
+            {#if isHostSeat(seat, index)}<span class="tag">Host</span>{/if}
             {#if seat.is_you}<span class="tag">You</span>{/if}
           </p>
 
@@ -152,46 +181,50 @@
               {/if}
             </p>
             {#if $lobby.is_host && !seat.is_you}
-              <div><RemovePlayer seat={index} name={seatName(seat)} disabled={!connected} {send} /></div>
+              <div><RemovePlayer seat={index} name={seatName(seat)} disabled={!canSend} send={outbox.send} /></div>
             {/if}
           {:else}
             <p class="name muted">Waiting for a friend to join</p>
             {#if $lobby.is_host}
-              {#if !botFormOpen}
-                <div><Button size="small" onclick={() => (botFormOpen = true)}>Fill with a bot</Button></div>
-              {:else if options && bot}
-                <form class="bot" aria-label="Fill this seat with a bot" onsubmit={(event) => addBot(event, index)}>
-                  <ChoicePills
-                    legend="Bot"
-                    name="bot"
-                    choices={bots.map((b) => ({ value: b.name, label: b.label }))}
-                    bind:value={() => bot.name, (chosen) => (botWanted = chosen)}
-                  />
-                  {#if bot.styles.length}
+              <div class="fill" tabindex="-1" bind:this={botArea}>
+                {#if options && !bots.length}
+                  <p class="muted small">No bots are available on this game server.</p>
+                {:else if !botFormOpen}
+                  <div><Button size="small" onclick={() => showBotForm(true)}>Fill with a bot</Button></div>
+                {:else if options && bot}
+                  <form class="bot" aria-label="Fill this seat with a bot" onsubmit={(event) => addBot(event, index)}>
                     <ChoicePills
-                      legend="Play style"
-                      name="bot-style"
-                      choices={bot.styles.map((s) => ({ value: s.name, label: s.label }))}
-                      bind:value={() => botAsked, (chosen) => (styleWanted = chosen)}
+                      legend="Bot"
+                      name="bot"
+                      choices={bots.map((b) => ({ value: b.name, label: b.label }))}
+                      bind:value={() => bot.name, (chosen) => (botWanted = chosen)}
                     />
-                  {/if}
-                  <ChoicePills
-                    legend="Side"
-                    name="bot-side"
-                    choices={sides.map((s) => ({ value: s.id, label: s.name }))}
-                    bind:value={() => side, (chosen) => (sideWanted = chosen)}
-                  />
-                  <div class="actions">
-                    <Button variant="primary" type="submit" disabled={!connected}>Add bot</Button>
-                    <Button variant="quiet" onclick={() => (botFormOpen = false)}>Cancel</Button>
-                  </div>
-                </form>
-              {:else if offerError}
-                <p class="error small">{offerError}</p>
-                <div><Button size="small" onclick={askOffer}>Try again</Button></div>
-              {:else}
-                <p class="muted small">Asking the game server which bots can play…</p>
-              {/if}
+                    {#if bot.styles.length}
+                      <ChoicePills
+                        legend="Play style"
+                        name="bot-style"
+                        choices={bot.styles.map((s) => ({ value: s.name, label: s.label }))}
+                        bind:value={() => botAsked, (chosen) => (styleWanted = chosen)}
+                      />
+                    {/if}
+                    <ChoicePills
+                      legend="Side"
+                      name="bot-side"
+                      choices={sides.map((s) => ({ value: s.id, label: s.name }))}
+                      bind:value={() => side, (chosen) => (sideWanted = chosen)}
+                    />
+                    <div class="actions">
+                      <Button variant="primary" type="submit" disabled={!canSend}>Add bot</Button>
+                      <Button variant="quiet" onclick={() => showBotForm(false)}>Cancel</Button>
+                    </div>
+                  </form>
+                {:else if offerError}
+                  <p class="error small" role="alert">{offerError}</p>
+                  <div><Button size="small" onclick={askOffer}>Try again</Button></div>
+                {:else}
+                  <p class="muted small">Asking the game server which bots can play…</p>
+                {/if}
+              </div>
             {/if}
           {/if}
         </li>
@@ -200,7 +233,7 @@
 
     {#if $lastError}
       <p class="error" role="alert">{$lastError}</p>
-    {:else if notSent}
+    {:else if outbox.notSent}
       <p class="error" role="alert">{TEXT.notSent}</p>
     {/if}
 
@@ -208,7 +241,7 @@
   {/if}
 
   <div><Button onclick={leave}>Leave game</Button></div>
-</main>
+</div>
 
 <style>
   .lobby {
@@ -316,6 +349,11 @@
     font-size: var(--text-lg);
     font-weight: var(--weight-display-strong);
     overflow-wrap: anywhere;
+  }
+
+  .fill {
+    display: grid;
+    gap: var(--space-2);
   }
 
   .bot {

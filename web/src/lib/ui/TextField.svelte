@@ -1,8 +1,10 @@
 <!--
   A labelled <input>. `value` is what it holds (bind it; a number for `type="number"`, or null
   while that is empty). `width`: `full` (the default) or `short` (a number). `code` spaces the
-  characters out, for a passcode. `hint` is a sentence under the field. `element` is the <input>
-  itself (bind it to select its text). Any other attribute (type, min, max, maxlength, readonly,
+  characters out, for a passcode. `hint` is a sentence under the field. `errorId` is the id of the
+  element that holds a sentence about what is wrong with this field (the form shows the sentence; one
+  sentence can be about several fields): the field is then marked invalid and described by it.
+  `element` is the <input> itself (bind it to select its text). Any other attribute (type, min, max, maxlength, readonly,
   autocomplete, oninput...) goes to the <input>.
 -->
 <script lang="ts">
@@ -14,6 +16,7 @@
     width?: 'full' | 'short'
     code?: boolean
     hint?: string
+    errorId?: string | null
     element?: HTMLInputElement
   }
 
@@ -23,10 +26,12 @@
     width = 'full',
     code = false,
     hint,
+    errorId = null,
     element = $bindable(),
     ...rest
   }: Props = $props()
   const id = $props.id()
+  const describedBy = $derived([hint ? `${id}-hint` : null, errorId].filter(Boolean).join(' ') || undefined)
 </script>
 
 <div class="field {width}">
@@ -34,7 +39,8 @@
   <input
     id="{id}-input"
     class={{ code }}
-    aria-describedby={hint ? `${id}-hint` : undefined}
+    aria-describedby={describedBy}
+    aria-invalid={errorId ? true : undefined}
     bind:value
     bind:this={element}
     {...rest}
@@ -73,6 +79,10 @@
 
   input:hover {
     border-color: var(--color-text);
+  }
+
+  input[aria-invalid='true'] {
+    border-color: var(--color-alert);
   }
 
   input::placeholder {
