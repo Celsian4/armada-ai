@@ -1,0 +1,811 @@
+"""The hub: lobbies and games behind client messages, each player's own messages, bots off the loop, reloads."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+import threading
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
+
+import pytest
+
+from armada.scenarios.scenario import scenario_from_text
+from armada.web import setup_stage, stats
+from armada.web.config import load_web_config
+from armada.web.fleets import auto_fleet, fleet_rules
+from armada.web.hub import (SECONDS_PER_MINUTE, TOO_MANY_ATTEMPTS, Hub, HubError, NotFound, RateLimited)
+from armada.web.lobby import GUEST_SEAT, HOST_SEAT, LobbyError, Stage
+from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
+from armada.web.store import RECORD_FILE, Store
+
+BOT = "random"
+SEED = 11
+PLAYERS = (HOST_SEAT, GUEST_SEAT)
+# What a browser may send in place of a message the hub knows.
+NOT_MESSAGES = [
+    None, 7, "ready", [], ["ready"], {}, {"type": None}, {"type": 3}, {"type": ["ready"]}, {"type": "no such type"},
+    {"type": "ready"}, {"type": "ready", "ready": "yes"}, {"type": "ready", "ready": 1},
+    {"type": "fleet", "faction": "Rebel Alliance"}, {"type": "fleet", "faction": 3, "cards": []},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": "cr90-corvette-a"},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": [["cr90-corvette-a"]]},
+    {"type": "fleet", "faction": ["Rebel Alliance"], "cards": []},
+    {"type": "set_bot", "seat": "1", "bot": BOT, "faction": "Rebel Alliance"},
+    {"type": "set_bot", "seat": GUEST_SEAT, "bot": {"name": BOT}, "faction": "Rebel Alliance"},
+    {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT},
+    {"type": "remove_player"}, {"type": "remove_player", "seat": None},
+    {"type": "place", "x": 1, "y": 2, "heading_deg": 0},
+    {"type": "place", "x": "1", "y": 2, "heading_deg": 0, "speed": 2},
+    {"type": "place", "x": 1, "y": 2, "heading_deg": [0], "speed": 2},
+    {"type": "place", "x": 1, "y": 2, "heading_deg": 0, "speed": 2.0},
+    {"type": "place", "x": 10**400, "y": 2, "heading_deg": 0, "speed": 2},
+    {"type": "auto_place"},  # well formed, but there is no setup yet
+    {"type": "answer"}, {"type": "answer", "option": 0}, {"type": "answer", "option": "0", "answered": 0},
+    {"type": "answer", "option": 0, "answered": None}, {"type": "answer", "option": 0, "answered": 0},
+    {"type": "course", "clicks": [0], "side": "left"},
+    {"type": "course", "clicks": "0", "side": "left", "answered": 0},
+    {"type": "course", "clicks": [0], "side": 3, "answered": 0},
+    {"type": "course", "clicks": [[0]], "side": None, "answered": 0},
+    {"type": "preview"}, {"type": "preview", "clicks": 3, "side": None},
+    {"type": "preview", "clicks": [0], "side": None},
+    {"type": "rematch"},  # well formed, but no game is over
+]
+
+
+@pytest.fixture
+def cfg():
+    return load_web_config()
+
+
+@pytest.fixture
+def pool():
+    with ThreadPoolExecutor(1) as executor:
+        yield executor
+
+
+class Client:
+    """A browser's end of a connection: collects what the hub sends, as the JSON it would travel as."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+        self.connection: int | None = None
+
+    async def send(self, message: dict) -> None:
+        self.messages.append(json.loads(json.dumps(message)))
+
+    def of(self, kind: str) -> list[dict]:
+        return [m for m in self.messages if m["type"] == kind]
+
+    def last(self, kind: str) -> dict:
+        return self.of(kind)[-1]
+
+    def clear(self) -> None:
+        self.messages.clear()
+
+
+class NeverRuns(Executor):
+    """An executor whose work is never done: a server that stops while its bot is thinking."""
+
+    def submit(self, fn, /, *args, **kwargs) -> Future:
+        return Future()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def new_hub(cfg, tmp_path, executor, **kw) -> Hub:
+    return Hub(cfg, Store(tmp_path / "data"), executor, rng=random.Random(SEED), **kw)
+
+
+def settings(cfg) -> dict:
+    return {"ruleset": cfg.default_ruleset, "points_limit": cfg.points_presets[0],
+            "play_area": cfg.play_area_presets[0]}
+
+
+def factions(cfg) -> tuple[str, ...]:
+    return fleet_rules(cfg.default_ruleset).factions
+
+
+def fleet_message(cfg, seat: int) -> dict:
+    faction = factions(cfg)[seat]
+    cards = auto_fleet(faction, cfg.points_presets[0], fleet_rules(cfg.default_ruleset))
+    return {"type": "fleet", "faction": faction, "cards": list(cards)}
+
+
+async def connected(hub: Hub, passcode: str, token: str) -> Client:
+    client = Client()
+    client.connection = await hub.connect(passcode, token, client.send)
+    return client
+
+
+async def two_people(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
+    """A lobby with two people connected, building fleets."""
+    made = await hub.create(settings(cfg), "Carter")
+    passcode = made["passcode"]
+    tokens = [made["token"], (await hub.join(passcode, "Sam", "addr"))["token"]]
+    return passcode, tokens, [await connected(hub, passcode, token) for token in tokens]
+
+
+async def two_people_playing(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
+    passcode, tokens, clients = await two_people(hub, cfg)
+    for seat in PLAYERS:
+        await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+        await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+    while hub.room(passcode) is None:
+        await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    return passcode, tokens, clients
+
+
+async def person_and_bot(hub: Hub, cfg, start: bool = True) -> tuple[str, str, Client]:
+    """A lobby of one person against a bot; with ``start`` the person is ready and has placed, so the game is on."""
+    made = await hub.create(settings(cfg), "Carter")
+    passcode, token = made["passcode"], made["token"]
+    client = await connected(hub, passcode, token)
+    await hub.handle(passcode, token, fleet_message(cfg, HOST_SEAT))
+    if start:
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+    # added last: with the host ready, the bot's arrival is what moves the lobby into setup
+    await hub.handle(passcode, token, {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT,
+                                       "faction": factions(cfg)[GUEST_SEAT]})
+    while start and hub.room(passcode) is None:
+        assert client.last("setup")["setup"]["to_place"] == HOST_SEAT  # the bot places its own ships
+        await hub.handle(passcode, token, {"type": "auto_place"})
+    return passcode, token, client
+
+
+def options(view: dict) -> list[dict]:
+    return view["scene"]["pending"]["options"]
+
+
+async def person_plays(hub: Hub, passcode: str, token: str, until=lambda room: room.over) -> None:
+    """The person at the host's seat answers at random, the bot in between, until ``until`` holds."""
+    pick = random.Random(SEED)
+    room = hub.room(passcode)
+    await hub.idle()
+    while not until(room):
+        view = room.view(HOST_SEAT)
+        await hub.handle(passcode, token, {"type": "answer", "option": pick.randrange(len(options(view))),
+                                           "answered": view["answered"]})
+        await hub.idle()
+
+
+# ---- lobbies ----
+
+def test_create_join_connect(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        made = await hub.create(settings(cfg), "  Carter ")
+        passcode, token = made["passcode"], made["token"]
+        assert len(passcode) == cfg.passcode_length and set(passcode) <= set(cfg.passcode_alphabet)
+        host = await connected(hub, passcode, token)
+        assert [m["type"] for m in host.messages] == ["lobby"]
+        assert host.last("lobby")["lobby"]["stage"] == Stage.LOBBY
+
+        typed = " " + passcode.lower()[:3] + " " + passcode.lower()[3:]  # as a person types it
+        joined = await hub.join(typed, "Sam", "addr")
+        assert joined["passcode"] == passcode and joined["token"] != token
+        guest = await connected(hub, typed, joined["token"])
+
+        for client, seat in ((host, HOST_SEAT), (guest, GUEST_SEAT)):
+            lobby = client.last("lobby")["lobby"]
+            assert lobby["stage"] == Stage.FLEETS and lobby["is_host"] == (seat == HOST_SEAT)
+            assert [s["is_you"] for s in lobby["seats"]] == [seat == other for other in PLAYERS]
+            assert [s["name"] for s in lobby["seats"]] == ["Carter", "Sam"]
+            sent = json.dumps(client.messages)
+            assert token not in sent and joined["token"] not in sent  # tokens travel only in the HTTP answers
+
+        with pytest.raises(HubError, match="full"):
+            await hub.join(passcode, "Late", "addr")
+        with pytest.raises(NotFound):
+            await hub.join("".join(reversed(passcode)), "Sam", "addr")
+        with pytest.raises(NotFound):
+            await hub.connect(passcode, "not a token", host.send)
+        with pytest.raises(NotFound):
+            await hub.handle(passcode, "not a token", {"type": "ready", "ready": True})
+        with pytest.raises(HubError):
+            await hub.create({**settings(cfg), "points_limit": cfg.points_max + 1}, "Carter")
+        with pytest.raises(HubError):
+            await hub.create("core", "Carter")
+        assert len(Store(tmp_path / "data").load_all()[0]) == 1  # saved, and the refused ones are not
+
+    asyncio.run(go())
+
+
+def test_passcode_never_reused(cfg, tmp_path, pool):
+    async def go():
+        first = await new_hub(cfg, tmp_path, pool).create(settings(cfg), "Carter")
+        again = new_hub(cfg, tmp_path, pool)  # the same rng seed: it draws the same passcode first
+        await again.start()
+        second = await again.create(settings(cfg), "Sam")
+        assert second["passcode"] != first["passcode"]
+
+    asyncio.run(go())
+
+
+def test_join_rate_limited(cfg, tmp_path, pool):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode = (await hub.create(settings(cfg), "Carter"))["passcode"]
+        wrong = "".join(reversed(passcode))
+        for _ in range(cfg.join_attempts_per_minute):
+            with pytest.raises(NotFound):
+                await hub.join(wrong, "Sam", "guesser")
+        with pytest.raises(RateLimited, match=TOO_MANY_ATTEMPTS):
+            await hub.join(passcode, "Sam", "guesser")  # even the right passcode, now
+        assert TOO_MANY_ATTEMPTS == "too many attempts, wait a minute"
+        clock.now += SECONDS_PER_MINUTE / 2
+        with pytest.raises(RateLimited):
+            await hub.join(passcode, "Sam", "guesser")
+        with pytest.raises(NotFound):
+            await hub.join(wrong, "Sam", "someone else")  # limits are per address
+        clock.now += SECONDS_PER_MINUTE / 2
+        assert (await hub.join(passcode, "Sam", "guesser"))["passcode"] == passcode
+
+    asyncio.run(go())
+
+
+def test_remove_player(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, (host, guest) = await two_people(hub, cfg)
+        await hub.handle(passcode, tokens[GUEST_SEAT], {"type": "remove_player", "seat": HOST_SEAT})
+        assert "host" in guest.last("error")["message"] and not host.of("error")
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "remove_player", "seat": GUEST_SEAT})
+        assert guest.messages[-1]["type"] == "ended"
+        assert host.last("lobby")["lobby"]["stage"] == Stage.LOBBY
+        with pytest.raises(NotFound):
+            await hub.handle(passcode, tokens[GUEST_SEAT], {"type": "ready", "ready": False})
+        guest.clear()
+        await hub.handle(passcode, tokens[HOST_SEAT], fleet_message(cfg, HOST_SEAT))
+        assert guest.messages == []  # their connection is gone with their seat
+
+    asyncio.run(go())
+
+
+# ---- from the lobby to the game ----
+
+async def place_somewhere(hub: Hub, passcode: str, token: str, client: Client) -> None:
+    """Place the next ship with ``place``, trying spots across the player's zone until one is accepted."""
+    setup = client.last("setup")["setup"]
+    player, nxt = setup["to_place"], setup["next"]
+    xs, ys = zip(*setup["zones"][player])
+    heading = 90 if player == 0 else 270  # towards the middle of the table
+    step = nxt["base_mm"]["width_mm"]
+    x = min(xs) + step
+    while x < max(xs):
+        refused = len(client.of("error"))
+        await hub.handle(passcode, token, {"type": "place", "x": x, "y": (min(ys) + max(ys)) / 2,
+                                           "heading_deg": heading, "speed": nxt["speeds"][0]})
+        if len(client.of("error")) == refused:
+            return
+        x += step
+    raise AssertionError("no spot in the zone was accepted: " + client.last("error")["message"])
+
+
+def test_full_flow_to_round_one(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+        theirs = clients[HOST_SEAT].last("lobby")["lobby"]["seats"][GUEST_SEAT]
+        assert "fleet" not in theirs and theirs["ships"] > 0  # the opponent's cards stay hidden while building
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "ready", "ready": True})
+        assert not clients[GUEST_SEAT].of("setup")
+        await hub.handle(passcode, tokens[GUEST_SEAT], {"type": "ready", "ready": True})
+
+        for client in clients:
+            assert client.last("lobby")["lobby"]["stage"] == Stage.SETUP
+            assert client.last("setup") == clients[0].last("setup")  # one table for both
+        setup = clients[0].last("setup")["setup"]
+        assert not setup["done"] and setup["ships"] == []
+        waiting = 1 - setup["to_place"]
+        await hub.handle(passcode, tokens[waiting], {"type": "auto_place"})
+        assert "not your turn" in clients[waiting].last("error")["message"]
+
+        ships = sum(len(fleet) for fleet in setup["unplaced"])
+        turns = []
+        for _ in range(ships):
+            player = clients[0].last("setup")["setup"]["to_place"]
+            turns.append(player)
+            await place_somewhere(hub, passcode, tokens[player], clients[player])
+        assert set(turns) == set(PLAYERS) and turns[0] == setup["first_player"]
+
+        room = hub.room(passcode)
+        assert room is not None and not room.over
+        for seat, client in enumerate(clients):
+            assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING
+            view = client.messages[-1]
+            assert view["type"] == "game" and view["view"]["you"] == seat
+            assert view["view"]["scene"]["round"] == 1 and len(view["view"]["scene"]["ships"]) == ships
+        loaded = Store(tmp_path / "data").load_all()[0][0]  # the game is saved the moment it starts
+        assert loaded.lobby.stage is Stage.PLAYING and loaded.room is not None and loaded.problem is None
+
+    asyncio.run(go())
+
+
+def test_setup_that_cannot_begin_goes_back_to_fleets(cfg, tmp_path, pool, monkeypatch):
+    def no_room(*args, **kw):
+        raise LobbyError("the obstacles do not fit on this table; choose a larger one")
+
+    monkeypatch.setattr(setup_stage, "start_setup", no_room)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        assert "obstacles do not fit" in clients[GUEST_SEAT].last("error")["message"]
+        assert not clients[HOST_SEAT].of("error")
+        for client in clients:  # both see the lobby back at fleet building, nobody ready
+            lobby = client.messages[-1]["lobby"]
+            assert lobby["stage"] == Stage.FLEETS and not any(seat["ready"] for seat in lobby["seats"])
+        saved = Store(tmp_path / "data").load_all()[0][0].lobby
+        assert saved.stage is Stage.FLEETS and not any(seat.ready for seat in saved.seats)
+
+    asyncio.run(go())
+
+
+def test_messages_are_per_player(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        for _ in range(6):  # through the hidden command dials of both players
+            decider = room.waiting_on
+            view = clients[decider].last("game")["view"]
+            await hub.handle(passcode, tokens[decider], {"type": "answer", "option": len(options(view)) - 1,
+                                                         "answered": view["answered"]})
+            for seat, client in enumerate(clients):
+                assert client.messages[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(seat)))}
+            assert clients[0].last("game") != clients[1].last("game")
+
+    asyncio.run(go())
+
+
+def test_errors_go_only_to_the_sender(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        second_tab = await connected(hub, passcode, tokens[HOST_SEAT])
+        for client in (*clients, second_tab):
+            client.clear()
+
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "ready", "ready": True})  # LobbyError: no fleet yet
+        assert [m["type"] for m in clients[HOST_SEAT].messages] == ["error"]
+        assert [m["type"] for m in second_tab.messages] == ["error"]  # no connection named: all of the sender's
+        assert clients[GUEST_SEAT].messages == []
+        second_tab.clear()
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "ready", "ready": True},
+                         connection=clients[HOST_SEAT].connection)
+        assert len(clients[HOST_SEAT].of("error")) == 2 and second_tab.messages == []
+        hub.disconnect(passcode, second_tab.connection)
+
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        room = hub.room(passcode)
+        waiting = 1 - room.waiting_on
+        for client in clients:
+            client.clear()
+        await hub.handle(passcode, tokens[waiting], {"type": "answer", "option": 0, "answered": room.answered})
+        assert clients[waiting].messages == [{"type": "error", "message": NOT_YOUR_DECISION}]  # RoomError
+        assert clients[1 - waiting].messages == []
+
+    asyncio.run(go())
+
+
+def test_malformed_messages_answered_with_error(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for message in NOT_MESSAGES:
+            for client in clients:
+                client.clear()
+            await hub.handle(passcode, tokens[HOST_SEAT], message)
+            got = clients[HOST_SEAT].messages
+            assert [m["type"] for m in got] == ["error"] and got[0]["message"], message
+            assert clients[GUEST_SEAT].messages == [], message
+        lobby = Store(tmp_path / "data").load_all()[0][0].lobby
+        assert lobby.stage is Stage.FLEETS and not any(seat.fleet or seat.ready for seat in lobby.seats)
+
+    asyncio.run(go())
+
+
+def test_oversized_fleet_refused(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        message = fleet_message(cfg, HOST_SEAT)
+        too_many = message["cards"][:1] * (cfg.fleet_max_cards + 1)
+        await hub.handle(passcode, tokens[HOST_SEAT], {**message, "cards": too_many})
+        assert str(cfg.fleet_max_cards) in clients[HOST_SEAT].last("error")["message"]
+
+    asyncio.run(go())
+
+
+# ---- playing ----
+
+def test_reconnect_gets_pending_decision(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        decider = room.waiting_on
+        hub.disconnect(passcode, clients[decider].connection)  # the tab closes, mid-decision
+        hub.disconnect(passcode, clients[decider].connection)  # twice does no harm
+
+        back = await connected(hub, passcode, tokens[decider])
+        assert [m["type"] for m in back.messages] == ["lobby", "game"]
+        view = back.last("game")["view"]
+        assert view == json.loads(json.dumps(room.view(decider)))
+        assert view["scene"]["pending"]["player"] == decider and len(options(view)) > 1
+
+        other = clients[1 - decider]
+        other.clear()
+        clients[decider].clear()
+        await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": view["answered"]})
+        assert room.answered > view["answered"]
+        assert other.last("game")["view"]["answered"] == room.answered  # the opponent is not stuck
+        assert back.last("game")["view"]["answered"] == room.answered
+        assert clients[decider].messages == []  # the closed connection gets nothing more
+
+    asyncio.run(go())
+
+
+def test_duplicate_answer_refused(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        decider = room.waiting_on
+        tabs = [clients[decider], await connected(hub, passcode, tokens[decider])]
+        opponent = clients[1 - decider]
+        for client in (*tabs, opponent):
+            client.clear()
+        before = room.answered
+        answer = {"type": "answer", "option": 0, "answered": before}
+        expected = GameRoom.from_record(room.record(), room.scenario_text)
+        expected.answer(decider, 0, before)
+
+        await asyncio.gather(*(hub.handle(passcode, tokens[decider], answer, connection=tab.connection)
+                               for tab in tabs))  # a double click, or two tabs
+
+        assert room.answered == expected.answered  # applied exactly once
+        errors = [tab.of("error") for tab in tabs]
+        assert sorted(map(len, errors)) == [0, 1]
+        assert (errors[0] or errors[1]) == [{"type": "error", "message": ALREADY_ANSWERED}]
+        assert not opponent.of("error")
+        for client in (*tabs, opponent):
+            assert len(client.of("game")) == 1  # one change, one new view each
+
+    asyncio.run(go())
+
+
+def test_preview_goes_to_the_asker(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        pick = random.Random(SEED)
+        while "course" not in room.view(room.waiting_on):
+            await hub.handle(passcode, tokens[room.waiting_on],
+                             {"type": "answer", "option": pick.randrange(len(options(room.view(room.waiting_on)))),
+                              "answered": room.answered})
+        decider, before = room.waiting_on, room.answered
+        for client in clients:
+            client.clear()
+        ask = {"type": "preview", "clicks": [0] * len(room.view(decider)["course"]["max_clicks"]), "side": "left"}
+        await hub.handle(passcode, tokens[decider], ask)
+        assert [m["type"] for m in clients[decider].messages] == ["preview"]
+        assert clients[decider].last("preview")["result"]["legal"] is True
+        await hub.handle(passcode, tokens[1 - decider], ask)
+        assert [m["type"] for m in clients[1 - decider].messages] == ["error"]
+        assert room.answered == before and len(clients[decider].messages) == 1
+
+        await hub.handle(passcode, tokens[decider], {"type": "course", "clicks": ask["clicks"], "side": "left",
+                                                     "answered": before})
+        assert room.answered > before and clients[1 - decider].messages[-1]["type"] == "game"
+
+    asyncio.run(go())
+
+
+def test_server_fault_tells_the_sender_and_resends_the_state(cfg, tmp_path, pool, monkeypatch, caplog):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        decider, before = room.waiting_on, room.answered
+
+        def disk_full(*args, **kw):
+            raise OSError("no space left on device")
+
+        monkeypatch.setattr(Store, "save_game", disk_full)
+        for client in clients:
+            client.clear()
+        await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": before})
+        assert "no space left" in caplog.text
+        error = clients[decider].of("error")
+        assert len(error) == 1 and "no space left" not in error[0]["message"] and not clients[1 - decider].of("error")
+        for seat, client in enumerate(clients):  # the answer did apply: nobody is left looking at the old view
+            assert client.last("game")["view"] == json.loads(json.dumps(room.view(seat)))
+
+    asyncio.run(go())
+
+
+# ---- bots ----
+
+def test_nothing_touches_the_room_while_a_bot_thinks(cfg, tmp_path, monkeypatch):
+    thinking, go_on = threading.Event(), threading.Event()
+    seen_while_thinking: list[str] = []
+    bot_move, view = GameRoom.bot_move, GameRoom.view
+
+    def slow(room: GameRoom) -> None:
+        thinking.set()
+        assert go_on.wait(timeout=10)
+        bot_move(room)
+        thinking.clear()
+
+    def watched_view(room: GameRoom, player: int) -> dict:
+        if thinking.is_set():
+            seen_while_thinking.append("view")
+        return view(room, player)
+
+    async def go(pool):
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await person_plays(hub, passcode, token, until=lambda room: True)  # lets a bot that starts take its turn
+        monkeypatch.setattr(GameRoom, "bot_move", slow)
+        monkeypatch.setattr(GameRoom, "view", watched_view)
+        pick = random.Random(SEED)
+        while not thinking.is_set():
+            if not room.bot_to_move:
+                options_now = options(view(room, HOST_SEAT))
+                await hub.handle(passcode, token, {"type": "answer", "option": pick.randrange(len(options_now)),
+                                                   "answered": room.answered})
+            await asyncio.sleep(0.001)
+        before = room.answered
+        assert client.messages[-1] == {"type": "thinking", "player": GUEST_SEAT}
+
+        late = Client()
+        waiting = [asyncio.ensure_future(hub.connect(passcode, token, late.send)),
+                   asyncio.ensure_future(hub.handle(passcode, token, {"type": "answer", "option": 0,
+                                                                      "answered": before}))]
+        done, _ = await asyncio.wait(waiting, timeout=0.05)
+        assert not done and late.messages == [] and room.answered == before
+        hub.disconnect(passcode, client.connection)  # leaving never waits
+        go_on.set()
+        await asyncio.gather(*waiting)
+        await hub.idle()
+        assert seen_while_thinking == [] and room.answered > before
+        assert late.of("game") and late.of("game")[0]["view"]["answered"] > before
+
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            asyncio.run(go(pool))
+        finally:
+            go_on.set()  # never leave the worker thread waiting
+
+
+def test_bot_seat_moves_off_loop(cfg, tmp_path, pool, monkeypatch):
+    threads: list[int] = []
+    bot_move = GameRoom.bot_move
+
+    def watched(room: GameRoom) -> None:
+        threads.append(threading.get_ident())
+        bot_move(room)
+
+    monkeypatch.setattr(GameRoom, "bot_move", watched)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        assert room.seats[GUEST_SEAT] == BOT
+        await person_plays(hub, passcode, token, until=lambda room: room.over or len(threads) >= 3)
+        await hub.idle()
+        assert threads and threading.get_ident() not in threads
+        assert not room.bot_to_move  # the bot has answered: it is the person's decision again, or the game is over
+        assert {"type": "thinking", "player": GUEST_SEAT} in client.messages
+        assert client.last("game") == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+
+    asyncio.run(go())
+
+
+def test_bot_added_to_unready_host_waits(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        lobby = client.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS and lobby["seats"][GUEST_SEAT]["is_bot"] and not client.of("setup")
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        assert client.last("lobby")["lobby"]["stage"] == Stage.SETUP
+        assert client.last("setup")["setup"]["to_place"] == HOST_SEAT  # the bot has placed, if it was first
+
+    asyncio.run(go())
+
+
+def test_bot_fault_leaves_lobby_usable(cfg, tmp_path, pool, monkeypatch, caplog):
+    bot_move = GameRoom.bot_move
+    faults = [RuntimeError("the bot broke")]
+
+    def faulty(room: GameRoom) -> None:
+        if faults:
+            raise faults.pop()
+        bot_move(room)
+
+    monkeypatch.setattr(GameRoom, "bot_move", faulty)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await person_plays(hub, passcode, token, until=lambda room: room.bot_to_move or not faults)
+        await hub.idle()
+        assert not faults and room.bot_to_move  # the bot's turn failed, and is still to be taken
+        assert client.messages[-1]["type"] == "error" and "the bot broke" not in client.messages[-1]["message"]
+        assert "the bot broke" in caplog.text
+
+        before = room.answered
+        await asyncio.wait_for(hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": before}),
+                               timeout=5)  # not locked: refused (it is the bot's decision), and the bot is asked again
+        await hub.idle()
+        assert room.answered > before and not room.bot_to_move
+        assert client.last("game")["view"]["answered"] == room.answered
+
+    asyncio.run(go())
+
+
+def test_start_resumes_pending_bot_turn(cfg, tmp_path, pool):
+    async def stops_mid_bot_turn():
+        hub = new_hub(cfg, tmp_path, NeverRuns())
+        passcode, token, _ = await person_and_bot(hub, cfg)
+        pick = random.Random(SEED)
+        room = hub.room(passcode)
+        while not room.bot_to_move:
+            view = room.view(HOST_SEAT)
+            await hub.handle(passcode, token, {"type": "answer", "option": pick.randrange(len(options(view))),
+                                               "answered": view["answered"]})
+        return passcode, token, room.answered
+
+    passcode, token, answered = asyncio.run(stops_mid_bot_turn())
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        assert hub.room(passcode) is None
+        await hub.start()
+        room = hub.room(passcode)
+        assert room.answered == answered
+        await hub.idle()
+        assert room.answered > answered and not room.bot_to_move
+        client = await connected(hub, passcode, token)
+        assert client.last("game")["view"] == json.loads(json.dumps(room.view(HOST_SEAT)))
+
+    asyncio.run(restarted())
+
+
+def test_start_resumes_setup(cfg, tmp_path, pool):
+    async def stops_in_setup():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        await hub.handle(passcode, token, {"type": "auto_place"})
+        return passcode, token, client.last("setup")
+
+    passcode, token, table = asyncio.run(stops_in_setup())
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        client = await connected(hub, passcode, token)
+        assert client.last("setup") == table
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING
+
+    asyncio.run(restarted())
+
+
+def test_game_ended_by_update(cfg, tmp_path, pool, caplog):
+    async def plays():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, _ = await two_people_playing(hub, cfg)
+        return passcode, tokens
+
+    passcode, tokens = asyncio.run(plays())
+    (tmp_path / "data" / passcode / RECORD_FILE).write_text("not a record")
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        assert passcode in caplog.text  # the store's account of it goes to the log
+        clients = [await connected(hub, passcode, token) for token in tokens]
+        for client in clients:
+            assert [m["type"] for m in client.messages] == ["lobby", "ended"]
+            assert client.last("lobby")["lobby"]["stage"] == Stage.ENDED_BY_UPDATE
+            assert "update" in client.last("ended")["message"] and "Error" not in client.last("ended")["message"]
+        await hub.handle(passcode, tokens[0], {"type": "answer", "option": 0, "answered": 0})
+        assert clients[0].messages[-1]["type"] == "error"
+        await hub.handle(passcode, tokens[1], {"type": "rematch"})
+        assert all(client.last("lobby")["lobby"]["stage"] == Stage.FLEETS for client in clients)
+
+    asyncio.run(restarted())
+
+
+# ---- the end of a game ----
+
+def test_finished_sends_summary(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await person_plays(hub, passcode, token)
+        assert room.over
+        expected = stats.summary(room.record(), scenario_from_text(room.scenario_text, "the test's scenario"))
+        assert expected["finished"]
+        assert [m["type"] for m in client.messages[-3:]] == ["lobby", "game", "summary"]
+        assert client.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+        assert client.last("game")["view"]["scene"]["pending"] is None
+        assert client.last("summary")["summary"] == json.loads(json.dumps(expected))
+        assert len(client.of("summary")) == 1
+
+        late = await connected(hub, passcode, token)  # the page is opened again later
+        assert [m["type"] for m in late.messages] == ["lobby", "game", "summary"]
+        await hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": room.answered})
+        assert client.messages[-1]["type"] == "error"
+        return passcode, token, expected
+
+    passcode, token, expected = asyncio.run(go())
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        client = await connected(hub, passcode, token)
+        assert [m["type"] for m in client.messages] == ["lobby", "game", "summary"]
+        assert client.last("summary")["summary"] == json.loads(json.dumps(expected))
+
+    asyncio.run(restarted())
+
+
+def test_rematch(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert client.messages[-1]["type"] == "error"  # only once the game is over
+        await person_plays(hub, passcode, token)
+        store = Store(tmp_path / "data")
+        finished = store.load_all()[0][0].lobby
+        assert finished.stage is Stage.FINISHED
+        client.clear()
+
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert [m["type"] for m in client.messages] == ["lobby"]
+        lobby = client.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS and lobby["settings"] == finished.settings.to_json()
+        assert [s["ready"] for s in lobby["seats"]] == [False, True]  # the person says when; the bot is ready
+        assert lobby["seats"][HOST_SEAT]["fleet"] == list(finished.seats[HOST_SEAT].fleet)
+        assert hub.room(passcode) is None
+        again = store.load_all()[0][0]
+        assert again.lobby.stage is Stage.FLEETS and again.lobby.seed != finished.seed and again.setup is None
+        assert [(s.name, s.token, s.bot, s.faction, s.fleet) for s in again.lobby.seats] == [
+            (s.name, s.token, s.bot, s.faction, s.fleet) for s in finished.seats]
+
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})  # and the next game starts
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await hub.idle()
+        assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING and not hub.room(passcode).over
+        assert client.last("game")["view"]["answered"] == hub.room(passcode).answered
+
+    asyncio.run(go())
