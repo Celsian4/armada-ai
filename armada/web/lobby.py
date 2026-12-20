@@ -1,0 +1,325 @@
+"""The lobby: a passcode, game settings, two seats with their secret tokens, fleets, ready flags and the stage.
+
+Pure model, no networking: the hub calls these functions from players' messages and the store saves
+``Lobby.to_storage()``. Every refusal is a ``LobbyError`` whose text is a sentence a player can read.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import secrets
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from armada.data.config import Measurements, PlayArea
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.scenarios.scenario import PLAYERS
+from armada.seats.registry import HUMAN, validate_seat_name
+from armada.web.config import WebConfig
+from armada.web.fleets import CardInfo, auto_fleet, catalog, check_fleet, fleet_rules
+
+MM_PER_INCH = 25.4  # unit conversion: a custom table's size arrives in inches
+SEED_BITS = 64  # size of a game's random seed, as the engine draws its own seeds
+HOST_SEAT = 0  # the seat of the player who made the lobby
+GUEST_SEAT = 1
+CUSTOM_AREA_SIDES = 2  # a custom table is (width, length)
+
+
+class LobbyError(Exception):
+    """A request the lobby refuses; the message is shown to the player."""
+
+
+class Stage(StrEnum):
+    LOBBY = "lobby"  # waiting for the second seat to be filled
+    FLEETS = "fleets"  # building fleets, until both are legal and ready
+    SETUP = "setup"
+    PLAYING = "playing"
+    FINISHED = "finished"
+    ENDED_BY_UPDATE = "ended_by_update"
+
+
+_OPEN_STAGES = (Stage.LOBBY, Stage.FLEETS)  # seats, fleets and ready flags can still change
+
+
+@dataclass(frozen=True)
+class Settings:
+    ruleset: str
+    points_limit: int
+    play_area: str | tuple[float, float]  # a preset's name, or a custom (width_in, length_in)
+
+    def to_json(self) -> dict[str, Any]:
+        area = self.play_area if isinstance(self.play_area, str) else list(self.play_area)
+        return {"ruleset": self.ruleset, "points_limit": self.points_limit, "play_area": area}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Settings:
+        area = data["play_area"]
+        return cls(data["ruleset"], data["points_limit"], area if isinstance(area, str) else tuple(area))
+
+
+@dataclass
+class Seat:
+    """One side of the table: empty, a person (``token``) or a bot (``bot``, its name in the seat registry)."""
+
+    name: str = ""
+    token: str | None = None  # the person's secret; never sent to anyone else
+    bot: str | None = None
+    faction: str = ""
+    fleet: tuple[str, ...] = ()  # card ids
+    ready: bool = False
+
+    @property
+    def taken(self) -> bool:
+        return self.token is not None or self.bot is not None
+
+    def to_storage(self) -> dict[str, Any]:
+        return {"name": self.name, "token": self.token, "bot": self.bot, "faction": self.faction,
+                "fleet": list(self.fleet), "ready": self.ready}
+
+    @classmethod
+    def from_storage(cls, data: dict[str, Any]) -> Seat:
+        return cls(name=data["name"], token=data["token"], bot=data["bot"], faction=data["faction"],
+                   fleet=tuple(data["fleet"]), ready=data["ready"])
+
+
+@dataclass
+class Lobby:
+    passcode: str
+    settings: Settings
+    seats: list[Seat]  # always one per player; ``seats[HOST_SEAT]`` is the host
+    stage: Stage
+    host_token: str
+    seed: int  # the game's randomness (obstacles, first player, dice) starts here; never sent to a browser
+
+    def to_json(self, viewer_token: str | None) -> dict[str, Any]:
+        """The lobby as one viewer may see it: no tokens, and no opponent's fleet while fleets are being built."""
+        viewer = _seat_of(self, viewer_token)
+        fleets_shown = self.stage not in _OPEN_STAGES
+        cards = _cards_by_id()
+        seats = []
+        for index, seat in enumerate(self.seats):
+            fleet = [cards[card_id] for card_id in seat.fleet if card_id in cards]  # a saved card may be gone since
+            shown = {"taken": seat.taken, "name": seat.name, "is_you": index == viewer, "is_bot": seat.bot is not None,
+                     "bot": seat.bot, "faction": seat.faction, "ready": seat.ready,
+                     "ships": sum(card.kind == "ship" for card in fleet), "points": sum(card.points for card in fleet)}
+            if fleets_shown or index == viewer:
+                shown["fleet"] = list(seat.fleet)
+            seats.append(shown)
+        return {"passcode": self.passcode, "stage": self.stage.value, "settings": self.settings.to_json(),
+                "seats": seats, "is_host": viewer == HOST_SEAT,
+                "problems": [] if viewer is None else _fleet_problems(self, self.seats[viewer])}
+
+    def to_storage(self) -> dict[str, Any]:
+        """Everything, tokens included, as JSON data for the server's own data dir. Never send this to a browser."""
+        return {"passcode": self.passcode, "settings": self.settings.to_json(),
+                "seats": [seat.to_storage() for seat in self.seats], "stage": self.stage.value,
+                "host_token": self.host_token, "seed": self.seed}
+
+    @classmethod
+    def from_storage(cls, data: dict[str, Any]) -> Lobby:
+        return cls(passcode=data["passcode"], settings=Settings.from_json(data["settings"]),
+                   seats=[Seat.from_storage(seat) for seat in data["seats"]], stage=Stage(data["stage"]),
+                   host_token=data["host_token"], seed=data["seed"])
+
+
+def _cards_by_id() -> dict[str, CardInfo]:
+    return {card.id: card for card in catalog()}
+
+
+def _fleet_problems(lobby: Lobby, seat: Seat) -> list[str]:
+    settings = lobby.settings
+    return check_fleet(seat.fleet, seat.faction, settings.points_limit, fleet_rules(settings.ruleset))
+
+
+def _seat_of(lobby: Lobby, token: object) -> int | None:
+    """The seat ``token`` belongs to. A bot's seat has no token, so nothing matches it."""
+    if not isinstance(token, str) or not token:
+        return None
+    for index, seat in enumerate(lobby.seats):
+        if seat.token is not None and secrets.compare_digest(seat.token.encode(), token.encode()):
+            return index
+    return None
+
+
+def _ruleset_ids() -> list[str]:
+    return sorted(p.parent.name for p in BUILTIN_DIR.glob(f"*/{MANIFEST_NAME}"))
+
+
+def _is_whole_number(value: object) -> bool:
+    return type(value) is int  # ``type is``: true/false are not numbers here
+
+
+def _checked_settings(settings: Settings, cfg: WebConfig) -> Settings:
+    """``settings`` if the config allows them (a custom table as a tuple); otherwise ``LobbyError``."""
+    if settings.ruleset not in _ruleset_ids():
+        raise LobbyError(f"There are no rules called {settings.ruleset!r}; choose one of: {', '.join(_ruleset_ids())}.")
+    points = settings.points_limit
+    if not _is_whole_number(points) or not cfg.points_min <= points <= cfg.points_max:
+        raise LobbyError(f"Fleet points must be a whole number from {cfg.points_min} to {cfg.points_max}.")
+    area = settings.play_area
+    if isinstance(area, str):
+        if area not in cfg.play_area_presets:
+            raise LobbyError(f"There is no table called {area!r}; choose one of: {', '.join(cfg.play_area_presets)}, "
+                             "or give a custom size.")
+        return settings
+    low, high = cfg.custom_area_min_in, cfg.custom_area_max_in
+    sides = tuple(area) if isinstance(area, Sequence) else ()
+    if (len(sides) != CUSTOM_AREA_SIDES
+            or not all(type(side) in (int, float) and math.isfinite(side) and low <= side <= high for side in sides)):
+        raise LobbyError(f"A custom table's width and length must each be from {low} to {high} inches.")
+    return Settings(settings.ruleset, points, sides)
+
+
+def play_area(settings: Settings, m: Measurements) -> PlayArea:
+    """The table of a lobby's settings. A custom table is all setup area, like the smallest preset."""
+    if isinstance(settings.play_area, str):
+        return PlayArea.from_preset(m, settings.play_area)
+    width_in, length_in = settings.play_area
+    return PlayArea.custom(width_in * MM_PER_INCH, length_in * MM_PER_INCH)
+
+
+def _clean_name(name: object, cfg: WebConfig) -> str:
+    """A display name with outer blanks dropped, inner blanks single, cut to the config's length."""
+    cleaned = " ".join(name.split())[:cfg.name_max_chars].rstrip() if isinstance(name, str) else ""
+    if not cleaned:
+        raise LobbyError("Please enter a name.")
+    return cleaned
+
+
+def normalise_passcode(text: str, cfg: WebConfig) -> str:
+    """A typed passcode in its stored form: upper case, no blanks or dashes. ``LobbyError`` if it cannot be one."""
+    code = "".join(c for c in text.upper() if not c.isspace() and c != "-") if isinstance(text, str) else ""
+    if len(code) != cfg.passcode_length or not set(code) <= set(cfg.passcode_alphabet):
+        raise LobbyError(f"A passcode is {cfg.passcode_length} characters from {cfg.passcode_alphabet}.")
+    return code
+
+
+def new_lobby(settings: Settings, host_name: str, cfg: WebConfig, rng: random.Random) -> tuple[Lobby, str]:
+    """A lobby with the host in the first seat, and the host's token.
+
+    ``rng`` gives the passcode and the game's seed; tokens are secrets and come from the system's own source.
+    The caller makes sure no other open lobby has the same passcode.
+    """
+    settings = _checked_settings(settings, cfg)
+    name = _clean_name(host_name, cfg)
+    passcode = "".join(rng.choice(cfg.passcode_alphabet) for _ in range(cfg.passcode_length))
+    token = secrets.token_urlsafe()
+    seats = [Seat() for _ in range(PLAYERS)]
+    seats[HOST_SEAT] = Seat(name=name, token=token)
+    lobby = Lobby(passcode=passcode, settings=settings, seats=seats, stage=Stage.LOBBY, host_token=token,
+                  seed=rng.getrandbits(SEED_BITS))
+    return lobby, token
+
+
+def _advance(lobby: Lobby) -> None:
+    """Move to the next stage when this one is done: both seats filled, then both fleets legal and ready."""
+    if lobby.stage is Stage.LOBBY and all(seat.taken for seat in lobby.seats):
+        lobby.stage = Stage.FLEETS
+    if lobby.stage is Stage.FLEETS and all(seat.ready and not _fleet_problems(lobby, seat) for seat in lobby.seats):
+        lobby.stage = Stage.SETUP
+
+
+def _require_open(lobby: Lobby, refusal: str) -> None:
+    if lobby.stage not in _OPEN_STAGES:
+        raise LobbyError(refusal)
+
+
+def join(lobby: Lobby, name: str, cfg: WebConfig, rng: random.Random) -> str:
+    """Seat a new player in the empty seat and return their token. ``rng`` is unused: tokens are secrets."""
+    cleaned = _clean_name(name, cfg)
+    empty = next((seat for seat in lobby.seats if not seat.taken), None)
+    if empty is None or lobby.stage is not Stage.LOBBY:
+        raise LobbyError("This game is full.")
+    empty.name, empty.token = cleaned, secrets.token_urlsafe()
+    _advance(lobby)
+    return empty.token
+
+
+def rejoin(lobby: Lobby, token: str) -> int:
+    """The seat index of the player holding ``token``."""
+    seat = _seat_of(lobby, token)
+    if seat is None:
+        raise LobbyError("You do not have a seat in this game; join it with the passcode.")
+    return seat
+
+
+def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str]) -> None:
+    """Save a player's side and cards; the seat is no longer ready. The fleet may still be illegal (over the limit)."""
+    seat = lobby.seats[rejoin(lobby, token)]
+    _require_open(lobby, "Fleets can no longer be changed.")
+    factions = fleet_rules(lobby.settings.ruleset).factions
+    if faction not in factions:
+        raise LobbyError(f"{faction!r} is not a side in this game; choose one of: {', '.join(factions)}.")
+    known = _cards_by_id()
+    if isinstance(card_ids, str) or not isinstance(card_ids, Sequence):
+        raise LobbyError("A fleet is a list of cards.")
+    for card_id in card_ids:
+        if not isinstance(card_id, str) or card_id not in known:
+            raise LobbyError(f"{card_id!r} is not a card you can play.")
+    seat.faction, seat.fleet, seat.ready = faction, tuple(card_ids), False
+
+
+def set_ready(lobby: Lobby, token: str, ready: bool) -> None:
+    """Mark a player ready (only with a legal fleet) or not ready; the game moves to setup when both are ready."""
+    seat = lobby.seats[rejoin(lobby, token)]
+    _require_open(lobby, "The game has already moved on from fleet building.")
+    if ready:
+        problems = _fleet_problems(lobby, seat) if seat.faction else ["Choose a side and build a fleet first."]
+        if problems:
+            raise LobbyError("Your fleet is not ready: " + " ".join(problems))
+    seat.ready = bool(ready)
+    _advance(lobby)
+
+
+def _require_host(lobby: Lobby, token: object, refusal: str) -> None:
+    if _seat_of(lobby, token) != HOST_SEAT:
+        raise LobbyError(refusal)
+
+
+def _other_seat(lobby: Lobby, seat: object, refusal: str) -> Seat:
+    """The seat at index ``seat``, which must not be the host's own."""
+    if not _is_whole_number(seat) or not 0 <= seat < len(lobby.seats):
+        raise LobbyError("There is no such seat.")
+    if seat == HOST_SEAT:
+        raise LobbyError(refusal)
+    return lobby.seats[seat]
+
+
+def set_bot(lobby: Lobby, host_token: str, seat: int, bot_name: str, faction: str) -> None:
+    """Give an empty seat (or another bot's seat) to a bot, with a fleet of ``faction``, ready to play."""
+    _require_host(lobby, host_token, "Only the host can add a bot.")
+    _require_open(lobby, "Bots can only be added before the game starts.")
+    target = _other_seat(lobby, seat, "You cannot give your own seat to a bot.")
+    if target.token is not None:
+        raise LobbyError(f"{target.name} is in that seat; remove them first.")
+    try:
+        if not isinstance(bot_name, str) or bot_name == HUMAN:
+            raise ValueError
+        validate_seat_name(bot_name)
+    except ValueError:
+        raise LobbyError(f"There is no bot called {bot_name!r}.") from None
+    settings = lobby.settings
+    rules = fleet_rules(settings.ruleset)
+    if faction not in rules.factions:
+        raise LobbyError(f"{faction!r} is not a side in this game; choose one of: {', '.join(rules.factions)}.")
+    try:
+        fleet = auto_fleet(faction, settings.points_limit, rules)
+    except ValueError:
+        raise LobbyError(f"No {faction} ship fits within {settings.points_limit} points, so a bot cannot "
+                         "play that side.") from None
+    lobby.seats[seat] = Seat(name=bot_name, bot=bot_name, faction=faction, fleet=fleet, ready=True)
+    _advance(lobby)
+
+
+def remove_player(lobby: Lobby, host_token: str, seat: int) -> None:
+    """Empty the other seat (a player who left, or a bot); the lobby waits for someone to fill it again."""
+    _require_host(lobby, host_token, "Only the host can remove a player.")
+    _require_open(lobby, "Players can only be removed before the game starts.")
+    target = _other_seat(lobby, seat, "You cannot remove yourself.")
+    if not target.taken:
+        raise LobbyError("That seat is already empty.")
+    lobby.seats[seat] = Seat()
+    lobby.stage = Stage.LOBBY
