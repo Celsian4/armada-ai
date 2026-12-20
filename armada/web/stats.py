@@ -48,6 +48,7 @@ from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.damage import SHIP_DESTROYED
 from armada.rules.flow.round import FIRST_ROUND
+from armada.rules.windows import DONE
 from armada.scenarios.scenario import Scenario
 
 DAMAGE_ICONS = ("hit", "crit")  # the dice icons the attack flow totals as damage (``TotalDamage``)
@@ -200,21 +201,26 @@ def ships_lost(game: Game, all_moves: Sequence[Move]) -> list[dict[str, Any]]:
             for move in all_moves for e in move.events if e.kind == SHIP_DESTROYED]
 
 
+def _spends_token(move: Move) -> bool:
+    """The move is the defender spending a defense token (not declining to)."""
+    asked = move.before.asked
+    return isinstance(asked, Decision) and asked.kind == SPEND_DEFENSE_TOKEN and move.answer != DONE
+
+
 def damage_stopped(game: Game, all_moves: Sequence[Move]) -> list[int]:
     owners = _owners(game)
     out = [0] * len(game.state.players)
     for attack_moves in _attacks(all_moves):
-        last = attack_moves[-1].before.attack
-        assert last is not None
-        asked = next((m.before for m in attack_moves if isinstance(m.before.asked, Decision)
-                      and m.before.asked.kind == SPEND_DEFENSE_TOKEN), None)
-        if asked is None or not last.spent_tokens:
+        # Told from the answers, not from the attack binding: the spend can be the attack's last answer (nothing
+        # else to spend, so no further question), and then no binding ever shows the token as spent.
+        if not any(_spends_token(m) for m in attack_moves):
             continue
-        a = asked.attack
+        a = next(m.before.attack for m in attack_moves if isinstance(m.before.asked, Decision)
+                 and m.before.asked.kind == SPEND_DEFENSE_TOKEN)  # the first time the defender is asked
         assert a is not None
         showing = _pool_damage(game, [die for i, die in enumerate(a.pool) if i not in a.spent_dice])
-        taken = sum(_damage_taken(m)[last.defender] for m in attack_moves)
-        out[owners[last.defender]] += max(0, showing - taken)
+        taken = sum(_damage_taken(m)[a.defender] for m in attack_moves)
+        out[owners[a.defender]] += max(0, showing - taken)
     return out
 
 

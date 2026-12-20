@@ -24,6 +24,7 @@ from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, ROLL
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.damage import SHIP_DESTROYED
+from armada.rules.windows import DONE
 from armada.scenarios.scenario import load_scenario, scenario_to_toml
 from armada.web.room import GameRoom
 from armada.web.stats import summary
@@ -43,6 +44,7 @@ BRACE_SEED = 4  # has an attack in which the defender spends a brace and no othe
 ONE_RED_SEED = 4  # has an attack whose roll is one red die
 ROUND_END_SEED = 5  # a ship is destroyed by the last maneuver of a round, which ends before the next question
 OBSTACLE_SEED = 0  # ships take damage outside attacks (obstacles)
+LAST_SPEND_SEED = 39  # has an attack whose last answer is the defender's only spend, a brace, on 2 or more damage
 
 
 @lru_cache(maxsize=None)
@@ -96,24 +98,43 @@ class Attack:
 
 
 def attacks(record: GameRecord) -> list[Attack]:
+    """The finished attacks of the record. What the defender spent is read off its tokens: a token whose state
+    an answer changes (to exhausted or discarded) before the game runs on. Not off the attack binding, which
+    the game drops when the attack ends, nor after running on, when a destroyed defender has no tokens left."""
     out = []
     start = at_tokens = last = None
-    game = None
-    for game, asked, i in walk(record):
+    spent: tuple[str, ...] = ()
+    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    for i, answer in enumerate(record.answers):
+        asked = game.current()
         attack = game.state.bindings.get(ATTACK)
         if attack is None:
-            if last is not None:
-                out.append(Attack(start, i, last.attacker, last.defender, at_tokens, last.spent_types))
-            start = at_tokens = last = None
+            game.apply(answer)  # between attacks every question is a decision
             continue
         if last is None:
             start = i
         last = attack
         if at_tokens is None and isinstance(asked, Decision) and asked.kind == SPEND_DEFENSE_TOKEN:
             at_tokens = pool_damage(d for j, d in enumerate(attack.pool) if j not in attack.spent_dice)
-    if last is not None and game is not None and game.state.bindings.get(ATTACK) is None:
-        out.append(Attack(start, len(record.answers), last.attacker, last.defender, at_tokens, last.spent_types))
+        tokens = list(game.state.ships[attack.defender].tokens)
+        if isinstance(asked, Chance):
+            game.resolve_chance(answer)
+        else:
+            game.apply(answer)
+        now = game.state.ships[attack.defender].tokens  # the answer's own change: the game has not run on yet
+        assert len(now) == len(tokens)
+        spent += tuple(kind for (kind, was), (_, state) in zip(tokens, now) if state != was and kind not in spent)
+        game.current()
+        if game.state.bindings.get(ATTACK) is None:
+            out.append(Attack(start, i + 1, last.attacker, last.defender, at_tokens, spent))
+            start = at_tokens = last = None
+            spent = ()
     return out
+
+
+def asked_at(record: GameRecord, index: int) -> Decision | Chance:
+    """What answer ``index`` of the record answers."""
+    return next(asked for _, asked, i in walk(record) if i == index)
 
 
 def between(record: GameRecord, start: int, end: int, key: str):
@@ -354,17 +375,47 @@ def test_damage_stopped_counts_brace():
     assert now[1 - owner] == was[1 - owner]
 
 
-@pytest.mark.parametrize("seed", SEEDS)
+def ends_on_the_spend(record: GameRecord, attack: Attack) -> bool:
+    """The attack's last answer is the defender spending a token: nothing is asked between it and the damage."""
+    asked = asked_at(record, attack.end - 1)
+    return (isinstance(asked, Decision) and asked.kind == SPEND_DEFENSE_TOKEN
+            and record.answers[attack.end - 1] != DONE)
+
+
+def test_damage_stopped_when_the_spend_is_the_attacks_last_answer():
+    """With nothing else to spend the defender is not asked again, so the brace is the attack's last answer."""
+    record = finished(LAST_SPEND_SEED)
+    found = [a for a in attacks(record)
+             if ends_on_the_spend(record, a) and a.spent == (BRACE,) and a.at_tokens > 1]
+    assert found  # what the seed was picked for
+    for attack in found:
+        owner = end(record).state.ships[attack.defender].owner
+        was, now = between(record, attack.start, attack.end, "damage_stopped")
+        assert now[owner] - was[owner] == attack.at_tokens - math.ceil(attack.at_tokens / 2) > 0
+        assert now[1 - owner] == was[1 - owner]
+
+
+@pytest.mark.parametrize("seed", [*SEEDS, LAST_SPEND_SEED])
 def test_damage_stopped_only_where_tokens_are_spent(seed):
     """An attack whose defender spends no token (not asked, or asked and declining) stops nothing; one whose
-    defender spends tokens stops at most the damage that was showing."""
+    defender spends tokens stops the damage that was showing less the damage taken."""
     record = finished(seed)
+    spends = 0
     for attack in attacks(record):
         was, now = between(record, attack.start, attack.end, "damage_stopped")
         owner = end(record).state.ships[attack.defender].owner
         stopped = now[owner] - was[owner]
         assert now[1 - owner] == was[1 - owner]
-        assert 0 <= stopped <= (attack.at_tokens or 0) if attack.spent else stopped == 0
+        if not attack.spent:
+            assert stopped == 0
+            continue
+        spends += 1
+        before, after = end(cut(record, attack.start)), end(cut(record, attack.end))
+        taken = (shields(before)[attack.defender] - shields(after)[attack.defender]
+                 + sum(e.kind == DAMAGE_CARD_DEALT and e.data[0] == attack.defender
+                       for e in after.state.events[len(before.state.events):]))
+        assert stopped == max(0, attack.at_tokens - taken)
+    assert spends
 
 
 def test_unfinished_attack_stops_nothing_yet():
