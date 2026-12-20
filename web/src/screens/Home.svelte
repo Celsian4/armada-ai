@@ -6,7 +6,7 @@
 <script lang="ts">
   import { INVITE_PARAM, PLAYER_NAME_STORAGE_KEY } from '../config'
   import { api } from '../lib/api'
-  import { sentenceOf, tableSize, tidyPasscode } from '../lib/format'
+  import { presetLabel, sentenceOf, tidyPasscode } from '../lib/format'
   import { type RecentGame, loadRecentGames, recentGames, rememberGame } from '../lib/recent'
   import { enter, notice } from '../lib/session'
   import type { NewSettings, Options, Seat } from '../lib/types'
@@ -47,13 +47,14 @@
     optionsError = null
     try {
       const offered = await api.options()
-      // Start from the server's default rules and its first presets; "custom" starts from the same numbers.
-      const [points] = offered.points.presets
-      const [area] = offered.play_areas.presets
+      // Start from the server's defaults. Default points that are not a preset, and the sides of a
+      // custom table, start in the "custom" fields.
+      const { points, play_area } = offered.defaults
+      const area = offered.play_areas.presets.find((preset) => preset.name === play_area)
       ruleset = offered.default_ruleset
-      pointsChoice = points === undefined ? CUSTOM : String(points)
-      customPoints = points ?? offered.points.min
-      areaChoice = area === undefined ? CUSTOM : PRESET + area.name
+      pointsChoice = offered.points.presets.includes(points) ? String(points) : CUSTOM
+      customPoints = points
+      areaChoice = area ? PRESET + area.name : CUSTOM
       customWidth = area?.width_in ?? offered.play_areas.custom.min_in
       customLength = area?.length_in ?? offered.play_areas.custom.min_in
       options = offered
@@ -209,7 +210,7 @@
                 choices={[
                   ...options.play_areas.presets.map((area) => ({
                     value: PRESET + area.name,
-                    label: tableSize(area.width_in, area.length_in),
+                    label: presetLabel(area),
                   })),
                   { value: CUSTOM, label: 'Custom size' },
                 ]}

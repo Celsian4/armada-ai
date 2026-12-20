@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.svelte'
 import { TEXT, WS_CLOSE } from './config'
 import { enter, leave } from './lib/session'
-import { FakeSocket, installFakeSocket, removeFakeSocket } from './lib/testing'
+import { FakeSocket, installFakeSocket, removeFakeSocket } from './testing/fakes'
 import type { Lobby, Stage } from './lib/types'
 
 const lobbyAt = (stage: Stage): Lobby => ({

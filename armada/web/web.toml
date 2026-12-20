@@ -40,3 +40,12 @@ custom_area_min_in = 36             # bounds of a custom table's width and lengt
 custom_area_max_in = 72
 obstacle_kinds = ["station", "asteroid_field_1", "debris_field_1"]  # names in armada/data/obstacles.toml
 default_ruleset = "amg-1.6.0"
+
+# What the home screen and the lobby start from, and the names they show. A default must be one of the things
+# offered above (or, for the bot, a seat of armada/seats/seats.toml and one of its play styles).
+default_points = 400                # need not be a preset: the "custom" field then starts from it
+default_play_area = "standard"
+default_bot = "beginner"
+default_bot_style = "neutral"       # a play style of default_bot by its own name; "" for a bot without styles
+bot_labels = { random = "Random", habit = "Habit", beginner = "Beginner" }  # one for every bot in seats.toml
+play_area_labels = { core = "Core set", standard = "Standard" }              # one for every play_area_presets name

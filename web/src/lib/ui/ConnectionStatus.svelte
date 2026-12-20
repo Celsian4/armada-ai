@@ -47,6 +47,6 @@
   }
 
   .closed .mark {
-    transform: rotate(45deg);
+    transform: rotate(var(--status-mark-closed-turn));
   }
 </style>

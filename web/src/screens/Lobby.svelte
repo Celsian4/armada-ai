@@ -10,30 +10,27 @@
   import { INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { botLabel, factionName, playAreaLabel, sentenceOf } from '../lib/format'
   import { leave } from '../lib/session'
-  import type { Catalog, ClientMessage, LobbySeat, Options } from '../lib/types'
+  import type { ClientMessage, LobbySeat, Options } from '../lib/types'
   import { Button, ChoicePills, ConnectionStatus, Panel, TextField } from '../lib/ui'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, lastError, status } = $derived(connection)
 
-  // ---- what the server offers (names of rules and tables, bots, sides) ----
-  let offered = $state<{ options: Options; catalog: Catalog } | null>(null)
+  // ---- what the server offers (names of rules, tables and sides; bots; what to start from) ----
+  let options = $state<Options | null>(null)
   let offerError = $state<string | null>(null)
 
   async function askOffer(): Promise<void> {
     offerError = null
     try {
-      const [options, catalog] = await Promise.all([api.options(), api.catalog()])
-      offered = { options, catalog }
+      options = await api.options()
     } catch (error) {
       offerError = sentenceOf(error)
     }
   }
   void askOffer()
-
-  const options = $derived(offered?.options ?? null)
 
   // ---- sending ----
   let notSent = $state(false)
@@ -73,13 +70,21 @@
   let styleWanted = $state('')
   let sideWanted = $state('')
 
-  // Each choice falls back to the first the server offers, so a choice is always one of them.
+  // Until the host chooses, each choice is the server's default; a choice is always one the server offers.
   const bots = $derived(options?.bots ?? [])
-  const bot = $derived(bots.find((b) => b.name === botWanted) ?? bots[0])
-  /** What `set_bot` takes: one of the bot's styles, or the bot's own name for its usual style. */
-  const botAsked = $derived(bot?.styles.find((s) => s.name === styleWanted)?.name ?? bot?.name ?? '')
-  const sides = $derived(($lobby && offered?.catalog.fleet_rules[$lobby.settings.ruleset]?.factions) || [])
-  const side = $derived(sides.includes(sideWanted) ? sideWanted : (sides[0] ?? ''))
+  const bot = $derived(
+    bots.find((b) => b.name === botWanted) ?? bots.find((b) => b.name === options?.defaults.bot) ?? bots[0],
+  )
+  /** The chosen play style: the host's, else the server's default if this bot has it, else the bot's first. */
+  const style = $derived(
+    bot?.styles.find((s) => s.name === styleWanted) ??
+      bot?.styles.find((s) => s.style === options?.defaults.bot_style) ??
+      bot?.styles[0],
+  )
+  /** What `set_bot` takes: the style's name, or the bot's own for a bot without play styles. */
+  const botAsked = $derived(style?.name ?? bot?.name ?? '')
+  const sides = $derived(($lobby && options?.factions[$lobby.settings.ruleset]) || [])
+  const side = $derived(sides.find((s) => s.id === sideWanted)?.id ?? sides[0]?.id ?? '')
 
   function addBot(event: SubmitEvent, seat: number): void {
     event.preventDefault()
@@ -140,7 +145,7 @@
             <p class="name">{seatName(seat)}</p>
             <p class="muted small">
               {#if seat.faction}
-                <span>{seat.faction}</span>, <span>{seat.ready ? 'ready' : 'not ready'}</span>
+                <span>{factionName(seat.faction, $lobby.settings.ruleset, options)}</span>, <span>{seat.ready ? 'ready' : 'not ready'}</span>
               {:else}
                 No fleet yet
               {/if}
@@ -157,26 +162,26 @@
             {#if $lobby.is_host}
               {#if !botFormOpen}
                 <div><Button size="small" onclick={() => (botFormOpen = true)}>Fill with a bot</Button></div>
-              {:else if offered && bot}
+              {:else if options && bot}
                 <form class="bot" aria-label="Fill this seat with a bot" onsubmit={(event) => addBot(event, index)}>
                   <ChoicePills
                     legend="Bot"
                     name="bot"
-                    choices={bots.map((b) => ({ value: b.name, label: titled(b.name) }))}
+                    choices={bots.map((b) => ({ value: b.name, label: b.label }))}
                     bind:value={() => bot.name, (chosen) => (botWanted = chosen)}
                   />
                   {#if bot.styles.length}
                     <ChoicePills
                       legend="Play style"
                       name="bot-style"
-                      choices={[{ value: bot.name, label: 'Usual' }, ...bot.styles.map((s) => ({ value: s.name, label: s.label }))]}
+                      choices={bot.styles.map((s) => ({ value: s.name, label: s.label }))}
                       bind:value={() => botAsked, (chosen) => (styleWanted = chosen)}
                     />
                   {/if}
                   <ChoicePills
                     legend="Side"
                     name="bot-side"
-                    choices={sides.map((s) => ({ value: s, label: s }))}
+                    choices={sides.map((s) => ({ value: s.id, label: s.name }))}
                     bind:value={() => side, (chosen) => (sideWanted = chosen)}
                   />
                   <div class="actions">

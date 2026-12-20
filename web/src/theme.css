@@ -73,6 +73,7 @@
   --mark-size: 0.5rem; /* the mark of the chosen one in a group of choices */
   --opacity-disabled: 0.45;
   --status-mark-size: 0.625rem;
+  --status-mark-closed-turn: 45deg; /* a square stood on its corner: the mark of a closed connection */
 
   /* ---- motion (only ever answering an action) ---- */
   --motion-duration: 160ms;

@@ -115,6 +115,40 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
     assert options["passcode_length"] == cfg.passcode_length
 
 
+def test_options_carry_the_defaults_of_a_new_game(cfg, tmp_path):
+    with serve(cfg, tmp_path) as client:
+        options = client.get("/api/options").json()
+    assert options["defaults"] == {"points": cfg.default_points, "play_area": cfg.default_play_area,
+                                   "bot": cfg.default_bot, "bot_style": cfg.default_bot_style}
+    bot = next(b for b in options["bots"] if b["name"] == options["defaults"]["bot"])
+    assert options["defaults"]["bot_style"] in [style["style"] for style in bot["styles"]]  # a real style, by name
+    assert options["defaults"]["play_area"] in [a["name"] for a in options["play_areas"]["presets"]]
+    plain = dataclasses.replace(cfg, default_bot=next(b["name"] for b in options["bots"] if not b["styles"]),
+                                default_bot_style="")
+    with serve(plain, tmp_path) as client:
+        assert client.get("/api/options").json()["defaults"]["bot_style"] is None  # that bot has no styles
+
+
+def test_options_label_bots_and_tables_from_the_settings(cfg, tmp_path):
+    relabelled = dataclasses.replace(
+        cfg, bot_labels={name: f"Bot {i}" for i, name in enumerate(cfg.bot_labels)},
+        play_area_labels={name: f"Table {i}" for i, name in enumerate(cfg.play_area_labels)})
+    with serve(relabelled, tmp_path) as client:
+        options = client.get("/api/options").json()
+    assert {b["name"]: b["label"] for b in options["bots"]} == dict(relabelled.bot_labels)
+    assert {a["name"]: a["label"] for a in options["play_areas"]["presets"]} == dict(relabelled.play_area_labels)
+
+
+def test_options_list_each_ruleset_s_sides_as_the_catalog_does(cfg, tmp_path):
+    with serve(cfg, tmp_path) as client:
+        options = client.get("/api/options").json()
+        rules = client.get("/api/catalog").json()["fleet_rules"]
+    assert set(options["factions"]) == {r["id"] for r in options["rulesets"]} == set(rules)
+    for ruleset, sides in options["factions"].items():
+        assert [side["id"] for side in sides] == rules[ruleset]["factions"] == list(fleet_rules(ruleset).factions)
+        assert all(isinstance(side["name"], str) and side["name"] for side in sides)
+
+
 def test_options_say_nothing_of_the_server(cfg, tmp_path):
     with serve(cfg, tmp_path) as client:
         text = client.get("/api/options").text

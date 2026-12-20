@@ -4,6 +4,9 @@
  * `connect(passcode, token)` opens a WebSocket and keeps Svelte stores of the last state the server
  * sent. The server sends a seat its whole current state whenever it connects, so after a drop the
  * page only connects again (waiting the delays of `RECONNECT_DELAYS_MS`) and sends nothing again.
+ * The delays start over only once the server has sent something: it accepts a socket before it
+ * knows that it can build the seat's state, so a socket that opens and is closed without a word
+ * is one more failure, not a success.
  *
  * What the stores hold. `lobby` always, once connected. Then by stage: `setup` during setup; `game`
  * while playing; when finished `game` and `summary`, or `summary` alone when the rules changed
@@ -92,7 +95,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   const address = socketAddress(passcode, token)
   let socket: WebSocket | null = null
   let retry: ReturnType<typeof setTimeout> | null = null
-  let failures = 0 // closes since the last successful open
+  let failures = 0 // closes since the server last sent anything
   let done = false
 
   function dropStageState(): void {
@@ -141,11 +144,11 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     const current = () => socket === mine && !done
     mine.onopen = () => {
       if (!current()) return
-      failures = 0
       status.set('open')
     }
     mine.onmessage = (event: MessageEvent) => {
       if (!current()) return
+      failures = 0 // the server spoke: this connection worked
       const message = parse(event.data)
       if (message) receive(message)
     }

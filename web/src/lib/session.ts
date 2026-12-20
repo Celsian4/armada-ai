@@ -17,7 +17,13 @@ import type { Seat } from './types'
 const seatStore = writable<Seat | null>(null)
 const connectionStore = writable<Connection | null>(null)
 
-/** The seat this browser holds, or null when it is in no game (the home screen). */
+/**
+ * The seat this browser holds, or null when it is in no game (the home screen).
+ *
+ * Its `token` is the seat's secret: whoever has it sits in this seat. Never show it or put it in an
+ * address. An invite link is made from the `passcode` only (`/?join=PASSCODE`): the friend who opens
+ * it joins and is given a token of their own.
+ */
 export const seat: Readable<Seat | null> = seatStore
 /** The live connection of that seat; null exactly when `seat` is. */
 export const connection: Readable<Connection | null> = connectionStore

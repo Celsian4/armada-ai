@@ -4,7 +4,7 @@ import { tick } from 'svelte'
 import { vi } from 'vitest'
 
 import { API_PATH } from '../config'
-import type { Catalog, Options, ServerMessage } from './types'
+import type { Catalog, Options, ServerMessage } from '../lib/types'
 
 export class FakeSocket {
   static instances: FakeSocket[] = []
@@ -63,28 +63,45 @@ export function removeFakeSocket(): void {
 
 // ---- the HTTP API, played by a test ----
 
-/** What a test's server offers for a new game: small and unlike the real settings, so nothing can pass by a literal. */
+/**
+ * What a test's server offers for a new game: small and unlike the real settings, so nothing can pass by a
+ * literal. No default is the first of its list, no label is its identifier with a capital, a side's name is
+ * not its id, and the two rulesets have different sides. (The real server's answer is `fixtures/options`.)
+ */
 export const OPTIONS: Options = {
   rulesets: [
     { id: 'rules-a', title: 'Rules A' },
     { id: 'rules-b', title: 'Rules B' },
   ],
   default_ruleset: 'rules-b',
+  factions: {
+    'rules-a': [
+      { id: 'side-n', name: 'Northern Fleet' },
+      { id: 'side-s', name: 'Southern Fleet' },
+    ],
+    'rules-b': [
+      { id: 'side-e', name: 'Eastern Fleet' },
+      { id: 'side-w', name: 'Western Fleet' },
+    ],
+  },
+  defaults: { points: 300, play_area: 'wide', bot: 'cadet', bot_style: 'bold' },
   points: { presets: [150, 300], min: 90, max: 700 },
   play_areas: {
     presets: [
-      { name: 'small', width_in: 36, length_in: 36 },
-      { name: 'wide', width_in: 72, length_in: 36 },
+      { name: 'small', label: 'Kitchen table', width_in: 36, length_in: 36 },
+      { name: 'wide', label: 'Club table', width_in: 72, length_in: 36 },
     ],
     custom: { min_in: 30, max_in: 80 },
   },
   bots: [
-    { name: 'drifter', styles: [] },
+    { name: 'drifter', label: 'Wanderer', styles: [] },
     {
       name: 'cadet',
+      label: 'Trainee',
       styles: [
         { name: 'cadet@careful', style: 'careful', label: 'Careful' },
         { name: 'cadet@bold', style: 'bold', label: 'Bold' },
+        { name: 'cadet@reckless', style: 'reckless', label: 'Reckless' },
       ],
     },
   ],

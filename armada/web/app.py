@@ -2,7 +2,8 @@
 
 Routes::
 
-    GET  /api/options    what a new game can be: rules, fleet points, tables, bots (from config and the game's data)
+    GET  /api/options    what a new game can be: rules, sides, fleet points, tables, bots, what each is called and
+                         what the screens start from (from config and the game's data)
     GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules
     POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area}} -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}
@@ -114,27 +115,41 @@ def _rulesets() -> list[dict[str, str]]:
     return found
 
 
-def _bots() -> list[dict[str, Any]]:
-    """Every seat of the registry a bot can take; a styled bot is asked for by a style's ``name``."""
-    return [{"name": bot, "styles": [{"name": f"{bot}{STYLE_SEP}{style}", "style": style, "label": label}
-                                     for style, label in seat_styles(bot)]}
+def _bots(cfg: WebConfig) -> list[dict[str, Any]]:
+    """Every seat of the registry a bot can take, with the label the config gives it; a styled bot is asked for
+    by a style's ``name``."""
+    return [{"name": bot, "label": cfg.bot_labels[bot],
+             "styles": [{"name": f"{bot}{STYLE_SEP}{style}", "style": style, "label": label}
+                        for style, label in seat_styles(bot)]}
             for bot in seat_names() if bot != HUMAN]
+
+
+def _factions(rulesets: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
+    """The sides a player can choose under each ruleset, from the fleet rules the catalog gives. A side's ``id``
+    is what ``set_bot`` and ``fleet`` take; the fleet rules name sides as players say them, so it is also its
+    ``name``."""
+    return {r["id"]: [{"id": side, "name": side} for side in fleet_rules(r["id"]).factions] for r in rulesets}
 
 
 def options(cfg: WebConfig) -> dict[str, Any]:
     """What the lobby screens offer, from the config, the rulesets and the seat registry. Nothing about the
     server itself (addresses, folders) belongs here: every visitor can read it."""
     areas = load_measurements().play_areas
+    rulesets = _rulesets()
     return {
-        "rulesets": _rulesets(),
+        "rulesets": rulesets,
         "default_ruleset": cfg.default_ruleset,
+        "factions": _factions(rulesets),
+        "defaults": {"points": cfg.default_points, "play_area": cfg.default_play_area, "bot": cfg.default_bot,
+                     "bot_style": cfg.default_bot_style or None},  # None: the default bot has no play styles
         "points": {"presets": list(cfg.points_presets), "min": cfg.points_min, "max": cfg.points_max},
         "play_areas": {
-            "presets": [{"name": name, "width_in": areas[name].width_mm / MM_PER_INCH,
+            "presets": [{"name": name, "label": cfg.play_area_labels[name],
+                         "width_in": areas[name].width_mm / MM_PER_INCH,
                          "length_in": areas[name].depth_mm / MM_PER_INCH} for name in cfg.play_area_presets],
             "custom": {"min_in": cfg.custom_area_min_in, "max_in": cfg.custom_area_max_in},
         },
-        "bots": _bots(),
+        "bots": _bots(cfg),
         "name_max_chars": cfg.name_max_chars,
         "passcode_length": cfg.passcode_length,
         "passcode_alphabet": cfg.passcode_alphabet,

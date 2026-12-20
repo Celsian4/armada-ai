@@ -3,9 +3,11 @@ import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { INVITE_PARAM, RECENT_GAMES_MAX, RECENT_GAMES_STORAGE_KEY, WS_CLOSE } from '../config'
+import { options as realOptions } from '../lib/fixtures'
+import { presetLabel } from '../lib/format'
 import { rememberGame } from '../lib/recent'
 import { leave, seat } from '../lib/session'
-import { FakeSocket, OPTIONS, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../lib/testing'
+import { FakeSocket, OPTIONS, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Home from './Home.svelte'
 
 const SEAT = { passcode: 'ABC234', token: 'secret-token' }
@@ -23,6 +25,9 @@ const group = (name: string) => within(screen.getByRole('group', { name }))
 const choose = (groupName: string, choice: string) => fireEvent.click(group(groupName).getByRole('radio', { name: choice }))
 const type = (label: string, text: string) => fireEvent.input(field(label), { target: { value: text } })
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const chosen = (groupName: string) =>
+  (group(groupName).getAllByRole('radio') as HTMLInputElement[]).filter((radio) => radio.checked).map((radio) => radio.value)
+const [SMALL, WIDE] = OPTIONS.play_areas.presets.map(presetLabel)
 const savedRecent = () => JSON.parse(localStorage.getItem(RECENT_GAMES_STORAGE_KEY) ?? '[]') as { passcode: string }[]
 
 beforeEach(installFakeSocket)
@@ -33,16 +38,67 @@ afterEach(() => {
 })
 
 describe('Home: create a game', () => {
-  it('offers what the server offers, with its default rules chosen', async () => {
+  it('offers what the server offers, with its defaults chosen', async () => {
     await home()
     for (const ruleset of OPTIONS.rulesets) expect(group('Rules').getByRole('radio', { name: ruleset.title })).toBeTruthy()
-    const chosen = OPTIONS.rulesets.find((r) => r.id === OPTIONS.default_ruleset)!
-    expect((group('Rules').getByRole('radio', { name: chosen.title }) as HTMLInputElement).checked).toBe(true)
+    const rules = OPTIONS.rulesets.find((r) => r.id === OPTIONS.default_ruleset)!
+    expect((group('Rules').getByRole('radio', { name: rules.title }) as HTMLInputElement).checked).toBe(true)
     for (const preset of OPTIONS.points.presets) {
       expect(group('Fleet points').getByRole('radio', { name: String(preset) })).toBeTruthy()
     }
     expect(group('Play area').getAllByRole('radio')).toHaveLength(OPTIONS.play_areas.presets.length + 1)
     expect(field('Your name').maxLength).toBe(OPTIONS.name_max_chars)
+    // The defaults are the server's, which are not the first of each list here.
+    expect((group('Fleet points').getByRole('radio', { name: String(OPTIONS.defaults.points) }) as HTMLInputElement).checked).toBe(true)
+    expect((group('Play area').getByRole('radio', { name: WIDE }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('names each table preset with the server\'s label and its size', async () => {
+    await home()
+    expect(SMALL).toBe('Kitchen table (3 × 3 ft)')
+    for (const label of [SMALL, WIDE]) expect(group('Play area').getByRole('radio', { name: label })).toBeTruthy()
+  })
+
+  it('a game created without choosing anything has the server\'s defaults', async () => {
+    const requests = await home(created)
+    await type('Your name', 'Ada')
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toEqual({
+      name: 'Ada',
+      settings: {
+        ruleset: OPTIONS.default_ruleset,
+        points_limit: OPTIONS.defaults.points,
+        play_area: OPTIONS.defaults.play_area,
+      },
+    })
+  })
+
+  it('default points that are not a preset start in the custom field', async () => {
+    const points = OPTIONS.points.presets[0] + 1
+    const offered = { ...OPTIONS, defaults: { ...OPTIONS.defaults, points } }
+    const requests = await home({ ...created, '/options': { status: 200, body: offered } })
+    expect(chosen('Fleet points')).toEqual(['custom'])
+    expect(field('Points for each fleet').value).toBe(String(points))
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({ settings: { points_limit: points } })
+  })
+
+  it('shows what the real server offers (the answer in fixtures/options)', async () => {
+    const requests = await home({ ...created, '/options': { status: 200, body: realOptions } })
+    const area = realOptions.play_areas.presets.find((preset) => preset.name === realOptions.defaults.play_area)!
+    expect((group('Play area').getByRole('radio', { name: presetLabel(area) }) as HTMLInputElement).checked).toBe(true)
+    expect(group('Rules').getAllByRole('radio')).toHaveLength(realOptions.rulesets.length)
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({
+      settings: {
+        ruleset: realOptions.default_ruleset,
+        points_limit: realOptions.defaults.points,
+        play_area: realOptions.defaults.play_area,
+      },
+    })
   })
 
   it('test_custom_size_shows_inputs', async () => {
@@ -56,7 +112,7 @@ describe('Home: create a game', () => {
       expect(field(label).max).toBe(String(max_in))
     }
     expect(screen.getByText(/deployment zones and obstacles/i)).toBeTruthy()
-    await choose('Play area', '3 × 3 ft')
+    await choose('Play area', SMALL)
     expect(screen.queryByLabelText('Width (inches)')).toBeNull()
   })
 
@@ -76,8 +132,8 @@ describe('Home: create a game', () => {
     const requests = await home(created)
     await type('Your name', 'Ada')
     await choose('Rules', OPTIONS.rulesets[0].title)
-    await choose('Fleet points', String(OPTIONS.points.presets[1]))
-    await choose('Play area', '6 × 3 ft')
+    await choose('Fleet points', String(OPTIONS.points.presets[0]))
+    await choose('Play area', SMALL)
     await press('Create game')
     await settle()
     expect(requests.at(-1)).toEqual({
@@ -86,8 +142,8 @@ describe('Home: create a game', () => {
         name: 'Ada',
         settings: {
           ruleset: OPTIONS.rulesets[0].id,
-          points_limit: OPTIONS.points.presets[1],
-          play_area: OPTIONS.play_areas.presets[1].name,
+          points_limit: OPTIONS.points.presets[0],
+          play_area: OPTIONS.play_areas.presets[0].name,
         },
       },
     })

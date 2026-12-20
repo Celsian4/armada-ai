@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { lobbyOpen } from './fixtures'
 import { screenFor } from './screen'
 import type { Lobby, Stage } from './types'
 
-const lobbyAt = (stage: string) => ({ stage }) as unknown as Lobby
+const lobbyAt = (stage: Stage): Lobby => ({ ...lobbyOpen.lobby, stage })
 
 describe('screenFor', () => {
   it.each([
@@ -26,6 +27,7 @@ describe('screenFor', () => {
   })
 
   it('a stage from a newer server does not break the page', () => {
-    expect(screenFor(lobbyAt('tournament'), null)).toBe('connecting')
+    const stage: string = 'tournament' // not a stage types.ts knows, hence the cast
+    expect(screenFor({ ...lobbyAt('lobby'), stage } as Lobby, null)).toBe('connecting')
   })
 })

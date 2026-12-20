@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RECONNECT_DELAYS_MS, SEAT_STORAGE_KEY, TEXT, WS_CLOSE } from '../config'
 import { connection, enter, leave, notice, resume, seat } from './session'
-import { FakeSocket, installFakeSocket, removeFakeSocket } from './testing'
+import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
 
 const saved = { passcode: 'ABC234', token: 'my-token' }
 

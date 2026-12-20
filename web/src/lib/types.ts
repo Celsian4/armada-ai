@@ -30,7 +30,10 @@ export interface RulesetOption {
 }
 
 export interface PlayAreaPreset {
+  /** What a game's settings take as `play_area`. */
   name: string
+  /** What the page calls it. */
+  label: string
   width_in: number
   length_in: number
 }
@@ -43,15 +46,41 @@ export interface BotStyle {
 }
 
 export interface BotOption {
-  /** What `set_bot` takes to ask for this bot with its usual style. */
+  /** The bot's own name; `set_bot` takes it as it is only for a bot without play styles. */
   name: string
+  /** What the page calls it. */
+  label: string
+  /** Its play styles in the server's order; empty for a bot that has none. */
   styles: BotStyle[]
+}
+
+/** A side a player can choose. */
+export interface FactionOption {
+  /** What `set_bot` and `fleet` take, and what a card's `faction` says. */
+  id: string
+  /** What the page calls it. */
+  name: string
+}
+
+/** What the screens start from, each one of the things offered. */
+export interface OptionDefaults {
+  /** Fleet points; within the bounds, but not always one of the presets. */
+  points: number
+  /** A play-area preset's `name`. */
+  play_area: string
+  /** A bot's `name`. */
+  bot: string
+  /** The `style` of one of that bot's play styles; null when that bot has none. */
+  bot_style: string | null
 }
 
 /** `GET /api/options`: what a new game can be set to. */
 export interface Options {
   rulesets: RulesetOption[]
   default_ruleset: string
+  /** By ruleset id: the sides a player can choose under those rules. */
+  factions: Record<string, FactionOption[]>
+  defaults: OptionDefaults
   points: { presets: number[]; min: number; max: number }
   play_areas: { presets: PlayAreaPreset[]; custom: { min_in: number; max_in: number } }
   bots: BotOption[]
@@ -312,15 +341,32 @@ export interface GameView {
   course?: CourseLimits | null
 }
 
-/** What a setting of the maneuver tool would do (`moves.preview`). */
+/** Where the engine would leave the ship after a course: it may have been stopped short, or destroyed. */
+export interface PreviewActual {
+  base: Polygon
+  destroyed: boolean
+}
+
+/**
+ * What a setting of the maneuver tool would do (`moves.preview`).
+ *
+ * Legal: `reason` is null, `option_index` names the course among the decision's options, and `planned`, `tool`
+ * and `actual` are all there. Not legal: `reason` says which rule it breaks, `option_index` and `actual` are
+ * null and `differs` is false; `planned` and `tool` are still there when the course can be drawn (too many
+ * clicks, the tool over the ship's end position), and null and empty when it cannot (the wrong number of
+ * joints, no course asked).
+ */
 export interface PreviewResult {
   legal: boolean
   reason: string | null
   option_index: number | null
+  /** Where the tool alone would put the ship. */
   planned: Polygon | null
+  /** One rectangle per segment of the tool; empty at speed 0 and when it cannot be drawn. */
   tool: Polygon[]
-  /** Where the engine would leave the ship; only when legal. */
-  actual: Polygon | null
+  /** Only when legal. */
+  actual: PreviewActual | null
+  /** Whether the engine leaves the ship somewhere other than `planned`. */
   differs: boolean
 }
 
@@ -375,6 +421,9 @@ export type ServerMessage =
   | { type: 'thinking'; player: PlayerIndex | null }
   | { type: 'preview'; result: PreviewResult }
   | { type: 'error'; message: string }
+
+/** The server message of one `type`. */
+export type ServerMessageOf<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>
 
 export type ClientMessage =
   | { type: 'set_bot'; seat: PlayerIndex; bot: string; faction: string }

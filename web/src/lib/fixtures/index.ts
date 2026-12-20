@@ -1,0 +1,20 @@
+// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:
+//   ARMADA_WRITE_FIXTURES=1 .venv/bin/pytest -q tests/web/test_fixtures.py
+// For tests only: the page itself must not import these.
+export { default as catalog } from './catalog'
+export { default as ended } from './ended'
+export { default as error } from './error'
+export { default as gameCourse } from './game-course'
+export { default as gameDecision } from './game-decision'
+export { default as gameHidden } from './game-hidden'
+export { default as gameOpponent } from './game-opponent'
+export { default as gameOver } from './game-over'
+export { default as lobbyFleets } from './lobby-fleets'
+export { default as lobbyOpen } from './lobby-open'
+export { default as lobbyWithBot } from './lobby-with-bot'
+export { default as options } from './options'
+export { default as previewIllegal } from './preview-illegal'
+export { default as previewLegal } from './preview-legal'
+export { default as setup } from './setup'
+export { default as summary } from './summary'
+export { default as thinking } from './thinking'

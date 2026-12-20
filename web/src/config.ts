@@ -31,7 +31,8 @@ export const INCHES_PER_FOOT = 12
 
 /**
  * Waits before each attempt to connect again after the live connection drops, in order;
- * the last one repeats. A connection that opens starts the list from the top again.
+ * the last one repeats. The list starts from the top again once the server has sent something
+ * (an open alone is not enough: the server accepts a socket before it knows it can serve the seat).
  */
 export const RECONNECT_DELAYS_MS: readonly number[] = [500, 1000, 2000, 5000, 10000]
 

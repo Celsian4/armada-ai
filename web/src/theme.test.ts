@@ -9,6 +9,7 @@ import { MOTION_TOKENS } from './config'
 const theme = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'theme.css'), 'utf8')
 
 const MIN_TEXT_CONTRAST = 4.5 // WCAG AA for normal text
+const MIN_EDGE_CONTRAST = 3 // WCAG AA for the parts of a control that must be seen (non-text contrast)
 const [normal, reduced] = theme.split('@media (prefers-reduced-motion: reduce)')
 
 function token(name: string, css = normal): string {
@@ -34,6 +35,7 @@ const TEXT_COLOURS = [
   '--color-text',
   '--color-text-muted',
   '--color-accent',
+  '--color-accent-bright',
   '--color-empire',
   '--color-rebels',
   '--color-maneuver',
@@ -53,8 +55,8 @@ describe('theme', () => {
     expect(contrast('--color-on-accent', '--color-accent-bright')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
   })
 
-  it('edges that must be seen stand out from every surface (3:1 for parts of controls)', () => {
-    for (const surface of SURFACES) expect(contrast('--color-line-strong', surface)).toBeGreaterThanOrEqual(3)
+  it('edges that must be seen stand out from every surface', () => {
+    for (const surface of SURFACES) expect(contrast('--color-line-strong', surface)).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
   })
 
   it('reduced motion zeroes every duration token', () => {

@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
 import { connect } from './connection'
-import { FakeSocket, installFakeSocket, removeFakeSocket } from './testing'
-import type { GameView, Lobby, Summary } from './types'
+import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
+import { gameDecision, gameOver, lobbyOpen, previewIllegal, summary } from './fixtures'
+import type { GameView, Lobby, PendingDecision } from './types'
 
-const gameView = { answered: 3, you: 0, seats: ['human', 'beginner'], scene: { round: 2 } } as unknown as GameView
-const lobbyAt = (stage: Lobby['stage']) => ({ passcode: 'ABC234', stage, seats: [] }) as unknown as Lobby
-const someSummary = { finished: true, winner: 1 } as unknown as Summary
+// What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
+const gameView: GameView = gameDecision.view
+const overView: GameView = gameOver.view
+const lobbyAt = (stage: Lobby['stage']): Lobby => ({ ...lobbyOpen.lobby, stage })
+const someSummary = summary.summary
 
 beforeEach(installFakeSocket)
 afterEach(removeFakeSocket)
@@ -43,18 +46,20 @@ describe('connect', () => {
     socket.receive({ type: 'thinking', player: 1 })
     expect(get(connection.lobby)).toEqual(lobbyAt('playing'))
     expect(get(connection.thinking)).toBe(1)
-    const waitingOn = (player: number) =>
-      ({ ...gameView, scene: { pending: { type: 'decision', player } } }) as unknown as GameView
+    const decision = gameView.scene.pending as PendingDecision
+    const waitingOn = (player: number): GameView => ({
+      ...gameView,
+      scene: { ...gameView.scene, pending: { ...decision, player } },
+    })
     socket.receive({ type: 'game', view: waitingOn(1) })
     expect(get(connection.thinking)).toBe(1) // the bot has more to answer: no flicker between its answers
     socket.receive({ type: 'game', view: waitingOn(0) })
     expect(get(connection.thinking)).toBeNull() // the view now waits on someone else
     socket.receive({ type: 'thinking', player: 1 })
-    socket.receive({ type: 'game', view: gameView }) // nothing pending (the game is over)
+    socket.receive({ type: 'game', view: overView }) // nothing pending (the game is over)
     expect(get(connection.thinking)).toBeNull()
-    const result = { legal: false, reason: 'no', option_index: null, planned: null, tool: [], actual: null, differs: false }
-    socket.receive({ type: 'preview', result })
-    expect(get(connection.preview)).toEqual(result)
+    socket.receive(previewIllegal)
+    expect(get(connection.preview)).toEqual(previewIllegal.result)
   })
 
   it('an error message sets lastError, and clearError forgets it', () => {
@@ -146,23 +151,45 @@ describe('connect', () => {
     expect(FakeSocket.instances).toHaveLength(2)
   })
 
-  it('uses the configured delays in order, repeats the last, and starts over after an open', () => {
+  /** Drop the newest socket again and again and check that each new attempt waits the next delay of `expected`. */
+  function expectDelays(expected: number[], beforeEachDrop: () => void = () => {}): void {
+    for (const [attempt, delay] of expected.entries()) {
+      const sockets = FakeSocket.instances.length
+      beforeEachDrop()
+      FakeSocket.last.drop()
+      vi.advanceTimersByTime(delay - 1)
+      expect(FakeSocket.instances, `before delay ${attempt}`).toHaveLength(sockets)
+      vi.advanceTimersByTime(1)
+      expect(FakeSocket.instances, `after delay ${attempt}`).toHaveLength(sockets + 1)
+    }
+  }
+  const allDelays = [...RECONNECT_DELAYS_MS, ...Array(2).fill(RECONNECT_DELAYS_MS.at(-1))]
+
+  it('uses the configured delays in order, repeats the last, and starts over once the server has spoken', () => {
     connect('ABC234', 't')
     FakeSocket.last.open()
-    const extra = 2
-    const expected = [...RECONNECT_DELAYS_MS, ...Array(extra).fill(RECONNECT_DELAYS_MS.at(-1))]
-    for (const [attempt, delay] of expected.entries()) {
-      FakeSocket.last.drop() // each new socket fails without ever opening
-      vi.advanceTimersByTime(delay - 1)
-      expect(FakeSocket.instances, `before delay ${attempt}`).toHaveLength(attempt + 1)
-      vi.advanceTimersByTime(1)
-      expect(FakeSocket.instances, `after delay ${attempt}`).toHaveLength(attempt + 2)
-    }
-    const before = FakeSocket.instances.length
+    expectDelays(allDelays) // each new socket fails without ever opening
     FakeSocket.last.open()
-    FakeSocket.last.drop()
-    vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
-    expect(FakeSocket.instances).toHaveLength(before + 1)
+    FakeSocket.last.receive(lobbyOpen)
+    expectDelays([RECONNECT_DELAYS_MS[0]])
+  })
+
+  it('a server that accepts the socket and closes it without a word is not asked any faster', () => {
+    // The server accepts before it knows it can build the seat's state: an open alone is no success.
+    const connection = connect('ABC234', 't')
+    expectDelays(allDelays, () => {
+      FakeSocket.last.open()
+      expect(get(connection.status)).toBe('open')
+    })
+  })
+
+  it('anything the server sends counts as it speaking, even what the page cannot read', () => {
+    connect('ABC234', 't')
+    FakeSocket.last.open()
+    expectDelays(RECONNECT_DELAYS_MS.slice(0, 2))
+    FakeSocket.last.open()
+    FakeSocket.last.receive(JSON.stringify({ type: 'from_the_future' }))
+    expectDelays([RECONNECT_DELAYS_MS[0]])
   })
 
   it('a close with the no-seat code does not reconnect and tells the caller', () => {
