@@ -50,6 +50,12 @@ describe('theme', () => {
     },
   )
 
+  it('names written straight on the table are readable on it and on an obstacle', () => {
+    for (const surface of ['--color-table', '--color-obstacle']) {
+      expect(contrast('--color-text-muted', surface)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
+    }
+  })
+
   it('text on accent controls is readable', () => {
     expect(contrast('--color-on-accent', '--color-accent')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
     expect(contrast('--color-on-accent', '--color-accent-bright')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)

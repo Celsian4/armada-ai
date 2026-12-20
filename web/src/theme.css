@@ -95,6 +95,24 @@
   --ship-deck-opacity: 0.16; /* how much lighter each deck is than what it lies on */
   --ship-recess-opacity: 0.8;
   --ship-line-opacity: 0.5;
+  /* ---- the table (PlayArea): drawn in the server's millimetres, so every line width is a screen length ---- */
+  --color-table: #0a1322; /* the play area itself, darker than the page; text over it sits on a --color-ground chip */
+  --color-grid: #16213a; /* a grid line */
+  --color-grid-strong: #22304d; /* every foot */
+  --color-obstacle: #22304d;
+  --color-obstacle-line: #5b6c8c;
+  --table-line-width: 1.5px; /* base outlines, obstacles, deployment lines */
+  --table-line-width-thin: 0.8px; /* hull zone lines, the grid */
+  --table-dash: 5 4; /* a ghost's outline, a deployment line */
+  --table-dash-wide: 2 6; /* a ghost that is not wholly in its zone, and debris */
+  --table-zone-opacity: 0.1; /* the fill of the zone you may place in */
+  --table-base-opacity: 0.16; /* a base's tint of its side's colour */
+  --table-ghost-opacity: 0.55; /* the drawing of a ship that is not placed yet */
+  --table-label-width: 9rem; /* the widest a ship's name gets over the table */
+  --table-chip-opacity: 0.85; /* the ground under a label over the table */
+  --table-above: 13rem; /* what a table screen shows above and below the table: the table gets the rest of the window's height */
+  --table-min-height: 16rem;
+  --side-mark-size: 0.625rem; /* the shape that marks whose a ship is */
   --status-mark-size: 0.625rem;
   --status-mark-closed-turn: 45deg; /* a square stood on its corner: the mark of a closed connection */
 

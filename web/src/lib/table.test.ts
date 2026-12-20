@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest'
+
+import { catalog, gameDecision, setup as setupMessage } from './fixtures'
+import {
+  baseAt,
+  baseSize,
+  clientToTable,
+  fromSvg,
+  gridLines,
+  poseOf,
+  screenStepToTable,
+  svgTransform,
+  tableView,
+  toPercent,
+  toSvg,
+  withinBounds,
+  wrapDegrees,
+} from './table'
+import type { Point } from './types'
+
+const SETUP = setupMessage.setup
+const AREA = SETUP.play_area
+const W = AREA.width_mm
+const D = AREA.depth_mm
+const close = (got: Point, want: Point) => {
+  expect(got[0]).toBeCloseTo(want[0], 6)
+  expect(got[1]).toBeCloseTo(want[1], 6)
+}
+
+describe('the table on the screen', () => {
+  it('takes the size of the setup message and of the game scene', () => {
+    expect(tableView(AREA)).toMatchObject({ width: W, depth: D })
+    const scene = gameDecision.view.scene.play_area
+    expect(tableView(scene)).toMatchObject({ width: scene.width, depth: scene.depth })
+  })
+
+  it("puts each player's own deployment zone at the bottom of the screen", () => {
+    for (const player of [0, 1]) {
+      const view = tableView(AREA, player)
+      const own = SETUP.zones[player].map((p) => toSvg(view, p)[1])
+      const other = SETUP.zones[1 - player].map((p) => toSvg(view, p)[1])
+      expect(Math.max(...own)).toBeCloseTo(D) // the SVG's y grows downward: its largest is the bottom
+      expect(Math.min(...other)).toBeCloseTo(0)
+    }
+  })
+
+  it('shows the table from above to both players, never mirrored', () => {
+    for (const player of [0, 1, null]) {
+      const { matrix: m } = tableView(AREA, player)
+      // The table's y is up and the screen's is down, so a true view from above turns the hand over once.
+      expect(m.a * m.d - m.b * m.c).toBe(-1)
+    }
+    // Player 1's left is player 0's right.
+    close(toSvg(tableView(AREA, 0), [10, 20]), [10, D - 20])
+    close(toSvg(tableView(AREA, 1), [10, 20]), [W - 10, 20])
+    expect(tableView(AREA, null).matrix).toEqual(tableView(AREA, 0).matrix)
+  })
+
+  it('writes the same map for the SVG group, for HTML over it, and back', () => {
+    for (const player of [0, 1]) {
+      const view = tableView({ width_mm: 1800, depth_mm: 900 }, player)
+      const point: Point = [450, 90]
+      const [sx, sy] = toSvg(view, point)
+      const { a, b, c, d, e, f } = view.matrix
+      expect(svgTransform(view)).toBe(`matrix(${a} ${b} ${c} ${d} ${e} ${f})`)
+      expect(toPercent(view, point)).toEqual({ left: `${(sx / 1800) * 100}%`, top: `${(sy / 900) * 100}%` })
+      close(fromSvg(view, [sx, sy]), point)
+    }
+    expect(toPercent(tableView({ width_mm: 1800, depth_mm: 900 }, 0), [450, 90])).toEqual({ left: '25%', top: '90%' })
+    expect(toPercent(tableView({ width_mm: 1800, depth_mm: 900 }, 1), [450, 90])).toEqual({ left: '75%', top: '10%' })
+  })
+
+  it('finds the pointer on the table through the SVG\'s screen matrix', () => {
+    // The SVG drawn at half size, its corner 40 px from the left and 100 px from the top of the window.
+    const screen = { a: 0.5, b: 0, c: 0, d: 0.5, e: 40, f: 100 }
+    const view = tableView({ width_mm: 1000, depth_mm: 800 }, 0)
+    close(clientToTable(view, screen, 40, 100)!, [0, 800]) // the top left of the screen is the far left corner
+    close(clientToTable(view, screen, 40 + 150, 100 + 350)!, [300, 100])
+    close(clientToTable(tableView({ width_mm: 1000, depth_mm: 800 }, 1), screen, 40 + 150, 100 + 350)!, [700, 700])
+  })
+
+  it('has no pointer position without a usable matrix', () => {
+    const view = tableView(AREA, 0)
+    expect(clientToTable(view, null, 1, 1)).toBeNull()
+    expect(clientToTable(view, undefined, 1, 1)).toBeNull()
+    expect(clientToTable(view, { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }, 1, 1)).toBeNull()
+  })
+
+  it('turns a step on the screen into a step on the table for each seat', () => {
+    close(screenStepToTable(tableView(AREA, 0), 10, 0), [10, 0])
+    close(screenStepToTable(tableView(AREA, 0), 0, 10), [0, 10])
+    close(screenStepToTable(tableView(AREA, 1), 10, 0), [-10, 0])
+    close(screenStepToTable(tableView(AREA, 1), 0, 10), [0, -10])
+  })
+})
+
+describe('shapes', () => {
+  it('reads a pose from a setup ship and from a scene ship', () => {
+    const placed = SETUP.ships[0]
+    expect(poseOf(placed)).toEqual({ x: placed.x, y: placed.y, headingDeg: placed.heading_deg })
+    const ship = gameDecision.view.scene.ships[0]
+    const pose = poseOf(ship)
+    expect([pose.x, pose.y]).toEqual([ship.pose[0], ship.pose[1]])
+    expect(pose.headingDeg).toBeCloseTo((ship.pose[2] * 180) / Math.PI)
+  })
+
+  it("builds a base where the server's own outline of the ship is", () => {
+    const placed = SETUP.ships[0]
+    const [width, length] = catalog.cards.find((card) => card.id === placed.card_id)!.base_mm
+    const mine = baseAt(poseOf(placed), width, length)
+    for (const corner of placed.base) {
+      expect(mine.some(([x, y]) => Math.hypot(x - corner[0], y - corner[1]) < 1e-6)).toBe(true)
+    }
+    expect(mine).toHaveLength(placed.base.length)
+  })
+
+  it("measures a base along and across its ship's heading", () => {
+    for (const ship of [...SETUP.ships, ...gameDecision.view.scene.ships]) {
+      const [width, length] = catalog.cards.find((card) => card.id === ship.card_id)!.base_mm
+      const size = baseSize(ship.base, poseOf(ship).headingDeg)
+      expect(size.width).toBeCloseTo(width, 6)
+      expect(size.length).toBeCloseTo(length, 6)
+    }
+  })
+
+  it('knows a shape inside a zone from one that sticks out', () => {
+    const zone = SETUP.zones[0]
+    expect(withinBounds(baseAt({ x: 400, y: 90, headingDeg: 90 }, 63, 102), zone)).toBe(true)
+    expect(withinBounds(baseAt({ x: 400, y: 160, headingDeg: 90 }, 63, 102), zone)).toBe(false)
+  })
+
+  it('spaces grid lines from the origin and leaves the edges out', () => {
+    expect(gridLines(300, 100)).toEqual([{ at: 100, index: 1 }, { at: 200, index: 2 }])
+    expect(gridLines(914.4, 76.2).map((line) => line.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(gridLines(300, 0)).toEqual([])
+  })
+
+  it('keeps a heading between -180 and 180', () => {
+    expect(wrapDegrees(190)).toBe(-170)
+    expect(wrapDegrees(-190)).toBe(170)
+    expect(wrapDegrees(180)).toBe(180)
+    expect(wrapDegrees(-180)).toBe(180)
+    expect(wrapDegrees(90)).toBe(90)
+  })
+})

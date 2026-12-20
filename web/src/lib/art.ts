@@ -207,6 +207,12 @@ const ART: Record<string, ShipArt> = {
   },
 }
 
+/**
+ * For a ship nobody has drawn yet, on the table: an arrowhead in the ship's box that shows which
+ * end of the bare base is the front.
+ */
+export const BOW_MARK: string = line([-12, -14], [0, -34], [12, -14])
+
 /** Which hull a card is: the start of its id (as the rules data names cards) to a key of the art. */
 const HULL_OF_CARD: [prefix: string, hull: string][] = [
   ['victory-', 'victory'],

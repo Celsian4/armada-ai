@@ -65,6 +65,36 @@ export const SIDE_TONES: Readonly<Record<string, 'empire' | 'rebels'>> = {
 /** Unit conversion, for naming a play area as players do ("3 × 3 ft"). */
 export const INCHES_PER_FOOT = 12
 
+/** Unit conversion: the server's table is in millimetres, and players measure it in feet. */
+export const MM_PER_INCH = 25.4
+
+/**
+ * The table's grid, in the game's own terms: tables are measured in whole feet (3 × 3, 6 × 3) and the
+ * range ruler is one foot long, so a grid line every quarter foot divides every table evenly, and
+ * every fourth line (drawn heavier) is one ruler's length from the last.
+ */
+export const TABLE_GRID = { linesPerFoot: 4 } as const
+
+/**
+ * Placing a ship during setup: how far one press moves or turns its ghost. The fine steps go with
+ * Shift held. (Millimetres of the table and degrees; the server takes any pose and decides.)
+ */
+export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1 } as const
+
+/**
+ * The keys that steer the ghost while the table has focus (`KeyboardEvent.key`, letters in lower
+ * case). The arrows move it as the player sees the table.
+ */
+export const SETUP_KEYS = {
+  rotateLeft: 'q',
+  rotateRight: 'e',
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  place: 'Enter',
+} as const
+
 /**
  * Waits before each attempt to connect again after the live connection drops, in order;
  * the last one repeats. The list starts from the top again once the server has sent something

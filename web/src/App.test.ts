@@ -44,7 +44,7 @@ describe('App', () => {
     const expected: [Stage, string][] = [
       ['lobby', 'Game lobby'],
       ['fleets', 'Build your fleet'],
-      ['setup', 'Setup'],
+      ['setup', 'Deploy your fleet'],
       ['playing', 'Game table'],
       ['finished', 'After the battle'],
       ['ended_by_update', 'Game ended'],
