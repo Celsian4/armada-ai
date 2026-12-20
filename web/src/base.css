@@ -102,13 +102,12 @@ textarea {
   );
 }
 
-/* A small upper-case caption: field names, panel titles, statuses. */
+/* A small caption: field names, panel titles, statuses. */
 .label {
   font-family: var(--font-display);
   font-size: var(--text-xs);
   font-weight: var(--weight-display);
   letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
   color: var(--color-text-muted);
 }
 

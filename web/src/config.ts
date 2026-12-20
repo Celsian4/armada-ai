@@ -14,6 +14,22 @@ export const WS_PATH = '/ws'
 export const SEAT_STORAGE_KEY = 'armada.seat'
 
 /**
+ * localStorage key of the games played from this browser (`RecentGame[]`, newest first), for the
+ * home screen's list, and how many of them are kept.
+ */
+export const RECENT_GAMES_STORAGE_KEY = 'armada.recent'
+export const RECENT_GAMES_MAX = 8
+
+/** localStorage key of the display name last used, so it need not be typed again. */
+export const PLAYER_NAME_STORAGE_KEY = 'armada.name'
+
+/** The invite link's query parameter: `/?join=PASSCODE` opens the home screen with the passcode filled in. */
+export const INVITE_PARAM = 'join'
+
+/** Unit conversion, for naming a play area as players do ("3 × 3 ft"). */
+export const INCHES_PER_FOOT = 12
+
+/**
  * Waits before each attempt to connect again after the live connection drops, in order;
  * the last one repeats. A connection that opens starts the list from the top again.
  */
@@ -51,6 +67,7 @@ export const TEXT = {
   badAnswer: 'The game server gave an answer this page does not understand. Try again.',
   seatGone: 'Your seat in that game is no longer there. Join again with the passcode.',
   messageTooBig: 'That message was too large for the server.',
+  notSent: 'That was not sent: this page is not connected to the game server right now.',
   status: {
     connecting: 'Connecting',
     open: 'Connected',

@@ -8,7 +8,14 @@ import { enter, leave } from './lib/session'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from './lib/testing'
 import type { Lobby, Stage } from './lib/types'
 
-const lobbyAt = (stage: Stage) => ({ passcode: 'ABC234', stage, seats: [] }) as unknown as Lobby
+const lobbyAt = (stage: Stage): Lobby => ({
+  passcode: 'ABC234',
+  stage,
+  settings: { ruleset: 'rules', points_limit: 0, play_area: 'table' },
+  seats: [],
+  is_host: false,
+  problems: [],
+})
 const heading = () => screen.getByRole('heading', { level: 1 }).textContent
 
 beforeEach(() => {
@@ -35,7 +42,7 @@ describe('App', () => {
     await tick()
     expect(screen.getByRole('status').textContent).toContain(TEXT.status.open)
     const expected: [Stage, string][] = [
-      ['lobby', 'Lobby'],
+      ['lobby', 'Game lobby'],
       ['fleets', 'Fleets'],
       ['setup', 'Setup'],
       ['playing', 'Game table'],

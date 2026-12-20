@@ -39,7 +39,6 @@
     font-size: var(--text-sm);
     font-weight: var(--weight-display-strong);
     letter-spacing: var(--tracking-label);
-    text-transform: uppercase;
   }
 
   .small {

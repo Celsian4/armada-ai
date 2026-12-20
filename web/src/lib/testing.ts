@@ -1,7 +1,10 @@
-/** A stand-in for the browser's WebSocket in tests: records what is sent and lets a test play the server. */
+/** Stand-ins for the server in tests: the browser's WebSocket (records what is sent and lets a test play the
+ * server) and the HTTP API. */
+import { tick } from 'svelte'
 import { vi } from 'vitest'
 
-import type { ServerMessage } from './types'
+import { API_PATH } from '../config'
+import type { Catalog, Options, ServerMessage } from './types'
 
 export class FakeSocket {
   static instances: FakeSocket[] = []
@@ -56,4 +59,87 @@ export function removeFakeSocket(): void {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   localStorage.clear()
+}
+
+// ---- the HTTP API, played by a test ----
+
+/** What a test's server offers for a new game: small and unlike the real settings, so nothing can pass by a literal. */
+export const OPTIONS: Options = {
+  rulesets: [
+    { id: 'rules-a', title: 'Rules A' },
+    { id: 'rules-b', title: 'Rules B' },
+  ],
+  default_ruleset: 'rules-b',
+  points: { presets: [150, 300], min: 90, max: 700 },
+  play_areas: {
+    presets: [
+      { name: 'small', width_in: 36, length_in: 36 },
+      { name: 'wide', width_in: 72, length_in: 36 },
+    ],
+    custom: { min_in: 30, max_in: 80 },
+  },
+  bots: [
+    { name: 'drifter', styles: [] },
+    {
+      name: 'cadet',
+      styles: [
+        { name: 'cadet@careful', style: 'careful', label: 'Careful' },
+        { name: 'cadet@bold', style: 'bold', label: 'Bold' },
+      ],
+    },
+  ],
+  name_max_chars: 12,
+  passcode_length: 6,
+  passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
+}
+
+export const CATALOG: Catalog = {
+  cards: [],
+  fleet_rules: {
+    'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'] },
+    'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'] },
+  },
+}
+
+export interface ApiAnswer {
+  status: number
+  body: unknown
+}
+
+/** What the page asked the test's server: the path under the API and the JSON it sent (null for a GET). */
+export interface ApiRequest {
+  path: string
+  body: unknown
+}
+
+/**
+ * Use a stand-in for the server's HTTP API. `answers` maps a path under the API (`/lobbies`) to
+ * its answer; `/options` and `/catalog` answer with `OPTIONS` and `CATALOG` unless given.
+ * Returns the requests made so far, in order.
+ */
+export function installFakeApi(answers: Record<string, ApiAnswer | ((body: unknown) => ApiAnswer)> = {}): ApiRequest[] {
+  const all: Record<string, ApiAnswer | ((body: unknown) => ApiAnswer)> = {
+    '/options': { status: 200, body: OPTIONS },
+    '/catalog': { status: 200, body: CATALOG },
+    ...answers,
+  }
+  const requests: ApiRequest[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.slice(API_PATH.length)
+      const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+      requests.push({ path, body })
+      const found = all[path] ?? { status: 404, body: { error: 'There is nothing at this address.' } }
+      const { status, body: answer } = typeof found === 'function' ? found(body) : found
+      return new Response(JSON.stringify(answer), { status, headers: { 'Content-Type': 'application/json' } })
+    }),
+  )
+  return requests
+}
+
+/** Let answers that are already on their way (promises, a rendered update) arrive. */
+export async function settle(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0)
+  await tick()
 }

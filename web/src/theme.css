@@ -42,8 +42,9 @@
   --text-2xl: 2.5rem;
   --leading-tight: 1.15; /* headings */
   --leading-body: 1.5;
-  --tracking-label: 0.08em; /* upper-case labels and buttons */
+  --tracking-label: 0.04em; /* captions and buttons */
   --tracking-title: 0.04em;
+  --tracking-code: 0.16em; /* a passcode, so its characters read one by one */
 
   /* ---- spacing scale ---- */
   --space-1: 0.25rem;
@@ -66,6 +67,10 @@
   --control-height-small: 2rem;
   --content-width: 72rem; /* the widest a screen's content grows */
   --content-width-narrow: 34rem; /* a single column of text or a form */
+  --column-main-min: 30rem; /* a screen's main column: narrower than this and the side column goes below it */
+  --column-side-min: 18rem; /* a side column, and a seat's card */
+  --field-width-short: 8rem; /* an input for a number */
+  --mark-size: 0.5rem; /* the mark of the chosen one in a group of choices */
   --opacity-disabled: 0.45;
   --status-mark-size: 0.625rem;
 

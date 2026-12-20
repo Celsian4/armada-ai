@@ -4,12 +4,14 @@
  * The seat (`{passcode, token}`) is kept in localStorage so a reload, or coming back later, rejoins
  * the game. `resume()` runs once when the page loads; `enter(seat)` after creating or joining a
  * game; `leave()` to go back to the home screen. When the server says the seat no longer exists
- * the seat is forgotten and the page goes home, with `notice` saying why.
+ * the seat is forgotten (also in the list of recent games) and the page goes home, with `notice`
+ * saying why.
  */
 import { type Readable, get, writable } from 'svelte/store'
 
 import { SEAT_STORAGE_KEY, TEXT } from '../config'
 import { type Connection, connect } from './connection'
+import { forgetGame } from './recent'
 import type { Seat } from './types'
 
 const seatStore = writable<Seat | null>(null)
@@ -61,6 +63,7 @@ export function enter(value: Seat): void {
     onNoSeat: () => {
       if (get(connectionStore) !== live) return
       const why = get(live.ended) ?? TEXT.seatGone
+      forgetGame(held.passcode) // the home screen's list must not offer a seat that is gone
       leave()
       notice.set(why)
     },
