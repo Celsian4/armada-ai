@@ -11,9 +11,9 @@ from armada.data.config import load_measurements
 from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, catalog, check_fleet, fleet_rules
-from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage, join,
-                              new_lobby, normalise_passcode, play_area, rejoin, remove_player, set_bot, set_fleet,
-                              set_ready)
+from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage, clear_ready,
+                              join, new_lobby, normalise_passcode, play_area, rejoin, remove_player, set_bot,
+                              set_fleet, set_ready)
 
 
 LONE_SURROGATE = "\ud800"  # text JSON can carry that cannot be encoded as UTF-8
@@ -297,6 +297,30 @@ def test_setting_fleet_clears_ready(settings, cfg, rng, rules):
     assert lobby.seats[HOST_SEAT].ready
     set_fleet(lobby, host, faction, _legal_fleet(lobby, faction), cfg)
     assert not lobby.seats[HOST_SEAT].ready
+
+
+def test_clear_ready_clears_people_and_leaves_bots_ready(settings, cfg, rng, rules, bot_name):
+    people, host, guest = _two_players(settings, cfg, rng)
+    for token, faction in zip((host, guest), rules.factions):
+        set_fleet(people, token, faction, _legal_fleet(people, faction), cfg)
+        set_ready(people, token, True)
+    assert all(seat.ready for seat in people.seats)
+    fleets = [seat.fleet for seat in people.seats]
+    stage = people.stage
+    clear_ready(people)
+    assert not any(seat.ready for seat in people.seats)
+    assert [seat.fleet for seat in people.seats] == fleets and people.stage is stage  # nothing else changes
+
+    with_bot, host = new_lobby(settings, "Carter", cfg, rng)
+    set_bot(with_bot, host, GUEST_SEAT, bot_name, rules.factions[GUEST_SEAT])
+    set_fleet(with_bot, host, rules.factions[HOST_SEAT], _legal_fleet(with_bot, rules.factions[HOST_SEAT]), cfg)
+    set_ready(with_bot, host, True)
+    clear_ready(with_bot)
+    assert [seat.ready for seat in with_bot.seats] == [False, True]
+
+    waiting, _ = new_lobby(settings, "Carter", cfg, rng)
+    clear_ready(waiting)
+    assert not any(seat.ready for seat in waiting.seats)  # an empty seat is not ready
 
 
 def test_ready_must_be_true_or_false(settings, cfg, rng, rules):

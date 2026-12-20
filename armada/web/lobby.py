@@ -285,6 +285,12 @@ def set_ready(lobby: Lobby, token: str, ready: bool) -> None:
     _advance(lobby)
 
 
+def clear_ready(lobby: Lobby) -> None:
+    """Nobody has said they are ready: people say so again (as before a rematch); a bot always is."""
+    for seat in lobby.seats:
+        seat.ready = seat.bot is not None
+
+
 def _require_host(lobby: Lobby, token: object, refusal: str) -> None:
     if _seat_of(lobby, token) != HOST_SEAT:
         raise LobbyError(refusal)

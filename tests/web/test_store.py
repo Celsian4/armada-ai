@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import stat
 
 import pytest
 
@@ -18,11 +19,15 @@ from armada.web.lobby import (GUEST_SEAT, Lobby, Settings, Stage, join, new_lobb
                               set_ready)
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState, auto_place, start_setup, to_scenario
-from armada.web.store import LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE, TEMP_SUFFIX, Loaded, Store
+from armada.web.store import (FILE_MODE, FOLDER_MODE, LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE,
+                              SUMMARY_FILE, TEMP_SUFFIX, Loaded, Store)
 
 SEED = 3
 BOT = "random"
 NOT_PASSCODES = ["", "..", "../AB", "AB/CD", "AB CD", ".", "AB.CD", "a\\b", "AB\x00"]
+SUMMARY = {"winner": 0, "scores": [120, 45], "rounds": [{"round": 1, "damage": [3, 1]}]}  # the store does not
+# look inside a summary: any JSON object stands for the hub's
+NOT_SUMMARIES = ["", "{", "[]", "null", '"text"', "3", "\ufffd\x00"]
 
 
 @pytest.fixture
@@ -115,6 +120,17 @@ def _folder(store: Store, lobby: Lobby):
     return store.root / lobby.passcode
 
 
+def _finished_lobby(cfg, store: Store, seed: int = SEED, summary: bool = True) -> tuple[Lobby, GameRoom]:
+    """A game played to its end against a bot and saved as the hub saves it, with or without its summary."""
+    lobby, setup, room = _playing_lobby(cfg, seed, bot=BOT)
+    _play(room)
+    lobby.stage = Stage.FINISHED
+    _save(store, lobby, setup, room)
+    if summary:
+        store.save_summary(lobby.passcode, SUMMARY)
+    return lobby, room
+
+
 # ---- round trips ----
 
 def test_nothing_saved_loads_nothing(store):
@@ -175,6 +191,90 @@ def test_playing_with_a_finished_record_loads_as_finished(cfg, store):
     assert _only(store).lobby.stage is Stage.FINISHED  # the corrected stage was saved
 
 
+def test_finished_game_loads_with_its_saved_summary(cfg, store):
+    lobby, room = _finished_lobby(cfg, store)
+    back = _only(store)
+    assert back.lobby == lobby and back.problem is None
+    assert back.room.record() == room.record() and back.summary == SUMMARY
+
+
+def test_finished_game_with_no_saved_summary_loads_without_one(cfg, store):
+    lobby, room = _finished_lobby(cfg, store, summary=False)
+    back = _only(store)
+    assert back.lobby == lobby and back.room.over and back.summary is None and back.problem is None
+
+
+def test_summary_is_only_returned_for_a_finished_game(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    _save(store, lobby, setup, room)
+    store.save_summary(lobby.passcode, SUMMARY)  # not something the hub does: a game in play has no summary
+    assert _only(store).summary is None
+
+
+def test_playing_with_a_finished_record_loads_with_its_saved_summary(cfg, store):
+    """The server stopped after the summary was saved but before the lobby's stage was."""
+    lobby, setup, room = _playing_lobby(cfg, bot=BOT)
+    _play(room)
+    _save(store, lobby, setup, room)
+    store.save_summary(lobby.passcode, SUMMARY)
+    back = _only(store)
+    assert back.lobby.stage is Stage.FINISHED and back.room.over and back.summary == SUMMARY
+    assert back.problem is None
+
+
+def test_saving_a_summary_again_replaces_it(cfg, store):
+    lobby, _ = _finished_lobby(cfg, store)
+    newer = {**SUMMARY, "winner": 1}
+    store.save_summary(lobby.passcode, newer)
+    assert _only(store).summary == newer
+
+
+def test_rematch_drops_the_old_game(cfg, store):
+    """A stop between "the rematch's lobby saved as playing" and its first game save must not bring the
+    previous game back as the new one's result."""
+    lobby, _ = _finished_lobby(cfg, store)
+    folder = _folder(store, lobby)
+    lobby.stage = Stage.FLEETS
+    store.save_lobby(lobby, None)
+    assert [p.name for p in folder.iterdir()] == [LOBBY_FILE]
+    back = _only(store)
+    assert back.lobby.stage is Stage.FLEETS and back.room is None and back.summary is None
+
+    lobby.stage = Stage.PLAYING
+    store.save_lobby(lobby, None)
+    back = _assert_ended(store, lobby)  # as any game in play with no record: not the old finished game
+    assert back.summary is None
+
+
+@pytest.mark.parametrize("stage", [Stage.LOBBY, Stage.FLEETS])
+def test_lobby_saved_before_setup_has_no_game_files(cfg, store, stage):
+    lobby, _ = _finished_lobby(cfg, store)
+    lobby.stage = stage
+    store.save_lobby(lobby, None)
+    assert [p.name for p in _folder(store, lobby).iterdir()] == [LOBBY_FILE]
+
+
+def test_game_files_left_by_a_stop_during_a_rematch_are_removed_on_load(cfg, store):
+    """The rematch's lobby was saved, and the server stopped before the old game's files were removed."""
+    lobby, room = _finished_lobby(cfg, store)
+    lobby.stage = Stage.FLEETS
+    store.save_lobby(lobby, None)
+    store.save_game(lobby.passcode, room.record(), room.scenario_text)  # the old files, as if never removed
+    store.save_summary(lobby.passcode, SUMMARY)
+    back = _only(store)
+    assert back.lobby == lobby and back.room is None and back.summary is None and back.problem is None
+    assert [p.name for p in _folder(store, lobby).iterdir()] == [LOBBY_FILE]
+
+
+@pytest.mark.parametrize("stage", [Stage.SETUP, Stage.PLAYING, Stage.FINISHED, Stage.ENDED_BY_UPDATE])
+def test_saving_a_lobby_from_setup_on_keeps_the_game_files(cfg, store, stage):
+    lobby, _ = _finished_lobby(cfg, store)
+    before = sorted(p.name for p in _folder(store, lobby).iterdir())
+    lobby.stage = stage
+    store.save_lobby(lobby, None)
+    assert sorted(p.name for p in _folder(store, lobby).iterdir()) == before
+
+
 def test_rematch_drops_the_old_setup(cfg, store):
     lobby, setup = _setup_lobby(cfg)
     store.save_lobby(lobby, setup)
@@ -197,6 +297,7 @@ def test_delete(cfg, store):
     kept, _ = _lobby(cfg, seed=2)
     _save(store, gone)
     _save(store, kept)
+    store.save_summary(gone.passcode, SUMMARY)
     store.delete(gone.passcode)
     store.delete(gone.passcode)  # nothing left to delete: no error
     assert not _folder(store, gone).exists()
@@ -214,6 +315,8 @@ def test_passcode_that_is_not_a_plain_name_is_refused(cfg, store, tmp_path, bad)
         store.save_lobby(lobby, setup)
     with pytest.raises(ValueError):
         store.save_game(bad, room.record(), room.scenario_text)
+    with pytest.raises(ValueError):
+        store.save_summary(bad, SUMMARY)
     with pytest.raises(ValueError):
         store.delete(bad)
     assert sorted(tmp_path.rglob("*")) == before  # nothing was written or removed anywhere
@@ -256,7 +359,23 @@ def test_atomic_write_leaves_old_file_on_crash(cfg, store, monkeypatch):
         patched.setattr(os, "replace", crash)
         with pytest.raises(OSError):
             store.save_lobby(lobby, None)
+    assert [p.name for p in _folder(store, lobby).iterdir()] == [LOBBY_FILE]  # the temp file is gone too
     assert _only(store).lobby == saved
+
+
+def test_failed_summary_write_leaves_the_old_summary(cfg, store, monkeypatch):
+    lobby, _ = _finished_lobby(cfg, store)
+    before = sorted(p.name for p in _folder(store, lobby).iterdir())
+
+    def crash(src, dst):
+        raise OSError("the disk went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", crash)
+        with pytest.raises(OSError):
+            store.save_summary(lobby.passcode, {**SUMMARY, "winner": 1})
+    assert sorted(p.name for p in _folder(store, lobby).iterdir()) == before
+    assert _only(store).summary == SUMMARY
 
 
 def test_temp_files_left_by_a_crash_are_cleaned_up_on_load(cfg, store):
@@ -274,6 +393,45 @@ def test_a_save_leaves_only_the_named_files(cfg, store):
     _save(store, lobby, setup, room)
     assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
         [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE])
+    store.save_summary(lobby.passcode, SUMMARY)
+    assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
+        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, SUMMARY_FILE])
+
+
+# ---- only the server's user can read what is saved (lobby.json holds the seat tokens) ----
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+def test_saved_files_and_folders_are_owner_only(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    old_mask = os.umask(0)  # so the modes seen are the store's own, not the test runner's mask
+    try:
+        _save(store, lobby, setup, room)
+        store.save_summary(lobby.passcode, SUMMARY)
+        _save(store, lobby, setup, room)  # saving over a file keeps it owner-only
+    finally:
+        os.umask(old_mask)
+    folder = _folder(store, lobby)
+    assert stat.S_IMODE(folder.stat().st_mode) == FOLDER_MODE
+    files = sorted(folder.iterdir())
+    assert len(files) == 5
+    for path in files:
+        assert stat.S_IMODE(path.stat().st_mode) == FILE_MODE, path.name
+    for mode in (FOLDER_MODE, FILE_MODE):
+        assert mode & (stat.S_IRWXG | stat.S_IRWXO) == 0  # nothing for the group or anyone else
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+def test_folder_made_by_a_summary_or_game_save_is_owner_only(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    other, _ = _lobby(cfg, seed=SEED + 1)
+    old_mask = os.umask(0)
+    try:
+        store.save_game(lobby.passcode, room.record(), room.scenario_text)
+        store.save_summary(other.passcode, SUMMARY)
+    finally:
+        os.umask(old_mask)
+    for made in (lobby, other):
+        assert stat.S_IMODE(_folder(store, made).stat().st_mode) == FOLDER_MODE
 
 
 # ---- files that cannot be used ----
@@ -333,6 +491,125 @@ def test_corrupt_scenario_marks_game_ended(cfg, store):
     _assert_ended(store, lobby)
 
 
+def _assert_kept_finished(store: Store, lobby: Lobby) -> None:
+    for _ in range(2):  # nothing is saved back, so the second load agrees with the first
+        back = _only(store)
+        assert back.lobby == lobby and back.lobby.stage is Stage.FINISHED
+        assert back.room is None and back.summary == SUMMARY
+        assert back.problem and lobby.passcode in back.problem and "replayed" in back.problem
+
+
+def test_finished_game_keeps_its_summary_when_the_ruleset_changes(cfg, store):
+    lobby, _ = _finished_lobby(cfg, store)
+    _edit_record(store, lobby, ruleset_hash="the hash of older rules")
+    _assert_kept_finished(store, lobby)
+
+
+@pytest.mark.parametrize("missing", [RECORD_FILE, SCENARIO_FILE])
+def test_finished_game_keeps_its_summary_when_a_game_file_is_gone(cfg, store, missing):
+    lobby, _ = _finished_lobby(cfg, store)
+    (_folder(store, lobby) / missing).unlink()
+    _assert_kept_finished(store, lobby)
+
+
+def test_finished_game_with_no_summary_is_ended_when_the_ruleset_changes(cfg, store):
+    lobby, _ = _finished_lobby(cfg, store, summary=False)
+    _edit_record(store, lobby, ruleset_hash="the hash of older rules")
+    back = _assert_ended(store, lobby)
+    assert back.summary is None
+
+
+@pytest.mark.parametrize("text", NOT_SUMMARIES)
+def test_damaged_summary_is_treated_as_absent(cfg, store, text):
+    lobby, room = _finished_lobby(cfg, store)
+    (_folder(store, lobby) / SUMMARY_FILE).write_text(text, encoding="utf-8")
+    back = _only(store)  # the game still replays: the hub works the summary out again
+    assert back.lobby == lobby and back.room.record() == room.record()
+    assert back.summary is None and back.problem is None
+
+    _edit_record(store, lobby, ruleset_hash="the hash of older rules")
+    back = _assert_ended(store, lobby)  # and with no game either, there is nothing left to show
+    assert back.summary is None
+
+
+def test_summary_that_is_a_folder_is_treated_as_absent(cfg, store):
+    lobby, _ = _finished_lobby(cfg, store, summary=False)
+    (_folder(store, lobby) / SUMMARY_FILE).mkdir()
+    back = _only(store)
+    assert back.room.over and back.summary is None and back.problem is None
+
+
+def test_game_in_play_is_ended_by_a_changed_ruleset_even_with_a_summary(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    _save(store, lobby, setup, room)
+    store.save_summary(lobby.passcode, SUMMARY)
+    _edit_record(store, lobby, ruleset_hash="the hash of older rules")
+    back = _assert_ended(store, lobby)
+    assert back.summary is None
+
+
+def test_problem_says_the_game_could_not_be_read_back_and_why(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    _save(store, lobby, setup, room)
+    (_folder(store, lobby) / RECORD_FILE).unlink()
+    problem = _only(store).problem
+    assert "could not be read back" in problem and "FileNotFoundError" in problem
+    assert "after an update" not in problem  # a missing file is not an update
+
+
+# ---- disk errors while loading ----
+
+def test_temp_folder_that_cannot_be_removed_is_reported_not_raised(cfg, store):
+    good, _ = _lobby(cfg, seed=1)
+    odd, _ = _lobby(cfg, seed=2)
+    _save(store, good)
+    _save(store, odd)
+    stuck = _folder(store, odd) / ("x" + TEMP_SUFFIX)
+    stuck.mkdir()  # not a file: it cannot be unlinked
+    loaded, problems = Store(store.root).load_all()
+    assert sorted(entry.lobby.passcode for entry in loaded) == sorted([good.passcode, odd.passcode])
+    assert all(entry.problem is None for entry in loaded)
+    assert len(problems) == 1 and odd.passcode in problems[0]
+    assert stuck.exists()
+
+
+def test_stage_that_cannot_be_saved_back_is_reported_not_raised(cfg, store, monkeypatch):
+    good, _ = _lobby(cfg, seed=1)
+    lobby, setup = _setup_lobby(cfg, seed=2)
+    _save(store, good)
+    _save(store, lobby, setup)
+    (_folder(store, lobby) / SETUP_FILE).unlink()
+
+    def crash(src, dst):
+        raise PermissionError("the folder is read-only")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", crash)
+        loaded, problems = Store(store.root).load_all()
+    assert problems == []
+    by_code = {entry.lobby.passcode: entry for entry in loaded}
+    assert by_code[good.passcode].lobby == good and by_code[good.passcode].problem is None
+    back = by_code[lobby.passcode]
+    assert back.lobby.stage is Stage.FLEETS and back.setup is None  # what the hub goes on with
+    assert "PermissionError" in back.problem and "could not be saved" in back.problem
+    assert "fleet building" in back.problem  # the first problem is still told
+
+
+def test_ended_stage_that_cannot_be_saved_back_is_reported_not_raised(cfg, store, monkeypatch):
+    lobby, setup, room = _playing_lobby(cfg)
+    _save(store, lobby, setup, room)
+    (_folder(store, lobby) / RECORD_FILE).unlink()
+
+    def crash(src, dst):
+        raise OSError("the disk is full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", crash)
+        back = _only(store)
+    assert back.lobby.stage is Stage.ENDED_BY_UPDATE and back.room is None
+    assert "could not be read back" in back.problem and "could not be saved" in back.problem
+
+
 @pytest.mark.parametrize("text", [None, "", "{", "[]", '{"ruleset": "x"}', '{"fleets": 3}'])
 def test_setup_that_cannot_be_read_goes_back_to_fleets(cfg, store, text):
     lobby, setup = _setup_lobby(cfg)
@@ -343,6 +620,7 @@ def test_setup_that_cannot_be_read_goes_back_to_fleets(cfg, store, text):
     assert back.lobby.stage is Stage.FLEETS and back.setup is None and back.room is None
     assert back.problem and lobby.passcode in back.problem
     assert [seat.fleet for seat in back.lobby.seats] == [seat.fleet for seat in lobby.seats]
+    assert not any(seat.ready for seat in back.lobby.seats)  # people say again when they are ready
     again = _only(store)  # saved as it was loaded: no second problem
     assert again.lobby == back.lobby and again.problem is None
 
@@ -408,6 +686,8 @@ def test_prune_keeps_newest_finished(cfg, store):
     unfinished = [waiting, building, placing, playing]
     for lobby in (*ended, waiting, building):
         _save(store, lobby)
+        if lobby.stage is Stage.FINISHED:
+            store.save_summary(lobby.passcode, SUMMARY)
     _save(store, placing, setup)
     _save(store, playing, played_setup, room)
     for age, lobby in enumerate(unfinished):  # the unfinished games are the oldest of all

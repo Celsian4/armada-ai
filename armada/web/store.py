@@ -1,17 +1,22 @@
 """The store: lobbies, setup tables and games saved in the data dir, and read back when the server starts.
 
 Each lobby has a folder named by its passcode, ``<root>/<passcode>/``, holding ``lobby.json``
-(``Lobby.to_storage()``, seat tokens included), ``setup.json`` (``SetupState.to_storage()``) and, once the game
-has started, ``scenario.toml`` and ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game).
-The hub saves after every change, so a restart or a deploy loses nothing but the answer being made.
+(``Lobby.to_storage()``, seat tokens included), ``setup.json`` (``SetupState.to_storage()``), once the game
+has started ``scenario.toml`` and ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game),
+and once it has finished ``summary.json`` (the summary the players were shown). The hub saves after every
+change, so a restart or a deploy loses nothing but the answer being made. A lobby saved back before setup (a
+rematch) has the files of its last game removed, so they are never taken for the next game's.
 
 A file is written whole to a temp file beside it, flushed to the disk, and then renamed over the old one: a
-reader (or a crash) sees the old file or the new one, never half of one.
+reader (or a crash) sees the old file or the new one, never half of one. Lobby folders and the files in them
+are made for the server's user alone, because ``lobby.json`` holds the seat tokens.
 
 Reloading never fails on what it finds. A lobby folder that cannot be read at all is left where it is and
-reported. A setup table that cannot be read sends its lobby back to fleet building. A game that cannot be
-rebuilt (the rules changed under it in a deploy, or its files are damaged) is marked ended by an update; that
-stage is saved, so it stays ended.
+reported. A setup table that cannot be read sends its lobby back to fleet building. A game in play that cannot
+be rebuilt (the rules changed under it in a deploy, or its files are damaged) is marked ended by an update; that
+stage is saved, so it stays ended. A finished game that cannot be rebuilt stays finished when its summary was
+saved: the players keep their result, though the game can no longer be replayed. A summary that cannot be read
+counts as not saved. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
 
 The store has no locks: the hub calls it for one lobby at a time.
 """
@@ -26,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from armada.engine.records import GameRecord
-from armada.web.lobby import Lobby, Stage
+from armada.web.lobby import Lobby, Stage, clear_ready
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState
 
@@ -34,11 +39,15 @@ LOBBY_FILE = "lobby.json"
 SETUP_FILE = "setup.json"
 SCENARIO_FILE = "scenario.toml"
 RECORD_FILE = "record.json"
+SUMMARY_FILE = "summary.json"
 TEMP_SUFFIX = ".tmp"  # a file being written; one left behind by a crash is removed on load
 ENCODING = "utf-8"
+FOLDER_MODE = 0o700  # a lobby's folder: the server's user only
+FILE_MODE = 0o600  # a saved file: the server's user only (``lobby.json`` holds the seat tokens)
 
 _BEFORE_SETUP = (Stage.LOBBY, Stage.FLEETS)  # no setup table yet (or no longer, after a rematch)
 _WITH_GAME = (Stage.PLAYING, Stage.FINISHED)  # the game's files are read back
+_GAME_FILES = (RECORD_FILE, SCENARIO_FILE, SUMMARY_FILE)  # of one game; the next game must not find them
 _ENDED = (Stage.FINISHED, Stage.ENDED_BY_UPDATE)  # games ``prune_finished`` may delete
 
 
@@ -49,7 +58,8 @@ class Loaded:
     lobby: Lobby
     setup: SetupState | None  # the table, while the lobby is in setup
     room: GameRoom | None  # the game, while it is being played or is finished
-    problem: str | None  # what could not be read back, as a sentence; the lobby's stage already reflects it
+    problem: str | None  # what went wrong, as sentences for the log; the lobby's stage already reflects it
+    summary: dict[str, Any] | None = None  # the saved summary of a finished game; None when there is none
 
 
 def _is_folder_name(passcode: object) -> bool:
@@ -75,7 +85,8 @@ def _write(path: Path, text: str) -> None:
     """Replace ``path`` with ``text`` in one step; if anything fails, ``path`` is as it was."""
     temp = path.with_name(path.name + TEMP_SUFFIX)
     try:
-        with open(temp, "w", encoding=ENCODING) as out:
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE), "w",
+                       encoding=ENCODING) as out:
             out.write(text)
             out.flush()
             os.fsync(out.fileno())
@@ -88,6 +99,20 @@ def _write(path: Path, text: str) -> None:
 
 def _read(path: Path) -> str:
     return path.read_text(encoding=ENCODING)
+
+
+def _read_summary(folder: Path) -> dict[str, Any] | None:
+    """The summary saved in ``folder``; None when there is none or it cannot be read."""
+    try:
+        data: Any = json.loads(_read(folder / SUMMARY_FILE))
+    except Exception:  # missing, or damaged in whatever way
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _remove_game_files(folder: Path) -> None:
+    for name in _GAME_FILES:
+        (folder / name).unlink(missing_ok=True)
 
 
 def _why(error: Exception) -> str:
@@ -110,6 +135,13 @@ class Store:
             raise ValueError(f"a passcode is letters and digits only, got {passcode!r}")
         return self._root / passcode
 
+    def _made_folder(self, passcode: str) -> Path:
+        """The lobby's folder, made if it is not there yet."""
+        folder = self._folder(passcode)
+        self._root.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(mode=FOLDER_MODE, exist_ok=True)
+        return folder
+
     def _lobby_folders(self) -> list[Path]:
         if not self._root.is_dir():
             return []
@@ -120,23 +152,29 @@ class Store:
     def save_lobby(self, lobby: Lobby, setup: SetupState | None) -> None:
         """Save the lobby and, when given, its setup table.
 
-        With no table, one saved earlier is removed while the lobby is back before setup (a rematch), and
-        kept otherwise.
+        While the lobby is back before setup (a rematch), what was saved of its last game is removed: the
+        table (unless one is given), the record, the scenario and the summary. From setup on they are kept.
+        The lobby is written first, so a stop in between leaves files nobody reads, which the next load removes.
         """
-        folder = self._folder(lobby.passcode)
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = self._made_folder(lobby.passcode)
         if setup is not None:
             _write(folder / SETUP_FILE, json.dumps(setup.to_storage()))
-        elif lobby.stage in _BEFORE_SETUP:
-            (folder / SETUP_FILE).unlink(missing_ok=True)
         _write(folder / LOBBY_FILE, json.dumps(lobby.to_storage()))
+        if lobby.stage in _BEFORE_SETUP:
+            if setup is None:
+                (folder / SETUP_FILE).unlink(missing_ok=True)
+            _remove_game_files(folder)
 
     def save_game(self, passcode: str, record: GameRecord, scenario_text: str) -> None:
         """Save a game as it stands: its record, and the scenario the record is played on."""
-        folder = self._folder(passcode)
-        folder.mkdir(parents=True, exist_ok=True)
+        folder = self._made_folder(passcode)
         _write(folder / SCENARIO_FILE, scenario_text)
         _write(folder / RECORD_FILE, record.to_json())
+
+    def save_summary(self, passcode: str, summary: dict[str, Any]) -> None:
+        """Save the summary of a finished game, so its players keep their result even when a later update
+        means the game can no longer be replayed. The hub calls this once, when the game finishes."""
+        _write(self._made_folder(passcode) / SUMMARY_FILE, json.dumps(summary))
 
     def delete(self, passcode: str) -> None:
         """Remove everything saved for a lobby; nothing happens when nothing is saved."""
@@ -147,15 +185,21 @@ class Store:
     # ---- loading ----
 
     def load_all(self) -> tuple[list[Loaded], list[str]]:
-        """Every saved lobby, and a sentence for each lobby folder that could not be read at all.
+        """Every saved lobby, and sentences for the log about lobby folders: one for each that could not be
+        read at all (its lobby is not among those returned), or that could not be tidied (its lobby is).
 
-        Never raises for what the files hold: see the module docstring for what becomes of each kind of damage.
+        Never raises for what a lobby's folder holds or for a disk error in it: see the module docstring for
+        what becomes of each kind of damage.
         """
         loaded: list[Loaded] = []
         problems: list[str] = []
         for folder in self._lobby_folders():
-            for stale in folder.glob(f"*{TEMP_SUFFIX}"):
-                stale.unlink(missing_ok=True)
+            try:
+                for stale in folder.glob(f"*{TEMP_SUFFIX}"):
+                    stale.unlink(missing_ok=True)
+            except OSError as error:
+                problems.append(f"A half-written file in the folder of lobby {folder.name} could not be removed "
+                                f"({_why(error)}).")
             try:
                 lobby = _read_lobby(folder)
             except Exception as error:  # whatever a damaged file raises: the other lobbies must still load
@@ -170,6 +214,7 @@ class Store:
         setup: SetupState | None = None
         room: GameRoom | None = None
         problem: str | None = None
+        summary: dict[str, Any] | None = None
         if stage is Stage.SETUP:
             try:
                 setup = SetupState.from_storage(json.loads(_read(folder / SETUP_FILE)))
@@ -177,21 +222,35 @@ class Store:
                 problem = (f"The setup of game {lobby.passcode} could not be read back ({_why(error)}), "
                            "so the game has gone back to fleet building.")
                 lobby.stage = Stage.FLEETS
-                for seat in lobby.seats:  # people say they are ready again, which starts a new setup
-                    seat.ready = seat.ready and seat.token is None
+                clear_ready(lobby)  # people say they are ready again, which starts a new setup
         elif stage in _WITH_GAME:
             try:
                 room = GameRoom.from_record(GameRecord.from_json(_read(folder / RECORD_FILE)),
                                             _read(folder / SCENARIO_FILE))
             except Exception as error:  # changed rules or answers that no longer fit (ValueError), damaged files
-                problem = f"Game {lobby.passcode} could not be continued after an update ({_why(error)})."
-                lobby.stage = Stage.ENDED_BY_UPDATE
+                summary = _read_summary(folder) if stage is Stage.FINISHED else None
+                if summary is not None:  # the players keep their result
+                    problem = (f"The finished game {lobby.passcode} can no longer be replayed ({_why(error)}); "
+                               "its saved summary is still shown.")
+                else:
+                    problem = (f"The saved game {lobby.passcode} could not be read back ({_why(error)}), "
+                               "so it has been ended.")
+                    lobby.stage = Stage.ENDED_BY_UPDATE
             else:
                 if stage is Stage.PLAYING and room.over:  # stopped between saving the last answer and the stage
                     lobby.stage = Stage.FINISHED
-        if lobby.stage is not stage:
-            self.save_lobby(lobby, None)
-        return Loaded(lobby, setup, room, problem)
+                if lobby.stage is Stage.FINISHED:
+                    summary = _read_summary(folder)
+        try:
+            if lobby.stage is not stage:
+                self.save_lobby(lobby, None)
+            elif stage in _BEFORE_SETUP:  # left by a stop between a rematch's lobby save and its tidying
+                _remove_game_files(folder)
+        except OSError as error:
+            unsaved = (f"What changed for lobby {lobby.passcode} on loading could not be saved ({_why(error)}), "
+                       "so the next start will find it as this one did.")
+            problem = unsaved if problem is None else f"{problem} {unsaved}"
+        return Loaded(lobby, setup, room, problem, summary)
 
     # ---- old games ----
 
