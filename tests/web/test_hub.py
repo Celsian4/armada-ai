@@ -14,10 +14,12 @@ from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
 from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, fleet_rules
-from armada.web.hub import (SECONDS_PER_MINUTE, TOO_MANY_ATTEMPTS, Hub, HubError, NotFound, RateLimited)
+from armada.web import hub as hub_module
+from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub,
+                            HubError, NotFound, RateLimited)
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, LobbyError, Stage
 from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
-from armada.web.store import RECORD_FILE, Store
+from armada.web.store import LOBBY_FILE, RECORD_FILE, SUMMARY_FILE, Store
 
 BOT = "random"
 SEED = 11
@@ -250,6 +252,29 @@ def test_join_rate_limited(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
+def test_create_rate_limited(cfg, tmp_path, pool):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        for _ in range(cfg.create_attempts_per_minute - 1):
+            await hub.create(settings(cfg), "Carter", "maker")
+        with pytest.raises(HubError):
+            await hub.create("not settings", "Carter", "maker")  # a refused attempt counts too
+        with pytest.raises(RateLimited, match=TOO_MANY_GAMES):
+            await hub.create(settings(cfg), "Carter", "maker")
+        assert TOO_MANY_GAMES != TOO_MANY_ATTEMPTS and TOO_MANY_GAMES.endswith(", wait a minute")
+        assert len(Store(tmp_path / "data").load_all()[0]) == cfg.create_attempts_per_minute - 1
+        await hub.create(settings(cfg), "Sam", "someone else")  # limits are per address
+        passcode = (await hub.create(settings(cfg), "Sam"))["passcode"]  # and no address is never limited
+        for _ in range(cfg.create_attempts_per_minute + 1):
+            await hub.create(settings(cfg), "Sam", None)
+        await hub.join(passcode, "Alex", "maker")  # joining is counted apart from making
+        clock.now += SECONDS_PER_MINUTE
+        await hub.create(settings(cfg), "Carter", "maker")
+
+    asyncio.run(go())
+
+
 def test_remove_player(cfg, tmp_path, pool):
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
@@ -417,6 +442,120 @@ def test_malformed_messages_answered_with_error(cfg, tmp_path, pool):
             assert clients[GUEST_SEAT].messages == [], message
         lobby = Store(tmp_path / "data").load_all()[0][0].lobby
         assert lobby.stage is Stage.FLEETS and not any(seat.fleet or seat.ready for seat in lobby.seats)
+
+    asyncio.run(go())
+
+
+async def refused_quietly(hub: Hub, passcode: str, token: str, sender: Client, other: Client, message) -> None:
+    """``message`` gets its sender one error and nobody anything else."""
+    sender.clear()
+    other.clear()
+    await hub.handle(passcode, token, message)
+    assert [m["type"] for m in sender.messages] == ["error"] and sender.messages[0]["message"], message
+    assert sender.messages[0]["message"] != SERVER_FAULT, message  # refused, not a fault of the server's
+    assert other.messages == [], message
+
+
+def test_malformed_messages_during_setup(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        table = clients[0].last("setup")
+        placer = table["setup"]["to_place"]  # their messages get past "it is not your turn"
+        speed = table["setup"]["next"]["speeds"][0]
+        bad = [
+            {"type": "place", "x": 10**400, "y": 2, "heading_deg": 0, "speed": speed},
+            {"type": "place", "x": 1e308, "y": -1e308, "heading_deg": 1e308, "speed": speed},
+            {"type": "place", "x": -5, "y": -5, "heading_deg": 0, "speed": speed},
+            {"type": "place", "x": 1, "y": 2, "heading_deg": 0, "speed": 10**6},
+            {"type": "place", "x": 1, "y": 2, "heading_deg": 0, "speed": -1},
+            {"type": "place", "x": 1, "y": 2, "heading_deg": 0, "speed": True},
+            {"type": "place", "x": None, "y": 2, "heading_deg": 0, "speed": speed},
+            {"type": "auto_place", "seed": 3, "extra": [1]},  # unknown fields are ignored: this one places
+            fleet_message(cfg, placer),
+            {"type": "ready", "ready": False},
+            {"type": "answer", "option": 0, "answered": 0},
+            {"type": "preview", "clicks": [0], "side": None},
+            {"type": "rematch"},
+            {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT, "faction": factions(cfg)[GUEST_SEAT]},
+        ]
+        for message in bad:
+            if message["type"] == "auto_place":
+                continue
+            await refused_quietly(hub, passcode, tokens[placer], clients[placer], clients[1 - placer], message)
+            # and from the player whose turn it is not
+            await refused_quietly(hub, passcode, tokens[1 - placer], clients[1 - placer], clients[placer], message)
+        loaded = Store(tmp_path / "data").load_all()[0][0]
+        assert loaded.lobby.stage is Stage.SETUP and loaded.setup.to_json() == table["setup"]  # nothing changed
+        await hub.handle(passcode, tokens[placer], {"type": "auto_place", "seed": 3, "extra": [1]})
+        assert len(clients[0].last("setup")["setup"]["ships"]) == 1  # and the table still works
+
+    asyncio.run(go())
+
+
+def test_malformed_messages_during_play(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+
+        async def all_refused(bad: list) -> None:
+            decider, before = room.waiting_on, room.answered
+            for message in bad:
+                for seat in (decider, 1 - decider):
+                    await refused_quietly(hub, passcode, tokens[seat], clients[seat], clients[1 - seat], message)
+            assert room.answered == before and room.waiting_on == decider
+
+        now = room.answered
+        await all_refused([
+            {"type": "answer", "option": 10**6, "answered": now},
+            {"type": "answer", "option": -1, "answered": now},
+            {"type": "answer", "option": 10**400, "answered": now},
+            {"type": "answer", "option": 0, "answered": now + 1},
+            {"type": "answer", "option": 0, "answered": -1},
+            {"type": "answer", "option": 0.0, "answered": now},
+            {"type": "answer", "option": True, "answered": now},
+            {"type": "course", "clicks": [0], "side": "left", "answered": now},  # no course is being set
+            {"type": "preview", "clicks": [0], "side": "left"},
+            {"type": "place", "x": 1, "y": 2, "heading_deg": 0, "speed": 2},
+            {"type": "auto_place"},
+            {"type": "ready", "ready": True},
+            fleet_message(cfg, HOST_SEAT),
+            {"type": "rematch"},
+        ])
+        pick = random.Random(SEED)
+        while "course" not in room.view(room.waiting_on):
+            await hub.handle(passcode, tokens[room.waiting_on],
+                             {"type": "answer", "option": pick.randrange(len(options(room.view(room.waiting_on)))),
+                              "answered": room.answered})
+        now, joints = room.answered, len(room.view(room.waiting_on)["course"]["max_clicks"])
+        await all_refused([
+            {"type": "course", "clicks": [[0]] * joints, "side": None, "answered": now},
+            {"type": "course", "clicks": ["0"] * joints, "side": None, "answered": now},
+            {"type": "course", "clicks": [None] * joints, "side": None, "answered": now},
+            {"type": "course", "clicks": [10**6] * joints, "side": None, "answered": now},
+            {"type": "course", "clicks": [0] * (joints + 1), "side": None, "answered": now},
+            {"type": "course", "clicks": [0] * 10**4, "side": None, "answered": now},
+            {"type": "course", "clicks": [0] * joints, "side": "sideways", "answered": now},
+            {"type": "course", "clicks": [0] * joints, "side": None, "answered": now + 1},
+            {"type": "course", "clicks": [0] * joints, "side": None, "answered": -1},
+            {"type": "course", "clicks": [0] * joints, "side": None, "answered": 1.5},
+        ])
+        decider = room.waiting_on
+        for message in ({"type": "preview", "clicks": [{"a": 1}] * joints, "side": None},
+                        {"type": "preview", "clicks": [10**6] * joints, "side": None},
+                        {"type": "preview", "clicks": [0] * joints, "side": "sideways"},
+                        {"type": "preview", "clicks": [], "side": None}):
+            clients[decider].clear()
+            clients[1 - decider].clear()
+            await hub.handle(passcode, tokens[decider], message)
+            got = clients[decider].messages  # refused, or answered as a course that is not legal: never a fault
+            assert len(got) == 1 and got[0]["type"] in ("error", "preview"), message
+            assert got[0].get("message") != SERVER_FAULT and not got[0].get("result", {}).get("legal"), message
+            assert clients[1 - decider].messages == [] and room.answered == now
 
     asyncio.run(go())
 
@@ -744,7 +883,7 @@ def test_game_ended_by_update(cfg, tmp_path, pool, caplog):
 
 # ---- the end of a game ----
 
-def test_finished_sends_summary(cfg, tmp_path, pool):
+def test_finished_sends_summary(cfg, tmp_path, pool, monkeypatch):
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
         passcode, token, client = await person_and_bot(hub, cfg)
@@ -767,12 +906,100 @@ def test_finished_sends_summary(cfg, tmp_path, pool):
 
     passcode, token, expected = asyncio.run(go())
 
+    assert json.loads((tmp_path / "data" / passcode / SUMMARY_FILE).read_text()) == json.loads(json.dumps(expected))
+
+    def worked_out_again(*args, **kw):
+        raise AssertionError("the saved summary is the one shown")
+
+    monkeypatch.setattr(hub_module, "summary", worked_out_again)
+
     async def restarted():
         hub = new_hub(cfg, tmp_path, pool)
         await hub.start()
         client = await connected(hub, passcode, token)
         assert [m["type"] for m in client.messages] == ["lobby", "game", "summary"]
         assert client.last("summary")["summary"] == json.loads(json.dumps(expected))
+
+    asyncio.run(restarted())
+
+
+def test_summary_is_saved_before_the_lobby_is_finished(cfg, tmp_path, pool, monkeypatch):
+    saved: list[str] = []
+    save_summary, save_lobby = Store.save_summary, Store.save_lobby
+
+    def watched_summary(store, passcode, summary):
+        saved.append("summary")
+        save_summary(store, passcode, summary)
+
+    def watched_lobby(store, lobby, setup):
+        saved.append(f"lobby {lobby.stage.value}")
+        save_lobby(store, lobby, setup)
+
+    monkeypatch.setattr(Store, "save_summary", watched_summary)
+    monkeypatch.setattr(Store, "save_lobby", watched_lobby)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        assert saved.count("summary") == 1  # worked out and saved once
+        assert saved.index("summary") < saved.index(f"lobby {Stage.FINISHED.value}")
+
+    asyncio.run(go())
+
+
+def test_finished_game_that_cannot_be_replayed_keeps_its_summary(cfg, tmp_path, pool):
+    async def plays():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        return passcode, token, client.last("summary")
+
+    passcode, token, shown = asyncio.run(plays())
+    (tmp_path / "data" / passcode / RECORD_FILE).write_text("not a record")  # as after a change of the rules
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        assert hub.room(passcode) is None
+        client = await connected(hub, passcode, token)
+        assert [m["type"] for m in client.messages] == ["lobby", "summary"]  # no game to show, only its result
+        assert client.last("lobby")["lobby"]["stage"] == Stage.FINISHED and client.last("summary") == shown
+        await hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": 0})
+        assert client.messages[-1]["type"] == "error"
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert client.messages[-1]["type"] == "lobby" and client.last("lobby")["lobby"]["stage"] == Stage.FLEETS
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await hub.idle()
+        assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING
+
+    asyncio.run(restarted())
+
+
+def test_start_finishes_a_game_that_stopped_before_its_lobby_was_saved_as_finished(cfg, tmp_path, pool):
+    async def plays():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        return passcode, token, client.last("summary")
+
+    passcode, token, shown = asyncio.run(plays())
+    folder = tmp_path / "data" / passcode
+    lobby = json.loads((folder / LOBBY_FILE).read_text())
+    (folder / LOBBY_FILE).write_text(json.dumps({**lobby, "stage": Stage.PLAYING.value}))
+    (folder / SUMMARY_FILE).unlink()  # the server stopped right after saving the last answer
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        await hub.idle()
+        assert json.loads((folder / SUMMARY_FILE).read_text()) == shown["summary"]
+        assert json.loads((folder / LOBBY_FILE).read_text())["stage"] == Stage.FINISHED.value
+        client = await connected(hub, passcode, token)
+        assert [m["type"] for m in client.messages] == ["lobby", "game", "summary"]
+        assert client.last("summary") == shown
 
     asyncio.run(restarted())
 
@@ -809,3 +1036,271 @@ def test_rematch(cfg, tmp_path, pool):
         assert client.last("game")["view"]["answered"] == hub.room(passcode).answered
 
     asyncio.run(go())
+
+
+# ---- faults and stopping ----
+
+def test_fault_after_bot_move_resends_state(cfg, tmp_path, pool, monkeypatch, caplog):
+    """The bot moved, then the save failed: the players must see the move, and not be told it did not happen."""
+    bot_move, save_game = GameRoom.bot_move, Store.save_game
+    armed, fail_next_save, failed = [], [], []
+
+    def watched(room: GameRoom) -> None:
+        bot_move(room)
+        if armed and not failed and not room.bot_to_move and not room.over:  # the decision is the person's again
+            fail_next_save.append(True)
+
+    def disk_full_once(store, *args, **kw):
+        if fail_next_save:
+            fail_next_save.clear()
+            failed.append(True)
+            raise OSError("no space left on device")
+        save_game(store, *args, **kw)
+
+    monkeypatch.setattr(GameRoom, "bot_move", watched)
+    monkeypatch.setattr(Store, "save_game", disk_full_once)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await hub.idle()
+        armed.append(True)
+        client.clear()
+        await person_plays(hub, passcode, token, until=lambda room: bool(failed))
+        assert "no space left" in caplog.text
+
+        errors = client.of("error")
+        assert len(errors) == 1 and errors[0]["message"] not in (BOT_FAULT, SERVER_FAULT)
+        assert "no space left" not in errors[0]["message"]
+        after = client.messages[client.messages.index(errors[0]) + 1:]
+        assert after[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+        view = after[-1]["view"]
+        assert view["answered"] == room.answered and view["scene"]["pending"]["player"] == HOST_SEAT
+        await hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": view["answered"]})
+        assert room.answered > view["answered"] and len(client.of("error")) == 1  # the game goes on
+        await hub.idle()
+
+    asyncio.run(go())
+
+
+def test_game_whose_end_could_not_be_saved_is_finished_when_a_player_connects(cfg, tmp_path, pool, monkeypatch):
+    save_summary = Store.save_summary
+    faults = [OSError("no space left on device")]
+
+    def disk_full_once(store, passcode, summary):
+        if faults:
+            raise faults.pop()
+        save_summary(store, passcode, summary)
+
+    monkeypatch.setattr(Store, "save_summary", disk_full_once)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await person_plays(hub, passcode, token)
+        assert not faults and not client.of("summary")
+        assert client.last("game")["view"]["answered"] == room.answered  # they do see the last move
+        client.clear()
+        back = await connected(hub, passcode, token)
+        for anyone in (client, back):  # the one who stayed learns it too
+            assert [m["type"] for m in anyone.messages] == ["lobby", "game", "summary"]
+            assert anyone.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+        loaded = Store(tmp_path / "data").load_all()[0][0]
+        assert loaded.lobby.stage is Stage.FINISHED and loaded.summary == back.last("summary")["summary"]
+
+    asyncio.run(go())
+
+
+def test_reply_never_goes_to_another_seats_connection(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        pick = random.Random(SEED)
+        while "course" not in room.view(room.waiting_on):
+            await hub.handle(passcode, tokens[room.waiting_on],
+                             {"type": "answer", "option": pick.randrange(len(options(room.view(room.waiting_on)))),
+                              "answered": room.answered})
+        decider = room.waiting_on
+        second_tab = await connected(hub, passcode, tokens[decider])
+        mine, theirs = clients[decider], clients[1 - decider]
+        ask = {"type": "preview", "clicks": [0] * len(room.view(decider)["course"]["max_clicks"]), "side": None}
+        unknown = max(c.connection for c in (*clients, second_tab)) + 1
+        for named in (theirs.connection, unknown):  # the opponent's connection, or none at all
+            for client in (mine, theirs, second_tab):
+                client.clear()
+            await hub.handle(passcode, tokens[decider], ask, connection=named)
+            assert theirs.messages == []
+            assert [m["type"] for m in mine.messages] == ["preview"] == [m["type"] for m in second_tab.messages]
+            await hub.handle(passcode, tokens[decider], {"type": "rematch"}, connection=named)  # a refusal
+            assert theirs.messages == [] and mine.messages[-1]["type"] == "error" == second_tab.messages[-1]["type"]
+        for client in (mine, theirs, second_tab):
+            client.clear()
+        await hub.handle(passcode, tokens[decider], ask, connection=second_tab.connection)
+        assert [m["type"] for m in second_tab.messages] == ["preview"] and mine.messages == [] == theirs.messages
+
+    asyncio.run(go())
+
+
+def test_connection_whose_state_cannot_be_built_is_not_registered(cfg, tmp_path, pool, monkeypatch):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        view = GameRoom.view
+
+        def broken(room: GameRoom, player: int) -> dict:
+            raise RuntimeError("the view broke")
+
+        monkeypatch.setattr(GameRoom, "view", broken)
+        late = Client()
+        with pytest.raises(RuntimeError, match="the view broke"):
+            await hub.connect(passcode, tokens[HOST_SEAT], late.send)
+        monkeypatch.setattr(GameRoom, "view", view)
+        decider = room.waiting_on
+        await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": room.answered})
+        assert clients[HOST_SEAT].messages[-1]["type"] == "game"
+        assert late.messages == []  # it was told it could not connect: it must not be sent to afterwards
+
+    asyncio.run(go())
+
+
+def test_one_seats_failing_view_does_not_stop_the_others(cfg, tmp_path, pool, monkeypatch, caplog):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        view = GameRoom.view
+        for broken_seat in PLAYERS:  # whichever is sent to first
+            def broken(room: GameRoom, player: int) -> dict:
+                if player == broken_seat:
+                    raise RuntimeError("the view broke")
+                return view(room, player)
+
+            monkeypatch.setattr(GameRoom, "view", broken)
+            for client in clients:
+                client.clear()
+            decider = room.waiting_on
+            await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": room.answered})
+            monkeypatch.setattr(GameRoom, "view", view)
+            fine = clients[1 - broken_seat]
+            assert fine.messages == [{"type": "game", "view": json.loads(json.dumps(room.view(1 - broken_seat)))}]
+            assert clients[broken_seat].messages == [{"type": "error", "message": SERVER_FAULT}]
+            assert "the view broke" in caplog.text
+
+    asyncio.run(go())
+
+
+def test_cancelled_send_still_wakes_the_bot(cfg, tmp_path, pool):
+    class Cancelling(Client):
+        cancel = False
+
+        async def send(self, message: dict) -> None:
+            if self.cancel:
+                raise asyncio.CancelledError
+            await super().send(message)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, _ = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await hub.idle()
+        client = Cancelling()
+        await hub.connect(passcode, token, client.send)
+        client.cancel = True
+        pick = random.Random(SEED)
+        while not room.bot_to_move:  # the answer that hands the decision to the bot is cut off while it is sent
+            with pytest.raises(asyncio.CancelledError):
+                await hub.handle(passcode, token, {"type": "answer", "option": pick.randrange(
+                    len(options(room.view(HOST_SEAT)))), "answered": room.answered})
+        client.cancel = False
+        await hub.idle()
+        assert not room.bot_to_move  # the bot's turn was started all the same
+
+    asyncio.run(go())
+
+
+def test_start_twice_is_refused(cfg, tmp_path, pool):
+    async def go():
+        made = await new_hub(cfg, tmp_path, pool).create(settings(cfg), "Carter")
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        client = await connected(hub, made["passcode"], made["token"])
+        with pytest.raises(RuntimeError, match="already"):
+            await hub.start()
+        await hub.handle(made["passcode"], made["token"], fleet_message(cfg, HOST_SEAT))
+        assert client.messages[-1]["type"] == "lobby" and len(client.messages) == 2  # still the same lobby
+
+    asyncio.run(go())
+
+
+def test_failing_prune_is_logged_and_start_goes_on(cfg, tmp_path, pool, monkeypatch, caplog):
+    async def go():
+        made = await new_hub(cfg, tmp_path, pool).create(settings(cfg), "Carter")
+
+        def broken(store, keep):
+            raise OSError("the disk went away")
+
+        monkeypatch.setattr(Store, "prune_finished", broken)
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        assert "the disk went away" in caplog.text
+        await connected(hub, made["passcode"], made["token"])  # the lobbies were read all the same
+
+        passcode, token, client = await person_and_bot(hub, cfg)  # nor does it spoil the end of a game
+        await person_plays(hub, passcode, token)
+        assert client.messages[-1]["type"] == "summary" and not client.of("error")
+
+    asyncio.run(go())
+
+
+def test_shutdown_waits_for_the_bot_and_starts_no_more_turns(cfg, tmp_path, monkeypatch):
+    thinking, go_on = threading.Event(), threading.Event()
+    moves: list[int] = []
+    bot_move = GameRoom.bot_move
+
+    def slow(room: GameRoom) -> None:
+        thinking.set()
+        assert go_on.wait(timeout=10)
+        bot_move(room)
+        moves.append(room.answered)
+        thinking.clear()
+
+    async def go(pool):
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        room = hub.room(passcode)
+        await hub.idle()
+        monkeypatch.setattr(GameRoom, "bot_move", slow)
+        pick = random.Random(SEED)
+
+        async def person_answers() -> None:
+            await hub.handle(passcode, token, {"type": "answer", "option": pick.randrange(
+                len(options(room.view(HOST_SEAT)))), "answered": room.answered})
+
+        while not thinking.is_set():
+            if not room.bot_to_move:
+                await person_answers()
+            await asyncio.sleep(0.001)
+        stopping = asyncio.ensure_future(hub.shutdown())
+        done, _ = await asyncio.wait([stopping], timeout=0.05)
+        assert not done and not moves  # it waits for the bot that is thinking
+        go_on.set()
+        await asyncio.wait_for(stopping, timeout=10)
+        assert len(moves) == 1 and not thinking.is_set()  # that answer ended, and was the last
+        assert Store(tmp_path / "data").load_all()[0][0].room.answered == room.answered  # and it was saved
+
+        while not room.bot_to_move:
+            await person_answers()
+        await connected(hub, passcode, token)
+        await hub.idle()
+        assert room.bot_to_move and len(moves) == 1  # no bot turn starts once the hub is stopping
+        await hub.shutdown()  # twice does no harm
+
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            asyncio.run(go(pool))
+        finally:
+            go_on.set()  # never leave the worker thread waiting

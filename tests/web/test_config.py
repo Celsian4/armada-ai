@@ -12,7 +12,8 @@ from armada.data.config import load_measurements, load_obstacles
 from armada.rulesets.loader import BUILTIN_DIR
 from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_config
 
-INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "bot_workers",
+INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "create_attempts_per_minute",
+              "bot_workers",
               "finished_games_kept", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
               "fleet_max_cards", "max_message_bytes", "ws_send_queue")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset")
@@ -174,3 +175,9 @@ def test_unknown_names_refused(tmp_path):
             load_web_config(_write(tmp_path, **{key: [*raw[key], "no_such_name"]}))
     with pytest.raises(ValueError, match="default_ruleset.*no_such_name"):
         load_web_config(_write(tmp_path, default_ruleset="no_such_name"))
+
+
+def test_making_games_is_limited_like_joining_them(tmp_path):
+    assert load_web_config().create_attempts_per_minute > 0
+    with pytest.raises(ValueError, match="create_attempts_per_minute"):
+        load_web_config(_write(tmp_path, create_attempts_per_minute=None))

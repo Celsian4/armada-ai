@@ -11,7 +11,7 @@ Routes::
 
 A refused request is answered with ``{"error": sentence}``: 400 for a request the hub refuses or that is not a
 JSON object, 404 for an unknown passcode or ``/api`` address, 413 for a body over ``max_message_bytes``, 429 for
-too many join attempts.
+too many attempts to join a game or to make one.
 
 The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
 otherwise an address of this machine (or absent: a program, not a browser). A socket for an unknown passcode or
@@ -259,10 +259,13 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         executor = ThreadPoolExecutor(cfg.bot_workers, thread_name_prefix=BOT_THREAD_PREFIX)
         try:
             hub = Hub(cfg, Store(store_root or cfg.data_dir), executor)
-            await hub.start()
-            app.state.hub = hub
-            yield
-        finally:  # a bot still thinking is asked again when the server next starts
+            try:
+                await hub.start()
+                app.state.hub = hub
+                yield
+            finally:  # the bot answer being thought out ends and is saved; no more are started
+                await hub.shutdown()
+        finally:  # a bot turn not started or not finished is taken when the server next starts
             executor.shutdown(wait=False, cancel_futures=True)
 
     async def get_options(request: Request) -> Response:
@@ -275,7 +278,7 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         body = await _json_object(request, cfg)
         if not {"name", "settings"} <= set(body):
             raise _Refused(status.HTTP_400_BAD_REQUEST, NAME_AND_SETTINGS)
-        seat = await request.app.state.hub.create(body["settings"], body["name"])
+        seat = await request.app.state.hub.create(body["settings"], body["name"], _client_address(request, cfg))
         return JSONResponse(seat, status_code=status.HTTP_201_CREATED)
 
     async def join_lobby(request: Request) -> Response:

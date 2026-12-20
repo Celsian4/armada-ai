@@ -20,14 +20,21 @@ Server messages::
 
 What a connection is sent as state depends on the stage: ``lobby`` while seats and fleets are open; ``setup``
 during setup; ``game`` while playing; ``game`` then ``summary`` when finished; ``ended`` when an update ended the
-game. A new connection, and every connection when the stage has just changed, gets ``lobby`` first.
+game. A new connection, and every connection when the stage has just changed, gets ``lobby`` first. A finished
+game that can no longer be replayed (the rules changed since) has no ``game`` message: its players get ``lobby``
+and the ``summary`` that was saved when it finished. If one seat's state cannot be built, that seat's connection
+gets ``error`` in its place and the others get theirs.
+
+The summary of a game is worked out once, when the game finishes, and saved before the lobby is saved as
+finished; after a restart the saved one is shown. A game found over while its lobby still says it is being
+played (the server stopped in between, or a save failed) is finished when the hub starts or a player connects.
 
 Errors. A message that is refused (malformed, not allowed now, not legal) is answered with ``error {message}``
-to its sender only, the connection named in ``handle`` or else all of that seat's connections; nothing a browser
-sends makes ``handle`` raise. The exceptions are for the caller to turn into an HTTP error or a closed socket:
-``NotFound`` (no such game, or the token has no seat in it; from ``join``, ``connect`` and ``handle``),
-``RateLimited`` (``join``), and plain ``HubError`` (a refused ``create`` or ``join``). Their text is a sentence
-for the player.
+to its sender only: the connection named in ``handle`` when it is one of the sender's own, or else all of that
+seat's connections; nothing a browser sends makes ``handle`` raise. The exceptions are for the caller to turn
+into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token has no seat in it; from ``join``,
+``connect`` and ``handle``), ``RateLimited`` (``join`` and ``create``), and plain ``HubError`` (a refused
+``create`` or ``join``). Their text is a sentence for the player.
 
 Order and threads. One ``asyncio.Lock`` per lobby serialises everything that reads or changes it, ``connect``
 included. Bots think in the executor, never on the event loop; the lobby's lock is held across each bot answer,
@@ -35,7 +42,9 @@ so nothing reads the room meanwhile (the room has no locks of its own). A bot's 
 ``handle`` returns once the person's change is sent, and ``idle()`` waits for the bots. The lock is released
 between a bot's answers and is fair, so a player who connects while a bot thinks waits for one answer at most.
 A bot that fails is logged and the players are told; it is asked again the next time a player sends a message
-or connects.
+or connects. When the bot's answer applied but saving or sending it failed, every player is told so and sent
+the state again, as after such a fault in ``handle``, and the bot goes on. ``shutdown()`` lets the answer being
+thought out end and starts no more.
 
 Saving is synchronous file writing on the event loop: the files are small, and the next message must not be
 handled before the last one is saved. A game is saved before its lobby is saved as ``playing``.
@@ -69,16 +78,19 @@ from armada.web.store import Store
 
 log = logging.getLogger(__name__)
 
-SECONDS_PER_MINUTE = 60.0  # unit conversion: join attempts are limited per minute
+SECONDS_PER_MINUTE = 60.0  # unit conversion: join and create attempts are limited per minute
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 TOO_MANY_ATTEMPTS = "too many attempts, wait a minute"
+TOO_MANY_GAMES = "too many new games, wait a minute"
 NO_SUCH_GAME = "There is no game with that passcode."
 NO_SEAT = "You do not have a seat in this game; join it with the passcode."
 REMOVED = "The host removed you from this game."
 ENDED_BY_UPDATE = "This game was ended by an update to the game. You can start a new one with a rematch."
 SERVER_FAULT = "Something went wrong on the server; please try again."
 BOT_FAULT = "The bot ran into a problem and has not moved; it will try again when you do something."
+AFTER_BOT_FAULT = "Something went wrong on the server after the bot moved; this is the game as it stands."
+ALREADY_STARTED = "the hub has already started"  # for the programmer, not a player
 NOT_A_MESSAGE = "That is not a message the game understands."
 BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
 NOT_IN_SETUP = "No ships are being placed right now."
@@ -99,7 +111,7 @@ class NotFound(HubError):
 
 
 class RateLimited(HubError):
-    """Too many join attempts from one address."""
+    """Too many attempts to join a game, or to make one, from one address."""
 
 
 # ---- the shapes of client messages ----
@@ -198,8 +210,8 @@ class Hub:
                  clock: Callable[[], float] = time.monotonic, rng: random.Random | None = None) -> None:
         """A hub with no lobbies yet; ``start()`` reads the saved ones.
 
-        ``executor`` is where bots think. ``clock`` (seconds) times the join limit; ``rng`` draws passcodes and
-        game seeds (seat tokens are secrets and come from the system's own source).
+        ``executor`` is where bots think. ``clock`` (seconds) times the join and create limits; ``rng`` draws
+        passcodes and game seeds (seat tokens are secrets and come from the system's own source).
         """
         self._cfg = cfg
         self._store = store
@@ -209,22 +221,38 @@ class Hub:
         self._entries: dict[str, _Entry] = {}
         self._connection_ids = itertools.count(1)
         self._join_attempts: dict[str, deque[float]] = {}
+        self._create_attempts: dict[str, deque[float]] = {}
         self._bot_tasks: set[asyncio.Task[None]] = set()
+        self._started = False
+        self._stopping = False  # after ``shutdown()``: no bot turn starts
 
     # ---- starting ----
 
     async def start(self) -> None:
         """Read the saved lobbies back and go on where they stopped: a bot whose turn it is to place a ship or
-        to answer is asked again. What could not be read back is logged; old finished games are deleted."""
-        self._store.prune_finished(self._cfg.finished_games_kept)
+        to answer is asked again, and a game that is over but was not yet saved as finished (or has no saved
+        summary) is finished. What could not be read back is logged; old finished games are deleted, and if
+        that fails it is logged and the hub starts all the same.
+
+        Once only: a second call raises ``RuntimeError`` and changes nothing (reading the lobbies again would
+        drop the connections and the games in memory).
+        """
+        if self._started:
+            raise RuntimeError(ALREADY_STARTED)
+        self._started = True
+        self._prune()
         loaded, problems = self._store.load_all()
         for problem in problems:
             log.warning("%s", problem)
         for item in loaded:
             if item.problem:
                 log.warning("%s", item.problem)
-            entry = _Entry(item.lobby, item.setup, item.room)
+            entry = _Entry(item.lobby, item.setup, item.room, item.summary)
             self._entries[item.lobby.passcode] = entry
+            try:
+                self._finish_if_over(entry)
+            except Exception:  # one lobby's fault must not keep the others from loading
+                log.exception("game %s: its end could not be saved", item.lobby.passcode)
             if entry.lobby.stage is Stage.SETUP:
                 try:
                     self._advance(entry)
@@ -236,20 +264,37 @@ class Hub:
             self._wake_bot(entry)
 
     async def idle(self) -> None:
-        """Wait until no bot is thinking or about to (for tests and a clean shutdown)."""
+        """Wait until no bot is thinking or about to (for tests; a server stops with ``shutdown()``)."""
         while self._bot_tasks:
             await asyncio.gather(*self._bot_tasks, return_exceptions=True)
 
+    async def shutdown(self) -> None:
+        """Stop the bots: from now on no bot turn starts, and this waits until the bot work that is running has
+        ended (the answer being thought out is applied, saved and sent; the rest of that bot's turn is taken
+        when the server next starts). Call it before shutting the executor down. Players' messages are still
+        handled; calling it again does no harm."""
+        self._stopping = True
+        await self.idle()
+
     def room(self, passcode: str) -> GameRoom | None:
-        """The game of a lobby, if it has one. For the server's own code and tests: a room is never sent out."""
+        """The true game of a lobby, hidden information and all, if it has one. NOT for anything that answers a
+        browser: for tests and the server's own checks only. What a player may see is ``room.view(player)``,
+        which the hub sends itself."""
         entry = self._entries.get(passcode)
         return None if entry is None else entry.room
 
     # ---- making and joining a lobby ----
 
-    async def create(self, settings: dict[str, Any], name: str) -> dict[str, str]:
+    async def create(self, settings: dict[str, Any], name: str, client_addr: str | None = None) -> dict[str, str]:
         """A new lobby with ``name`` as its host: ``{passcode, token}``. ``settings`` is ``{ruleset, points_limit,
-        play_area}`` (the ruleset may be left out for the default). ``HubError`` says what is wrong."""
+        play_area}`` (the ruleset may be left out for the default). ``HubError`` says what is wrong.
+
+        At most ``create_attempts_per_minute`` attempts per ``client_addr``, refused or not: then
+        ``RateLimited``. With no address (tests, the server's own use) there is no limit.
+        """
+        if client_addr is not None:
+            self._count_attempt(self._create_attempts, client_addr, self._cfg.create_attempts_per_minute,
+                                TOO_MANY_GAMES)
         if not isinstance(settings, dict) or not {"points_limit", "play_area"} <= set(settings):
             raise HubError(BAD_SETTINGS)
         area = settings["play_area"]
@@ -272,7 +317,7 @@ class Hub:
 
         At most ``join_attempts_per_minute`` attempts per ``client_addr``, failed or not: then ``RateLimited``.
         """
-        self._count_join_attempt(client_addr)
+        self._count_attempt(self._join_attempts, client_addr, self._cfg.join_attempts_per_minute, TOO_MANY_ATTEMPTS)
         entry = self._entry(passcode)
         async with entry.lock:
             try:
@@ -283,16 +328,18 @@ class Hub:
             await self._publish(entry, stage_changed=False)
         return {"passcode": entry.lobby.passcode, "token": token}
 
-    def _count_join_attempt(self, client_addr: str) -> None:
+    def _count_attempt(self, counted: dict[str, deque[float]], client_addr: str, limit: int, refusal: str) -> None:
+        """Count one attempt from ``client_addr`` among those ``counted`` (of one kind: joining, or making a
+        game); ``RateLimited`` with ``refusal`` when it has made ``limit`` in the last minute."""
         now = self._clock()
-        for addr, times in list(self._join_attempts.items()):  # forget attempts older than a minute
+        for addr, times in list(counted.items()):  # forget attempts older than a minute
             while times and now - times[0] >= SECONDS_PER_MINUTE:
                 times.popleft()
             if not times:
-                del self._join_attempts[addr]
-        attempts = self._join_attempts.setdefault(client_addr, deque())
-        if len(attempts) >= self._cfg.join_attempts_per_minute:
-            raise RateLimited(TOO_MANY_ATTEMPTS)
+                del counted[addr]
+        attempts = counted.setdefault(client_addr, deque())
+        if len(attempts) >= limit:
+            raise RateLimited(refusal)
         attempts.append(now)
 
     # ---- connections ----
@@ -300,19 +347,29 @@ class Hub:
     async def connect(self, passcode: str, token: str, send: Send) -> int:
         """Register a connection of the player holding ``token`` and send it the player's current state (the
         pending decision included). Returns the connection's id, for ``disconnect`` and ``handle``.
-        ``NotFound`` for an unknown passcode or token."""
+        ``NotFound`` for an unknown passcode or token. If the state cannot be built, that fault is raised and the
+        connection is not registered: nothing is sent to it later."""
         entry = self._entry(passcode)
         self._seat(entry, token)
         async with entry.lock:
             seat = self._seat(entry, token)
-            connection = next(self._connection_ids)
-            entry.connections[connection] = _Connection(seat, send)
-            messages = self._state(entry, seat, with_lobby=True)
-            room = entry.room
-            if entry.lobby.stage is Stage.PLAYING and room is not None and room.bot_to_move:
-                messages.append({"type": "thinking", "player": room.waiting_on})
-            await self._send(entry, connection, messages)
-            self._wake_bot(entry)
+            try:
+                stage = entry.lobby.stage
+                try:
+                    self._finish_if_over(entry)  # left over by a failed save: tried again for whoever comes back
+                except Exception:
+                    log.exception("game %s: its end could not be saved", entry.lobby.passcode)
+                messages = self._state(entry, seat, with_lobby=True)  # before registering: it may raise
+                room = entry.room
+                if entry.lobby.stage is Stage.PLAYING and room is not None and room.bot_to_move:
+                    messages.append({"type": "thinking", "player": room.waiting_on})
+                if entry.lobby.stage is not stage:  # the game has just been finished: the others learn it too
+                    await self._publish(entry, stage_changed=True)
+                connection = next(self._connection_ids)
+                entry.connections[connection] = _Connection(seat, send)
+                await self._send(entry, connection, messages)
+            finally:
+                self._wake_bot(entry)
         return connection
 
     def disconnect(self, passcode: str, connection: int) -> None:
@@ -329,44 +386,52 @@ class Hub:
                      connection: int | None = None) -> None:
         """Apply one message from the player holding ``token``; see the module docstring for the messages.
 
-        ``connection`` is the connection it came on: a refusal or a preview goes back to it alone (without it,
-        to all of that player's connections). ``NotFound`` for an unknown passcode or token; nothing else raises.
+        ``connection`` is the connection it came on: a refusal or a preview goes back to it alone. Without it,
+        or when it is not a connection of this player's (unknown, closed, or another seat's: an answer must
+        never reach the opponent), they go to all of this player's connections. ``NotFound`` for an unknown
+        passcode or token; nothing else raises.
         """
         entry = self._entry(passcode)
         self._seat(entry, token)
         async with entry.lock:
             seat = self._seat(entry, token)  # again: the host may have removed them while this waited
-            stage = entry.lobby.stage
-            kind, reply, refusal, resend = None, None, None, False
             try:
-                kind, fields = _checked(message)
-                reply = getattr(self, f"_on_{kind}")(entry, seat, token, **fields)
-                self._advance(entry)
-                if kind in _GAME_ANSWERS:
-                    self._game_changed(entry)
-                elif kind not in _READ_ONLY:
-                    self._save_lobby(entry)
-            except (_BadMessage, LobbyError, RoomError) as refused:
-                refusal, resend = str(refused), isinstance(refused, _BackToFleets)
-            except Exception:  # a fault of the server's, not the player's: they are told, and it is logged
-                log.exception("game %s: a %s message failed", entry.lobby.passcode, kind)
-                refusal, resend = SERVER_FAULT, True  # it may have failed half way: everyone gets the state again
-            try:
-                for removed in entry.removed:
-                    await self._send(entry, removed, [{"type": "ended", "message": REMOVED}])
-                    entry.connections.pop(removed, None)
-                entry.removed = []
-                if refusal is not None:
-                    await self._send_to(entry, seat, connection, [{"type": "error", "message": refusal}])
-                    if resend:  # back at fleet building, or a fault that may have changed something
-                        await self._publish(entry, stage_changed=True)
-                elif reply is not None:
-                    await self._send_to(entry, seat, connection, [reply])
-                else:
-                    await self._publish(entry, stage_changed=entry.lobby.stage is not stage)
+                await self._handle(entry, seat, token, message, connection)
+            finally:  # also when this is cancelled while sending: a bot whose turn it now is must be started
                 self._wake_bot(entry)
-            except Exception:
-                log.exception("game %s: sending the state failed", entry.lobby.passcode)
+
+    async def _handle(self, entry: _Entry, seat: int, token: str, message: object, connection: int | None) -> None:
+        """``handle`` with the lobby locked and the sender's seat known."""
+        stage = entry.lobby.stage
+        kind, reply, refusal, resend = None, None, None, False
+        try:
+            kind, fields = _checked(message)
+            reply = getattr(self, f"_on_{kind}")(entry, seat, token, **fields)
+            self._advance(entry)
+            if kind in _GAME_ANSWERS:
+                self._game_changed(entry)
+            elif kind not in _READ_ONLY:
+                self._save_lobby(entry)
+        except (_BadMessage, LobbyError, RoomError) as refused:
+            refusal, resend = str(refused), isinstance(refused, _BackToFleets)
+        except Exception:  # a fault of the server's, not the player's: they are told, and it is logged
+            log.exception("game %s: a %s message failed", entry.lobby.passcode, kind)
+            refusal, resend = SERVER_FAULT, True  # it may have failed half way: everyone gets the state again
+        try:
+            for removed in entry.removed:
+                await self._send(entry, removed, [{"type": "ended", "message": REMOVED}])
+                entry.connections.pop(removed, None)
+            entry.removed = []
+            if refusal is not None:
+                await self._send_to(entry, seat, connection, [{"type": "error", "message": refusal}])
+                if resend:  # back at fleet building, or a fault that may have changed something
+                    await self._publish(entry, stage_changed=True)
+            elif reply is not None:
+                await self._send_to(entry, seat, connection, [reply])
+            else:
+                await self._publish(entry, stage_changed=entry.lobby.stage is not stage)
+        except Exception:
+            log.exception("game %s: sending the state failed", entry.lobby.passcode)
 
     def _on_set_bot(self, entry: _Entry, player: int, token: str, *, seat: Any, bot: Any, faction: Any) -> None:
         lobbies.set_bot(entry.lobby, token, seat, bot, faction)
@@ -402,8 +467,7 @@ class Hub:
         lobby = entry.lobby
         if lobby.stage not in _OVER:
             raise LobbyError(NO_REMATCH_YET)
-        for seat in lobby.seats:
-            seat.ready = seat.bot is not None  # people say when they are ready; a bot always is
+        lobbies.clear_ready(lobby)  # people say when they are ready; a bot always is
         lobby.seed = self._rng.getrandbits(SEED_BITS)
         lobby.stage = Stage.FLEETS
         entry.setup = entry.room = entry.summary = None
@@ -456,8 +520,7 @@ class Hub:
                 log.exception("game %s: setup failed", lobby.passcode)
             lobby.stage = Stage.FLEETS
             entry.setup = None
-            for seat in lobby.seats:
-                seat.ready = seat.bot is not None
+            lobbies.clear_ready(lobby)
             lobby.seed = self._rng.getrandbits(SEED_BITS)  # another try lays the table differently
             self._save_lobby(entry)
             raise _BackToFleets(str(error) if isinstance(error, LobbyError) else SERVER_FAULT) from None
@@ -481,20 +544,36 @@ class Hub:
         room = entry.room
         assert room is not None
         self._store.save_game(entry.lobby.passcode, room.record(), room.scenario_text)
-        if room.over and entry.lobby.stage is Stage.PLAYING:
-            entry.lobby.stage = Stage.FINISHED
+        self._finish_if_over(entry)
+
+    def _finish_if_over(self, entry: _Entry) -> None:
+        """Finish the lobby of a game that is over: work its summary out, save that, and only then save the
+        lobby as finished, so a stop in between leaves a lobby still marked as playing, which is finished here
+        the next time round. A finished lobby whose summary was never saved has it saved too. Does nothing
+        otherwise, so it is safe to call again after a save that failed."""
+        room, lobby = entry.room, entry.lobby
+        if room is None or lobby.stage not in _WITH_GAME or not room.over:
+            return
+        if lobby.stage is Stage.FINISHED and entry.summary is not None:
+            return
+        if entry.summary is None:
+            made = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME))
+            self._store.save_summary(lobby.passcode, made)
+            entry.summary = made  # kept only once saved: a failed save is tried again
+        if lobby.stage is Stage.PLAYING:
+            lobby.stage = Stage.FINISHED
             self._save_lobby(entry)
+            self._prune()
+
+    def _prune(self) -> None:
+        """Delete old finished games; tidying that fails is logged and nothing more."""
+        try:
             self._store.prune_finished(self._cfg.finished_games_kept)
+        except Exception:
+            log.exception("old finished games could not be deleted")
 
     def _save_lobby(self, entry: _Entry) -> None:
         self._store.save_lobby(entry.lobby, entry.setup if entry.lobby.stage is Stage.SETUP else None)
-
-    def _summary(self, entry: _Entry) -> dict[str, Any]:
-        if entry.summary is None:
-            room = entry.room
-            assert room is not None
-            entry.summary = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME))
-        return entry.summary
 
     # ---- sending ----
 
@@ -507,18 +586,25 @@ class Hub:
             out.append({"type": "lobby", "lobby": lobby.to_json(lobby.seats[seat].token)})
         if stage is Stage.SETUP and entry.setup is not None:
             out.append({"type": "setup", "setup": entry.setup.to_json()})
-        elif stage in _WITH_GAME and entry.room is not None:
-            out.append({"type": "game", "view": entry.room.view(seat)})
-            if stage is Stage.FINISHED:
-                out.append({"type": "summary", "summary": self._summary(entry)})
+        elif stage in _WITH_GAME:
+            if entry.room is not None:  # a finished game that can no longer be replayed has only its summary
+                out.append({"type": "game", "view": entry.room.view(seat)})
+            if stage is Stage.FINISHED and entry.summary is not None:
+                out.append({"type": "summary", "summary": entry.summary})
         elif stage is Stage.ENDED_BY_UPDATE:
             out.append({"type": "ended", "message": ENDED_BY_UPDATE})
         return out
 
     async def _publish(self, entry: _Entry, stage_changed: bool) -> None:
-        """Send every connection its seat's state."""
+        """Send every connection its seat's state. A seat whose state cannot be built is sent an ``error`` in
+        its place (and the fault is logged); the other connections still get theirs."""
         for connection, held in list(entry.connections.items()):
-            await self._send(entry, connection, self._state(entry, held.seat, with_lobby=stage_changed))
+            try:
+                messages = self._state(entry, held.seat, with_lobby=stage_changed)
+            except Exception:
+                log.exception("game %s: the state of seat %s could not be built", entry.lobby.passcode, held.seat)
+                messages = [{"type": "error", "message": SERVER_FAULT}]
+            await self._send(entry, connection, messages)
 
     async def _send_all(self, entry: _Entry, message: dict[str, Any]) -> None:
         for connection in list(entry.connections):
@@ -526,8 +612,12 @@ class Hub:
 
     async def _send_to(self, entry: _Entry, seat: int, connection: int | None,
                        messages: list[dict[str, Any]]) -> None:
-        """To the connection a message came on; with none named, to all of the seat's connections."""
-        if connection is not None and connection in entry.connections:
+        """To the connection a message came on, when it is one of the seat's own. With none named, or one that
+        is unknown or belongs to the other seat (never trusted: what is sent is for ``seat`` alone), to all of
+        the seat's connections."""
+        named = None if connection is None else entry.connections.get(connection)
+        if named is not None and named.seat == seat:
+            assert connection is not None
             targets = [connection]
         else:
             targets = [c for c, held in entry.connections.items() if held.seat == seat]
@@ -551,19 +641,26 @@ class Hub:
     def _wake_bot(self, entry: _Entry) -> None:
         """Start the bot's turn as a task when a bot must answer and none is already at it."""
         room = entry.room
-        if (entry.bot_task is None and entry.lobby.stage is Stage.PLAYING and room is not None
-                and room.bot_to_move):
+        if (not self._stopping and entry.bot_task is None and entry.lobby.stage is Stage.PLAYING
+                and room is not None and room.bot_to_move):
             task = asyncio.get_running_loop().create_task(self._bot_turn(entry))
             entry.bot_task = task
             self._bot_tasks.add(task)
             task.add_done_callback(self._bot_tasks.discard)
 
     async def _bot_turn(self, entry: _Entry) -> None:
-        """Answer for the bot until it is a person's decision or the game is over. Each answer: tell the players
-        the bot is thinking, let it think in the executor with the lobby locked, save, send the new views."""
+        """Answer for the bot until it is a person's decision, the game is over or the hub is stopping. Each
+        answer: tell the players the bot is thinking, let it think in the executor with the lobby locked, save,
+        send the new views.
+
+        Two kinds of fault, both logged. The bot's move failed: the game is as it was, the players are told the
+        bot has not moved, and the turn ends (it is taken again when a player does something). The move applied
+        but saving or sending it failed: the players are told that and sent the state again, so nobody is left
+        on the view from before the move, and the turn goes on.
+        """
         loop = asyncio.get_running_loop()
         try:
-            while True:
+            while not self._stopping:
                 async with entry.lock:
                     room = entry.room
                     if entry.lobby.stage is not Stage.PLAYING or room is None or not room.bot_to_move:
@@ -571,11 +668,21 @@ class Hub:
                     try:
                         await self._send_all(entry, {"type": "thinking", "player": room.waiting_on})
                         await loop.run_in_executor(self._executor, room.bot_move)
-                        self._game_changed(entry)
-                        await self._publish(entry, stage_changed=entry.lobby.stage is not Stage.PLAYING)
                     except Exception:
                         log.exception("game %s: the bot's turn failed", entry.lobby.passcode)
                         await self._send_all(entry, {"type": "error", "message": BOT_FAULT})
                         return
+                    try:
+                        self._game_changed(entry)
+                        await self._publish(entry, stage_changed=entry.lobby.stage is not Stage.PLAYING)
+                    except Exception:
+                        log.exception("game %s: the bot moved, but saving or sending that failed",
+                                      entry.lobby.passcode)
+                        try:
+                            await self._send_all(entry, {"type": "error", "message": AFTER_BOT_FAULT})
+                            await self._publish(entry, stage_changed=True)
+                        except Exception:
+                            log.exception("game %s: sending the state failed", entry.lobby.passcode)
+                            return
         finally:
             entry.bot_task = None

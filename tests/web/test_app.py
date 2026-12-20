@@ -29,7 +29,7 @@ from armada.web.app import (BUILD_COMMAND, INDEX_FILE, SOCKET_PATH, TOKEN_PARAM,
                             WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
 from armada.web.fleets import catalog, fleet_rules
-from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS
+from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES
 from armada.web.lobby import GUEST_SEAT, MM_PER_INCH
 
 with warnings.catch_warnings():  # Starlette wants its test client on httpx2; the project's test extra has httpx
@@ -190,6 +190,20 @@ def test_create_refusals_are_400(cfg, tmp_path):
         assert response.status_code == 400 and response.json()["error"]
         response = client.post("/api/lobbies", content=b"\xff\xfe", headers={"content-type": "application/json"})
         assert response.status_code == 400 and response.json()["error"]
+
+
+def test_making_too_many_games_is_429(cfg, tmp_path):
+    cfg = dataclasses.replace(cfg, create_attempts_per_minute=2)
+    body = {"name": "Carter", "settings": settings(cfg)}
+    with serve(cfg, tmp_path) as client:
+        assert client.post("/api/lobbies", json=body).status_code == 201
+        assert client.post("/api/lobbies", json={**body, "name": ""}).status_code == 400  # counted as well
+        limited = client.post("/api/lobbies", json=body, headers={"x-forwarded-for": "203.0.113.1"})
+        assert limited.status_code == 429 and limited.json() == {"error": TOO_MANY_GAMES}
+    with serve(dataclasses.replace(cfg, trust_proxy=True), tmp_path) as client:  # per visitor, as for joining
+        for visitor in ("203.0.113.1", "203.0.113.1", "203.0.113.2"):
+            assert client.post("/api/lobbies", json=body, headers={"x-forwarded-for": visitor}).status_code == 201
+        assert client.post("/api/lobbies", json=body, headers={"x-forwarded-for": "203.0.113.1"}).status_code == 429
 
 
 def test_request_body_too_large_is_413(cfg, tmp_path):
