@@ -1,6 +1,6 @@
 # Player website: design
 
-Status: draft for Carter's review (2026-12-11).
+Status: draft for Carter's review (2026-12-11; open questions answered 2026-12-20).
 Mockups (approved as the look, 2026-12-11): https://claude.ai/artifact/FFpsJZzhG7wNeZbeafHgQY
 
 ## 1. Intent
@@ -61,7 +61,9 @@ a separate program that reuses the engine, bots, records and geometry.
 - Card data: `vendor/star-wars-armada-data` has every ship and squadron card. Only ships with a geometry file
   (`armada/data/ship_geometry/`) are playable: today the core set (Victory II, CR90 A, Nebulon-B Escort).
   Squadrons are not in the engine yet (the squadron phase is a no-op).
-- Server: a Linux VPS with Carter's domain pointed at it (OS version to confirm at install time).
+- Server: a Linux VPS with Carter's domain pointed at it (OS version to confirm at install time). Nothing uses
+  ports 80/443 on it (Carter, 2026-12-20), so the install script installs Caddy, which owns those ports and gets
+  certificates by itself. The site lives on a subdomain (for example `armada.<domain>`; the name is config).
 
 ## 3. Approaches considered
 
@@ -186,9 +188,9 @@ day one and get a nicer control later.
 - Accessible: real buttons and inputs, keyboard reachable, text contrast at least 4.5:1, never colour alone
   (sides also differ by label).
 
-## 6. Decisions still open for Carter
+## 6. Decisions made with Carter
 
-6.1 **Deployment.** The engine starts from a scenario with fixed poses; it has no setup phase. Proposal: the
+6.1 **Deployment (approved by Carter, 2026-12-20).** The engine starts from a scenario with fixed poses; it has no setup phase. Proposal: the
 website runs setup itself before round 1: obstacles placed by the server legally at random (existing
 generator), then players alternate placing one ship at a time inside their deployment zone (validated with the
 engine's geometry), speed chosen per ship; the result becomes a scenario and the engine game starts from it. A
