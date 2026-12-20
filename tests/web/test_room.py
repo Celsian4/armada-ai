@@ -1,0 +1,382 @@
+"""The game room: whose decision it is, stale and malformed answers, courses, bots, and the record round trip."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import random
+
+import pytest
+
+from armada.engine.records import INLINE_SCENARIO, GameRecord, replay
+from armada.engine.steps import Decision
+from armada.rules.compiler import load_ruleset
+from armada.rules.flow.maneuver import COURSE
+from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
+from armada.seats.registry import HUMAN
+from armada.view.moves import NOT_OFFERED, WRONG_JOINTS, course_limits, course_payload
+from armada.view.scene import game_scene
+from armada.web.room import ALREADY_ANSWERED, GAME_OVER, GameRoom, RoomError
+
+RS = "amg-1.6.0"
+SEED = 5
+BOT = "random"
+COMPILED = load_ruleset(RS)
+SCENARIO = load_scenario("core_learn")
+TEXT = scenario_to_toml(SCENARIO)
+# What a browser may send where a number or a list is expected.
+NOT_INDEXES = [None, True, 1.0, "0", [0], {"a": 1}, 10**30, -1]
+NOT_CLICKS = [None, "12", 3, {"a": 1}, [[1], [2]], [1.5], [True], ["1"], [None]]
+NOT_SIDES = [3, True, ["left"], {"side": "left"}, 1.5]
+
+
+def room(seats=(HUMAN, HUMAN), seed=SEED) -> GameRoom:
+    return GameRoom(COMPILED, SCENARIO, TEXT, seed, seats)
+
+
+def pending(r: GameRoom) -> Decision:
+    p = r.game.current()
+    assert isinstance(p, Decision)
+    return p
+
+
+def play(r: GameRoom, pick: random.Random, until=lambda r: False) -> None:
+    """Answer every decision at random (people through ``answer``, bots through ``bot_move``) until ``until``."""
+    while not r.over and not until(r):
+        if r.bot_to_move:
+            r.bot_move()
+        else:
+            r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.view(r.waiting_on)["answered"])
+
+
+def at_course(r: GameRoom) -> bool:
+    return pending(r).kind == COURSE
+
+
+def course_room(seats=(HUMAN, HUMAN)) -> GameRoom:
+    r = room(seats)
+    play(r, random.Random(SEED), at_course)
+    assert not r.over
+    return r
+
+
+# ---- a new room ----
+
+def test_new_room_waits_on_a_real_choice():
+    r = room()
+    p = pending(r)
+    assert r.seats == (HUMAN, HUMAN) and not r.over and not r.bot_to_move
+    assert r.waiting_on == p.player and len(p.options) > 1
+
+
+def test_seat_count_must_match_the_scenario():
+    with pytest.raises(ValueError):
+        GameRoom(COMPILED, SCENARIO, TEXT, SEED, (HUMAN,))
+
+
+def test_view_shape():
+    r = room((HUMAN, BOT))
+    for player in (0, 1):
+        v = r.view(player)
+        assert v["scene"] == game_scene(r.game, player)
+        assert v["answered"] == len(r.game.state.history)
+        assert v["seats"] == [HUMAN, BOT] and v["you"] == player
+        assert "thinking" not in v
+        json.dumps(v)
+
+
+@pytest.mark.parametrize("player", [2, -1, None, True, "0", 1.0])
+def test_view_of_no_such_player_refused(player):
+    with pytest.raises(RoomError):
+        room().view(player)
+
+
+# ---- answers ----
+
+def test_answer_applies_and_counts():
+    r = room()
+    before = r.view(0)["answered"]
+    r.answer(r.waiting_on, 0, before)
+    assert r.view(0)["answered"] > before
+    assert r.view(0)["answered"] == r.view(1)["answered"] == len(r.game.state.history)
+
+
+def test_answer_wrong_player_refused():
+    r = room()
+    n = r.view(0)["answered"]
+    with pytest.raises(RoomError):
+        r.answer(1 - r.waiting_on, 0, n)
+    assert r.view(0)["answered"] == n
+
+
+def test_stale_answer_refused():
+    r = room()
+    n = r.view(0)["answered"]
+    first = r.waiting_on
+    r.answer(first, 0, n)
+    after = r.view(0)["answered"]
+    for player in (0, 1):  # a double click, or a second tab: the count names a decision already answered
+        with pytest.raises(RoomError, match=ALREADY_ANSWERED):
+            r.answer(player, 0, n)
+    with pytest.raises(RoomError, match=ALREADY_ANSWERED):
+        r.answer(r.waiting_on, 0, after + 1)
+    assert r.view(0)["answered"] == after
+
+
+def test_answer_index_out_of_range_refused():
+    r = room()
+    n = r.view(0)["answered"]
+    with pytest.raises(RoomError):
+        r.answer(r.waiting_on, len(pending(r).options), n)
+    assert r.view(0)["answered"] == n
+
+
+@pytest.mark.parametrize("bad", NOT_INDEXES)
+def test_answer_malformed_index_refused(bad):
+    r = room()
+    n = r.view(0)["answered"]
+    with pytest.raises(RoomError):
+        r.answer(r.waiting_on, bad, n)
+    assert r.view(0)["answered"] == n
+
+
+@pytest.mark.parametrize("bad", [None, True, 1.0, "0", [0], 10**30])
+def test_answer_malformed_count_refused(bad):
+    r = room()
+    with pytest.raises(RoomError):
+        r.answer(r.waiting_on, 0, bad)
+
+
+def test_answer_for_a_bot_seat_refused():
+    r = room((BOT, BOT))
+    with pytest.raises(RoomError):
+        r.answer(r.waiting_on, 0, r.view(0)["answered"])
+
+
+def test_forced_steps_are_taken_by_the_room():
+    """Between asks the room resolves chance and single-option decisions itself."""
+    r = room()
+    pick = random.Random(SEED)
+    while not r.over:
+        p = pending(r)
+        assert len(p.options) > 1 and r.waiting_on == p.player
+        r.answer(p.player, pick.randrange(len(p.options)), r.view(0)["answered"])
+    assert r.waiting_on is None and r.game.current() is None
+
+
+def test_game_over_refuses_everything():
+    r = room()
+    play(r, random.Random(SEED))
+    n = r.view(0)["answered"]
+    assert r.over and r.waiting_on is None and not r.bot_to_move
+    assert r.view(0)["scene"]["game_over"] and r.view(0)["scene"]["result"] is not None
+    for player in (0, 1):
+        with pytest.raises(RoomError, match=GAME_OVER):
+            r.answer(player, 0, n)
+        with pytest.raises(RoomError, match=GAME_OVER):
+            r.answer_course(player, [0], "left", n)
+        with pytest.raises(RoomError):
+            r.preview(player, [0], "left")
+    with pytest.raises(RoomError):
+        r.bot_move()
+
+
+# ---- courses ----
+
+def test_course_limits_only_for_the_player_deciding():
+    r = course_room()
+    me = r.waiting_on
+    assert r.view(me)["course"] == course_limits(r.game) and r.view(me)["course"] is not None
+    assert "course" not in r.view(1 - me)
+    assert "course" not in room().view(0)  # no course is pending in a new game
+
+
+def test_course_by_clicks():
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    _, clicks, side = pending(r).options[-1].payload
+    ship = r.view(me)["course"]["ship"]
+    r.answer_course(me, list(clicks), side, n)
+    assert r.game.state.history[n] == course_payload(clicks, side)
+    trace = r.view(1 - me)["scene"]["trace"]  # both players see where the ship moved from
+    assert trace is not None and trace["ship"] == ship
+    assert r.view(me)["scene"]["trace"] == trace
+
+
+def test_course_not_offered_refused_with_the_reason():
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    speed = r.view(me)["course"]["speed"]
+    with pytest.raises(RoomError, match=WRONG_JOINTS):
+        r.answer_course(me, [0] * (speed + 1), "left", n)
+    with pytest.raises(RoomError, match=NOT_OFFERED):
+        r.answer_course(me, [0] * speed, "upwards", n)
+    with pytest.raises(RoomError):
+        r.answer_course(me, [10**30] * speed, "left", n)
+    assert r.view(0)["answered"] == n
+
+
+def test_course_checks_player_and_count():
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    _, clicks, side = pending(r).options[0].payload
+    with pytest.raises(RoomError):
+        r.answer_course(1 - me, list(clicks), side, n)
+    with pytest.raises(RoomError, match=ALREADY_ANSWERED):
+        r.answer_course(me, list(clicks), side, n - 1)
+    assert r.view(0)["answered"] == n
+
+
+def test_course_when_none_is_asked_refused():
+    r = room()
+    assert not at_course(r)
+    with pytest.raises(RoomError):
+        r.answer_course(r.waiting_on, [0], "left", r.view(0)["answered"])
+
+
+@pytest.mark.parametrize("bad", NOT_CLICKS)
+def test_malformed_clicks_refused(bad):
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    with pytest.raises(RoomError):
+        r.answer_course(me, bad, "left", n)
+    with pytest.raises(RoomError):
+        r.preview(me, bad, "left")
+    assert r.view(0)["answered"] == n
+
+
+@pytest.mark.parametrize("bad", NOT_SIDES)
+def test_malformed_side_refused(bad):
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    clicks = list(pending(r).options[0].payload[1])
+    with pytest.raises(RoomError):
+        r.answer_course(me, clicks, bad, n)
+    with pytest.raises(RoomError):
+        r.preview(me, clicks, bad)
+    assert r.view(0)["answered"] == n
+
+
+def test_preview_reasons():
+    r = course_room()
+    me, n = r.waiting_on, r.view(0)["answered"]
+    limits = r.view(me)["course"]
+    for i, o in enumerate(pending(r).options):
+        got = r.preview(me, list(o.payload[1]), o.payload[2])
+        assert got["legal"] and got["reason"] is None and got["option_index"] == i
+    assert r.preview(me, [0] * (limits["speed"] + 1), "left")["reason"] == WRONG_JOINTS
+    assert r.preview(me, [0] * limits["speed"], "upwards")["reason"] == NOT_OFFERED
+    huge = r.preview(me, [10**30] * limits["speed"], limits["sides"][0])
+    assert not huge["legal"] and huge["reason"]
+    json.dumps(huge)
+    assert r.view(0)["answered"] == n  # a preview changes nothing
+
+
+def test_preview_only_for_the_player_deciding():
+    r = course_room()
+    _, clicks, side = pending(r).options[0].payload
+    with pytest.raises(RoomError):
+        r.preview(1 - r.waiting_on, list(clicks), side)
+    fresh = room()
+    with pytest.raises(RoomError):
+        fresh.preview(fresh.waiting_on, [0], "left")
+
+
+# ---- bots ----
+
+def test_bot_vs_bot_finishes():
+    r = room((BOT, BOT))
+    assert r.bot_to_move
+    while not r.over:
+        before = r.view(0)["answered"]
+        r.bot_move()
+        assert r.view(0)["answered"] > before
+    assert not r.bot_to_move and r.record().result is not None
+
+
+def test_bot_vs_bot_is_reproducible():
+    a, b = room((BOT, BOT)), room((BOT, BOT))
+    for r in (a, b):
+        while not r.over:
+            r.bot_move()
+    assert a.record() == b.record()
+    assert a.record() != _finished((BOT, BOT), SEED + 1).record()
+
+
+def _finished(seats, seed) -> GameRoom:
+    r = room(seats, seed)
+    play(r, random.Random(seed))
+    return r
+
+
+def test_bot_move_refused_on_a_persons_decision():
+    r = room((HUMAN, HUMAN))
+    n = r.view(0)["answered"]
+    with pytest.raises(RoomError):
+        r.bot_move()
+    assert r.view(0)["answered"] == n
+
+
+def test_person_against_bot_takes_turns():
+    r = room((HUMAN, BOT))
+    pick = random.Random(SEED)
+    turns = set()
+    while not r.over:
+        assert r.bot_to_move == (r.waiting_on == 1)
+        turns.add(r.waiting_on)
+        if r.bot_to_move:
+            r.bot_move()
+        else:
+            r.answer(0, pick.randrange(len(pending(r).options)), r.view(0)["answered"])
+    assert turns == {0, 1}
+
+
+# ---- the record ----
+
+def test_record_has_seats_and_inline_scenario():
+    r = room((HUMAN, BOT))
+    rec = r.record()
+    assert rec.seats == (HUMAN, BOT) and rec.scenario == INLINE_SCENARIO and rec.seed == SEED
+    assert rec.result is None and rec.answers == tuple(r.game.state.history)
+    done = _finished((BOT, BOT), SEED).record()
+    assert done.result is not None
+    assert replay(done, scenario_from_text(TEXT, "room"), COMPILED).result() == done.result
+
+
+def test_record_round_trip():
+    r = room((HUMAN, BOT))
+    play(r, random.Random(SEED), lambda r: at_course(r) and r.view(0)["scene"]["trace"] is not None)
+    assert not r.over
+    rec = GameRecord.from_json(r.record().to_json())  # as the store keeps it
+    back = GameRoom.from_record(rec, TEXT)
+    for player in (0, 1):
+        assert back.view(player) == r.view(player)
+    assert back.seats == r.seats and back.waiting_on == r.waiting_on and back.bot_to_move == r.bot_to_move
+    assert back.record() == r.record()
+
+
+def test_reloaded_room_plays_to_the_end():
+    r = room((HUMAN, BOT))
+    play(r, random.Random(SEED), lambda r: len(r.game.state.history) > 40)
+    rec = r.record()
+    ends = []
+    for _ in range(2):
+        back = GameRoom.from_record(rec, TEXT)
+        play(back, random.Random(SEED))
+        assert back.over and back.record().answers[:len(rec.answers)] == rec.answers
+        final = back.record()
+        assert replay(final, scenario_from_text(TEXT, "room"), COMPILED).result() == final.result
+        ends.append(final)
+    assert ends[0] == ends[1]  # the dice after a reload depend only on the seed and where the record ended
+
+
+def test_reload_of_a_finished_game():
+    r = _finished((BOT, BOT), SEED)
+    back = GameRoom.from_record(r.record(), TEXT)
+    assert back.over and back.view(0) == r.view(0) and back.record() == r.record()
+
+
+def test_from_record_refuses_a_changed_ruleset():
+    rec = room().record()
+    with pytest.raises(ValueError):
+        GameRoom.from_record(dataclasses.replace(rec, ruleset_hash="changed"), TEXT)
