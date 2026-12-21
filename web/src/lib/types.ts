@@ -664,3 +664,48 @@ export type ClientMessage =
   | { type: 'rematch' }
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
+
+// ---- the replay of a finished game (`POST /api/replay`: armada/web/replay.py) ----
+
+/** A ship as a replay shows it: nothing is hidden after the game, so `dials` is never null. */
+export interface ReplayShip extends SceneShip {
+  /** The names of its face-down damage cards. */
+  facedown: string[]
+}
+
+/** A step nobody chose: dice rolled, a card drawn. A live view never rests on one; a replay shows every step. */
+export interface PendingChance {
+  type: 'chance'
+  kind: string
+}
+
+/**
+ * The true position at one step of a replay. Unlike a live scene's, its `events` are only the ones
+ * this step's answer logged (the log is not sent again with every step).
+ */
+export interface ReplayScene extends Omit<Scene, 'ships' | 'pending'> {
+  ships: ReplayShip[]
+  pending: PendingDecision | PendingChance | null
+}
+
+/**
+ * What was answered to reach a step of a replay: the `index` of the option chosen among the
+ * `pending.options` of the step before. Null for the first step and after a chance step. (Both are
+ * in the example tests/web/test_replay_route.py makes, `testing/replay.ts`; the examples of
+ * tests/web/test_fixtures.py are of the live messages.)
+ */
+export type ReplayAnswer = number | null
+
+export interface ReplayStep {
+  scene: ReplayScene
+  answer: ReplayAnswer
+}
+
+/** A finished game, step by step: one step for its start and one after every answer. */
+export interface Replay {
+  /** The seat of the player who asked: the table is turned their way. */
+  you: PlayerIndex
+  /** Who sat where: `human` or a bot's name, per player. */
+  seats: string[]
+  steps: ReplayStep[]
+}

@@ -5,7 +5,7 @@
  * is a sentence for the player: the server's own (`{error: sentence}`) when it gave one.
  */
 import { API_PATH, HTTP_ERROR_KINDS, TEXT } from '../config'
-import type { Catalog, NewSettings, Options, Seat } from './types'
+import type { Catalog, NewSettings, Options, Replay, Seat } from './types'
 
 /**
  * Why a call failed: the server refused it (`refused`: the input is wrong; `not_found`: no such game;
@@ -68,4 +68,10 @@ export const api = {
   createLobby: (settings: NewSettings, name: string): Promise<Seat> => call('/lobbies', { name, settings }),
   /** Take the open seat of the game with that passcode (typed any way: the server tidies it). */
   join: (passcode: string, name: string): Promise<Seat> => call('/join', { passcode, name }),
+  /**
+   * A finished game step by step, for a player seated in it. Refused (`refused`, with the server's
+   * sentence) while the game is not over or when it can no longer be replayed. The seat's token goes
+   * in the body, never in the address.
+   */
+  replay: (passcode: string, token: string): Promise<Replay> => call('/replay', { passcode, token }),
 }

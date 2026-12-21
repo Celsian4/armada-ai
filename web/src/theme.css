@@ -148,6 +148,24 @@
   --shield-box: 9.5rem; /* the chosen ship's shields, drawn around its base */
   --tab-min: 9rem; /* the narrowest a ship's tab gets */
 
+  /* ---- after the battle: charts and figures ---- */
+  /* A player's marks in a chart wear their side's colour (--color-empire, --color-rebels). This one is for a side
+     the page has no colour for, and for the second player when both fly the same side; with either side's
+     colour it passes the chart palette checks on --color-panel (see the Task 18 report). */
+  --color-chart-other: #4aa8d8;
+  --chart-line-width: 2px;
+  --chart-dash: 7 5; /* the second player's line when both fly the same side */
+  --chart-grid-width: 1px;
+  --chart-bar-height: 0.75rem;
+  --chart-bar-radius: 4px; /* a bar's data end; its other end, on the baseline, is square */
+  --chart-row-min: 2rem; /* a bar's row: what the pointer or a finger must hit */
+  --chart-value-width: 2.5rem;
+  --chart-tooltip-width: 16rem;
+  --chart-key-width: 1.25rem; /* the stroke of line that keys a player in a legend or a tooltip */
+  --tile-min: 14rem; /* the narrowest a figure's tile gets before the row wraps */
+  --replay-chrome: 14.5rem; /* what the replay shows above and below the table: the table gets the rest of the window's height */
+  --replay-marker-height: 0.5rem; /* a round's mark on the replay's timeline */
+
   /* ---- motion (only ever answering an action) ---- */
   --motion-duration: 160ms;
   --motion-duration-slow: 360ms;

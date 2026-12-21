@@ -7,11 +7,15 @@ Routes::
     GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules
     POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area}} -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}
+    POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
+                         players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
+                         the body, never in the address, which proxies log
     WS   /ws?passcode=&token=    the hub's messages as JSON text (see ``armada.web.hub``)
     GET  anything else   a file of the built front end, or its ``index.html`` for the page's own addresses
 
 A refused request is answered with ``{"error": sentence}``: 400 for a request the hub refuses or that is not a
-JSON object, 404 for an unknown passcode or ``/api`` address, 405 (with ``Allow``) for an ``/api`` address asked
+JSON object (also a replay asked for before the game is over), 404 for an unknown passcode, a token with no seat
+in that game or an unknown ``/api`` address, 405 (with ``Allow``) for an ``/api`` address asked
 the wrong way, 413 for a body over ``max_message_bytes``, 429 for too many attempts to join a game or to make one.
 
 The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
@@ -32,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import json
 import logging
 import tomllib
@@ -88,6 +93,8 @@ NOT_JSON = "The request must be a JSON object."
 TOO_LARGE = "The request is too large."
 NAME_AND_SETTINGS = "A new game needs your name and its settings."
 PASSCODE_AND_NAME = "Joining a game needs its passcode and your name."
+PASSCODE_AND_TOKEN = "A replay is asked for with the game's passcode and your seat in it."
+GZIP = "gzip"
 
 
 class _Refused(Exception):
@@ -191,6 +198,16 @@ def _client_address(connection: HTTPConnection, cfg: WebConfig) -> str:
         if hops:
             return hops[-1]
     return connection.client.host if connection.client else UNKNOWN_ADDRESS
+
+
+def _takes_gzip(request: Request) -> bool:
+    """Whether the asker says it reads gzip (``Accept-Encoding``; a coding with ``q=0`` is one it refuses)."""
+    for value in request.headers.getlist("accept-encoding"):
+        for coding in value.split(","):
+            name, _, params = coding.strip().partition(";")
+            if name.strip().lower() == GZIP and params.replace(" ", "").lower() not in ("q=0", "q=0.0"):
+                return True
+    return False
 
 
 def _is_api(path: str) -> bool:
@@ -319,6 +336,19 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         seat = await request.app.state.hub.join(body["passcode"], body["name"], _client_address(request, cfg))
         return JSONResponse(seat)
 
+    async def replay(request: Request) -> Response:
+        """A finished game step by step. The hub builds the answer's text off the event loop; it is megabytes
+        of numbers, so it is compressed (off the loop as well) for a browser that takes that."""
+        body = await _json_object(request, cfg)
+        if not {PASSCODE_PARAM, TOKEN_PARAM} <= set(body):
+            raise _Refused(status.HTTP_400_BAD_REQUEST, PASSCODE_AND_TOKEN)
+        text = await request.app.state.hub.replay(body[PASSCODE_PARAM], body[TOKEN_PARAM])
+        headers = {"Vary": "Accept-Encoding", "Cache-Control": "no-store"}
+        if _takes_gzip(request):
+            text = await anyio.to_thread.run_sync(gzip.compress, text)
+            headers["Content-Encoding"] = GZIP
+        return Response(text, media_type="application/json", headers=headers)
+
     async def page(request: Request) -> Response:
         """A file of the built front end; for any other address the page itself, which shows the right screen."""
         path = request.path_params["path"]
@@ -406,6 +436,7 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         Route(f"/{API_PREFIX}/catalog", get_catalog, methods=["GET"]),
         Route(f"/{API_PREFIX}/lobbies", create_lobby, methods=["POST"]),
         Route(f"/{API_PREFIX}/join", join_lobby, methods=["POST"]),
+        Route(f"/{API_PREFIX}/replay", replay, methods=["POST"]),
     ]
     api_methods = {route.path: route.methods or set() for route in api}  # what ``Allow`` says of each address
 

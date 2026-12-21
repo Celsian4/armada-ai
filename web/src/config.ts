@@ -140,6 +140,65 @@ export const TABLE_KEYS = {
 } as const
 
 /**
+ * The charts of the "After the battle" screen, in CSS pixels (a chart is drawn at the width it is
+ * given, so its text is never scaled). `height` is the whole score chart, axis labels included;
+ * `margin` is the room around its plot (left: the axis numbers; right: the labels at the line ends;
+ * bottom: the round labels); `narrow` is the same for a chart narrower than `narrowBelow`, where
+ * the end labels are the numbers alone. `yTicks` is about how many grid lines the value axis gets.
+ * `marker` is the size of a point's mark (and of a legend's), `markerRing` the gap around it in the
+ * panel's colour. Two end labels closer than `endLabelGap` are moved apart. A player's name is
+ * written at a line's end when it has at most `endNameChars` letters (the legend names both).
+ */
+export const CHART = {
+  height: 260,
+  fallbackWidth: 640,
+  margin: { top: 16, right: 112, bottom: 30, left: 40 },
+  narrowBelow: 480,
+  narrow: { right: 44, left: 34 },
+  yTicks: 4,
+  marker: 9,
+  markerRing: 2,
+  endLabelGap: 18,
+  endLabelOffset: 12,
+  endNameChars: 9,
+  tickGap: 8,
+} as const
+
+/**
+ * The colour (a theme token) of each player's marks in a chart, by the tone of their side. Two
+ * players may fly the same side: the second then takes `other` (or `last`, when the first already
+ * has it), a dashed line and, as always, the other mark (lib/chart.ts `seriesLooks`).
+ */
+export const CHART_COLOURS = {
+  empire: '--color-empire',
+  rebels: '--color-rebels',
+  plain: '--color-chart-other',
+  other: '--color-chart-other',
+  last: '--color-text-muted',
+} as const
+
+/** How many decimals a figure that is not a whole number gets (the average damage of the dice rolled). */
+export const STAT_DECIMALS = 1
+
+/**
+ * Watching the replay. `speeds`: how long each step stays up while it plays, by the name the
+ * speed is offered under; `defaultSpeed` is the one it starts with. The keys work while focus is
+ * anywhere in the replay (`KeyboardEvent.key`); the slider and the buttons keep their own.
+ */
+export const REPLAY = {
+  speeds: [
+    { name: 'Slow', stepMs: 1400 },
+    { name: 'Normal', stepMs: 700 },
+    { name: 'Fast', stepMs: 250 },
+  ],
+  defaultSpeed: 'Normal',
+  keys: { previous: ['ArrowLeft', ','], next: ['ArrowRight', '.'], toggle: [' ', 'k'], first: ['Home'], last: ['End'] },
+} as const
+
+/** The media query that says the player asked their device for less motion. */
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+/**
  * Waits before each attempt to connect again after the live connection drops, in order;
  * the last one repeats. The list starts from the top again once the server has sent something
  * (an open alone is not enough: the server accepts a socket before it knows it can serve the seat).
@@ -180,6 +239,11 @@ export const TEXT = {
   messageTooBig: 'That message was too large for the server.',
   notSent: 'That was not sent: this page is not connected to the game server right now.',
   catalogMissing: 'Ship details could not be loaded: hull and shield limits are not shown.',
+  diceLuck:
+    'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
+  noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",
+  rematch: 'A rematch takes both players back to fleet building, with the same fleets to start from.',
+  replayNoAutoPlay: 'Your device asks for less motion, so the replay does not play by itself: step through it.',
   status: {
     connecting: 'Connecting',
     open: 'Connected',

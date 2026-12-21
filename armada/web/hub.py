@@ -36,6 +36,12 @@ into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token 
 ``connect`` and ``handle``), ``RateLimited`` (``join`` and ``create``), and plain ``HubError`` (a refused
 ``create`` or ``join``). Their text is a sentence for the player.
 
+The replay. ``replay`` (the HTTP side, like ``create`` and ``join``) answers a seated player of a finished game
+with the game's position after every answer, both sides' hidden information included: once a game is over nothing
+in it is hidden any more. It is refused for every other stage, so it can never show a game that is being played.
+The record is taken under the lobby's lock; the steps are built from it, and turned into JSON text, in the
+executor, outside the lock.
+
 Order and threads. One ``asyncio.Lock`` per lobby serialises everything that reads or changes it, ``connect``
 included. Bots think in the executor, never on the event loop; the lobby's lock is held across each bot answer,
 so nothing reads the room meanwhile (the room has no locks of its own). A bot's turn runs as a task of its own:
@@ -54,6 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
 import random
 import time
@@ -64,6 +71,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from armada.data.config import load_measurements
+from armada.engine.records import GameRecord
 from armada.rules.compiler import load_ruleset
 from armada.scenarios.scenario import scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
@@ -71,6 +79,7 @@ from armada.web import lobby as lobbies
 from armada.web import setup_stage
 from armada.web.config import WebConfig
 from armada.web.lobby import SEED_BITS, Lobby, LobbyError, Settings, Stage
+from armada.web.replay import replay_steps
 from armada.web.room import SCENARIO_NAME, GameRoom, RoomError
 from armada.web.setup_stage import SetupState
 from armada.web.stats import summary
@@ -96,6 +105,8 @@ BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
 NOT_IN_SETUP = "No ships are being placed right now."
 NOT_PLAYING = "No game is being played right now."
 NO_REMATCH_YET = "A rematch can start once this game is over."
+REPLAY_NOT_OVER = "The replay can be watched once the game is over."
+REPLAY_GONE = "This game can no longer be replayed: the game's rules have changed since it was played."
 
 _OPEN = (Stage.LOBBY, Stage.FLEETS)
 _WITH_GAME = (Stage.PLAYING, Stage.FINISHED)
@@ -183,6 +194,11 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
             raise _BadMessage(f"In a {kind} message, {name} must be {what}.")
         fields[name] = message[name]
     return kind, fields
+
+
+def _replay_text(record: GameRecord, scenario_text: str, seat: int) -> bytes:
+    """A replay as the JSON text the route answers with. Run in the executor: a long game's is megabytes."""
+    return json.dumps(replay_steps(record, scenario_text, seat), separators=(",", ":")).encode()
 
 
 # ---- one lobby in memory ----
@@ -327,6 +343,34 @@ class Hub:
             self._save_lobby(entry)
             await self._publish(entry, stage_changed=False)
         return {"passcode": entry.lobby.passcode, "token": token}
+
+    # ---- the replay of a finished game ----
+
+    async def replay(self, passcode: str, token: str) -> bytes:
+        """The finished game of ``passcode``, step by step, for the seated player holding ``token``: the JSON
+        text (UTF-8) of ``armada.web.replay.replay_steps``, both sides' hidden information included.
+
+        ``NotFound`` for an unknown passcode or token, before anything else is said. ``HubError`` while the game
+        is not finished (so never for a game being played: nothing of it is read) and for a finished game that
+        can no longer be replayed. The steps are built in the executor from the record as it stood under the
+        lock; a rematch started meanwhile does not disturb them.
+        """
+        entry = self._entry(passcode)
+        self._seat(entry, token)
+        async with entry.lock:
+            seat = self._seat(entry, token)
+            room = entry.room
+            if entry.lobby.stage is not Stage.FINISHED or (room is not None and not room.over):
+                raise HubError(REPLAY_NOT_OVER)
+            if room is None:
+                raise HubError(REPLAY_GONE)
+            record, scenario_text = room.record(), room.scenario_text
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                self._executor, _replay_text, record, scenario_text, seat)
+        except ValueError:  # the record no longer fits the rules as they are now
+            log.exception("game %s: its replay could not be built", entry.lobby.passcode)
+            raise HubError(REPLAY_GONE) from None
 
     def _count_attempt(self, counted: dict[str, deque[float]], client_addr: str, limit: int, refusal: str) -> None:
         """Count one attempt from ``client_addr`` among those ``counted`` (of one kind: joining, or making a
