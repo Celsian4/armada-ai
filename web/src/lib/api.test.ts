@@ -44,6 +44,17 @@ describe('api', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ name: 'Carter', settings })
   })
 
+  it('every post says it is JSON: the server takes no other kind (a form on another site cannot post)', async () => {
+    const fetchMock = serverAnswers(200, { passcode: 'ABC234', token: 'tok' })
+    await api.createLobby({ points_limit: 400, play_area: 'standard' }, 'Carter')
+    await api.join('ABC234', 'Sam')
+    await api.replay('ABC234', 'tok')
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.method).toBe('POST')
+      expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+    }
+  })
+
   it('join posts the passcode and name', async () => {
     const fetchMock = serverAnswers(200, { passcode: 'ABC234', token: 'tok' })
     expect(await api.join('abc 234', 'Sam')).toEqual({ passcode: 'ABC234', token: 'tok' })

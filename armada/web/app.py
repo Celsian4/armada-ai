@@ -9,8 +9,8 @@ Routes::
     POST /api/join       {passcode, name} -> {passcode, token}
     POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
                          players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
-                         the body, never in the address, which proxies log. It counts against the address's
-                         limit of passcode attempts, like joining
+                         the body, never in the address, which proxies log. An unknown passcode or token counts
+                         against the address's limit of passcode attempts, like joining
     WS   /ws?passcode=&token=    the hub's messages as JSON text (see ``armada.web.hub``)
     GET  anything else   a file of the built front end, or its ``index.html`` for the page's own addresses
 
@@ -18,7 +18,9 @@ A refused request is answered with ``{"error": sentence}``: 400 for a request th
 JSON object (also a replay asked for before the game is over), 404 for an unknown passcode, a token with no seat
 in that game or an unknown ``/api`` address (a replay says the same sentence for an unknown passcode and for a
 token with no seat), 405 (with ``Allow``) for an ``/api`` address asked the wrong way, 413 for a body over
-``max_message_bytes``, 429 for too many attempts to join a game, ask for a replay or make one.
+``max_message_bytes``, 415 for a POST whose ``Content-Type`` is not ``application/json`` (so a form on another
+site cannot post to the API), 429 for too many attempts to join a game, ask for a replay or make one. A fault of
+the server's under ``/api`` (a save that fails) is logged and answered 500 with ``SERVER_FAULT``.
 
 The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
 otherwise an address of this machine (or absent: a program, not a browser). A socket for an unknown passcode or
@@ -64,7 +66,7 @@ from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
 from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
 from armada.web.config import WebConfig
 from armada.web.fleets import catalog, fleet_rules
-from armada.web.hub import Hub, HubError, NotFound, RateLimited
+from armada.web.hub import SERVER_FAULT, Hub, HubError, NotFound, RateLimited
 from armada.web.lobby import MM_PER_INCH
 from armada.web.store import Store
 
@@ -95,6 +97,8 @@ NOT_BUILT = ("The website's pages have not been built yet. Build them with:\n\n"
 NO_SUCH_ADDRESS = "There is nothing at this address."
 NO_SUCH_FILE = "There is no such file."
 NOT_JSON = "The request must be a JSON object."
+NOT_JSON_TYPE = "The request must be sent as JSON (Content-Type: application/json)."
+JSON_TYPE = "application/json"  # the one media type a POST is taken in: a cross-site form cannot send it
 TOO_LARGE = "The request is too large."
 NAME_AND_SETTINGS = "A new game needs your name and its settings."
 PASSCODE_AND_NAME = "Joining a game needs its passcode and your name."
@@ -176,7 +180,11 @@ def _catalog(rulesets: list[dict[str, str]]) -> dict[str, Any]:
 # ---- requests ----
 
 async def _json_object(request: Request, cfg: WebConfig) -> dict[str, Any]:
-    """The request's body as a JSON object; ``_Refused`` when it is too large or is not one."""
+    """The request's body as a JSON object; ``_Refused`` when it is not declared as JSON, is too large or is not
+    one."""
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != JSON_TYPE:
+        raise _Refused(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, NOT_JSON_TYPE)
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > cfg.max_message_bytes:
         raise _Refused(status.HTTP_413_CONTENT_TOO_LARGE, TOO_LARGE)
@@ -240,6 +248,24 @@ def _origin_allowed(origin: str | None, cfg: WebConfig) -> bool:
         return urlsplit(origin).hostname in LOCAL_HOSTS
     except ValueError:
         return False
+
+
+_ANSWERED = (_Refused, HubError, HTTPException)  # refusals, which the app's handlers answer
+
+
+def _answering_faults(endpoint: Callable[[Request], Awaitable[Response]]) -> Callable[[Request], Awaitable[Response]]:
+    """``endpoint`` with a fault of the server's answered as JSON (500, ``SERVER_FAULT``) and logged. The log names
+    the address and the fault, never the request's body, which holds a seat's token."""
+    async def answered(request: Request) -> Response:
+        try:
+            return await endpoint(request)
+        except _ANSWERED:
+            raise
+        except Exception:
+            log.exception("%s %s failed", request.method, request.scope["path"])
+            return _error(status.HTTP_500_INTERNAL_SERVER_ERROR, SERVER_FAULT)
+
+    return answered
 
 
 # ---- one player's socket ----
@@ -442,11 +468,11 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         return _error(status.HTTP_400_BAD_REQUEST, str(refusal))
 
     api = [
-        Route(f"/{API_PREFIX}/options", get_options, methods=["GET"]),
-        Route(f"/{API_PREFIX}/catalog", get_catalog, methods=["GET"]),
-        Route(f"/{API_PREFIX}/lobbies", create_lobby, methods=["POST"]),
-        Route(f"/{API_PREFIX}/join", join_lobby, methods=["POST"]),
-        Route(f"/{API_PREFIX}/replay", replay, methods=["POST"]),
+        Route(f"/{API_PREFIX}/options", _answering_faults(get_options), methods=["GET"]),
+        Route(f"/{API_PREFIX}/catalog", _answering_faults(get_catalog), methods=["GET"]),
+        Route(f"/{API_PREFIX}/lobbies", _answering_faults(create_lobby), methods=["POST"]),
+        Route(f"/{API_PREFIX}/join", _answering_faults(join_lobby), methods=["POST"]),
+        Route(f"/{API_PREFIX}/replay", _answering_faults(replay), methods=["POST"]),
     ]
     api_methods = {route.path: route.methods or set() for route in api}  # what ``Allow`` says of each address
 

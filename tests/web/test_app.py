@@ -25,11 +25,13 @@ from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
 from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
 from armada.web import __main__ as entry_point
 from armada.web.__main__ import HIDDEN, HideTokens, log_config
-from armada.web.app import (BUILD_COMMAND, INDEX_FILE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG, WS_NO_SEAT,
-                            WS_SERVER_FAULT, WS_TOO_MANY_ATTEMPTS, WS_TOO_SLOW, make_app)
+from armada.web.app import (BUILD_COMMAND, INDEX_FILE, NOT_JSON_TYPE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG,
+                            WS_NO_SEAT, WS_SERVER_FAULT, WS_TOO_MANY_ATTEMPTS, WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
 from armada.web.fleets import catalog, fleet_rules
-from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
+from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
+from armada.web.store import Store
+from tests.web.sentences import is_sentence
 from armada.web.lobby import GUEST_SEAT, MM_PER_INCH
 
 INDEX_HTML = "<!doctype html><title>Armada</title><p>the built front end</p>"
@@ -224,6 +226,40 @@ def test_create_refusals_are_400(cfg, tmp_path):
         assert response.status_code == 400 and response.json()["error"]
         response = client.post("/api/lobbies", content=b"\xff\xfe", headers={"content-type": "application/json"})
         assert response.status_code == 400 and response.json()["error"]
+
+
+def test_a_post_that_is_not_declared_json_is_415(cfg, tmp_path):
+    """A cross-site form can post only form or plain-text bodies: none of them is taken, whatever they hold."""
+    body = json.dumps({"name": "Carter", "settings": settings(cfg)})
+    with serve(cfg, tmp_path) as client:
+        for path in ("/api/lobbies", "/api/join", "/api/replay"):
+            for declared in (None, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; b=x",
+                             "application/jsonx"):
+                headers = {} if declared is None else {"content-type": declared}
+                response = client.post(path, content=body, headers=headers)
+                assert response.status_code == 415, (path, declared)
+                assert response.json() == {"error": NOT_JSON_TYPE} and is_sentence(NOT_JSON_TYPE)
+        for declared in ("application/json", "Application/JSON; charset=utf-8"):
+            assert client.post("/api/lobbies", content=body, headers={"content-type": declared}).status_code == 201
+
+
+def test_a_server_fault_under_api_is_answered_with_a_json_sentence(cfg, tmp_path, monkeypatch, caplog):
+    """A save that fails (the disk is full) is a 500 with the site's own sentence, and is logged without the
+    seat's token."""
+    with serve(cfg, tmp_path) as client:
+        seat = create(client, cfg)
+
+        def full(*args, **kwargs):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(Store, "save_lobby", full)
+        with caplog.at_level(logging.ERROR, logger="armada.web"):
+            made = client.post("/api/lobbies", json={"name": "Sam", "settings": settings(cfg)})
+            joined = client.post("/api/join", json={"passcode": seat["passcode"], "name": "Sam"})
+        for response in (made, joined):
+            assert response.status_code == 500 and response.json() == {"error": SERVER_FAULT}
+            assert response.headers["content-type"] == "application/json"
+        assert "No space left on device" in caplog.text and seat["token"] not in caplog.text
 
 
 def test_making_too_many_games_is_429(cfg, tmp_path):
