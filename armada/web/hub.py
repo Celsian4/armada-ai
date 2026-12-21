@@ -99,6 +99,7 @@ log = logging.getLogger(__name__)
 
 SECONDS_PER_MINUTE = 60.0  # unit conversion: join and create attempts are limited per minute
 Send = Callable[[dict[str, Any]], Awaitable[None]]
+GZIP_MTIME = 0  # no time in a compressed replay: the same game gives the same bytes
 
 TOO_MANY_ATTEMPTS = "Too many attempts from here; wait a minute and try again."
 TOO_MANY_GAMES = "Too many new games from here; wait a minute and try again."
@@ -210,7 +211,7 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
 def _replay_texts(record: GameRecord, scenario_text: str) -> tuple[bytes, ...]:
     """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
     executor: a long game's is megabytes before it is compressed."""
-    return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode())
+    return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode(), mtime=GZIP_MTIME)
                  for made in replays(record, scenario_text))
 
 
