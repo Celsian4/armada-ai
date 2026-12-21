@@ -117,6 +117,34 @@
   --status-mark-size: 0.625rem;
   --status-mark-closed-turn: 45deg; /* a square stood on its corner: the mark of a closed connection */
 
+  /* ---- the game table screen ---- */
+  --table-header: 3.5rem; /* the round and phase tracker's row: the rest of the window's height is the table's and the side column's */
+  --table-side-width: 25rem; /* the side column: ship tabs, the chosen ship, the decision */
+  --table-log-height: 7.5rem; /* the least the battle log gets under the table */
+  --table-toolbar: 2.5rem; /* the row of "show" switches over the table */
+  --table-line-width-strong: 3px; /* the outline of the chosen ship */
+  --table-arc-opacity: 0.75; /* a firing arc's lines */
+  --table-arc-dash: 10 6;
+  --color-table-select: #dce6f5; /* the chosen ship's outline: the text colour, unlike either side's */
+  --dial-size: 11rem; /* the command dial being set */
+  --dial-size-stack: 2.75rem; /* one dial of a ship's stack */
+  --dial-stack-overlap: -0.5rem; /* how far each dial of a stack lies under the one before it */
+  --dial-cover-opacity: 0.9; /* the plate over the command dial: the faces under it only just show */
+  --dial-line-width: 2; /* strokes of the dial drawings, in the drawing's own units */
+  --dial-icon-width: 2.2; /* strokes of a command's icon */
+  --dial-grip-width: 9; /* the milled edge of the dial being set: a dashed ring this wide, */
+  --dial-grip-dash: 3 4.6; /* one notch and the gap after it */
+  --dial-face-line: 1; /* the edge of a printed face */
+  --dial-window-line: 3; /* the edge of the window in the cover */
+  --dial-disc-line: 1.5px; /* the edge of a small dial of a stack (a screen length) */
+  --dial-disc-line-lit: 2.5px; /* ...of the dial just revealed or being set */
+  --dial-disc-grip-width: 2; /* a small dial's milled edge, in its drawing's units */
+  --dial-disc-grip-dash: 1 2.5;
+  --color-dial: #24365c; /* the turning disc of a command dial */
+  --color-dial-back: #1a2540; /* a dial lying face down */
+  --shield-box: 9.5rem; /* the chosen ship's shields, drawn around its base */
+  --tab-min: 9rem; /* the narrowest a ship's tab gets */
+
   /* ---- motion (only ever answering an action) ---- */
   --motion-duration: 160ms;
   --motion-duration-slow: 360ms;

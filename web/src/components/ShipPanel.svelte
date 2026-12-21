@@ -1,0 +1,306 @@
+<!--
+  The chosen ship, as the reader may know it: whose it is, speed, hull, shields by hull zone drawn
+  around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
+  stack of set dials. Everything is the scene's; what the scene does not say (how much hull and
+  shield the ship started with) is the catalog's (`card`) and is simply left out without it.
+
+  An opponent's ship shows its public state the same way; its dials are the server's `null`, so
+  they are drawn face down and counted, never named.
+-->
+<script lang="ts">
+  import { commandLabel } from '../lib/commands'
+  import type { TablePlayer } from '../lib/table'
+  import type { CardInfo, SceneShip } from '../lib/types'
+  import { Button } from '../lib/ui'
+  import { plain, sentence } from '../lib/wording'
+  import DialDisc from './DialDisc.svelte'
+  import DialStack from './DialStack.svelte'
+  import ShipSilhouette from './ShipSilhouette.svelte'
+  import SideMark from './SideMark.svelte'
+
+  interface Props {
+    ship: SceneShip
+    /** The ship's name with its number ("Nebulon-B Escort Frigate 2"). */
+    title: string
+    /** Its owner as the panel names them, and the owner's colour. */
+    owner: TablePlayer
+    /** True for the reader's own ship. */
+    mine: boolean
+    /** The ship's card, when the catalog is loaded. */
+    card: CardInfo | null
+    id: string
+    /** The id of the tab this panel belongs to. */
+    labelledby: string
+    /** Bring the ship into the middle of the table. */
+    onfind?: () => void
+  }
+
+  let { ship, title, owner, mine, card, id, labelledby, onfind }: Props = $props()
+
+  /** A ship has taken one damage card per point of hull it has lost. */
+  const damage = $derived(ship.faceup.length + ship.facedown_count)
+  /** Where each hull zone's shields are drawn around the ship; a zone the page does not know is listed under them. */
+  const PLACES = ['front', 'left', 'right', 'rear']
+  const placed = $derived(ship.shields.filter(([zone]) => PLACES.includes(zone)))
+  const loose = $derived(ship.shields.filter(([zone]) => !PLACES.includes(zone)))
+</script>
+
+<div class="ship" role="tabpanel" {id} aria-labelledby={labelledby} tabindex="-1">
+  <div class="head">
+    <h2>{title}</h2>
+    {#if onfind && !ship.destroyed}<Button size="small" variant="quiet" onclick={onfind}>Find on table</Button>{/if}
+  </div>
+  <p class="facts">
+    <span class="owner"><SideMark player={ship.owner} tone={owner.tone} />{mine ? 'Your ship' : `${owner.name}'s ship`}</span>
+    {#if ship.destroyed}<strong class="destroyed">Destroyed</strong>{/if}
+    <span><span class="muted">Speed</span> <span class="number">{ship.speed}</span></span>
+    {#if card}
+      <span><span class="muted">Hull</span> <span class="number">{Math.max(card.hull - damage, 0)} of {card.hull}</span></span>
+    {:else}
+      <span><span class="muted">Damage cards</span> <span class="number">{damage}</span></span>
+    {/if}
+    {#if ship.activated && !ship.destroyed}<span class="muted">Activated this round</span>{/if}
+  </p>
+
+  <div class="body">
+    <div class="shields" role="group" aria-label="Shields by hull zone">
+      {#each placed as [zone, value] (zone)}
+        <div class="shield at-{zone}" data-shield={zone}>
+          <span class="zone">{sentence(zone)}</span>
+          <span class={['number', 'value', { down: value === 0 }]}>
+            {value}{#if card?.shields[zone] !== undefined}<span class="of"><span class="visually-hidden"> of </span><span aria-hidden="true">/</span>{card.shields[zone]}</span>{/if}
+          </span>
+        </div>
+      {/each}
+      <div class="hull-art">
+        {#if card}<ShipSilhouette {card} size="row" />{:else}<span class="base" aria-hidden="true"></span>{/if}
+      </div>
+    </div>
+
+    <div class="lists">
+      {#each loose as [zone, value] (zone)}
+        <p class="small" data-shield={zone}><span class="muted">{sentence(plain(zone))} shields</span> <span class="number">{value}</span></p>
+      {/each}
+
+      <div>
+        <span class="label" id="{id}-tokens">Defense tokens</span>
+        {#if ship.tokens.length}
+          <ul class="chips" aria-labelledby="{id}-tokens">
+            {#each ship.tokens as [name, state], index (index)}
+              <li class={['chip', { spent: state !== 'ready' }]}>
+                {sentence(plain(name))}{#if state !== 'ready'}<span class="state"> ({plain(state)})</span>{/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="small muted">None left.</p>
+        {/if}
+      </div>
+
+      {#if ship.command_tokens.length}
+        <div>
+          <span class="label" id="{id}-commands">Command tokens</span>
+          <ul class="chips" aria-labelledby="{id}-commands">
+            {#each ship.command_tokens as command, index (index)}<li class="chip">{commandLabel(command)}</li>{/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if damage > 0}
+        <div>
+          <span class="label" id="{id}-damage">Damage cards</span>
+          <ul class="chips" aria-labelledby="{id}-damage">
+            {#each ship.faceup as card, index (index)}<li class="chip hurt">{sentence(plain(card))}</li>{/each}
+            {#if ship.facedown_count}<li class="chip hurt">{ship.facedown_count} face down</li>{/if}
+          </ul>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  {#if !ship.destroyed}
+    <div class="dials">
+      <span class="label">Command dials</span>
+      {#if ship.revealed_dial !== null}
+        <p class="revealed">
+          <DialDisc command={ship.revealed_dial} lit />
+          <span><span class="muted">Revealed:</span> {commandLabel(ship.revealed_dial)}</span>
+        </p>
+      {/if}
+      <DialStack dials={ship.dials} count={ship.dial_count} />
+      {#if ship.dial_count > 0}
+        <p class="small muted">
+          {#if mine}
+            Only you can see your dials. The next one is revealed when the ship activates.
+          {:else}
+            {ship.dial_count} {ship.dial_count === 1 ? 'dial' : 'dials'}, face down until the ship activates.
+          {/if}
+        </p>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .ship {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  h2 {
+    font-size: var(--text-md);
+  }
+
+  .head :global(.button) {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  .owner {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .destroyed {
+    color: var(--color-alert);
+  }
+
+  .body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  /* The four hull zones around the ship, front at the top as on its card. */
+  .shields {
+    display: grid;
+    flex: none;
+    grid-template: 'a front b' auto 'left ship right' 1fr 'c rear d' auto / 1fr auto 1fr;
+    align-items: center;
+    justify-items: center;
+    gap: var(--space-1);
+    width: var(--shield-box);
+  }
+
+  .at-front {
+    grid-area: front;
+  }
+
+  .at-left {
+    grid-area: left;
+  }
+
+  .at-right {
+    grid-area: right;
+  }
+
+  .at-rear {
+    grid-area: rear;
+  }
+
+  .hull-art {
+    grid-area: ship;
+    display: grid;
+  }
+
+  .base {
+    width: var(--space-6);
+    height: var(--space-7);
+    border: var(--border-width) solid var(--color-line-strong);
+  }
+
+  .shield {
+    display: grid;
+    justify-items: center;
+    line-height: var(--leading-tight);
+  }
+
+  .zone {
+    color: var(--color-text-muted);
+    font-family: var(--font-display);
+    font-size: var(--text-xs);
+    letter-spacing: var(--tracking-label);
+  }
+
+  .value {
+    color: var(--color-accent);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-display-strong);
+  }
+
+  /* No shields left in the zone: the number says so; the colour only supports it. */
+  .value.down {
+    color: var(--color-alert);
+  }
+
+  .of {
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-display);
+  }
+
+  .lists {
+    display: grid;
+    flex: 1 1 var(--stat-width);
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .chip {
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--color-line-strong);
+    font-size: var(--text-sm);
+  }
+
+  .chip.spent {
+    border-style: dashed;
+    color: var(--color-text-muted);
+  }
+
+  .chip.hurt {
+    border-color: var(--color-alert);
+  }
+
+  .dials {
+    display: grid;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: var(--border-width) solid var(--color-line);
+  }
+
+  .revealed {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .small {
+    font-size: var(--text-sm);
+  }
+</style>

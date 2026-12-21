@@ -7,7 +7,8 @@
  * the page is not connected: say so with `TEXT.notSent`).
  *
  * The wait ends when the server answers, which it does to every message with the game's new state
- * (a `lobby` message) or with a refusal (an `error`), or after `SEND_PENDING_MS` if no answer comes.
+ * (a `lobby` message, or the stage's own: `setup`, `game`, `summary`) or with a refusal (an
+ * `error`), or after `SEND_PENDING_MS` if no answer comes.
  * While waiting, `send` sends nothing and returns false. `notSent` clears when the connection is
  * open again. A send clears the last refusal first (`connection.clearError()`).
  */
@@ -34,9 +35,10 @@ export function sender(connection: () => Connection): Sender {
   }
 
   $effect(() => {
-    const { lobby, lastError, status } = connection()
+    const { lobby, setup, game, summary, lastError, status } = connection()
     const stops = [
-      lobby.subscribe(answered),
+      // Any news of the game's state is the answer: which message it is depends on the stage.
+      ...[lobby, setup, game, summary].map((state) => state.subscribe(answered)),
       lastError.subscribe((sentence) => {
         if (sentence !== null) answered()
       }),

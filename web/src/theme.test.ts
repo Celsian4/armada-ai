@@ -56,6 +56,14 @@ describe('theme', () => {
     }
   })
 
+  it('what is written on a chosen tab, switch or command (the dial\'s own surface) is readable on it', () => {
+    for (const text of ['--color-text', '--color-accent']) {
+      expect(contrast(text, '--color-dial'), text).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
+    }
+    // The chosen ship's outline shows on the table and on a base of either side.
+    expect(contrast('--color-table-select', '--color-table')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+  })
+
   it('text on accent controls is readable', () => {
     expect(contrast('--color-on-accent', '--color-accent')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
     expect(contrast('--color-on-accent', '--color-accent-bright')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)

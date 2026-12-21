@@ -18,11 +18,22 @@
   (only while it has focus: there is no handler on the page).
 
   Size: as wide as its container, but no taller than `--play-area-max-height` (set it on a parent).
+
+  `zoomable` lets the player look closer (ships are small at true scale on a full table): buttons
+  over the table, the wheel, a pinch, and, with the table in focus, the keys of `TABLE_KEYS`; when
+  zoomed in, dragging moves the view. The table is drawn on a "sheet" laid out `scale` times the
+  size of the play area and shifted (lib/zoom.ts); the SVG and the HTML over it are both the
+  sheet, so `toPercent` and the browser's own pointer conversion hold at every zoom. A parent can
+  call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle.
+
+  `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
+  controls elsewhere); `selected` (a game ship's `uid`, or a setup ship's place in the list) is
+  outlined and named.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte'
 
-  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID } from '../config'
+  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_KEYS, TABLE_LABEL_ROOM, TABLE_ZOOM } from '../config'
   import { artFor } from '../lib/art'
   import { titled } from '../lib/format'
   import {
@@ -41,8 +52,10 @@
     toSvg,
   } from '../lib/table'
   import type { ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
+  import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, panBy, sheetBox, zoomAt } from '../lib/zoom'
   import ShipToken from './ShipToken.svelte'
   import SideMark from './SideMark.svelte'
+  import ZoomButtons from './ZoomButtons.svelte'
 
   interface Props {
     /** The play area's size: the setup message's or the game scene's `play_area`. */
@@ -71,6 +84,19 @@
     overlays?: Snippet<[TableView]>
     /** HTML over the table; place it with `toPercent(view, point)`. */
     over?: Snippet<[TableView]>
+    /** Let the player zoom and pan the table. */
+    zoomable?: boolean
+    /**
+     * The view of a zoomable table (lib/zoom.ts). Bind it to show the zoom elsewhere or to offer
+     * buttons of the screen's own (then set `zoomButtons` to false); change it only through lib/zoom.ts.
+     */
+    zoom?: Zoom
+    /** The table's own zoom buttons, in its corner. */
+    zoomButtons?: boolean
+    /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`): outlined and named. */
+    selected?: number | null
+    /** A click or tap on a ship. */
+    onship?: (ship: SetupShip | SceneShip, key: number) => void
   }
 
   let {
@@ -89,6 +115,11 @@
     onkeydown,
     overlays,
     over,
+    zoomable = false,
+    zoom = $bindable(WHOLE_TABLE),
+    zoomButtons = true,
+    selected = null,
+    onship,
   }: Props = $props()
 
   const view = $derived(tableView(area, viewer))
@@ -100,11 +131,17 @@
   const rows = $derived(lines(view.depth))
   const toneOf = (player: PlayerIndex): Tone => players[player]?.tone ?? 'plain'
 
-  /** A ship's label hangs under its base as the viewer sees it, centred on the ship. */
-  function under(ship: SetupShip | SceneShip): { left: string; top: string } {
+  /**
+   * A ship's label hangs under its base as the viewer sees it, centred on the ship; a ship at the
+   * very bottom of the table (within `TABLE_LABEL_ROOM` of its depth) has it over its base instead,
+   * so the label is not cut off by the table's edge.
+   */
+  function under(ship: SetupShip | SceneShip): { left: string; top: string; above: boolean } {
     const pose = poseOf(ship)
     const lowest = ship.base.reduce((low, point) => (toSvg(view, point)[1] > toSvg(view, low)[1] ? point : low))
-    return { left: toPercent(view, [pose.x, pose.y]).left, top: toPercent(view, lowest).top }
+    const highest = ship.base.reduce((high, point) => (toSvg(view, point)[1] < toSvg(view, high)[1] ? point : high))
+    const above = toSvg(view, lowest)[1] > view.depth * (1 - TABLE_LABEL_ROOM)
+    return { left: toPercent(view, [pose.x, pose.y]).left, top: toPercent(view, above ? highest : lowest).top, above }
   }
 
   const middleOf = (obstacle: ObstacleShape): Point => obstacle.circle?.[0] ?? centreOf(obstacle.pieces.flat())
@@ -142,23 +179,151 @@
   }
 
   function keyed(event: KeyboardEvent): void {
+    if (zoomable && viewKey(event)) return
     if (interactive) onkeydown?.(event, view)
   }
+
+  // ---- looking closer (only when `zoomable`) ----
+  let frame = $state<HTMLElement>()
+  const sheet = $derived(sheetBox(zoom))
+  const zoomedIn = $derived(zoom.scale > TABLE_ZOOM.min)
+  /** How a zoom is said: "150%". */
+  const zoomPercent = $derived(`${Math.round(zoom.scale * 100)}%`)
+
+  /** A pointer's place in the play area's box, as fractions of it; its middle when the box is not laid out. */
+  function inFrame(clientX: number, clientY: number): { fx: number; fy: number } {
+    const box = frame?.getBoundingClientRect()
+    if (!box || !box.width || !box.height) return { fx: 0.5, fy: 0.5 }
+    return { fx: (clientX - box.left) / box.width, fy: (clientY - box.top) / box.height }
+  }
+
+  const MIDDLE = { fx: 0.5, fy: 0.5 }
+  function zoomBy(factor: number, about = MIDDLE): void {
+    zoom = zoomAt(zoom, factor, about.fx, about.fy, TABLE_ZOOM)
+  }
+  function pan(dx: number, dy: number): void {
+    zoom = panBy(zoom, dx, dy, TABLE_ZOOM)
+  }
+
+  /** Bring a spot of the table into the middle of the view, at least `TABLE_ZOOM.find` times closer than the whole table. */
+  export function showSpot(point: Point): void {
+    const [x, y] = toSvg(view, point)
+    zoom = centredOn(Math.max(zoom.scale, TABLE_ZOOM.find), x / view.width, y / view.depth, TABLE_ZOOM)
+  }
+
+  function wheeled(event: WheelEvent): void {
+    if (!zoomable || event.deltaY === 0) return
+    event.preventDefault() // the wheel over the table zooms the table, not the page
+    zoomBy(event.deltaY < 0 ? TABLE_ZOOM.wheel : 1 / TABLE_ZOOM.wheel, inFrame(event.clientX, event.clientY))
+  }
+
+  /** The table's own keys while it has focus. True when the key was one of them. */
+  function viewKey(event: KeyboardEvent): boolean {
+    const keys = TABLE_KEYS
+    const has = (list: readonly string[]) => list.includes(event.key)
+    if (has(keys.zoomIn)) zoomBy(TABLE_ZOOM.step)
+    else if (has(keys.zoomOut)) zoomBy(1 / TABLE_ZOOM.step)
+    else if (has(keys.reset)) zoom = WHOLE_TABLE
+    // The arrows move the view only where they are not the screen's own (placing a ship in setup).
+    else if (interactive || !zoomedIn) return false
+    else if (event.key === keys.left) pan(-TABLE_ZOOM.pan, 0)
+    else if (event.key === keys.right) pan(TABLE_ZOOM.pan, 0)
+    else if (event.key === keys.up) pan(0, -TABLE_ZOOM.pan)
+    else if (event.key === keys.down) pan(0, TABLE_ZOOM.pan)
+    else return false
+    event.preventDefault()
+    return true
+  }
+
+  /**
+   * Pointers that are down on the table: where each went down and where it was last. One, moved
+   * `dragPx` from where it went down while zoomed in, drags the view; two (fingers) pinch: the
+   * zoom follows the distance between them, about their middle.
+   */
+  const down = new Map<number, { from: Point; last: Point }>()
+  let dragging = false
+  let suppressClick = false
+
+  function span(): { size: number; x: number; y: number } | null {
+    const [a, b] = [...down.values()].map((pointer) => pointer.last)
+    return a && b ? { size: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 } : null
+  }
+
+  function pressed(event: PointerEvent): void {
+    if (!zoomable) return
+    const at: Point = [event.clientX, event.clientY]
+    down.set(event.pointerId, { from: at, last: at })
+    dragging = false
+    suppressClick = false
+  }
+
+  function dragged(event: PointerEvent): void {
+    const pointer = down.get(event.pointerId)
+    if (!zoomable || !pointer) return
+    const at: Point = [event.clientX, event.clientY]
+    if (down.size === 1) {
+      const box = frame?.getBoundingClientRect()
+      if (!zoomedIn || !box?.width || !box.height) return
+      dragging ||= Math.hypot(at[0] - pointer.from[0], at[1] - pointer.from[1]) >= TABLE_ZOOM.dragPx
+      if (!dragging) return
+      suppressClick = true
+      pan(-(at[0] - pointer.last[0]) / box.width, -(at[1] - pointer.last[1]) / box.height)
+      pointer.last = at
+      return
+    }
+    const before = span()
+    pointer.last = at
+    const after = span()
+    if (before && after && before.size > 0) {
+      suppressClick = true
+      zoomBy(after.size / before.size, inFrame(after.x, after.y))
+    }
+  }
+
+  function released(event: PointerEvent): void {
+    down.delete(event.pointerId)
+    dragging = false
+  }
+
+  /** The click that ends a drag or a pinch is not a click on the table or on a ship. */
+  function swallowClick(event: MouseEvent): void {
+    if (!suppressClick) return
+    suppressClick = false
+    event.stopPropagation()
+  }
+
+  // A table of another size (another game) starts from the whole table again; news of the same
+  // table (every message brings a new `area` of the same size) leaves the view where it is.
+  const tableSize = $derived(`${view.width} × ${view.depth}`)
+  let sizeShown: string | null = null
+  $effect(() => {
+    const size = tableSize
+    if (sizeShown !== null && sizeShown !== size) zoom = clampZoom(WHOLE_TABLE, TABLE_ZOOM)
+    sizeShown = size
+  })
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own while `interactive`: role "application", in the tab order, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
 <div
-  class={['play-area', { interactive }]}
+  bind:this={frame}
+  class={['play-area', { interactive, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship }]}
   role={interactive ? 'application' : 'group'}
   aria-label={label}
   aria-describedby={describedby}
-  tabindex={interactive ? 0 : undefined}
+  tabindex={interactive || zoomable ? 0 : undefined}
   style:--table-width={view.width}
   style:--table-depth={view.depth}
-  onpointermove={moved}
+  onpointermove={(event) => (dragged(event), moved(event))}
+  onpointerdown={pressed}
+  onpointerup={released}
+  onpointercancel={released}
+  onpointerleave={released}
+  onclickcapture={swallowClick}
   onclick={clicked}
   onkeydown={keyed}
+  onwheel={wheeled}
 >
+ <div class="sheet" data-sheet style:width={sheet.width} style:height={sheet.height} style:left={sheet.left} style:top={sheet.top}>
   <svg bind:this={svg} class="table" viewBox="0 0 {view.width} {view.depth}" aria-hidden="true" focusable="false">
     <g data-table transform={svgTransform(view)}>
       <g class="grid">
@@ -187,11 +352,13 @@
       {/each}
 
       {#each ships as ship, i (keyOf(ship, i))}
+        <!-- svelte-ignore a11y_click_events_have_key_events (a pointer's shortcut: the SVG is hidden from assistive technology, and the screen that passes `onship` offers the same choice as real controls) -->
         <g
           data-ship={ship.card_id}
           role="presentation"
           onpointerenter={() => (pointed = keyOf(ship, i))}
           onpointerleave={() => (pointed = null)}
+          onclick={onship && (() => onship(ship, keyOf(ship, i)))}
         >
           <ShipToken
             cardId={ship.card_id}
@@ -200,6 +367,9 @@
             zones={'zones' in ship ? ship.zones : []}
             tone={toneOf(ship.owner)}
           />
+          {#if keyOf(ship, i) === selected}
+            <polygon class="selected" data-selected points={pointsOf(ship.base)} />
+          {/if}
         </g>
       {/each}
 
@@ -224,7 +394,7 @@
 
     {#each shipNames as { ship, key, at } (key)}
       <span
-        class={['chip', 'ship-name', { named: key === pointed || !artFor({ id: ship.card_id }) }]}
+        class={['chip', 'ship-name', { above: at.above, named: key === pointed || key === selected || !artFor({ id: ship.card_id }) }]}
         data-ship-label={ship.card_id}
         style:left={at.left}
         style:top={at.top}
@@ -237,6 +407,21 @@
 
     {@render over?.(view)}
   </div>
+ </div>
+
+  {#if zoomable && zoomButtons}
+    <!-- A press on these buttons is not a click, a drag or a key press on the table under them. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (it only keeps its own buttons' events from the table) -->
+    <div
+      class="zoom"
+      onclick={(event) => event.stopPropagation()}
+      onpointerdown={(event) => event.stopPropagation()}
+      onkeydown={(event) => event.stopPropagation()}
+    >
+      <ZoomButtons bind:zoom />
+    </div>
+  {/if}
+  {#if zoomable}<span class="visually-hidden" role="status" data-zoom={zoom.scale}>Zoom {zoomPercent}</span>{/if}
 </div>
 
 <style>
@@ -258,6 +443,42 @@
     cursor: crosshair;
     /* A tap sets a spot; a finger that slides still scrolls the page. */
     touch-action: manipulation;
+  }
+
+  /* The table itself: the size of the play area, or `scale` times it when the player looks closer. */
+  .sheet {
+    position: absolute;
+    inset: 0;
+  }
+
+  .zoomable {
+    overflow: hidden;
+    /* A finger still scrolls the page up and down over the whole table; zoomed in, it moves the view. */
+    touch-action: pan-y;
+  }
+
+  .zoomable.zoomed-in {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .can-pick [data-ship] {
+    cursor: pointer;
+  }
+
+  .selected {
+    fill: none;
+    stroke: var(--color-table-select);
+    stroke-width: var(--table-line-width-strong);
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
+  .zoom {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
   }
 
   .table {
@@ -361,6 +582,11 @@
     margin-top: var(--space-1);
     transform: translateX(-50%);
     color: var(--color-text);
+  }
+
+  .ship-name.above {
+    margin-top: calc(-1 * var(--space-1));
+    transform: translate(-50%, -100%);
   }
 
   .name {

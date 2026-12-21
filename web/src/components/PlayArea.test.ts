@@ -1,6 +1,8 @@
-import { fireEvent, render } from '@testing-library/svelte'
+import { fireEvent, render, screen } from '@testing-library/svelte'
 import { createRawSnippet } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { TABLE_KEYS, TABLE_ZOOM } from '../config'
 
 import { gameCourse, gameDecision, setup as setupMessage } from '../lib/fixtures'
 import { centreOf, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
@@ -214,5 +216,173 @@ describe('PlayArea', () => {
     const middle = SETUP.obstacles[0].circle![0]
     expect(parseFloat(label.style.top)).toBeCloseTo(parseFloat(toPercent(tableView(SETUP.play_area, null), middle).top), 3)
     expect(centreOf([middle])).toEqual(middle)
+  })
+
+  // ---- looking closer, and choosing a ship (the game table's use) ----
+  const sheetOf = (container: Element) => container.querySelector<HTMLElement>('[data-sheet]')!
+  const scaleOf = (container: Element) => Number(container.querySelector('[data-zoom]')!.getAttribute('data-zoom'))
+  /** The play area's box on the screen, as a laid-out page would have it. */
+  function boxed(root: Element, box = { left: 40, top: 100, width: 800, height: 400 }): void {
+    root.getBoundingClientRect = () => ({ ...box, right: box.left + box.width, bottom: box.top + box.height, x: box.left, y: box.top, toJSON: () => box })
+  }
+
+  describe('zoom', () => {
+    it('is off unless asked for: no buttons, no tab stop, the sheet is the play area', () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area })
+      expect(screen.queryByRole('button', { name: 'Zoom in' })).toBeNull()
+      expect(container.querySelector('.play-area')!.hasAttribute('tabindex')).toBe(false)
+      expect(sheetOf(container).style.width).toBe('100%')
+    })
+
+    it('zooms by the config\'s step with the buttons, within the config\'s bounds, and back to the whole table', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const zoomIn = screen.getByRole<HTMLButtonElement>('button', { name: 'Zoom in' })
+      const zoomOut = screen.getByRole<HTMLButtonElement>('button', { name: 'Zoom out' })
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.min)
+      expect(zoomOut.disabled).toBe(true)
+      await fireEvent.click(zoomIn)
+      expect(scaleOf(container)).toBeCloseTo(TABLE_ZOOM.min * TABLE_ZOOM.step)
+      expect(parseFloat(sheetOf(container).style.width)).toBeCloseTo(TABLE_ZOOM.step * 100)
+      for (let presses = 0; presses < 40; presses++) await fireEvent.click(zoomIn)
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.max)
+      expect(zoomIn.disabled).toBe(true)
+      await fireEvent.click(screen.getByRole('button', { name: 'Whole table' }))
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.min)
+      expect(sheetOf(container).style.left).toBe('0%')
+    })
+
+    it('zooms with the wheel about the pointer, and does not scroll the page meanwhile', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      // A quarter in from the left, three quarters down.
+      const wheel = new WheelEvent('wheel', { deltaY: -100, clientX: 40 + 200, clientY: 100 + 300, bubbles: true, cancelable: true })
+      root.dispatchEvent(wheel)
+      await Promise.resolve()
+      expect(wheel.defaultPrevented).toBe(true)
+      expect(scaleOf(container)).toBeCloseTo(TABLE_ZOOM.wheel)
+      // What was under the pointer still is: the sheet's corner moved by (wheel - 1) of the pointer's offset.
+      const sheet = sheetOf(container)
+      expect(parseFloat(sheet.style.left)).toBeCloseTo(-(TABLE_ZOOM.wheel - 1) * 25)
+      expect(parseFloat(sheet.style.top)).toBeCloseTo(-(TABLE_ZOOM.wheel - 1) * 75)
+    })
+
+    it('zooms and pans with the keys while the table has focus', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true, label: 'Play area' })
+      const root = screen.getByRole('group', { name: 'Play area' })
+      expect(root.getAttribute('tabindex')).toBe('0')
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.zoomIn[0] })
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.zoomIn[0] })
+      const zoomed = TABLE_ZOOM.step ** 2
+      expect(scaleOf(container)).toBeCloseTo(zoomed)
+      const before = parseFloat(sheetOf(container).style.left)
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.right })
+      // One press shows what is `pan` of the window further right (as far as the table goes).
+      const room = (zoomed - 1) * 100
+      expect(parseFloat(sheetOf(container).style.left)).toBeCloseTo(Math.max(before - TABLE_ZOOM.pan * 100, -room))
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.reset[0] })
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.min)
+    })
+
+    it('drags the view when zoomed in, and the click that ends a drag is not a click on the table', async () => {
+      const onpoint = vi.fn()
+      layOut()
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true, interactive: true, onpoint })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      await fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+      expect(onpoint).not.toHaveBeenCalled() // a press on a zoom button is not a click on the table
+      const left = () => parseFloat(sheetOf(container).style.left)
+      const start = left()
+      const far = TABLE_ZOOM.dragPx * 4
+      await fireEvent.pointerDown(root, { pointerId: 1, clientX: 400, clientY: 300 })
+      await fireEvent.pointerMove(root, { pointerId: 1, clientX: 400 - far, clientY: 300 })
+      await fireEvent.pointerUp(root, { pointerId: 1, clientX: 400 - far, clientY: 300 })
+      expect(left()).toBeCloseTo(start - (far / 800) * 100)
+      await fireEvent.click(root, { clientX: 400 - far, clientY: 300 })
+      expect(onpoint).not.toHaveBeenCalled()
+      // A press that does not move is a click as before.
+      await fireEvent.pointerDown(root, { pointerId: 1, clientX: 300, clientY: 300 })
+      await fireEvent.pointerUp(root, { pointerId: 1, clientX: 300, clientY: 300 })
+      await fireEvent.click(root, { clientX: 300, clientY: 300 })
+      expect(onpoint).toHaveBeenCalledTimes(1)
+    })
+
+    it('pinches: two fingers moving apart zoom in by as much as they spread', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      await fireEvent.pointerDown(root, { pointerId: 1, pointerType: 'touch', clientX: 400, clientY: 300 })
+      await fireEvent.pointerDown(root, { pointerId: 2, pointerType: 'touch', clientX: 500, clientY: 300 })
+      await fireEvent.pointerMove(root, { pointerId: 2, pointerType: 'touch', clientX: 600, clientY: 300 })
+      expect(scaleOf(container)).toBeCloseTo(2)
+    })
+
+    it('zoom keeps the pointer-to-table conversion right: the browser\'s own matrix of the zoomed SVG is all it uses', async () => {
+      // Zoomed in, a laid-out SVG is larger and shifted, and its screen matrix says so. Whatever it says is used as it is.
+      const W = SCENE.play_area.width
+      const D = SCENE.play_area.depth
+      const onpoint = vi.fn<(point: Point) => void>()
+      const { container } = render(PlayArea, { area: SCENE.play_area, viewer: 1, zoomable: true, interactive: true, onpoint })
+      const root = container.querySelector('.play-area')!
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.zoomIn[0] })
+      const zoomedMatrix = { a: 0.5 * TABLE_ZOOM.step, b: 0, c: 0, d: 0.5 * TABLE_ZOOM.step, e: 40 - 90, f: 100 - 60 }
+      Object.defineProperty(SVGElement.prototype, 'getScreenCTM', { configurable: true, value: () => zoomedMatrix })
+      await fireEvent.click(root, { clientX: zoomedMatrix.e + 300 * zoomedMatrix.a, clientY: zoomedMatrix.f + 200 * zoomedMatrix.d })
+      const [x, y] = onpoint.mock.calls[0][0]
+      expect(x).toBeCloseTo(W - 300, 6) // the second seat's view: turned half round, as at any zoom
+      expect(y).toBeCloseTo(200, 6)
+      expect(D).toBeGreaterThan(200)
+      // The SVG and the words over it are one sheet, so labels placed by percentages stay on their ships.
+      const sheet = sheetOf(container)
+      expect(sheet.contains(container.querySelector('svg'))).toBe(true)
+      expect(sheet.contains(container.querySelector('[data-ship-label]') ?? container.querySelector('.over'))).toBe(true)
+    })
+
+    it('leaves a setup screen\'s own keys alone', async () => {
+      const onkeydown = vi.fn()
+      render(PlayArea, { area: SETUP.play_area, label: 'Play area', zoomable: true, interactive: true, onkeydown })
+      const root = screen.getByRole('application', { name: 'Play area' })
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.zoomIn[0] })
+      await fireEvent.keyDown(root, { key: TABLE_KEYS.left })
+      expect(onkeydown).toHaveBeenCalledTimes(1) // the arrow is the screen's; the plus was the table's
+      screen.getByRole('button', { name: 'Zoom in' }).focus()
+      await fireEvent.keyDown(screen.getByRole('button', { name: 'Zoom in' }), { key: 'Enter' })
+      expect(onkeydown).toHaveBeenCalledTimes(1) // Enter on a zoom button is not Enter on the table
+    })
+  })
+
+  describe('choosing a ship', () => {
+    it('reports a click on a ship and outlines and names the chosen one', async () => {
+      const onship = vi.fn()
+      const chosen = SCENE.ships[1]
+      const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships, selected: chosen.uid, onship })
+      const tokens = all(container, '[data-ship]')
+      expect(tokens[1].querySelector('[data-selected]')!.getAttribute('points')).toBe(chosen.base.map(([x, y]) => `${x},${y}`).join(' '))
+      expect(all(container, '[data-selected]')).toHaveLength(1)
+      expect(all(container, '[data-ship-label]')[1].classList.contains('named')).toBe(true)
+      await fireEvent.click(tokens[3])
+      expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid)
+    })
+
+    it('has nothing chosen and nothing to click unless asked', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships })
+      expect(all(container, '[data-selected]')).toHaveLength(0)
+      expect(container.querySelector('.can-pick')).toBeNull()
+      await fireEvent.click(all(container, '[data-ship]')[0]) // nothing happens, nothing throws
+    })
+
+    it('showSpot brings a spot of the table to the middle, closer than the whole table', async () => {
+      const { container, component } = render(PlayArea, { area: SCENE.play_area, viewer: 0, zoomable: true })
+      const W = SCENE.play_area.width
+      const D = SCENE.play_area.depth
+      ;(component as unknown as { showSpot: (point: Point) => void }).showSpot([W / 2, D / 2])
+      await Promise.resolve()
+      await new Promise((done) => setTimeout(done))
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.find)
+      // The middle of the table in the middle of the window: the sheet sticks out equally on both sides.
+      expect(parseFloat(sheetOf(container).style.left)).toBeCloseTo(-(TABLE_ZOOM.find - 1) * 50)
+      expect(parseFloat(sheetOf(container).style.top)).toBeCloseTo(-(TABLE_ZOOM.find - 1) * 50)
+    })
   })
 })

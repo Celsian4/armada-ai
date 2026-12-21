@@ -100,6 +100,44 @@ export const SETUP_KEYS = {
 } as const
 
 /**
+ * The phases of a round in the order they are played, as the server names them (`scene.phase`:
+ * `PHASE` in armada/rules/flow/*_phase.py) and as the phase tracker words them. A phase the page
+ * does not know is shown by the server's own name.
+ */
+export const GAME_PHASES: readonly { id: string; label: string }[] = [
+  { id: 'command', label: 'Command' },
+  { id: 'ship', label: 'Ship' },
+  { id: 'squadron', label: 'Squadron' },
+  { id: 'status', label: 'Status' },
+]
+
+/**
+ * Looking closer at the game table. `min` is the whole table and `max` how many times closer the
+ * view may go; one press of a zoom button (or key) multiplies the zoom by `step`, one notch of the
+ * wheel by `wheel`; an arrow key moves the view by `pan` of what is in sight. A pointer must move
+ * `dragPx` before it drags the view, so a click on a ship stays a click. "Find on table" goes at
+ * least `find` times closer.
+ */
+export const TABLE_ZOOM = { min: 1, max: 8, step: 1.5, wheel: 1.15, pan: 0.2, dragPx: 5, find: 3 } as const
+
+/**
+ * How near the bottom of the table (as a part of its depth) a ship must be for its name to be
+ * written over it instead of under it, where the table's edge would cut the name off.
+ */
+export const TABLE_LABEL_ROOM = 0.08
+
+/** The keys of the game table's view while the table has focus (`KeyboardEvent.key`). */
+export const TABLE_KEYS = {
+  zoomIn: ['+', '='],
+  zoomOut: ['-', '_'],
+  reset: ['0'],
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+} as const
+
+/**
  * Waits before each attempt to connect again after the live connection drops, in order;
  * the last one repeats. The list starts from the top again once the server has sent something
  * (an open alone is not enough: the server accepts a socket before it knows it can serve the seat).
@@ -139,6 +177,7 @@ export const TEXT = {
   seatGone: 'Your seat in that game is no longer there. Join again with the passcode.',
   messageTooBig: 'That message was too large for the server.',
   notSent: 'That was not sent: this page is not connected to the game server right now.',
+  catalogMissing: 'Ship details could not be loaded: hull and shield limits are not shown.',
   status: {
     connecting: 'Connecting',
     open: 'Connected',
