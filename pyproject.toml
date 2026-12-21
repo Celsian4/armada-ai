@@ -27,10 +27,11 @@ include = ["armada*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--benchmark-skip -m 'not slow and not styles and not parity'"
+addopts = "--benchmark-skip -m 'not slow and not styles and not parity and not e2e'"
 markers = [
     "slow: heavier whole-game variants; run with -m slow (the routine strength check, about 8 minutes)",
     "styles: the play-style ordering check; run with -m styles before merging or after retuning (about 40 minutes)",
     "parity: compiled vs pure geometry give identical game records; run with -m parity after python -m armada.build_fast",
+    "e2e: the website in a real browser (needs Python Playwright and Chromium); run with -m e2e tests/web_e2e",
 ]
 filterwarnings = ["ignore::armada.data.config.UnconfirmedMeasurementWarning"]
