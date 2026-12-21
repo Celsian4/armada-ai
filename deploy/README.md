@@ -86,7 +86,8 @@ changes. If it does not answer after the restart, the script puts the previous v
 **If it asks about games in play.** When an update changes the game's rules or engine and people are in the
 middle of a game, the script lists those games and asks whether to go on. Games in play may be ended by such
 an update (the players see a message saying so); finished games keep their results. Type `yes` to deploy
-anyway, or anything else to stop and try again later.
+anyway, or anything else to stop and try again later. If no game was in play when it started but one has
+begun by the time the new version is built, it asks once more just before switching.
 
 To see what a deploy would do without changing anything:
 
@@ -108,14 +109,16 @@ Caddy's log (certificates, HTTPS): `journalctl -u caddy -n 100`.
 ## Backing up the saved games
 
 Everything the site remembers (lobbies, games in play, finished games) is in one folder, `/var/lib/armada-web`.
-To make a copy:
+The backup holds the secret keys that let each player back into their seat, so it is made readable by you
+alone (`umask 077`) and handed to you rather than left to the administrator:
 
 ```bash
-sudo tar -czf armada-backup-$(date +%F).tar.gz -C /var/lib armada-web
+(umask 077; sudo tar -czf - -C /var/lib armada-web > armada-backup-$(date +%F).tar.gz)
+chmod 600 armada-backup-*.tar.gz
 ```
 
-Then fetch the file to your own computer (from your computer: `scp YOU@SERVER-ADDRESS:armada-backup-*.tar.gz .`).
-Treat the backup as private: it holds the secret keys that let each player back into their seat.
+Then fetch the file to your own computer (from your computer: `scp YOU@SERVER-ADDRESS:armada-backup-*.tar.gz .`)
+and keep it private there too (on Linux or macOS: `chmod 600 armada-backup-*.tar.gz`).
 
 To restore a backup onto the server:
 
@@ -133,7 +136,9 @@ Deploys never touch this folder.
 sudo armada-deploy --rollback
 ```
 
-This switches to the version that was live before the current one and restarts the site. The server keeps the
+This switches to the version that was live before the current one and restarts the site. If that version
+has other rules or another engine and games are in play, it lists them and asks first, as a deploy does
+(type `yes` to go on). The server keeps the
 last five versions, so you can run it more than once to go further back. The next `sudo armada-deploy` installs
 the newest version again, so fix the problem in the project first.
 
@@ -185,9 +190,23 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   that is not in it. The scripts and the `*.in` templates hold no values of their own.
 - `deploy.sh` downloads and asks, then hands over to the new version's own copy of itself to build, test,
   switch, check and tidy, so a fix to deploying arrives with the deploy that carries it.
+- Root never runs or trusts a file the website's user could have written. The build (pip, npm, the tests)
+  runs as the website's user inside the new release folder, so a bad package could change anything in that
+  folder while it builds. So: the hand-over runs the new `deploy.sh` from a copy of `deploy/` in a private
+  `mktemp` folder of root's, taken from the release right after root unpacked it and before the build starts.
+  After the build the release is given back to root, and only then are `deploy/` (what the next deploy and
+  `--rollback` run), `.release-commit` and `.web.toml` written in it: whatever the build left at those names
+  is deleted first, so no planted file, symbolic link or still-open file handle reaches them, and
+  `render.py web-config` refuses to write over anything that exists. The commit ids read back from releases
+  must look like commit ids before git sees them. (Hard links to other users' files are prevented by the
+  kernel's `fs.protected_hardlinks`, on by default on Ubuntu and Debian.)
+- The questions about games in play: before a deploy whose `rules_paths` differ from the live version, again
+  just before the switch if none were in play at first (a build takes minutes), and before a `--rollback`
+  whose target has other rules. The automatic return after a failed health check asks nothing.
 - The website runs as its own user with no login, may write only the data folder, and listens on this machine
   only; Caddy is the one door from outside. Caddy keeps no request log, because the address of the game's
   live connection carries the player's seat token (see the comment in `Caddyfile.in`).
 - Tests: `pytest tests/deploy`. The full run of `deploy.sh` against a pretend server (builds real releases,
   needs the network, about two minutes): `ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py`.
-  `ARMADA_DEPLOY_TEST_SYSTEMCTL` exists for that test alone; never set it on a server.
+  The script has no test switch: that test puts stand-ins for `systemctl`, `runuser`, `chown`, `install` and
+  `id` first on its PATH, so nothing needs root and the code under test is the code a server runs.

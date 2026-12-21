@@ -22,14 +22,18 @@
 # Every value (paths, names, port, timings) comes from the site file through render.py: none is written here.
 # Steps 3 to 7 are run by the NEW version's copy of this script, so a fix to deploying arrives with the deploy.
 #
-# For tests only: when ARMADA_DEPLOY_TEST_SYSTEMCTL names a program, that program is run in place of systemctl,
-# and nothing here needs root or changes users or file owners. Never set it on a real server.
+# Root never runs or trusts a file the website's user could have written. The build (pip, npm, the tests) runs
+# as that user in the release folder, so for its duration that folder is theirs. Therefore:
+#   - steps 3 to 7 run from a copy of deploy/ in a private folder of root's (mktemp), taken from the freshly
+#     unpacked release before the build starts, never from the release folder itself;
+#   - after the build the release goes back to root, and its deploy/ folder (what the next deploy and
+#     --rollback run), .release-commit and .web.toml are written afresh: whatever the build left at those
+#     names is deleted first, so no file, symlink or open file handle of the build reaches them.
 
 set -euo pipefail
 umask 022
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-test_systemctl="${ARMADA_DEPLOY_TEST_SYSTEMCTL:-}"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
@@ -40,13 +44,18 @@ usage() {
 
 site=""
 build=""
+build_commit=""
+games_seen=""
 dry_run=false
 again=false
 rollback=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --site) [ $# -ge 2 ] || fail "--site needs the path of the site file"; site="$2"; shift ;;
-        --build) [ $# -ge 2 ] || fail "--build needs a folder"; build="$2"; shift ;;  # used by this script only
+        # The next three are passed by this script to the new version's copy of itself, and by nothing else.
+        --build) [ $# -ge 2 ] || fail "--build needs a folder"; build="$2"; shift ;;
+        --commit) [ $# -ge 2 ] || fail "--commit needs a version"; build_commit="$2"; shift ;;
+        --games-seen) [ $# -ge 2 ] || fail "--games-seen needs a count"; games_seen="$2"; shift ;;
         --dry-run) dry_run=true ;;
         --again) again=true ;;
         --rollback) rollback=true ;;
@@ -60,7 +69,7 @@ done
 if $rollback && { $dry_run || $again; }; then
     fail "--rollback goes with no other option"
 fi
-if [ -z "$test_systemctl" ] && [ "$(id -u)" -ne 0 ]; then
+if [ "$(id -u)" -ne 0 ]; then
     fail "this must run as root: put sudo in front of the command"
 fi
 
@@ -94,28 +103,7 @@ built_page="armada/web/static/index.html"
 packaged_web_config="armada/web/web.toml"
 
 # Run a command as the website's user (building and testing never run as root).
-as_service() {
-    if [ -n "$test_systemctl" ]; then
-        "$@"
-    else
-        runuser -u "$service_user" -- env HOME="$build_home" "$@"
-    fi
-}
-
-service() {
-    if [ -n "$test_systemctl" ]; then
-        "$test_systemctl" "$@"
-    else
-        systemctl "$@"
-    fi
-}
-
-# Give a folder to a user, where that means something (not in tests).
-give() {
-    if [ -z "$test_systemctl" ]; then
-        chown -R "$1" "$2"
-    fi
-}
+as_service() { runuser -u "$service_user" -- env HOME="$build_home" "$@"; }
 
 git_repo() {
     GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes" \
@@ -131,10 +119,70 @@ live_release() {
     fi
 }
 
+# The version a release folder was built from; empty when that is not known (no file, or not a commit id).
+commit_of() {
+    local text=""
+    if [ -n "$1" ] && [ -f "$1/$commit_file" ]; then
+        text="$(head -c 100 "$1/$commit_file")"
+    fi
+    if [[ "$text" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+        printf '%s\n' "$text"
+    fi
+}
+
+# True when going from one version to the other changes the rules (rules_paths). A version that is not known,
+# or that the repository no longer has (a rewritten branch), counts as a change.
+rules_differ() {
+    local from="$1" to="$2"
+    [ "$from" != "$to" ] || return 1
+    if [ -z "$from" ] || [ -z "$to" ] || ! git_repo cat-file -e "$from^{commit}" 2>/dev/null \
+            || ! git_repo cat-file -e "$to^{commit}" 2>/dev/null; then
+        return 0
+    fi
+    ! git_repo diff --quiet "$from" "$to" -- "${rules_paths[@]}"
+}
+
+# Count the games in play, with the live release's own code (it wrote the data dir), as the website's user.
+# Sets games (a number, or words when they could not be counted) and listing (one line per game).
+games=""
+listing=""
+count_games() {
+    local release="$1" counted
+    if [ -n "$release" ] \
+            && counted="$(as_service "$release/.venv/bin/python" "$release/deploy/unfinished_games.py" "$data_dir")"; then
+        games="$(head -n 1 <<<"$counted")"
+        listing="$(tail -n +2 <<<"$counted")"
+    else
+        games="an unknown number of"
+        listing="  (The games in play could not be counted.)"
+    fi
+}
+
+# Show the games counted by count_games and, if there are any, ask whether to go on (typed "yes" only; no
+# answer is a no). Returns non-zero for any answer but yes.
+confirm_games_in_play() {
+    local question="$1" answer=""
+    if [ "$games" = "0" ]; then
+        say "No games are in play, so no game is affected."
+        [ -z "$listing" ] || say "$listing"
+        return 0
+    fi
+    say "Games in play right now: $games"
+    say "$listing"
+    say "Games in play may be ended by this change (the players are told so); finished games keep their results."
+    if $dry_run; then
+        say "A real deploy would ask here whether to go on."
+        return 0
+    fi
+    read -r -p "$question Type yes to go on, anything else to stop: " answer || answer=""
+    [ "$answer" = "yes" ]
+}
+
+# Wait for the site to answer, at most health_timeout_seconds in all (each try gets only the time left).
 wait_until_answering() {
-    local deadline=$((SECONDS + health_timeout_seconds))
-    while [ "$SECONDS" -lt "$deadline" ]; do
-        if curl --silent --fail --output /dev/null --max-time "$health_timeout_seconds" "$health_url"; then
+    local deadline=$((SECONDS + health_timeout_seconds)) left
+    while left=$((deadline - SECONDS)); [ "$left" -gt 0 ]; do
+        if curl --silent --fail --output /dev/null --max-time "$left" "$health_url"; then
             return 0
         fi
         sleep "$health_poll_seconds"
@@ -145,14 +193,12 @@ wait_until_answering() {
 # Make a built release the live one: its settings, the "current" link, a restart, and the wait for an answer.
 go_live() {
     local release="$1"
-    if [ -n "$test_systemctl" ]; then
-        install -m 0600 "$release/$release_web_config" "$web_config"
-    else
-        install -m 0640 -o root -g "$service_user" "$release/$release_web_config" "$web_config"
-    fi
+    install -m 0640 -o root -g "$service_user" "$release/$release_web_config" "$web_config"
     ln -sfn "$release" "$current_link.new"
     mv -T "$current_link.new" "$current_link"
-    service restart "$service_name" || return 1
+    # A version that kept crashing may have used up systemd's start limit; that must not stop this restart.
+    systemctl reset-failed "$service_name" 2>/dev/null || true
+    systemctl restart "$service_name" || return 1
     wait_until_answering
 }
 
@@ -176,13 +222,14 @@ warn_if_changed() {
         installed="${template#*:}"
         if python3 "$here/render.py" --site "$site" template "$here/${template%%:*}" "$rendered" \
                 && [ -f "$installed" ] && ! cmp --silent "$rendered" "$installed"; then
-            say "Note: $installed is not what this version would write. To update it, run: sudo $here/install.sh --site $site"
+            say "Note: $installed is not what this version would write. To update it, run:" \
+                "sudo $current_link/deploy/install.sh --site $site"
         fi
     done
     rm -f "$rendered"
 }
 
-# ---- steps 3 to 7: build a release folder and make it live (run from that folder's own copy) ----
+# ---- steps 3 to 7: build a release folder and make it live (run from root's private copy of its deploy/) ----
 
 building=""            # the release folder being built
 build_previous=""      # the release that was live when the build began; empty when none was
@@ -194,6 +241,7 @@ finish_build() {
     local code=$?
     trap - EXIT
     set +e
+    rm -rf "$tools"  # this script's private copy, made by the hand-over below
     if [ "$code" -ne 0 ]; then
         case "$build_state" in
             building)
@@ -218,14 +266,13 @@ finish_build() {
 in_release() { (cd "$building" && as_service "$@"); }
 
 build_and_switch() {
-    local release="$1" new
+    local release="$1" new="$2"
     building="$release"
     build_previous="$(live_release)"
-    new="$(cat "$release/$commit_file")"
     trap finish_build EXIT
 
     say "Building version ${new:0:12} in $release ..."
-    give "$service_user:" "$release"
+    chown -R "$service_user:" "$release"
     in_release python3 -m venv .venv
     in_release .venv/bin/pip install --quiet --disable-pip-version-check --editable ".[$python_extras]"
     in_release npm --prefix web ci --no-audit --no-fund --no-update-notifier --loglevel=error
@@ -235,13 +282,34 @@ build_and_switch() {
     say "Running the website's tests ..."
     in_release .venv/bin/python -m pytest "${test_paths[@]}" -q -p no:cacheprovider
 
+    # The build is over: the release goes back to root, so the running website can read its code, not change
+    # it. What root runs or trusts later is then written afresh (see the top of this file).
+    chown -R root: "$release"
+    [ -z "$(find "$release" ! -user root -print -quit)" ] || fail "some files of $release could not be given back to root"
+    rm -rf "${release:?}/deploy" "${release:?}/$commit_file" "${release:?}/$release_web_config"
+    cp -R "$here" "$release/deploy"
+    (set -o noclobber; printf '%s\n' "$new" >"$release/$commit_file")
+
     # The settings this release runs with: its own packaged web.toml under the site file's values. The server's
     # own loader reads them back here, which also proves the rulesets and data files are found from this folder.
     python3 "$here/render.py" --site "$site" web-config "$release/$packaged_web_config" "$release/$release_web_config"
     in_release env -u ARMADA_WEB_DATA .venv/bin/python -W ignore -c \
         'import sys; from pathlib import Path; from armada.web.config import load_web_config; load_web_config(Path(sys.argv[1]))' \
         "$release/$release_web_config"
-    give root: "$release"  # the running website can read its code, not change it
+
+    # The build took minutes: if no game was in play when the deploy asked, look again before ending any.
+    if [ "$games_seen" = "0" ]; then
+        count_games "$build_previous"
+        if [ "$games" != "0" ]; then
+            say "Since this deploy began, a game has started."
+            if ! confirm_games_in_play "Deploy anyway?"; then
+                build_state=stopped
+                rm -rf "$release"
+                say "Stopped. Nothing was changed."
+                exit 0
+            fi
+        fi
+    fi
 
     say "Switching to the new version and restarting ..."
     build_state=switched
@@ -261,7 +329,10 @@ build_and_switch() {
 }
 
 if [ -n "$build" ]; then
-    build_and_switch "$build"
+    [[ "$build_commit" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail "--build needs --commit with the version's full id"
+    tools="$(dirname "$here")"
+    [[ "$(basename "$tools")" == armada-deploy.* ]] || fail "--build runs only from the copy deploy.sh makes"
+    build_and_switch "$build" "$build_commit"
     exit 0
 fi
 
@@ -277,6 +348,14 @@ if $rollback; then
     [ -n "$live" ] || fail "nothing is live yet, so there is nothing to go back from"
     before="$(find "$releases_dir" -mindepth 1 -maxdepth 1 -type d | sort | awk -v live="$live" '$0 < live' | tail -n 1)"
     [ -n "$before" ] || fail "there is no older version on this server to go back to"
+    if rules_differ "$(commit_of "$live")" "$(commit_of "$before")"; then
+        say "Going back changes the game's rules or engine (${rules_paths[*]})."
+        count_games "$live"
+        if ! confirm_games_in_play "Go back anyway?"; then
+            say "Stopped. Nothing was changed."
+            exit 0
+        fi
+    fi
     say "Going back from $(basename "$live") to $(basename "$before") ..."
     if ! go_back_to "$before"; then
         say "Putting $(basename "$live") back ..." >&2
@@ -296,13 +375,12 @@ git_repo fetch --quiet --prune origin "+refs/heads/$branch:refs/remotes/origin/$
 new="$(git_repo rev-parse --verify --quiet "refs/remotes/origin/$branch^{commit}")" \
     || fail "the repository has no branch called $branch"
 live="$(live_release)"
-old=""
-if [ -n "$live" ] && [ -f "$live/$commit_file" ]; then
-    old="$(cat "$live/$commit_file")"
-fi
+old="$(commit_of "$live")"
 say "Newest version: $(git_repo log -1 --format='%h %s (%cd)' --date=short "$new")"
 if [ -n "$old" ]; then
     say "Live version:   ${old:0:12}"
+elif [ -n "$live" ]; then
+    say "Live version:   not known ($live has no readable $commit_file)"
 else
     say "Live version:   none yet"
 fi
@@ -313,40 +391,15 @@ fi
 
 # ---- step 2: games in play and a change of the rules ----
 
-rules_changed=false
-if [ -n "$old" ] && [ "$old" != "$new" ]; then
-    # An old version the repository no longer has (a rewritten branch) counts as changed.
-    if ! git_repo cat-file -e "$old^{commit}" 2>/dev/null \
-            || ! git_repo diff --quiet "$old" "$new" -- "${rules_paths[@]}"; then
-        rules_changed=true
-    fi
-fi
-if $rules_changed; then
+handover=()  # what the new version's copy is told about the games in play
+if [ -n "$live" ] && rules_differ "$old" "$new"; then
     say "This version changes the game's rules or engine (${rules_paths[*]})."
-    if counted="$(as_service "$live/.venv/bin/python" "$live/deploy/unfinished_games.py" "$data_dir")"; then
-        games="$(head -n 1 <<<"$counted")"
-        listing="$(tail -n +2 <<<"$counted")"
-    else
-        games="an unknown number of"
-        listing="  (The games in play could not be counted.)"
+    count_games "$live"
+    if ! confirm_games_in_play "Deploy anyway?"; then
+        say "Stopped. Nothing was changed."
+        exit 0
     fi
-    if [ "$games" = "0" ]; then
-        say "No games are in play, so no game is affected."
-        [ -z "$listing" ] || say "$listing"
-    else
-        say "Games in play right now: $games"
-        say "$listing"
-        say "Games in play may be ended by this update (the players are told so); finished games keep their results."
-        if $dry_run; then
-            say "A real deploy would ask here whether to go on."
-        else
-            read -r -p "Deploy anyway? Type yes to go on, anything else to stop: " answer || answer=""
-            if [ "$answer" != "yes" ]; then
-                say "Stopped. Nothing was changed."
-                exit 0
-            fi
-        fi
-    fi
+    handover=(--games-seen "$games")
 fi
 
 release="$releases_dir/$(date -u +%Y%m%d-%H%M%S)-$(short "$new")"
@@ -359,10 +412,13 @@ fi
 
 # ---- hand over to the new version's own copy of this script ----
 
+# Unpacked by root, so nobody else has touched it yet; its deploy/ is copied to a folder only root can open,
+# and that copy runs the build (the release folder itself is the website user's while it is built).
 mkdir -p "$release"
-if ! git_repo archive "$new" | tar -x --no-same-owner --no-same-permissions -C "$release" || [ ! -x "$release/deploy/deploy.sh" ]; then
-    rm -rf "$release"
+tools="$(mktemp -d -t armada-deploy.XXXXXXXX)"
+if ! git_repo archive "$new" | tar -x --no-same-owner --no-same-permissions -C "$release" \
+        || [ ! -x "$release/deploy/deploy.sh" ] || ! cp -R "$release/deploy" "$tools/deploy"; then
+    rm -rf "$release" "$tools"
     fail "version $(short "$new") could not be unpacked, or has no deploy/deploy.sh. Nothing was changed."
 fi
-printf '%s\n' "$new" >"$release/$commit_file"
-exec "$release/deploy/deploy.sh" --site "$site" --build "$release"
+exec "$tools/deploy/deploy.sh" --site "$site" --build "$release" --commit "$new" "${handover[@]}"

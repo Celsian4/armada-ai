@@ -3,7 +3,8 @@
 
     render.py --site SITE get KEY                  print one value (a list: one entry per line)
     render.py --site SITE template TEMPLATE OUT    write TEMPLATE with every {placeholder} filled
-    render.py --site SITE web-config PACKAGED OUT  write the website's settings for this server
+    render.py --site SITE web-config PACKAGED OUT  write the website's settings for this server (OUT must not
+                                                   exist yet: it is made new, never written through a link)
 
 The site file (``site.toml``, see ``site.example.toml``) holds every value of a deployment; the shell scripts
 and the ``*.in`` templates hold none. ``site.example.toml`` is also the list of what a site file may say: a key
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import re
 import sys
 import tomllib
@@ -64,6 +66,9 @@ _PATH = re.compile(r"/[A-Za-z0-9._/-]+")  # nothing a shell, systemd or Caddy wo
 _NAME = re.compile(r"[a-z_][a-z0-9_-]*")
 _HOSTNAME = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 _VERSION = re.compile(r"\d+(\.\d+)*")
+_UMASK = re.compile(r"0[0-7]{3}")
+NEW_FILE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW  # a new file, never an existing one or a link
+NEW_FILE_MODE = 0o644  # the website's settings hold no secret; the service's copy is installed root:group 0640
 _PLAIN = re.compile(r"[^\x00-\x20\x7f{}\"'\\$`%;]+")  # one word with nothing a template's file format acts on
 _PLAIN_WORDS = re.compile(r"[^\x00-\x1f\x7f{}\"'\\$`%;]+")  # the same, with blanks
 
@@ -131,6 +136,8 @@ def _check(site: dict[str, Any]) -> None:
     if not loopback:
         raise ValueError("app_host must be an address of this machine only (127.0.0.1): Caddy is the only way in "
                          f"from outside, got {site['app_host']!r}")
+    if not _UMASK.fullmatch(site["service_umask"]):
+        raise ValueError(f"service_umask must be four octal digits like 0077, got {site['service_umask']!r}")
     if not site["health_path"].startswith("/"):
         raise ValueError(f"health_path must start with /, got {site['health_path']!r}")
 
@@ -237,6 +244,14 @@ def web_config_text(site: dict[str, Any], packaged: dict[str, Any]) -> str:
     return text
 
 
+def write_new(path: Path, text: str) -> None:
+    """Write ``text`` to a file that does not exist yet. ``FileExistsError`` when anything is at ``path``, a
+    symbolic link included, so that nothing planted there can send the write somewhere else."""
+    fd = os.open(path, NEW_FILE_FLAGS, NEW_FILE_MODE)
+    with os.fdopen(fd, "w", encoding=ENCODING) as out:
+        out.write(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fill the deploy templates and settings from the site file.")
     parser.add_argument("--site", type=Path, required=True, help="the site file (site.toml)")
@@ -257,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(render_template(args.template.read_text(encoding=ENCODING), values(site)),
                                 encoding=ENCODING)
         else:
-            args.out.write_text(web_config_text(site, _read_toml(args.packaged)), encoding=ENCODING)
+            write_new(args.out, web_config_text(site, _read_toml(args.packaged)))
     except (ValueError, OSError, tomllib.TOMLDecodeError) as error:
         print(f"render.py: {error}", file=sys.stderr)
         return 1

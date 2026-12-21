@@ -5,6 +5,8 @@
 Description=Armada player website ({subdomain})
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec={start_limit_interval_seconds}
+StartLimitBurst={start_limit_burst}
 
 [Service]
 Type=exec
@@ -14,6 +16,8 @@ WorkingDirectory={current_link}
 ExecStart={current_link}/.venv/bin/python -m armada.web --config {web_config}
 Restart=on-failure
 RestartSec={restart_seconds}
+TimeoutStopSec={stop_timeout_seconds}
+UMask={service_umask}
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
 # The website may read the system and its own code, and write only its saved games.

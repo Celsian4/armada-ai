@@ -65,6 +65,16 @@ def test_deploy_asks_about_games_in_play_and_has_no_way_to_skip_the_question():
     assert not re.search(r"--(yes|force|assume-yes)\b|\s-y\b", text)
 
 
+def test_deploy_has_no_test_switch_and_root_runs_nothing_from_the_release_being_built():
+    """Tests stand in for root's tools with programs on PATH; the script itself has no way around them. The
+    build is handed to a private copy of deploy/ (mktemp), never to the release folder's own copy."""
+    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+    assert "ARMADA_DEPLOY_TEST" not in text
+    handover = [line for line in text.splitlines() if line.lstrip().startswith("exec ") and "--build" in line]
+    assert handover and all("$tools/deploy/deploy.sh" in line for line in handover), handover
+    assert "mktemp -d" in text
+
+
 def test_site_file_is_not_committed():
     ignored = (DEPLOY.parent / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "deploy/site.toml" in ignored

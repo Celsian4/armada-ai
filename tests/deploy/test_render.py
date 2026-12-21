@@ -89,6 +89,8 @@ def test_values_left_as_in_the_example_are_refused(tmp_path, example):
     ('subdomain = "play.example.org/x"', "subdomain"),
     ('branch = "main\\nExecStart=/bin/sh"', "branch"),
     ('rules_paths = ["armada/rules", 3]', "rules_paths"),
+    ('service_umask = "077"', "service_umask"),
+    ('service_umask = "0088"', "service_umask"),
 ])
 def test_senseless_site_values_are_refused(tmp_path, line, named):
     key = line.split(" =")[0]
@@ -170,6 +172,16 @@ def test_service_runs_the_site_as_its_own_user_with_the_rendered_settings(site):
     assert f"ReadWritePaths={site['data_dir']}" in text
     for line in ("NoNewPrivileges=true", "PrivateTmp=true", "ProtectSystem=strict", "ProtectHome=true"):
         assert line in text
+
+
+def test_service_keeps_its_files_private_and_its_limits_come_from_the_site_file(site):
+    text = render.render_template((DEPLOY / "armada-web.service.in").read_text(encoding="utf-8"),
+                                  render.values(site))
+    unit, service = text.split("[Service]")[0], text.split("[Service]")[1].split("[Install]")[0]
+    assert f"UMask={site['service_umask']}" in service
+    assert f"TimeoutStopSec={site['stop_timeout_seconds']}" in service
+    assert f"StartLimitIntervalSec={site['start_limit_interval_seconds']}" in unit  # [Unit], not [Service]
+    assert f"StartLimitBurst={site['start_limit_burst']}" in unit
 
 
 def test_unknown_placeholder_is_refused(site):
@@ -279,3 +291,22 @@ def test_template_and_web_config_commands_write_files(tmp_path):
     assert _run("--site", site_path, "web-config", str(DEFAULT_CONFIG), str(web)).returncode == 0
     assert "[Service]" in unit.read_text(encoding="utf-8")
     assert tomllib.loads(web.read_text(encoding="utf-8"))["trust_proxy"] is True
+
+
+def test_web_config_is_written_only_as_a_new_file_never_through_a_link(tmp_path):
+    """deploy.sh writes it as root into a release the website's user built: whatever is at that name is not
+    written to, a symbolic link planted there least of all."""
+    site_path = str(_site_file(tmp_path))
+    victim = tmp_path / "victim"
+    victim.write_text("untouched\n", encoding="utf-8")
+    link, existing = tmp_path / "link.toml", tmp_path / "existing.toml"
+    link.symlink_to(victim)
+    existing.write_text("old\n", encoding="utf-8")
+    dangling = tmp_path / "dangling.toml"
+    dangling.symlink_to(tmp_path / "nothing-here")
+    for out in (link, existing, dangling):
+        done = _run("--site", site_path, "web-config", str(DEFAULT_CONFIG), str(out))
+        assert done.returncode != 0 and "Traceback" not in done.stderr, out.name
+    assert victim.read_text(encoding="utf-8") == "untouched\n"
+    assert existing.read_text(encoding="utf-8") == "old\n"
+    assert not (tmp_path / "nothing-here").exists()

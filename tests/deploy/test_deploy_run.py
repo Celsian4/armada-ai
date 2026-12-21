@@ -1,11 +1,13 @@
 """``deploy.sh`` run for real against a copy of this repository: release folders, the switch of ``current``,
-the wait for an answer, going back after a version that does not start, the question about games in play,
-and old versions being deleted.
+the wait for an answer, going back after a version that does not start, the question about games in play
+(before a deploy, again before the switch, and before --rollback), old versions being deleted, and nothing the
+build could write reaching what root runs.
 
 Each deploy builds a whole release (a Python environment, ``npm ci``, the pages), which takes minutes and
 needs the network, so this runs only when asked for: ``ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py``.
-``systemctl`` is replaced by a small program (``ARMADA_DEPLOY_TEST_SYSTEMCTL``) that starts the real server
-from ``current`` on a free port; nothing needs root.
+The script has no test switch: programs put first on its PATH stand in for what needs root. ``systemctl``
+starts the real server from ``current`` on a free port, ``runuser`` runs the command as the same user,
+``chown`` does nothing, ``install`` leaves out the owner and group, and ``id -u`` says 0.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import signal
 import socket
 import subprocess
 import textwrap
+import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -42,8 +45,12 @@ SYSTEMCTL = textwrap.dedent('''\
     unless current is a version named in the file "refuse-to-start"."""
     import os, signal, subprocess, sys, time
     from pathlib import Path
-    base = Path(__file__).resolve().parent
+    base = Path(__file__).resolve().parent.parent  # the stand-ins live in base/bin
     current, pid_file, refused = base / "install" / "current", base / "server.pid", base / "refuse-to-start"
+    with open(base / "systemctl.log", "a") as calls:
+        calls.write(" ".join(sys.argv[1:]) + "\\n")
+    if sys.argv[1] == "reset-failed":
+        sys.exit(0)
     assert sys.argv[1] == "restart", sys.argv
     def gone(pid):  # no longer running (a stopped process nobody has collected yet counts as gone)
         try:
@@ -68,6 +75,47 @@ SYSTEMCTL = textwrap.dedent('''\
 ''')
 
 
+# Stand-ins for the commands that need root. ``runuser`` also plays the part of a build that misbehaves, when
+# the test leaves a file asking for it: a game that starts during the build, or a build that tries to plant
+# files where root will later write or run (it runs in the release folder, as the website's user would).
+SHIMS = {
+    "id": '#!/bin/sh\nif [ "$*" = "-u" ]; then echo 0; else exec {id} "$@"; fi\n',
+    "chown": "#!/bin/sh\nexit 0\n",
+    "install": textwrap.dedent("""\
+        #!/bin/bash
+        args=()
+        while [ $# -gt 0 ]; do
+            case "$1" in -o | -g) shift ;; *) args+=("$1") ;; esac
+            shift
+        done
+        exec {install} "${{args[@]}}"
+        """),
+    "runuser": textwrap.dedent("""\
+        #!/bin/bash
+        while [ "$1" != "--" ]; do shift; done
+        shift
+        base={base}
+        if [[ "$*" == *"-m pytest"* ]]; then
+            if [ -d "$base/game-during-build" ]; then
+                cp -R "$base/game-during-build/." "$base/data/"
+            fi
+            if [ -f "$base/plant-during-build" ]; then
+                ln -s "$base/victim" .web.toml
+                echo 'echo PLANTED' >>deploy/render.py
+                exec 7>>deploy/deploy.sh  # a handle kept open past the build, as a lingering process could
+                (
+                    until [ -f .release-commit ]; do sleep 0.1; done  # root has taken the release back
+                    echo 'echo PLANTED' >&7
+                    touch "$base/planted-late"
+                ) </dev/null >/dev/null 2>&1 &
+                exec 7>&-
+            fi
+        fi
+        exec "$@"
+        """),
+}
+
+
 def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -86,7 +134,8 @@ class Server:
         self.config = base / "config"
         self.site = self.config / "site.toml"
         self.port = _free_port()
-        self.systemctl = base / "systemctl"
+        self.bin = base / "bin"  # stand-ins for systemctl and the other commands that need root
+        self.tmp = base / "tmp"  # TMPDIR of the deploys: root's private copies of deploy/ go here
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         return subprocess.run([*GIT, *args], cwd=cwd or self.work, check=True, capture_output=True,
@@ -115,8 +164,14 @@ class Server:
             releases_kept = {KEPT}
             test_paths = ["{QUICK_TESTS}"]
             '''), encoding="utf-8")
-        self.systemctl.write_text(SYSTEMCTL, encoding="utf-8")
-        self.systemctl.chmod(0o755)
+        (self.install / "build-home").mkdir()
+        self.tmp.mkdir()
+        self.bin.mkdir()
+        for name, text in {**SHIMS, "systemctl": SYSTEMCTL}.items():
+            shim = self.bin / name
+            shim.write_text(text.format(id=shutil.which("id"), install=shutil.which("install"), base=self.base)
+                            if name in SHIMS else text, encoding="utf-8")
+            shim.chmod(0o755)
 
     def commit(self, path: str, text: str, append: bool = False) -> str:
         """A new version on the branch that writes ``path``; returns its commit."""
@@ -131,14 +186,21 @@ class Server:
 
     def deploy(self, *options: str, answer: str = "", script: Path | None = None) -> subprocess.CompletedProcess:
         script = script or self.work / "deploy" / "deploy.sh"
-        env = {**os.environ, "ARMADA_DEPLOY_TEST_SYSTEMCTL": str(self.systemctl)}
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(self.tmp)}
         env.pop("ARMADA_WEB_DATA", None)
         done = subprocess.run([str(script), "--site", str(self.site), *options], input=answer, env=env,
                               capture_output=True, text=True)
         with (self.base / "deploys.log").open("a", encoding="utf-8") as log:  # to read after a failure
             log.write(f"$ deploy.sh {' '.join(options)} (answer {answer!r}) -> exit {done.returncode}\n"
                       f"{done.stdout}{done.stderr}\n")
+        assert not list(self.tmp.glob("armada-deploy.*")), "a private copy of deploy/ was left behind"
         return done
+
+    def restarts_reset_first(self) -> bool:
+        """Every restart came right after a reset-failed (a crash-looping version cannot block it)."""
+        calls = (self.base / "systemctl.log").read_text(encoding="utf-8").splitlines()
+        return all(i > 0 and calls[i - 1].startswith("reset-failed") for i, call in enumerate(calls)
+                   if call.startswith("restart"))
 
     def live(self) -> str:
         """The commit ``current`` points at."""
@@ -194,6 +256,7 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     assert settings["public_origin"] == "https://play.deploy-test.example.org"
     assert settings["data_dir"] == str(server.data)
     deployed_script = current / "deploy" / "deploy.sh"  # what the installed command runs from here on
+    assert server.restarts_reset_first()
 
     # Nothing new: nothing happens.
     done = server.deploy(script=deployed_script)
@@ -206,20 +269,47 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     done = server.deploy("--dry-run", script=deployed_script)
     assert done.returncode == 0 and "Nothing was changed" in done.stdout
     assert server.live() == first and server.releases() == [first]
+    # This build also tries to reach what root uses afterwards: a link where the settings are written, and
+    # the release's own deploy scripts changed (one through a handle kept open past the build).
+    (server.base / "victim").write_text("untouched\n", encoding="utf-8")
+    (server.base / "plant-during-build").touch()
     done = server.deploy(script=deployed_script)
+    (server.base / "plant-during-build").unlink()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Deploy anyway" not in done.stdout + done.stderr
     assert server.live() == second and server.answers()
     assert sorted(server.releases()) == sorted([first, second])
+    for _ in range(100):  # the late write through the kept handle
+        if (server.base / "planted-late").exists():
+            break
+        time.sleep(0.1)
+    assert (server.base / "planted-late").exists()
+    assert (server.base / "victim").read_text(encoding="utf-8") == "untouched\n"
+    assert not (current / ".web.toml").is_symlink()
+    for name in ("deploy.sh", "render.py"):
+        assert (current / "deploy" / name).read_bytes() == (server.work / "deploy" / name).read_bytes(), name
+    assert "PLANTED" not in done.stdout
+
+    # A version that changes the rules while no game is in play (the restart ended the first one, as the
+    # question warns), but a game starts during the build: the deploy asks before the switch.
+    third = server.commit("armada/engine/deploy_test_note.txt", "a change inside the rules folders\n")
+    _game_in_play(server.base / "game-during-build")
+    done = server.deploy(answer="no\n", script=deployed_script)
+    shutil.rmtree(server.base / "game-during-build")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "No games are in play" in done.stdout and "Since this deploy began" in done.stdout
+    assert "Games in play right now: 1" in done.stdout and "Nothing was changed" in done.stdout
+    assert server.live() == second and third not in server.releases()
 
     # A version that changes the rules, with a game in play: the deploy asks, and "no" changes nothing.
-    _game_in_play(server.data)  # the restart ended the first one, as the question warns
-    third = server.commit("armada/engine/deploy_test_note.txt", "a change inside the rules folders\n")
+    _game_in_play(server.data)
     done = server.deploy(answer="no\n", script=deployed_script)
     assert done.returncode == 0 and "Games in play right now: 1" in done.stdout
     assert "Carter against Sam" in done.stdout and "Nothing was changed" in done.stdout
+    assert "Building" not in done.stdout  # asked before anything was built
     assert server.live() == second and third not in server.releases()
     done = server.deploy(answer="", script=deployed_script)  # no answer at all is not a yes
+    assert done.returncode == 0 and "Nothing was changed" in done.stdout
     assert server.live() == second and third not in server.releases()
     done = server.deploy("--dry-run", script=deployed_script)
     assert "would ask" in done.stdout and server.live() == second
@@ -249,7 +339,15 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     assert server.live() == mended and server.answers()
     assert sorted(server.releases()) == sorted([second, mended]) and len(server.releases()) == KEPT
 
-    # --rollback goes to the version before and it answers; the next deploy would bring the newest back.
-    done = server.deploy("--rollback", script=current.resolve() / "deploy" / "deploy.sh")
+    # --rollback to a version with other rules asks about games in play too: no answer, or "no", changes
+    # nothing; "yes" goes to the version before and it answers. The next deploy would bring the newest back.
+    _game_in_play(server.data)
+    for answer in ("", "no\n"):
+        done = server.deploy("--rollback", answer=answer, script=current.resolve() / "deploy" / "deploy.sh")
+        assert done.returncode == 0 and "Games in play right now: 1" in done.stdout, done.stdout + done.stderr
+        assert "Going back changes the game's rules" in done.stdout and "Nothing was changed" in done.stdout
+        assert server.live() == mended and server.answers()
+    done = server.deploy("--rollback", answer="yes\n", script=current.resolve() / "deploy" / "deploy.sh")
     assert done.returncode == 0, done.stdout + done.stderr
     assert server.live() == second and server.answers()
+    assert server.restarts_reset_first()
