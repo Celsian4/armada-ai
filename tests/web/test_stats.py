@@ -241,7 +241,7 @@ def test_ship_lost_round(seed):
     game.current()
     expected += [(e.data[0], answered_in) for e in game.state.events[seen:] if e.kind == SHIP_DESTROYED]
     unit = {u["uid"]: u for u in s["damage_by_unit"]}
-    assert s["ships_lost"] == [{"player": unit[uid]["player"], "name": unit[uid]["name"], "round": r}
+    assert s["ships_lost"] == [{"player": unit[uid]["player"], "uid": uid, "name": unit[uid]["name"], "round": r}
                                for uid, r in expected]
     assert sorted(uid for uid, _ in expected) == [ship.uid for ship in game.state.ships if ship.destroyed]
 

@@ -83,7 +83,7 @@
   const titleOf = (unit: UnitDamage) => (scene ? shipTitle(scene, unit.uid) : unit.name)
   const lost = $derived(
     (stats?.ships_lost ?? []).map((ship) => {
-      const unit = stats?.damage_by_unit.find((one) => one.player === ship.player && one.name === ship.name)
+      const unit = stats?.damage_by_unit.find((one) => one.uid === ship.uid)
       return { ...ship, title: unit ? titleOf(unit) : ship.name }
     }),
   )

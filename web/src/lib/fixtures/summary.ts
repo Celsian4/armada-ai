@@ -20,8 +20,8 @@ const fixture: ServerMessageOf<'summary'> = {
     ],
     "other_damage": [6, 0],
     "ships_lost": [
-      {"player": 1, "name": "Nebulon-B Escort Frigate (2)", "round": 2},
-      {"player": 1, "name": "Nebulon-B Escort Frigate", "round": 4}
+      {"player": 1, "uid": 3, "name": "Nebulon-B Escort Frigate (2)", "round": 2},
+      {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "round": 4}
     ],
     "damage_stopped": [0, 3],
     "dice": [{"player": 0, "actual": 6, "expected": 6.75}, {"player": 1, "actual": 2, "expected": 8.25}]

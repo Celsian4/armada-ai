@@ -193,7 +193,7 @@ def damage_by_unit(game: Game, all_moves: Sequence[Move]) -> tuple[list[dict[str
 
 def ships_lost(game: Game, all_moves: Sequence[Move]) -> list[dict[str, Any]]:
     owners, names = _owners(game), unit_names(game)
-    return [{"player": owners[e.data[0]], "name": names[e.data[0]], "round": move.round}
+    return [{"player": owners[e.data[0]], "uid": e.data[0], "name": names[e.data[0]], "round": move.round}
             for move in all_moves for e in move.events if e.kind == SHIP_DESTROYED]
 
 

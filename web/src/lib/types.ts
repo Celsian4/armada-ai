@@ -637,6 +637,8 @@ export interface UnitDamage {
 
 export interface ShipLost {
   player: PlayerIndex
+  /** The ship, as `damage_by_unit` and the game's scenes name it. */
+  uid: number
   name: string
   round: number
 }

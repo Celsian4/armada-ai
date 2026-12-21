@@ -145,6 +145,13 @@ describe('the figures', () => {
     expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
   })
 
+  it('finds each lost ship by its uid, not by its name', async () => {
+    const renamed = { ...STATS, ships_lost: STATS.ships_lost.map((ship) => ({ ...ship, name: 'A ship' })) }
+    await summary({ stats: renamed })
+    const lines = [...tile('Ships lost').querySelectorAll('p')].map((line) => line.textContent)
+    expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
+  })
+
   it('without the game, ships keep the names the summary gives them', async () => {
     await summary({ game: false })
     expect(words(tile('Ships lost'))).toContain("Round 2: Grace's Nebulon-B Escort Frigate (2).")
