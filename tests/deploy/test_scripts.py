@@ -75,6 +75,29 @@ def test_deploy_has_no_test_switch_and_root_runs_nothing_from_the_release_being_
     assert "mktemp -d" in text
 
 
+def test_build_steps_end_with_their_processes_and_read_nothing_root_trusts_from_the_release():
+    """Every command run as the website's user runs in a PID namespace of its own (nothing it starts outlives
+    it); the packaged web.toml is read from root's repository, not from the folder the build could change."""
+    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+    runuser = [line for line in text.splitlines() if "runuser " in line and not line.lstrip().startswith("#")]
+    assert runuser and all("unshare --pid --fork --kill-child -- runuser" in line for line in runuser), runuser
+    assert 'git_repo show "$new:$packaged_web_config"' in text
+    assert '"$release/$packaged_web_config"' not in text
+
+
+@pytest.mark.parametrize(("old", "new", "differ"), [
+    ("", "", True),  # neither version known: counts as a change
+    ("", "a" * 40, True),
+    ("a" * 40, "a" * 40, False),
+])
+def test_an_unknown_version_counts_as_a_change_of_the_rules(old, new, differ):
+    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+    function = re.search(r"^rules_differ\(\) \{\n.*?^\}\n", text, re.MULTILINE | re.DOTALL).group(0)
+    script = f'git_repo() {{ return 0; }}\nrules_paths=(armada/rules)\n{function}rules_differ "$1" "$2"\n'
+    done = subprocess.run(["bash", "-c", script, "rules_differ", old, new])
+    assert (done.returncode == 0) == differ
+
+
 def test_site_file_is_not_committed():
     ignored = (DEPLOY.parent / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "deploy/site.toml" in ignored

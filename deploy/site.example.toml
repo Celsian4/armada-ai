@@ -49,7 +49,7 @@ node_major = 22                     # the Node.js line install.sh installs when 
 public_ports = [80, 443]
 
 # What install.sh installs with apt, and where it gets Caddy and Node.js from (their official package sources).
-apt_packages = ["git", "curl", "ca-certificates", "gnupg", "openssh-client", "python3", "python3-venv", "iproute2"]
+apt_packages = ["git", "curl", "ca-certificates", "gnupg", "openssh-client", "python3", "python3-venv", "iproute2", "acl"]
 caddy_key_url = "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"   # the key Caddy's packages are signed with
 caddy_repo_url = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian"  # Caddy's official apt source
 caddy_repo_suite = "any-version main"                                       # the part of that source to use

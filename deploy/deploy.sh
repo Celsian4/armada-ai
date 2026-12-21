@@ -26,9 +26,15 @@
 # as that user in the release folder, so for its duration that folder is theirs. Therefore:
 #   - steps 3 to 7 run from a copy of deploy/ in a private folder of root's (mktemp), taken from the freshly
 #     unpacked release before the build starts, never from the release folder itself;
-#   - after the build the release goes back to root, and its deploy/ folder (what the next deploy and
-#     --rollback run), .release-commit and .web.toml are written afresh: whatever the build left at those
-#     names is deleted first, so no file, symlink or open file handle of the build reaches them.
+#   - every command run as that user runs in a PID namespace of its own, so when the command ends, every
+#     process it started ends with it: nothing of the build is still running when root takes the release back;
+#   - after the build the release goes back to root: owner and group root, no ACLs, nobody but root may write
+#     it, no setuid/setgid bits; a check refuses the release if anything is otherwise (or is a hard link,
+#     which could be a file of the live site's);
+#   - then its deploy/ folder (what the next deploy and --rollback run), .release-commit and .web.toml are
+#     written afresh: whatever the build left at those names is deleted first, so no file, symlink or open
+#     file handle of the build reaches them; the packaged web.toml is read from root's repository, not from
+#     the release.
 
 set -euo pipefail
 umask 022
@@ -46,6 +52,9 @@ site=""
 build=""
 build_commit=""
 games_seen=""
+building=""            # with --build: the release folder being built, once it is known to be in releases_dir
+build_previous=""      # the release that was live when the build began; empty when none was
+build_state="building"
 dry_run=false
 again=false
 rollback=false
@@ -72,6 +81,12 @@ fi
 if [ "$(id -u)" -ne 0 ]; then
     fail "this must run as root: put sudo in front of the command"
 fi
+if [ -n "$build" ]; then
+    # This script's private copy (made by the hand-over at the bottom): deleted however the build ends.
+    tools="$(dirname "$here")"
+    [[ "$(basename "$tools")" == armada-deploy.* ]] || fail "--build runs only from the copy deploy.sh makes"
+    trap finish_build EXIT
+fi
 
 # One value of the site file (a list: one entry per line). A bad site file stops everything here.
 cfg() { python3 "$here/render.py" --site "$site" get "$1"; }
@@ -96,14 +111,21 @@ branch="$(cfg branch)"
 python_extras="$(cfg python_extras)"
 mapfile -t rules_paths < <(cfg rules_paths)
 mapfile -t test_paths < <(cfg test_paths)
+if [ -n "$build" ]; then
+    [ "$(dirname "$build")" = "$releases_dir" ] || fail "--build takes a folder in $releases_dir"
+    building="$build"  # from here on, a build that stops removes it (finish_build)
+fi
 
 commit_file=".release-commit"        # in each release folder: the version it was built from
 release_web_config=".web.toml"       # in each release folder: the website's settings rendered for it
 built_page="armada/web/static/index.html"
 packaged_web_config="armada/web/web.toml"
 
-# Run a command as the website's user (building and testing never run as root).
-as_service() { runuser -u "$service_user" -- env HOME="$build_home" "$@"; }
+# Run a command as the website's user (building and testing never run as root), in a PID namespace of its own:
+# when the command ends, the kernel ends every process it left running (no daemon of a package outlives it).
+as_service() {
+    unshare --pid --fork --kill-child -- runuser -u "$service_user" -- env HOME="$build_home" "$@"
+}
 
 git_repo() {
     GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes" \
@@ -134,8 +156,9 @@ commit_of() {
 # or that the repository no longer has (a rewritten branch), counts as a change.
 rules_differ() {
     local from="$1" to="$2"
+    [ -n "$from" ] && [ -n "$to" ] || return 0
     [ "$from" != "$to" ] || return 1
-    if [ -z "$from" ] || [ -z "$to" ] || ! git_repo cat-file -e "$from^{commit}" 2>/dev/null \
+    if ! git_repo cat-file -e "$from^{commit}" 2>/dev/null \
             || ! git_repo cat-file -e "$to^{commit}" 2>/dev/null; then
         return 0
     fi
@@ -231,10 +254,6 @@ warn_if_changed() {
 
 # ---- steps 3 to 7: build a release folder and make it live (run from root's private copy of its deploy/) ----
 
-building=""            # the release folder being built
-build_previous=""      # the release that was live when the build began; empty when none was
-build_state="building"
-
 # Whatever stops a build: before the switch the new folder is removed and nothing else has changed; after it
 # the version before is made live again.
 finish_build() {
@@ -245,7 +264,7 @@ finish_build() {
     if [ "$code" -ne 0 ]; then
         case "$build_state" in
             building)
-                rm -rf "$building"
+                [ -z "$building" ] || rm -rf "$building"
                 say "The new version was NOT installed (see the error above). The live site was not touched." >&2
                 ;;
             switched)
@@ -265,11 +284,41 @@ finish_build() {
 
 in_release() { (cd "$building" && as_service "$@"); }
 
+# Prints the first path under a folder that has an ACL (kept in these extended attributes); nothing if none has.
+has_acl='
+import os, sys
+acl = {"system.posix_acl_access", "system.posix_acl_default"}
+for folder, names, files in os.walk(sys.argv[1]):
+    for path in [folder] + [os.path.join(folder, name) for name in names + files]:
+        if not os.path.islink(path) and acl & set(os.listxattr(path)):
+            sys.exit(print(path))
+'
+
+# Give a built release to root: owner and group root, no ACLs, writable by root only, no setuid/setgid or
+# sticky bits; then refuse it if anything is otherwise. Every build process has ended by now (as_service), so
+# nothing changes it in between. A hard link is refused before the chown: it could be a file of the live
+# site's (its data) that the chown would take from the website. chown and chmod do not follow symbolic links
+# inside the folder; a link's own mode does not matter.
+take_back() {
+    local release="$1" found
+    found="$(find "$release" ! -type d -links +1 -print -quit)"
+    [ -z "$found" ] || fail "the build left a hard link ($found); a release may not have any"
+    chown -R root:root "$release"
+    if command -v setfacl >/dev/null; then
+        setfacl -R -P -b "$release"
+    fi
+    chmod -R u+rwX,go-w,a-st "$release"
+    found="$(find "$release" \( ! -user root -o ! -group root -o -perm /6000 -o \( ! -type l -perm /022 \) \) \
+        -print -quit)"
+    [ -z "$found" ] || fail "$found could not be given to root alone"
+    # Without setfacl an ACL cannot be removed, so a release that has one is refused.
+    found="$(python3 -I -c "$has_acl" "$release")"
+    [ -z "$found" ] || fail "$found has an ACL that could not be removed (install the acl package)"
+}
+
 build_and_switch() {
     local release="$1" new="$2"
-    building="$release"
     build_previous="$(live_release)"
-    trap finish_build EXIT
 
     say "Building version ${new:0:12} in $release ..."
     chown -R "$service_user:" "$release"
@@ -284,15 +333,16 @@ build_and_switch() {
 
     # The build is over: the release goes back to root, so the running website can read its code, not change
     # it. What root runs or trusts later is then written afresh (see the top of this file).
-    chown -R root: "$release"
-    [ -z "$(find "$release" ! -user root -print -quit)" ] || fail "some files of $release could not be given back to root"
+    take_back "$release"
     rm -rf "${release:?}/deploy" "${release:?}/$commit_file" "${release:?}/$release_web_config"
     cp -R "$here" "$release/deploy"
     (set -o noclobber; printf '%s\n' "$new" >"$release/$commit_file")
 
-    # The settings this release runs with: its own packaged web.toml under the site file's values. The server's
-    # own loader reads them back here, which also proves the rulesets and data files are found from this folder.
-    python3 "$here/render.py" --site "$site" web-config "$release/$packaged_web_config" "$release/$release_web_config"
+    # The settings this release runs with: its own packaged web.toml (from root's repository: the release
+    # folder's copy was the build's to change) under the site file's values. The server's own loader reads them
+    # back here, which also proves the rulesets and data files are found from this folder.
+    git_repo show "$new:$packaged_web_config" >"$tools/packaged-web.toml"
+    python3 "$here/render.py" --site "$site" web-config "$tools/packaged-web.toml" "$release/$release_web_config"
     in_release env -u ARMADA_WEB_DATA .venv/bin/python -W ignore -c \
         'import sys; from pathlib import Path; from armada.web.config import load_web_config; load_web_config(Path(sys.argv[1]))' \
         "$release/$release_web_config"
@@ -330,8 +380,6 @@ build_and_switch() {
 
 if [ -n "$build" ]; then
     [[ "$build_commit" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail "--build needs --commit with the version's full id"
-    tools="$(dirname "$here")"
-    [[ "$(basename "$tools")" == armada-deploy.* ]] || fail "--build runs only from the copy deploy.sh makes"
     build_and_switch "$build" "$build_commit"
     exit 0
 fi

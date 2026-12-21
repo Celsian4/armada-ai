@@ -1,13 +1,17 @@
 """``deploy.sh`` run for real against a copy of this repository: release folders, the switch of ``current``,
 the wait for an answer, going back after a version that does not start, the question about games in play
 (before a deploy, again before the switch, and before --rollback), old versions being deleted, and nothing the
-build could write reaching what root runs.
+build could write reaching what root runs: no planted file or link, no process left running, no folder left
+writable by anyone but root, no hard link.
 
 Each deploy builds a whole release (a Python environment, ``npm ci``, the pages), which takes minutes and
 needs the network, so this runs only when asked for: ``ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py``.
 The script has no test switch: programs put first on its PATH stand in for what needs root. ``systemctl``
 starts the real server from ``current`` on a free port, ``runuser`` runs the command as the same user,
 ``chown`` does nothing, ``install`` leaves out the owner and group, and ``id -u`` says 0.
+
+It must run as root (uid 0) all the same: the build runs in a PID namespace of its own (``unshare``, root only),
+and with ``chown`` doing nothing the release is root's, as deploy.sh checks, only when root made it.
 """
 
 from __future__ import annotations
@@ -19,7 +23,6 @@ import signal
 import socket
 import subprocess
 import textwrap
-import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -30,8 +33,12 @@ from armada.web.config import load_web_config
 from armada.web.lobby import Settings, Stage, join, new_lobby
 from armada.web.store import Store
 
-pytestmark = pytest.mark.skipif(os.environ.get("ARMADA_DEPLOY_E2E") != "1",
-                                reason="builds whole releases (minutes, network): set ARMADA_DEPLOY_E2E=1")
+pytestmark = [
+    pytest.mark.skipif(os.environ.get("ARMADA_DEPLOY_E2E") != "1",
+                       reason="builds whole releases (minutes, network): set ARMADA_DEPLOY_E2E=1"),
+    pytest.mark.skipif(os.geteuid() != 0, reason="runs deploy.sh as root does (PID namespaces, a root-owned release)"),
+]
+ACL_NAMES = {"system.posix_acl_access", "system.posix_acl_default"}
 
 PROJECT = Path(__file__).resolve().parents[2]
 BRANCH = "deploy-test"
@@ -76,8 +83,9 @@ SYSTEMCTL = textwrap.dedent('''\
 
 
 # Stand-ins for the commands that need root. ``runuser`` also plays the part of a build that misbehaves, when
-# the test leaves a file asking for it: a game that starts during the build, or a build that tries to plant
-# files where root will later write or run (it runs in the release folder, as the website's user would).
+# the test leaves a file asking for it: a game that starts during the build, a build that tries to plant
+# files where root will later write or run, one that leaves folders writable by others (and an ACL, when
+# setfacl is there), or one that leaves a hard link (it runs in the release folder, as the website's user would).
 SHIMS = {
     "id": '#!/bin/sh\nif [ "$*" = "-u" ]; then echo 0; else exec {id} "$@"; fi\n',
     "chown": "#!/bin/sh\nexit 0\n",
@@ -104,11 +112,21 @@ SHIMS = {
                 echo 'echo PLANTED' >>deploy/render.py
                 exec 7>>deploy/deploy.sh  # a handle kept open past the build, as a lingering process could
                 (
+                    # its process id as /proc numbers it (the build's own PID namespace numbers it otherwise)
+                    cut -d " " -f 4 /proc/self/stat >"$base/lingering.pid"
                     until [ -f .release-commit ]; do sleep 0.1; done  # root has taken the release back
                     echo 'echo PLANTED' >&7
                     touch "$base/planted-late"
                 ) </dev/null >/dev/null 2>&1 &
                 exec 7>&-
+            fi
+            if [ -f "$base/loosen-during-build" ]; then
+                chmod 777 .
+                mkdir -p web/loose && chmod 2775 web/loose && touch web/loose/tool && chmod 6777 web/loose/tool
+                if command -v setfacl >/dev/null; then setfacl -m u:nobody:rwx deploy; fi
+            fi
+            if [ -f "$base/hard-link-during-build" ]; then
+                ln "$base/victim" linked-victim
             fi
         fi
         exec "$@"
@@ -233,6 +251,29 @@ def server(tmp_path):
     made.stop()
 
 
+def _loose_paths(release: Path) -> list[str]:
+    """Paths in a release that are not root's alone: another owner or group, writable by group or others
+    (symbolic links aside), setuid/setgid, or with an ACL."""
+    loose = []
+    for path in [release, *release.rglob("*")]:
+        info = path.lstat()
+        if path.is_symlink():
+            bad = info.st_uid != 0 or info.st_gid != 0
+        else:
+            bad = (info.st_uid != 0 or info.st_gid != 0 or info.st_mode & 0o6022
+                   or ACL_NAMES & set(os.listxattr(path)))
+        if bad:
+            loose.append(str(path))
+    return loose
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
 def _game_in_play(root: Path) -> None:
     cfg = load_web_config()
     settings = Settings(cfg.default_ruleset, cfg.points_presets[0], cfg.play_area_presets[0])
@@ -269,21 +310,30 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     done = server.deploy("--dry-run", script=deployed_script)
     assert done.returncode == 0 and "Nothing was changed" in done.stdout
     assert server.live() == first and server.releases() == [first]
-    # This build also tries to reach what root uses afterwards: a link where the settings are written, and
-    # the release's own deploy scripts changed (one through a handle kept open past the build).
+    # A build that leaves a hard link (it could be a file of the live site's) is refused before the chown.
     (server.base / "victim").write_text("untouched\n", encoding="utf-8")
+    (server.base / "hard-link-during-build").touch()
+    done = server.deploy(script=deployed_script)
+    (server.base / "hard-link-during-build").unlink()
+    assert done.returncode != 0 and "hard link" in done.stderr and "NOT installed" in done.stderr
+    assert server.live() == first and server.answers() and server.releases() == [first]
+    assert (server.base / "victim").stat().st_nlink == 1
+    # This build also tries to reach what root uses afterwards: a link where the settings are written, the
+    # release's own deploy scripts changed (one through a handle kept open by a process left running), and
+    # folders left writable by others (the release itself, a group-writable folder, a setuid file, an ACL).
     (server.base / "plant-during-build").touch()
+    (server.base / "loosen-during-build").touch()
     done = server.deploy(script=deployed_script)
     (server.base / "plant-during-build").unlink()
+    (server.base / "loosen-during-build").unlink()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Deploy anyway" not in done.stdout + done.stderr
     assert server.live() == second and server.answers()
     assert sorted(server.releases()) == sorted([first, second])
-    for _ in range(100):  # the late write through the kept handle
-        if (server.base / "planted-late").exists():
-            break
-        time.sleep(0.1)
-    assert (server.base / "planted-late").exists()
+    assert not _alive(int((server.base / "lingering.pid").read_text()))  # ended with the build step
+    assert not (server.base / "planted-late").exists()
+    assert (current / "web" / "loose" / "tool").is_file()
+    assert _loose_paths(current.resolve()) == []
     assert (server.base / "victim").read_text(encoding="utf-8") == "untouched\n"
     assert not (current / ".web.toml").is_symlink()
     for name in ("deploy.sh", "render.py"):

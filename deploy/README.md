@@ -198,8 +198,14 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   `--rollback` run), `.release-commit` and `.web.toml` written in it: whatever the build left at those names
   is deleted first, so no planted file, symbolic link or still-open file handle reaches them, and
   `render.py web-config` refuses to write over anything that exists. The commit ids read back from releases
-  must look like commit ids before git sees them. (Hard links to other users' files are prevented by the
-  kernel's `fs.protected_hardlinks`, on by default on Ubuntu and Debian.)
+  must look like commit ids before git sees them. Every command run as the website's user runs in a PID
+  namespace of its own (`unshare`), so no process of the build is still running when root takes the release
+  back. Taking it back means owner and group root, ACLs removed (`setfacl`, from the `acl` package that
+  `install.sh` installs; without it a release with an ACL is refused), writable by root only, no setuid or
+  setgid bits; a release that is otherwise afterwards, or that has a hard link (it could be one of the live
+  site's saved games), is refused. The packaged `web.toml` is read from root's repository, not from the
+  release. (Hard links to other users' files are also prevented by the kernel's `fs.protected_hardlinks`, on
+  by default on Ubuntu and Debian.)
 - The questions about games in play: before a deploy whose `rules_paths` differ from the live version, again
   just before the switch if none were in play at first (a build takes minutes), and before a `--rollback`
   whose target has other rules. The automatic return after a failed health check asks nothing.
