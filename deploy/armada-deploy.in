@@ -1,0 +1,4 @@
+#!/bin/sh
+# Deploy the newest version of the Armada website. Written by install.sh from its template in deploy/.
+# It runs the deploy script of the version that is live now, with this server's site file.
+exec {current_link}/deploy/deploy.sh --site {site_file} "$@"

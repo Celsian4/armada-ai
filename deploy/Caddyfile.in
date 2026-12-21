@@ -1,0 +1,22 @@
+# Caddy settings for the Armada player website. Written by install.sh from deploy/Caddyfile.in and the site
+# file: to change it, change the site file (or the template) and run install.sh again.
+#
+# Caddy gets and renews the HTTPS certificate for the name below by itself, and sends plain http:// visitors
+# to https://.
+#
+# Nothing here writes requests to a log, on purpose. The address of the game's socket carries the player's
+# secret seat token (/ws?passcode=...&token=...), and anyone who reads it could play as that player. So there
+# is no "log" line in the site below (Caddy then keeps no access log), and Caddy's error lines for requests
+# (logger "http.log.error", written when the website does not answer, e.g. during a restart) are switched off
+# too: each of them names the whole address, token included. The website keeps its own log, with tokens
+# struck out: journalctl -u {service_name}
+{
+	log {
+		exclude http.log.error
+	}
+}
+
+{subdomain} {
+	encode zstd gzip
+	reverse_proxy {app_host}:{port}
+}

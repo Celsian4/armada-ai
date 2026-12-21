@@ -1,0 +1,193 @@
+# Putting the website on your server
+
+These are the steps to install the Armada website on a VPS (a rented Linux server), to update it, and to look
+after it. Commands in grey boxes are typed in a terminal. Names such as `armada-web` and `/opt/armada-web` are
+the ones `site.example.toml` starts with; if you change them in your site file, use yours.
+
+Nothing here runs by itself: the site changes only when you run a command.
+
+## What you need
+
+- A server running **Ubuntu 24.04 or newer, or Debian 13 or newer**, that you can log in to over SSH (a remote
+  terminal) with a user that may use `sudo` (run commands as the administrator).
+- Nothing else on that server serving web pages (nothing using ports 80 and 443). The install script checks
+  and stops if something is.
+- The address you want for the site, for example `armada.yourdomain.com` (a "subdomain" of your domain).
+- Ports 80 and 443 open to the internet in the server's firewall and, if your hosting provider has one, in
+  theirs. The install script does not change any firewall.
+
+## First install
+
+1. **Point the address at the server.** At your DNS provider (where your domain's records are edited), add an
+   `A` record: name `armada` (the part before your domain), value the server's IPv4 address. If the server
+   also has an IPv6 address, add an `AAAA` record with it. A record for the bare domain (`yourdomain.com`)
+   does not cover `armada.yourdomain.com`: the subdomain needs its own. Check it from your own computer:
+
+   ```bash
+   nslookup armada.yourdomain.com
+   ```
+
+   It should print the server's address. A new record can take a few minutes to appear.
+
+2. **Copy this folder to the server.** On your own computer, in the project folder:
+
+   ```bash
+   scp -r deploy YOU@SERVER-ADDRESS:armada-deploy
+   ```
+
+3. **Fill in your site file.** Log in to the server (`ssh YOU@SERVER-ADDRESS`), then:
+
+   ```bash
+   cd armada-deploy
+   cp site.example.toml site.toml
+   nano site.toml
+   ```
+
+   Change the first three values: `subdomain` (the address from step 1, without `https://`), `repo_url` (on
+   the repository's GitHub page: the green "Code" button, "SSH" tab) and `branch` (normally `main`). Leave
+   the rest. Save with Ctrl+O, Enter, and leave with Ctrl+X.
+
+4. **Run the install script.**
+
+   ```bash
+   sudo ./install.sh
+   ```
+
+   It installs what the site needs (Caddy, the program that serves the site over HTTPS; Python; Node.js, used
+   to build the pages), makes a separate user for the website, and then stops to show you a **deploy key**: a
+   line starting with `ssh-ed25519`. The key lets this server download the private repository and nothing
+   else.
+
+5. **Add the deploy key in GitHub.** Open the repository on GitHub, then Settings, then Deploy keys, then
+   "Add deploy key". Give it any title, paste the whole line, leave **"Allow write access" unticked**, and
+   press "Add key". Back in the terminal, press Enter. The script downloads the project, builds it, runs its
+   tests and starts the site. This takes a few minutes.
+
+6. **Check the site.** Open `https://armada.yourdomain.com` in a browser. The very first visit can take up to
+   a minute while Caddy fetches the HTTPS certificate (it does that by itself, and renews it by itself).
+   Create a game and open the join link on a second device to see that the two connect.
+
+If the script stops with a message, fix what it says and run `sudo ./install.sh` again: it is safe to run as
+often as needed, and it carries on where it stopped.
+
+## Deploying an update
+
+Log in to the server and run:
+
+```bash
+sudo armada-deploy
+```
+
+That is the whole deploy. It downloads the newest version of the branch, builds it in a new folder beside
+the live one, runs the website's tests, and only then switches over and restarts the site (a pause of a few
+seconds; games are saved, and players reconnect by themselves). If the new version fails its tests, nothing
+changes. If it does not answer after the restart, the script puts the previous version back and tells you.
+
+**If it asks about games in play.** When an update changes the game's rules or engine and people are in the
+middle of a game, the script lists those games and asks whether to go on. Games in play may be ended by such
+an update (the players see a message saying so); finished games keep their results. Type `yes` to deploy
+anyway, or anything else to stop and try again later.
+
+To see what a deploy would do without changing anything:
+
+```bash
+sudo armada-deploy --dry-run
+```
+
+## Looking at the logs
+
+The website's log (what it did, and any errors), newest 100 lines:
+
+```bash
+journalctl -u armada-web -n 100
+```
+
+Follow it live (Ctrl+C to stop): `journalctl -u armada-web -f`. Is it running: `systemctl status armada-web`.
+Caddy's log (certificates, HTTPS): `journalctl -u caddy -n 100`.
+
+## Backing up the saved games
+
+Everything the site remembers (lobbies, games in play, finished games) is in one folder, `/var/lib/armada-web`.
+To make a copy:
+
+```bash
+sudo tar -czf armada-backup-$(date +%F).tar.gz -C /var/lib armada-web
+```
+
+Then fetch the file to your own computer (from your computer: `scp YOU@SERVER-ADDRESS:armada-backup-*.tar.gz .`).
+Treat the backup as private: it holds the secret keys that let each player back into their seat.
+
+To restore a backup onto the server:
+
+```bash
+sudo systemctl stop armada-web
+sudo tar -xzf armada-backup-DATE.tar.gz -C /var/lib
+sudo systemctl start armada-web
+```
+
+Deploys never touch this folder.
+
+## Going back to the previous version
+
+```bash
+sudo armada-deploy --rollback
+```
+
+This switches to the version that was live before the current one and restarts the site. The server keeps the
+last five versions, so you can run it more than once to go further back. The next `sudo armada-deploy` installs
+the newest version again, so fix the problem in the project first.
+
+## Changing settings later
+
+Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo nano /etc/armada-web/site.toml`).
+
+- A website setting (the `[web]` part at the bottom): edit, then `sudo armada-deploy --again`.
+- Anything else (address, port, folders): edit, then run the install script again:
+
+  ```bash
+  sudo /opt/armada-web/current/deploy/install.sh --site /etc/armada-web/site.toml
+  ```
+
+## If something goes wrong
+
+- **The browser says the site cannot be reached.** Check the address points at the server (`nslookup`, step 1)
+  and that ports 80 and 443 are open in the firewall. Then `systemctl status caddy`.
+- **The browser shows a certificate warning.** Caddy could not get the certificate yet, nearly always because
+  of DNS or the firewall. Fix those, then `sudo systemctl restart caddy` and look at `journalctl -u caddy -n 50`.
+- **The page loads but shows an error, or "502".** The website itself is not running. Look at
+  `journalctl -u armada-web -n 50`, then try `sudo systemctl restart armada-web`.
+- **A deploy says it could not download.** The deploy key was removed in GitHub, or the repository moved. Run
+  the install script again (see "Changing settings later"): it shows the key and where to add it.
+- **A deploy says the new version was not installed.** The build or the tests failed; the live site was not
+  touched. The error is shown above that line: it is a problem in the project, not on the server.
+- **A deploy says the site is back on the version before.** The new version did not start. The site is
+  running the old version; the reason is in `journalctl -u armada-web -n 100`.
+- **"Another deploy is running".** Wait for it to finish. If none is, the server was cut off mid-deploy: run
+  the command again.
+- **The disk is full.** Old versions are in `/opt/armada-web/releases`; lower `releases_kept` in the site file
+  and deploy again.
+
+## What is where on the server
+
+| What | Where |
+| --- | --- |
+| Your settings | `/etc/armada-web/site.toml` |
+| The website's settings as running (written by each deploy, do not edit) | `/etc/armada-web/web.toml` |
+| The deploy key (private half; never copy it anywhere) | `/etc/armada-web/deploy_key` |
+| Saved lobbies and games (back this up) | `/var/lib/armada-web` |
+| The code: one folder per version, `current` is the live one | `/opt/armada-web` |
+| Caddy's settings (written by the install script) | `/etc/caddy/Caddyfile` |
+| The service (written by the install script) | `/etc/systemd/system/armada-web.service` |
+
+## For whoever maintains these scripts
+
+- `site.example.toml` lists every setting, with a comment each; `render.py` refuses a site file with a key
+  that is not in it. The scripts and the `*.in` templates hold no values of their own.
+- `deploy.sh` downloads and asks, then hands over to the new version's own copy of itself to build, test,
+  switch, check and tidy, so a fix to deploying arrives with the deploy that carries it.
+- The website runs as its own user with no login, may write only the data folder, and listens on this machine
+  only; Caddy is the one door from outside. Caddy keeps no request log, because the address of the game's
+  live connection carries the player's seat token (see the comment in `Caddyfile.in`).
+- Tests: `pytest tests/deploy`. The full run of `deploy.sh` against a pretend server (builds real releases,
+  needs the network, about two minutes): `ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py`.
+  `ARMADA_DEPLOY_TEST_SYSTEMCTL` exists for that test alone; never set it on a server.

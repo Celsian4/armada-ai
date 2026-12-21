@@ -11,3 +11,4 @@ build/
 armada/web/static/
 armada/web/data/
 web/node_modules/
+deploy/site.toml
