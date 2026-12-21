@@ -69,9 +69,9 @@
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
-  import type { LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
+  import type { ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
-  import { type Speaker, logSentence, owned, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
+  import { type Speaker, logSentence, owned, plain, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, game, thinking, lastError, status, preview: previewed } = $derived(connection)
@@ -126,27 +126,38 @@
   })
   const busy = $derived(!connected || outbox.pending || settling)
 
-  /** Whether keyboard focus was on the decision when it was answered: it then goes to what follows. */
+  /**
+   * Whether keyboard focus was on the decision when it was answered: it then goes to what follows, or back to
+   * the control pressed (`pressed`) when the answer is refused (it was disabled while the answer was on its way,
+   * and a browser drops the focus of a disabled control).
+   */
   let turnBox = $state<HTMLElement>()
   let follow = false
+  let pressed: HTMLElement | null = null
 
+  function sendAnswer(message: ClientMessage): void {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    follow = (focused && turnBox?.contains(focused)) ?? false
+    pressed = follow ? focused : null
+    outbox.send(message)
+  }
   function answer(option: number): void {
     if (!view || settling) return
-    follow = turnBox?.contains(document.activeElement) ?? false
-    outbox.send({ type: 'answer', option, answered: view.answered })
+    sendAnswer({ type: 'answer', option, answered: view.answered })
   }
   function course(clicks: number[], side: string | null): void {
     if (!view || settling) return
-    follow = turnBox?.contains(document.activeElement) ?? false
-    outbox.send({ type: 'course', clicks, side, answered: view.answered })
+    sendAnswer({ type: 'course', clicks, side, answered: view.answered })
   }
 
   /** Ask where a setting of the maneuver tool goes: not an answer, so not through the sender (it ends no wait). */
-  function preview(clicks: number[], side: string | null): void {
-    if (connected) connection.send({ type: 'preview', clicks, side })
+  function preview(clicks: number[], side: string | null): boolean {
+    return connected && connection.send({ type: 'preview', clicks, side })
   }
-  /** The server's answer to the maneuver tool's last preview, while the reader sets a course (the connection forgets it with every view). */
-  const coursePreview = $derived(mine?.kind === 'course' ? $previewed : null)
+  /** The maneuver tool's last preview while the reader sets a course (the connection forgets it with every view). */
+  const asked = $derived(mine?.kind === 'course' ? $previewed : null)
+  /** The server's answer to it, drawn on the table. */
+  const coursePreview = $derived(asked?.result ?? null)
 
   // A refusal is about the view it came to: the next view is the truth, and the old words go.
   let answeredSeen: number | null = null
@@ -205,7 +216,20 @@
     void view?.answered
     if (!follow) return
     follow = false
+    pressed = null
     void tick().then(() => turnBox?.focus())
+  })
+  // A refused answer gives the focus back to the control that was pressed, once it is enabled again.
+  $effect(() => {
+    if ($lastError === null || !follow) return
+    const back = pressed
+    follow = false
+    pressed = null
+    void tick().then(() => {
+      if (document.activeElement && document.activeElement !== document.body) return // the reader has moved on
+      const usable = back?.isConnected && !back.matches(':disabled')
+      ;(usable ? back : turnBox)?.focus()
+    })
   })
 
   // ---- what the decision points at ----
@@ -340,7 +364,7 @@
           </span>
         {:else if ranges && showRange}
           <span class="muted small" data-range-words>
-            Range from {shipTitle(scene, ranges.ship.uid)}, {ranges.zones.map((zone) => zone).join(', ')}: close, medium and long, in its firing arc.
+            Range from {shipTitle(scene, ranges.ship.uid)}, {ranges.zones.map(plain).join(', ')}: close, medium and long, in its firing arc.
           </span>
         {:else if trace && traceShip && showTrace}
           <span class="muted small" data-trace-words>
@@ -440,7 +464,7 @@
               {answer}
               {course}
               {preview}
-              previewed={coursePreview}
+              previewed={asked}
             />
             {#if pickable}<p class="small muted pick-hint">{TEXT.pickOnTable}</p>{/if}
           {/key}

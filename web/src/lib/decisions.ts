@@ -21,7 +21,7 @@ import ManeuverTool from '../components/ManeuverTool.svelte'
 import SpeedDial from '../components/SpeedDial.svelte'
 import YawControl from '../components/YawControl.svelte'
 import { inside } from './table'
-import type { DecisionOption, GameView, PendingDecision, Point, PreviewResult, Scene } from './types'
+import type { CoursePreview, DecisionOption, GameView, PendingDecision, Point, Scene } from './types'
 import type { Speaker } from './wording'
 
 /** What every decision control is given. The decision is the reader's own and not concealed. */
@@ -51,11 +51,11 @@ export interface DecisionProps {
   course: (clicks: number[], side: string | null) => void
   /**
    * Ask the server where a setting of the maneuver tool would take the ship (a `preview` message;
-   * no answer). The answer comes as `previewed`, and the screen draws it on the table.
+   * no answer). False when it could not be sent. The answer comes as `previewed`, and the screen draws it on the table.
    */
-  preview: (clicks: number[], side: string | null) => void
-  /** The server's answer to the last `preview` asked for this decision; null before any. */
-  previewed: PreviewResult | null
+  preview: (clicks: number[], side: string | null) => boolean
+  /** The last `preview` sent for this decision and what came of it (lib/connection.ts); null when there is none. */
+  previewed: CoursePreview | null
 }
 
 export type DecisionControl = Component<DecisionProps>

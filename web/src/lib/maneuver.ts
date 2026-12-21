@@ -21,6 +21,11 @@ export function clampClicks(clicks: number[], most: number[]): number[] {
   return most.map((limit, joint) => clampClick(clicks[joint] ?? 0, limit))
 }
 
+/** Whether two settings of the tool are the same: every joint's clicks and the side. */
+export function sameSetting(a: { clicks: readonly number[]; side: string | null }, b: { clicks: readonly number[]; side: string | null }): boolean {
+  return a.side === b.side && a.clicks.length === b.clicks.length && a.clicks.every((click, joint) => click === b.clicks[joint])
+}
+
 /** A joint's setting in words: "straight", "1 left", "2 right". */
 export function clickWords(click: number): string {
   if (click === 0) return 'straight'

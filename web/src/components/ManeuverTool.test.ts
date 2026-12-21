@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PREVIEW_DEBOUNCE_MS, TEXT } from '../config'
 import { gameCourse, previewIllegal, previewLegal, previewUndrawable } from '../lib/fixtures'
+import type { CoursePreview, PreviewResult } from '../lib/types'
 import { clampClicks, clickWords, poseOnBase } from '../lib/maneuver'
 import { wrapDegrees } from '../lib/table'
 import { propsFor } from '../testing/decisions'
@@ -18,6 +19,12 @@ const setting = (joint: number) => document.querySelector(`[data-joint="${joint 
 const move = () => button(/^Move ship/)
 const waited = () => vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
 const blocked = (control: HTMLButtonElement) => control.getAttribute('aria-disabled') === 'true'
+const verdictLine = () => document.querySelector('[data-course-verdict]')!
+/** What the connection holds for a preview of `clicks` and `side`: the server's answer once it has come. */
+const about = (clicks: number[], result: PreviewResult | null, side: string | null = LIMITS.sides[0], refused = false): CoursePreview => ({
+  clicks, side, result, refused,
+})
+const STRAIGHT = LIMITS.max_clicks.map(() => 0)
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -95,7 +102,7 @@ describe('ManeuverTool', () => {
     const course = vi.fn()
     const { rerender } = render(ManeuverTool, propsFor(VIEW, { course }))
     await waited()
-    await rerender({ previewed: previewIllegal.result })
+    await rerender({ previewed: about(STRAIGHT, previewIllegal.result) })
     expect(screen.getByText(previewIllegal.result.reason!)).toBeTruthy()
     expect(move().disabled).toBe(true)
     await fireEvent.click(move())
@@ -103,13 +110,13 @@ describe('ManeuverTool', () => {
     // A course that cannot even be drawn says so the same way.
     await fireEvent.click(left(3))
     await waited()
-    await rerender({ previewed: previewUndrawable.result })
+    await rerender({ previewed: about([0, 0, 1], previewUndrawable.result) })
     expect(screen.getByText(previewUndrawable.result.reason!)).toBeTruthy()
     expect(move().disabled).toBe(true)
     // A legal one opens it again.
     await fireEvent.click(right(3))
     await waited()
-    await rerender({ previewed: previewLegal.result })
+    await rerender({ previewed: about(STRAIGHT, previewLegal.result) })
     expect(screen.queryByText(previewIllegal.result.reason!)).toBeNull()
     expect(move().disabled).toBe(false)
   })
@@ -118,10 +125,85 @@ describe('ManeuverTool', () => {
     const { rerender } = render(ManeuverTool, propsFor(VIEW))
     await waited()
     await fireEvent.click(left(3)) // changed before the answer came
-    await rerender({ previewed: previewIllegal.result })
+    await rerender({ previewed: about(STRAIGHT, previewIllegal.result) })
     expect(screen.queryByText(previewIllegal.result.reason!)).toBeNull()
-    expect(screen.getByText(TEXT.checkingCourse)).toBeTruthy()
+    expect(verdictLine().textContent).toBe(TEXT.courseNotChecked)
     expect(move().disabled).toBe(false) // the server still has the last word
+    // Asked, and waiting for the answer.
+    await rerender({ previewed: about([0, 0, 1], null) })
+    expect(verdictLine().textContent).toBe(TEXT.checkingCourse)
+    // Back to the first setting: its answer is the one there is.
+    await fireEvent.click(right(3))
+    await rerender({ previewed: about(STRAIGHT, previewIllegal.result) })
+    expect(screen.getByText(previewIllegal.result.reason!)).toBeTruthy()
+  })
+
+  it('asks again for the setting shown when its answer is lost: a new copy of the view, or a new connection', async () => {
+    const preview = vi.fn(() => true)
+    const { rerender } = render(ManeuverTool, propsFor(VIEW, { preview }))
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(1)
+    await rerender({ previewed: about(STRAIGHT, null) }) // on its way: not asked twice
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(1)
+    await rerender({ previewed: about(STRAIGHT, previewIllegal.result) })
+    expect(move().disabled).toBe(true)
+    await rerender({ previewed: null }) // the connection forgot it
+    expect(move().disabled).toBe(false)
+    expect(verdictLine().textContent).toBe(TEXT.courseNotChecked)
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(2)
+    expect(preview).toHaveBeenLastCalledWith(STRAIGHT, LIMITS.sides[0])
+  })
+
+  it('asks nothing while busy, and asks as soon as it is not (a preview that could not be sent is not counted)', async () => {
+    const preview = vi.fn(() => true)
+    const { rerender } = render(ManeuverTool, propsFor(VIEW, { preview, busy: true }))
+    await waited()
+    expect(preview).not.toHaveBeenCalled()
+    expect(verdictLine().textContent).toBe(TEXT.courseNotChecked)
+    // The tool is not turned while busy either: the setting stays the one shown.
+    await fireEvent.click(left(3))
+    expect(setting(3).textContent).toBe('straight')
+    expect(blocked(left(3))).toBe(true)
+    await rerender({ busy: false })
+    await waited()
+    expect(preview.mock.calls).toEqual([[STRAIGHT, LIMITS.sides[0]]])
+  })
+
+  it('a preview the server would not check is not asked again by itself; the line says it has not been checked', async () => {
+    const preview = vi.fn(() => true)
+    const { rerender } = render(ManeuverTool, propsFor(VIEW, { preview }))
+    await waited()
+    await rerender({ previewed: about(STRAIGHT, null, LIMITS.sides[0], true) })
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(1)
+    expect(verdictLine().textContent).toBe(TEXT.courseNotChecked)
+    expect(move().disabled).toBe(false)
+    // A new setting is asked about as usual.
+    await fireEvent.click(left(3))
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(2)
+  })
+
+  it('nothing is asked after "Move ship", nor once the tool is gone', async () => {
+    const preview = vi.fn(() => true)
+    const course = vi.fn()
+    const { unmount } = render(ManeuverTool, propsFor(VIEW, { preview, course }))
+    await waited()
+    await fireEvent.click(left(3))
+    await fireEvent.click(move()) // before the preview of the new setting went
+    expect(course).toHaveBeenCalledWith([0, 0, 1], LIMITS.sides[0])
+    await waited()
+    expect(preview).toHaveBeenCalledTimes(1)
+    unmount()
+
+    const later = vi.fn(() => true)
+    const second = render(ManeuverTool, propsFor(VIEW, { preview: later }))
+    await fireEvent.click(left(3))
+    second.unmount()
+    await waited()
+    expect(later).not.toHaveBeenCalled()
   })
 
   it('test_move_sends_clicks_and_side: "Move ship" answers with every joint\'s clicks and the side', async () => {
@@ -131,7 +213,7 @@ describe('ManeuverTool', () => {
     await fireEvent.click(right(3))
     await fireEvent.click(screen.getByRole('radio', { name: /Right/ }))
     await waited()
-    await rerender({ previewed: previewLegal.result })
+    await rerender({ previewed: about([0, 1, -1], previewLegal.result, 'right') })
     await fireEvent.click(move())
     expect(course).toHaveBeenCalledWith([0, 1, -1], 'right')
   })
@@ -148,11 +230,11 @@ describe('ManeuverTool', () => {
     const { rerender } = render(ManeuverTool, propsFor(VIEW))
     await waited()
     const result = previewLegal.result
-    await rerender({ previewed: { ...result, differs: true, actual: { ...result.actual!, destroyed: false } } })
+    await rerender({ previewed: about(STRAIGHT, { ...result, differs: true, actual: { ...result.actual!, destroyed: false } }) })
     expect(screen.getByText(/would stop short of the end of the tool/)).toBeTruthy()
     await fireEvent.click(left(3))
     await waited()
-    await rerender({ previewed: { ...result, differs: true, actual: { ...result.actual!, destroyed: true } } })
+    await rerender({ previewed: about([0, 0, 1], { ...result, differs: true, actual: { ...result.actual!, destroyed: true } }) })
     expect(screen.getByText(/would be destroyed/)).toBeTruthy()
   })
 

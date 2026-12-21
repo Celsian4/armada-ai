@@ -4,23 +4,26 @@
   chart allows that joint (the view's `course.max_clicks`, either way), and the side of the ship
   the tool goes on (`course.sides`). A small drawing shows the tool bent as set.
 
-  Every change of the setting is sent as a `preview` once the player stops clicking
-  (`PREVIEW_DEBOUNCE_MS`); the screen draws the server's answer on the table (the tool's segments
-  and where the ship ends). Whether the course is allowed is the server's word alone: an answer
-  that it is not shows the server's sentence and closes "Move ship"; until the answer to the
-  setting now shown has come, the line says it is being checked and "Move ship" stays open (the
-  server refuses a course that is not allowed, in the same words). "Move ship" answers with a
-  `course` message: every joint's clicks and the side.
+  The setting shown is sent as a `preview` once the player stops clicking (`PREVIEW_DEBOUNCE_MS`),
+  and again whenever the connection no longer holds anything about it (`previewed`: a new copy of
+  the view, a new connection); the screen draws the server's answer on the table (the tool's
+  segments and where the ship ends). The server's answer names the setting it is about, so only
+  the answer about the setting now shown counts. Whether the course is allowed is the server's word
+  alone: an answer that it is not shows the server's sentence and closes "Move ship"; until the
+  answer has come, the line says it is being checked (or, when nothing is on its way, that it has
+  not been) and "Move ship" stays open (the server refuses a course that is not allowed, in the
+  same words). "Move ship" answers with a `course` message: every joint's clicks and the side; no
+  preview goes after it.
 
-  A way a joint cannot turn any further is marked `aria-disabled` rather than disabled, so the
-  button keeps the keyboard focus that pressed it.
+  A way a joint cannot turn any further, or while the tool is busy, is marked `aria-disabled`
+  rather than disabled, so the button keeps the keyboard focus that pressed it.
 -->
 <script lang="ts">
   import { untrack } from 'svelte'
 
   import { PREVIEW_DEBOUNCE_MS, TEXT } from '../config'
   import type { DecisionProps } from '../lib/decisions'
-  import { clampClick, clickWords } from '../lib/maneuver'
+  import { clampClick, clickWords, sameSetting } from '../lib/maneuver'
   import { ChoicePills, Button } from '../lib/ui'
   import { decisionTitle, sentence, shipOf } from '../lib/wording'
   import OptionList from './OptionList.svelte'
@@ -38,48 +41,40 @@
   const sideOrNull = () => (side === '' ? null : side)
 
   function turn(joint: number, by: number): void {
-    if (!limits) return
+    if (!limits || busy) return
     clicks[joint] = clampClick(clicks[joint] + by, limits.max_clicks[joint])
   }
-  const closed = (joint: number, by: number) => !limits || clampClick(clicks[joint] + by, limits.max_clicks[joint]) === clicks[joint]
+  const closed = (joint: number, by: number) => !limits || busy || clampClick(clicks[joint] + by, limits.max_clicks[joint]) === clicks[joint]
 
   // ---- asking the server where the course goes ----
-  /** The setting as one string, to tell whether an answer is about the setting now shown. */
-  const settingKey = $derived(JSON.stringify([clicks, side]))
-  let asked = $state(0)
-  let heard = $state(0)
-  let askedFor = $state<string | null>(null)
-
-  $effect(() => {
-    if (!limits) return
-    const setting = [...clicks]
-    const at = sideOrNull()
-    const key = settingKey
-    const timer = setTimeout(() => {
-      asked += 1
-      askedFor = key
-      preview(setting, at)
-    }, PREVIEW_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  })
-
-  // Each answer the screen passes on is the answer to the next preview asked (the server answers in order).
-  let firstAnswer = true
-  $effect(() => {
-    const answered = previewed
-    if (firstAnswer) {
-      firstAnswer = false
-      return
-    }
-    if (answered) untrack(() => (heard += 1))
-  })
-
+  /** What the connection holds about the setting now shown: asked, answered or refused; null when it holds nothing about it. */
+  const asked = $derived(previewed && sameSetting(previewed, { clicks, side: sideOrNull() }) ? previewed : null)
   /** The server's answer about the setting now shown; null while it has not come. */
-  const verdict = $derived(previewed && asked > 0 && heard >= asked && askedFor === settingKey ? previewed : null)
+  const verdict = $derived(asked?.result ?? null)
   const refused = $derived(verdict !== null && !verdict.legal)
 
+  // The setting shown is asked about once the player stops turning the tool, unless the connection already
+  // holds something about it. So it is asked again whenever that is lost (a new copy of the view, a new
+  // connection), and as soon as the tool is no longer busy (a preview is not sent while it is). A setting the
+  // server would not check is not asked about again by itself.
+  let timer: ReturnType<typeof setTimeout> | null = null
+  function stopAsking(): void {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+  $effect(() => {
+    if (!limits || busy || asked) return
+    const setting = [...clicks]
+    const at = sideOrNull()
+    timer = setTimeout(() => {
+      timer = null
+      preview(setting, at)
+    }, PREVIEW_DEBOUNCE_MS)
+    return stopAsking
+  })
+
   const line = $derived.by(() => {
-    if (!verdict) return { text: TEXT.checkingCourse, tone: 'muted' }
+    if (!verdict) return { text: asked && !asked.refused ? TEXT.checkingCourse : TEXT.courseNotChecked, tone: 'muted' }
     if (!verdict.legal) return { text: verdict.reason ?? 'That course is not allowed.', tone: 'refused' }
     if (verdict.actual?.destroyed) return { text: 'On this course the ship would be destroyed.', tone: 'warn' }
     if (verdict.differs) return { text: 'The ship would stop short of the end of the tool: it would overlap another ship.', tone: 'warn' }
@@ -88,6 +83,7 @@
 
   function move(): void {
     if (busy || refused || !limits) return
+    stopAsking() // the decision is answered: a preview now would be about no course
     course([...clicks], sideOrNull())
   }
 

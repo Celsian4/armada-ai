@@ -4,6 +4,8 @@ import type { ServerMessageOf } from '../types'
 
 const fixture: ServerMessageOf<'preview'> = {
   "type": "preview",
+  "clicks": [],
+  "side": null,
   "result": {
     "legal": false,
     "reason": "A course needs one setting for each joint the ship's speed uses.",

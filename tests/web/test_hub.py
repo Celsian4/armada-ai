@@ -766,6 +766,9 @@ def test_preview_goes_to_the_asker(cfg, tmp_path, pool):
         await hub.handle(passcode, tokens[decider], ask)
         assert [m["type"] for m in clients[decider].messages] == ["preview"]
         assert clients[decider].last("preview")["result"]["legal"] is True
+        # the answer names the setting it is about, so a browser that asked again since can tell them apart
+        assert (clients[decider].last("preview")["clicks"], clients[decider].last("preview")["side"]) == (
+            ask["clicks"], ask["side"])
         await hub.handle(passcode, tokens[1 - decider], ask)
         assert [m["type"] for m in clients[1 - decider].messages] == ["error"]
         assert room.answered == before and len(clients[decider].messages) == 1

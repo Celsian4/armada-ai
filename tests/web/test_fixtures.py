@@ -130,6 +130,7 @@ NULLABLE = {
     "game: view.scene.attack",
     "game: view.scene.attack.damage",
     "game: view.scene.attack.critical",
+    "preview: side",
     "preview: result.reason",
     "preview: result.option_index",
     "preview: result.planned",
@@ -323,14 +324,14 @@ async def _previews(hub: Hub, passcode: str, token: str, browser: Browser) -> di
     be drawn, and one that cannot even be drawn."""
     limits = browser.last("game")["view"]["course"]
 
-    async def ask(clicks: list[int], side: str) -> dict[str, Any]:
+    async def ask(clicks: list[int], side: str | None) -> dict[str, Any]:
         await hub.handle(passcode, token, {"type": "preview", "clicks": clicks, "side": side},
                          connection=browser.connection)
         return browser.last("preview")
 
     illegal = await ask([most + 1 for most in limits["max_clicks"]], limits["sides"][0])
     assert not illegal["result"]["legal"] and illegal["result"]["planned"] is not None
-    undrawable = await ask([], limits["sides"][0])  # a joint too few: there is no course to draw
+    undrawable = await ask([], None)  # a joint too few, and no side: there is no course to draw
     assert not undrawable["result"]["legal"] and undrawable["result"]["planned"] is None
     for side in limits["sides"]:
         for clicks in itertools.product(*(range(-most, most + 1) for most in limits["max_clicks"])):

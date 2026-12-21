@@ -1,10 +1,10 @@
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH, waitWords } from '../config'
 import { connect } from './connection'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
-import { gameDecision, gameOver, gameOverWhole, lobbyOpen, previewIllegal, summary } from './fixtures'
+import { gameDecision, gameOver, gameOverWhole, lobbyOpen, previewIllegal, previewLegal, summary } from './fixtures'
 import type { GameView, Lobby, PendingDecision } from './types'
 
 // What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
@@ -59,7 +59,7 @@ describe('connect', () => {
     socket.receive({ type: 'game', view: overView }) // nothing pending (the game is over)
     expect(get(connection.thinking)).toBeNull()
     socket.receive(previewIllegal)
-    expect(get(connection.preview)).toEqual(previewIllegal.result)
+    expect(get(connection.preview)).toEqual({ clicks: previewIllegal.clicks, side: previewIllegal.side, result: previewIllegal.result, refused: false })
   })
 
   it('an error message sets lastError, and clearError forgets it', () => {
@@ -236,6 +236,66 @@ describe('connect', () => {
   })
 })
 
+describe('the maneuver tool\'s previews', () => {
+  const asked = { clicks: previewLegal.clicks, side: previewLegal.side }
+  const other = { clicks: previewIllegal.clicks, side: previewIllegal.side }
+  const ask = (connection: ReturnType<typeof connect>, setting: { clicks: number[]; side: string | null }) =>
+    connection.send({ type: 'preview', ...setting })
+  const opened = () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: gameView })
+    return connection
+  }
+
+  it('keeps the setting asked about until its answer comes, then the answer with it', () => {
+    const connection = opened()
+    expect(ask(connection, asked)).toBe(true)
+    expect(get(connection.preview)).toEqual({ ...asked, result: null, refused: false })
+    FakeSocket.last.receive(previewLegal)
+    expect(get(connection.preview)).toEqual({ ...asked, result: previewLegal.result, refused: false })
+  })
+
+  it('does not take the answer to an earlier setting for the one now waiting', () => {
+    const connection = opened()
+    ask(connection, other)
+    ask(connection, asked)
+    FakeSocket.last.receive(previewIllegal) // the first question's answer: the second still waits
+    expect(get(connection.preview)).toEqual({ ...asked, result: null, refused: false })
+    FakeSocket.last.receive(previewLegal)
+    expect(get(connection.preview)?.result).toEqual(previewLegal.result)
+  })
+
+  it('a preview that was not sent is not waited for', () => {
+    const connection = connect('ABC234', 't') // never opened
+    expect(ask(connection, asked)).toBe(false)
+    expect(get(connection.preview)).toBeNull()
+  })
+
+  it('a refusal while a preview waits marks it refused; one with no preview waiting leaves the answer alone', () => {
+    const connection = opened()
+    ask(connection, asked)
+    FakeSocket.last.receive({ type: 'error', message: 'No course is being asked for.' })
+    expect(get(connection.preview)).toEqual({ ...asked, result: null, refused: true })
+    expect(get(connection.lastError)).toBe('No course is being asked for.')
+    ask(connection, asked)
+    FakeSocket.last.receive(previewLegal)
+    FakeSocket.last.receive({ type: 'error', message: 'Something else.' })
+    expect(get(connection.preview)).toEqual({ ...asked, result: previewLegal.result, refused: false })
+  })
+
+  it('a new view, and a closed socket, forget the preview: what was asked will not be answered for this view', () => {
+    const connection = opened()
+    ask(connection, asked)
+    FakeSocket.last.receive(previewLegal)
+    FakeSocket.last.receive({ type: 'game', view: gameView }) // the same view, sent again
+    expect(get(connection.preview)).toBeNull()
+    ask(connection, asked)
+    FakeSocket.last.drop()
+    expect(get(connection.preview)).toBeNull()
+  })
+})
+
 describe('the battle log', () => {
   // The whole log of a real game (a connection's first view), cut into the pieces a connection is sent.
   const whole = gameOverWhole.view.log
@@ -284,7 +344,21 @@ describe('the battle log', () => {
     expect(logOf(connection)).toEqual(whole.slice(0, 3))
   })
 
+  it('keeps the log when the game finishes: the server goes on from the lines this socket has had', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('finished') }) // the same game, over
+    FakeSocket.last.receive({ type: 'game', view: piece(20) })
+    expect(logOf(connection)).toEqual(whole)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
   it('never joins lines of a connection onto those of the one before it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
     FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
@@ -293,15 +367,35 @@ describe('the battle log', () => {
     FakeSocket.last.open()
     FakeSocket.last.receive({ type: 'game', view: piece(20, 30) }) // not what the server does; the old lines are not kept
     expect(logOf(connection)).toEqual(whole.slice(20, 30))
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
+  })
+
+  it('a view that starts past the lines kept is a gap: what was kept stays, the new lines follow, and it is logged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 10) })
+    expect(warn).not.toHaveBeenCalled()
+    FakeSocket.last.receive({ type: 'game', view: piece(15, 20) }) // lines 10 to 14 never came
+    expect(logOf(connection)).toEqual([...whole.slice(0, 10), ...whole.slice(15, 20)])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(String(warn.mock.calls[0][0])).toContain('10 to 14')
+    warn.mockRestore()
   })
 })
 
 describe('too many passcode attempts (close code 4429)', () => {
+  it('words a wait as a person would', () => {
+    expect([60000, 120000, 30000, 1000, 90000].map(waitWords)).toEqual(['a minute', '2 minutes', '30 seconds', 'a second', '90 seconds'])
+  })
+
   it('says so in a sentence and waits a long time before it connects again', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
     FakeSocket.last.drop(WS_CLOSE.tooManyAttempts)
     expect(get(connection.lastError)).toBe(TEXT.tooManyAttempts)
+    expect(TEXT.tooManyAttempts).toContain(`try again in ${waitWords(RATE_LIMITED_RETRY_MS)}.`) // the wait it really waits
     expect(get(connection.status)).toBe('connecting')
     expect(RATE_LIMITED_RETRY_MS).toBeGreaterThan(Math.max(...RECONNECT_DELAYS_MS))
     vi.advanceTimersByTime(RATE_LIMITED_RETRY_MS - 1)

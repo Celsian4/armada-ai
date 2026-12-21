@@ -17,10 +17,17 @@
  * The battle log. The server sends each connection only the log lines it has not had yet (`view.log`, from
  * line `view.log_from` on); a new connection, and the first view of a new game, start from line 0. The
  * connection joins them here, the one place the log is kept, and the `game` store's view holds the whole log
- * (with `log_from` 0). The lines kept belong to the current socket only, so a reconnect starts afresh.
+ * (with `log_from` 0). The lines kept belong to the current socket only, so a reconnect starts afresh; they
+ * outlast a change of stage (the game that finishes is the same game).
  *
  * Too many passcode attempts from this address (close code `WS_CLOSE.tooManyAttempts`): `lastError` says so,
  * and the page connects again only after `RATE_LIMITED_RETRY_MS`. The sentence goes once the server speaks.
+ *
+ * The maneuver tool's previews. `preview` is the last `preview` sent on the current socket and what came of
+ * it: waiting, the server's answer, or refused (an `error` came while it waited). The server answers in
+ * order and its answer names the setting it is about, so an answer to an earlier setting that comes while a
+ * later one waits is not taken for it. A preview belongs to the view it was asked about and to its socket: a
+ * `game` message or a closed socket forgets it, and the tool asks again.
  *
  * `status`: `connecting` (also while waiting to try again), `open`, or `closed` (for good: `close()`
  * was called or the server said this seat does not exist).
@@ -28,13 +35,14 @@
 import { type Readable, get, writable } from 'svelte/store'
 
 import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import { sameSetting } from './maneuver'
 import type {
   ClientMessage,
   ConnectionStatus,
+  CoursePreview,
   GameView,
   Lobby,
   PlayerIndex,
-  PreviewResult,
   ServerMessage,
   SetupView,
   Summary,
@@ -49,8 +57,8 @@ export interface Connection {
   readonly ended: Readable<string | null>
   /** The player whose bot is thinking, or null. */
   readonly thinking: Readable<PlayerIndex | null>
-  /** The answer to the last `preview` message sent. */
-  readonly preview: Readable<PreviewResult | null>
+  /** The last `preview` message sent on this socket for this view, and its answer once it has come. */
+  readonly preview: Readable<CoursePreview | null>
   /** The last refusal, as a sentence for the player; stays until `clearError()` or a new stage. */
   readonly lastError: Readable<string | null>
   readonly status: Readable<ConnectionStatus>
@@ -96,7 +104,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   const summary = writable<Summary | null>(null)
   const ended = writable<string | null>(null)
   const thinking = writable<PlayerIndex | null>(null)
-  const preview = writable<PreviewResult | null>(null)
+  const preview = writable<CoursePreview | null>(null)
   const lastError = writable<string | null>(null)
   const status = writable<ConnectionStatus>('connecting')
 
@@ -107,14 +115,20 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   let log: GameView['log'] = [] // the battle log this socket has been sent so far
   let done = false
 
+  // The log lines are kept over a change of stage: the server goes on from the lines this socket has had while
+  // the game is the same one (playing, then finished), and a new game's first view starts from line 0.
   function dropStageState(): void {
     for (const store of [setup, game, summary, ended, thinking, preview, lastError]) store.set(null)
-    log = []
   }
 
-  /** The view with the whole log: its lines joined onto the ones before `log_from` (all of them when it is 0). */
+  /**
+   * The view with the whole log: its lines joined onto the ones before `log_from` (all of them when it is 0).
+   * Lines this socket was never sent (a `log_from` past the lines kept: a server fault) are a gap: the lines
+   * kept and the new ones are shown, with a warning in the console.
+   */
   function withWholeLog(view: GameView): GameView {
     const from = typeof view.log_from === 'number' ? view.log_from : 0
+    if (from > log.length) console.warn(`The battle log skips lines ${log.length} to ${from - 1}: they were never sent.`)
     log = from === 0 ? view.log : [...log.slice(0, from), ...view.log]
     return { ...view, log, log_from: 0 }
   }
@@ -144,12 +158,20 @@ export function connect(passcode: string, token: string, options: ConnectOptions
       case 'thinking':
         thinking.set(message.player)
         break
-      case 'preview':
-        preview.set(message.result)
+      case 'preview': {
+        // An answer to an earlier setting, while a later one waits, is not the later one's.
+        const asked = get(preview)
+        if (asked && asked.result === null && !asked.refused && !sameSetting(asked, message)) break
+        preview.set({ clicks: message.clicks, side: message.side, result: message.result, refused: false })
         break
-      case 'error':
+      }
+      case 'error': {
         lastError.set(message.message)
+        // The server answers in order: a refusal while a preview waits may be the preview's (it then gets no answer).
+        const asked = get(preview)
+        if (asked && asked.result === null) preview.set({ ...asked, refused: true })
         break
+      }
       // Any other type is from a newer server than this page: ignored.
     }
   }
@@ -174,6 +196,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     mine.onclose = (event: CloseEvent) => {
       if (!current()) return
       socket = null
+      preview.set(null) // what it waited for will not come on another socket
       if (event.code === WS_CLOSE.noSeat) {
         done = true
         status.set('closed')
@@ -208,6 +231,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     send(message) {
       if (done || socket === null || get(status) !== 'open') return false
       socket.send(JSON.stringify(message))
+      if (message.type === 'preview') preview.set({ clicks: message.clicks, side: message.side, result: null, refused: false })
       return true
     },
     clearError: () => lastError.set(null),

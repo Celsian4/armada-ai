@@ -16,7 +16,7 @@ Client messages (``type`` and its fields)::
 Server messages::
 
     lobby {lobby}   setup {setup}   game {view}   summary {summary}   ended {message}   (the state)
-    thinking {player}   preview {result}   error {message}
+    thinking {player}   preview {clicks, side, result}   error {message}
 
 What a connection is sent as state depends on the stage: ``lobby`` while seats and fleets are open; ``setup``
 during setup; ``game`` while playing; ``game`` then ``summary`` when finished; ``ended`` when an update ended the
@@ -618,7 +618,9 @@ class Hub:
         self._game(entry).answer_course(player, clicks, side, answered)
 
     def _on_preview(self, entry: _Entry, player: int, token: str, *, clicks: Any, side: Any) -> dict[str, Any]:
-        return {"type": "preview", "result": self._game(entry).preview(player, clicks, side)}
+        """The answer names the setting it is about (as asked), so a browser that has asked again since knows."""
+        result = self._game(entry).preview(player, clicks, side)
+        return {"type": "preview", "clicks": clicks, "side": side, "result": result}
 
     def _on_rematch(self, entry: _Entry, player: int, token: str) -> None:
         """Back to fleet building with the same settings, seats and fleets, and a new seed for the next game."""

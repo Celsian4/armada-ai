@@ -613,6 +613,19 @@ export interface PreviewResult {
   differs: boolean
 }
 
+/**
+ * A `preview` this page sent on the current connection, and what came of it. The server's answer names the
+ * setting it is about (`clicks` and `side`, as asked), so an answer is only ever taken for that setting.
+ */
+export interface CoursePreview {
+  clicks: number[]
+  side: string | null
+  /** The server's answer; null while it has not come. */
+  result: PreviewResult | null
+  /** The server would not check it (an `error` came in place of the answer): it is not asked again by itself. */
+  refused: boolean
+}
+
 // ---- summary ----
 
 export interface UnitDamage {
@@ -666,7 +679,8 @@ export type ServerMessage =
   | { type: 'ended'; message: string }
   /** The bot at seat `player` is working out its answer. */
   | { type: 'thinking'; player: PlayerIndex }
-  | { type: 'preview'; result: PreviewResult }
+  /** The answer to a `preview`, naming the setting asked about. */
+  | { type: 'preview'; clicks: number[]; side: string | null; result: PreviewResult }
   | { type: 'error'; message: string }
 
 /** The server message of one `type`. */

@@ -4,6 +4,8 @@ import type { ServerMessageOf } from '../types'
 
 const fixture: ServerMessageOf<'preview'> = {
   "type": "preview",
+  "clicks": [0, -1, 1],
+  "side": "left",
   "result": {
     "legal": true,
     "reason": null,

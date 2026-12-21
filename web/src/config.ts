@@ -225,6 +225,13 @@ export const RECONNECT_DELAYS_MS: readonly number[] = [500, 1000, 2000, 5000, 10
  */
 export const RATE_LIMITED_RETRY_MS = 60000
 
+/** A wait in words, for a sentence: "a minute", "2 minutes", "30 seconds". */
+export function waitWords(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  const [count, unit] = seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second']
+  return count === 1 ? `a ${unit}` : `${count} ${unit}s`
+}
+
 /** WebSocket close codes the server uses (constants in armada/web/app.py). */
 export const WS_CLOSE = {
   /** Unknown passcode or token, or the host removed the player: connecting again cannot work. */
@@ -259,7 +266,7 @@ export const TEXT = {
   badAnswer: 'The game server gave an answer this page does not understand. Try again.',
   seatGone: 'Your seat in that game is no longer there. Join again with the passcode.',
   messageTooBig: 'That message was too large for the server.',
-  tooManyAttempts: 'The game server has had too many passcode attempts from this address. This page will try again in a minute.',
+  tooManyAttempts: `The game server has had too many passcode attempts from this address. This page will try again in ${waitWords(RATE_LIMITED_RETRY_MS)}.`,
   notSent: 'That was not sent: this page is not connected to the game server right now.',
   wheelNeedsModifier: 'Hold Ctrl (⌘ on a Mac) and scroll to zoom the table, or pinch it.',
   chooseCommand: 'Choose a command: turn the dial or pick one from the list.',

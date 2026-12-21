@@ -2,12 +2,13 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
+import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, RECONNECT_DELAYS_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed,
+  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
+import { centreOf, tableView, toSvg } from '../lib/table'
 import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
 import { groupRepeats, logSentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
@@ -57,6 +58,10 @@ async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?
 }
 
 const sent = () => FakeSocket.last.sent.map((text) => JSON.parse(text))
+/** The maneuver tool as it comes up for the real course decision: every joint straight, on the first side. */
+const straight = () => ({ clicks: gameCourse.view.course!.max_clicks.map(() => 0), side: gameCourse.view.course!.sides[0] })
+const verdictLine = () => document.querySelector('[data-course-verdict]')!.textContent
+const setting3 = () => document.querySelector('[data-joint="2"] [data-clicks]')!.textContent
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const press = (name: string | RegExp) => fireEvent.click(button(name))
 const decisionArea = () => screen.queryByRole('region', { name: 'Your decision' })
@@ -339,14 +344,16 @@ describe('answering', () => {
   it('a course is set on the maneuver tool, previewed by the server, and answered with a course message', async () => {
     await table(gameCourse.view)
     const limits = gameCourse.view.course!
-    // The tool asks where it goes as it comes up (the lockout has passed: so has the preview's wait).
+    // The tool asks where it goes once the control has come up and the player has had the preview's wait.
+    expect(sent()).toEqual([])
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
     expect(sent()).toEqual([{ type: 'preview', clicks: limits.max_clicks.map(() => 0), side: limits.sides[0] }])
     await press('Joint 3: one click more to the left')
     await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
     expect(sent().at(-1)).toEqual({ type: 'preview', clicks: [0, 0, 1], side: limits.sides[0] })
     // Each answer is drawn on the table: the tool's segments and where the ship ends, as a ghost.
-    FakeSocket.last.receive({ type: 'preview', result: previewLegal.result })
-    FakeSocket.last.receive({ type: 'preview', result: previewLegal.result })
+    FakeSocket.last.receive({ ...previewLegal, clicks: limits.max_clicks.map(() => 0), side: limits.sides[0] })
+    FakeSocket.last.receive({ ...previewLegal, clicks: [0, 0, 1], side: limits.sides[0] })
     await settle()
     expect(document.querySelectorAll('[data-course="preview"] [data-course-tool]')).toHaveLength(previewLegal.result.tool.length)
     expect(document.querySelector('[data-course-planned]')!.getAttribute('points')).toBe(previewLegal.result.planned!.map(([x, y]) => `${x},${y}`).join(' '))
@@ -357,17 +364,79 @@ describe('answering', () => {
 
   it('a course the server will not allow is drawn as such, says why, and cannot be sent', async () => {
     await table(gameCourse.view)
-    FakeSocket.last.receive({ type: 'preview', result: previewIllegal.result })
+    FakeSocket.last.receive({ ...previewIllegal, ...straight() })
     await settle()
     expect(document.querySelector('[data-course="refused"]')).not.toBeNull()
     expect(within(decisionArea()!).getByText(previewIllegal.result.reason!)).toBeTruthy()
     expect(button('Move ship').disabled).toBe(true)
   })
 
-  it('sends no preview while not connected', async () => {
+  it('sends no preview while not connected, and asks once connected', async () => {
     await table(gameCourse.view, { open: false })
     await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
     expect(sent()).toHaveLength(0)
+    expect(verdictLine()).toBe(TEXT.courseNotChecked)
+    FakeSocket.last.open()
+    await settle()
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    expect(sent()).toEqual([{ type: 'preview', ...straight() }])
+    expect(verdictLine()).toBe(TEXT.checkingCourse)
+  })
+
+  it('after a reconnect in the middle of a course the setting shown is checked again, and a refused one stays refused', async () => {
+    await table(gameCourse.view)
+    await press('Joint 3: one click more to the left')
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    const setting = { clicks: [0, 0, 1], side: gameCourse.view.course!.sides[0] }
+    FakeSocket.last.receive({ ...previewIllegal, ...setting })
+    await settle()
+    expect(button('Move ship').disabled).toBe(true)
+    // The phone slept: the page connects again and the server sends the same view again.
+    FakeSocket.last.drop()
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0])
+    FakeSocket.last.open()
+    await tell(gameCourse.view)
+    expect(setting3()).toBe('1 left') // the same decision: the tool keeps its setting
+    expect(sent()).toEqual([{ type: 'preview', ...setting }])
+    FakeSocket.last.receive({ ...previewIllegal, ...setting })
+    await settle()
+    expect(button('Move ship').disabled).toBe(true)
+    expect(within(decisionArea()!).getByText(previewIllegal.result.reason!)).toBeTruthy()
+  })
+
+  it('a preview the server would not check leaves the course unchecked, and the next setting is checked as usual', async () => {
+    await table(gameCourse.view)
+    await refuse('No course is being asked for.')
+    expect(verdictLine()).toBe(TEXT.courseNotChecked)
+    expect(button('Move ship').disabled).toBe(false)
+    await press('Joint 3: one click more to the left')
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    expect(sent().at(-1)).toEqual({ type: 'preview', clicks: [0, 0, 1], side: gameCourse.view.course!.sides[0] })
+    FakeSocket.last.receive({ ...previewLegal, clicks: [0, 0, 1], side: gameCourse.view.course!.sides[0] })
+    await settle()
+    expect(document.querySelector('[data-course="preview"]')).not.toBeNull()
+  })
+
+  it('nothing is sent after "Move ship": a change not yet previewed is not previewed', async () => {
+    await table(gameCourse.view)
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    await press('Joint 3: one click more to the left')
+    await press('Move ship')
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(sent()).toEqual([{ type: 'preview', ...straight() }, { type: 'course', clicks: [0, 0, 1], side: gameCourse.view.course!.sides[0], answered: gameCourse.view.answered }])
+  })
+
+  it('a refused "Move ship" gives the keyboard focus back to it', async () => {
+    await table(gameCourse.view)
+    const moveShip = button('Move ship')
+    moveShip.focus()
+    await fireEvent.click(moveShip)
+    expect(moveShip.disabled).toBe(true)
+    moveShip.blur() // a browser drops the focus of a control that is disabled
+    await refuse('That course turns further than the ship\'s speed chart allows.')
+    await settle()
+    expect(moveShip.disabled).toBe(false)
+    expect(document.activeElement).toBe(moveShip)
   })
 
   it('does not answer while not connected, and says so', async () => {
@@ -797,6 +866,29 @@ describe('the table as a control, and what is drawn on it', () => {
     expect(sent()).toHaveLength(0)
     expect(selectedTab().id).toBe('ship-tab-1')
     expect(screen.getByText(TEXT.pickOnTable)).toBeTruthy()
+  })
+
+  it('a click on a hull zone of the defender that is an option answers with it (the real defending_zone decision)', async () => {
+    const view = gameDefendingZone.view // the real server's: you (Grace) choose where to hit Ada's ship 0
+    const decision = pendingOf(view)
+    expect(decision.kind).toBe('defending_zone')
+    // The screen as the SVG's own units, so a click's place is the table point it is drawn at.
+    Object.defineProperty(SVGElement.prototype, 'getScreenCTM', { configurable: true, value: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) })
+    try {
+      await table(view, { lobby: lobbyOf(1) })
+      const defender = view.scene.ships.find((ship) => ship.uid === 0)!
+      const clickZone = async (zone: string) => {
+        const [x, y] = toSvg(tableView(view.scene.play_area, view.you), centreOf(defender.zones.find(([name]) => name === zone)![1]))
+        await fireEvent.click(shipToken(view, 0), { clientX: x, clientY: y })
+      }
+      await clickZone('right') // a hull zone that is not offered: only chooses the ship
+      expect(sent()).toHaveLength(0)
+      const rear = decision.options!.find((one) => one.kind === 'zone' && one.zone === 'rear')!
+      await clickZone('rear')
+      expect(sent()).toEqual([{ type: 'answer', option: rear.index, answered: view.answered }])
+    } finally {
+      delete (SVGElement.prototype as { getScreenCTM?: unknown }).getScreenCTM
+    }
   })
 
   it('while choosing an attack, the range bands of the attacking hull zone are drawn and named', async () => {
