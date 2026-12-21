@@ -31,7 +31,7 @@ function lobbyOf(seats: LobbySeat[], more: Partial<LobbyState> = {}): LobbyState
   return {
     passcode: SEAT.passcode,
     stage: 'fleets',
-    settings: { ruleset: RULESET, points_limit: LIMIT, play_area: 'wide' },
+    settings: { ruleset: RULESET, points_limit: LIMIT, play_area: 'wide', features: {} },
     seats,
     is_host: seats[0].is_you,
     problems: [],

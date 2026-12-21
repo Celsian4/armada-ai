@@ -10,7 +10,9 @@ import stat
 import pytest
 
 from armada.data.config import load_measurements
+from armada.engine.records import record_switches
 from armada.rules.compiler import load_ruleset
+from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_to_toml
 from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
@@ -783,3 +785,38 @@ def test_prune_finished_says_which_games_it_deleted_and_spares_those_asked(cfg, 
         ended.append(lobby)
     assert store.prune_finished(1, spare={ended[0].passcode}) == [ended[1].passcode]
     assert {p.name for p in store.root.iterdir()} == {ended[0].passcode, ended[2].passcode}
+
+
+# ---- lobbies saved before the rules' switches were settings ----
+
+def _without_switches(store: Store, lobby: Lobby) -> None:
+    """The lobby's file as it was saved before its settings held feature switches."""
+    path = _folder(store, lobby) / LOBBY_FILE
+    data = json.loads(path.read_text())
+    del data["settings"]["features"]
+    path.write_text(json.dumps(data))
+
+
+def test_game_saved_before_switches_were_settings_keeps_the_switches_of_its_record(cfg, store):
+    feature = list_features(cfg.default_ruleset)[0]
+    flipped = {feature.name: not feature.default}
+    lobby, setup = _setup_lobby(cfg, seed=4)
+    while setup.to_place is not None:
+        setup = auto_place(setup, setup.to_place, lobby.seed)
+    scenario = to_scenario(setup)
+    room = GameRoom(load_ruleset(lobby.settings.ruleset, features=flipped), scenario, scenario_to_toml(scenario),
+                    lobby.seed, [HUMAN, HUMAN])
+    lobby.stage = Stage.PLAYING
+    _save(store, lobby, None, room)
+    _without_switches(store, lobby)
+    back = _only(store)
+    assert back.lobby.settings.switches == record_switches(room.record(), lobby.settings.ruleset)
+    assert back.lobby.settings.switches[feature.name] is (not feature.default)
+
+
+def test_lobby_saved_before_switches_were_settings_takes_the_rules_defaults(cfg, store):
+    lobby, _ = _fleets_lobby(cfg, seed=2)
+    _save(store, lobby)
+    _without_switches(store, lobby)
+    back = _only(store)
+    assert back.lobby.settings.switches == {f.name: f.default for f in list_features(cfg.default_ruleset)}

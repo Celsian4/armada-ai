@@ -8,12 +8,14 @@ import random
 import pytest
 
 from armada.data.config import load_measurements
+from armada.rulesets.loader import list_features
 from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, catalog, check_fleet, fleet_rules
-from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage, clear_ready,
-                              join, new_lobby, normalise_passcode, play_area, rejoin, remove_player, set_bot,
-                              set_fleet, set_ready)
+from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage,
+                              checked_switches, clear_ready, join, new_lobby, normalise_passcode, play_area, rejoin,
+                              remove_player, set_bot, set_fleet, set_ready)
+from tests.web.sentences import is_sentence
 
 
 LONE_SURROGATE = "\ud800"  # text JSON can carry that cannot be encoded as UTF-8
@@ -503,3 +505,66 @@ def test_every_viewer_is_told_which_seat_is_the_hosts(settings, cfg, rng, rules,
     assert [seat["host"] for seat in alone.to_json(token)["seats"]] == [True, False]  # an empty seat is nobody's
     set_bot(alone, token, GUEST_SEAT, bot_name, rules.factions[1])
     assert [seat["host"] for seat in alone.to_json(token)["seats"]] == [True, False]
+
+
+# ---- the rules' feature switches ----
+
+@pytest.fixture
+def feature(cfg):
+    """The first switch the default rules declare."""
+    return list_features(cfg.default_ruleset)[0]
+
+
+def test_switches_start_from_the_rules_defaults(settings, cfg, rng):
+    lobby, _ = new_lobby(settings, "Carter", cfg, rng)
+    assert lobby.settings.switches == {f.name: f.default for f in list_features(cfg.default_ruleset)}
+    assert lobby.to_json(None)["settings"]["features"] == lobby.settings.switches
+
+
+def test_a_chosen_switch_is_kept(settings, cfg, rng, feature):
+    wanted = Settings(settings.ruleset, settings.points_limit, settings.play_area, {feature.name: not feature.default})
+    lobby, _ = new_lobby(wanted, "Carter", cfg, rng)
+    assert lobby.settings.switches[feature.name] is (not feature.default)
+    again = Lobby.from_storage(json.loads(json.dumps(lobby.to_storage())))
+    assert again.settings == lobby.settings and again.settings.switches == lobby.settings.switches
+
+
+@pytest.mark.parametrize("asked", [{"no_such": True}, {"": False}])
+def test_unknown_switch_refused(settings, cfg, rng, asked):
+    with pytest.raises(LobbyError) as refused:
+        new_lobby(Settings(settings.ruleset, settings.points_limit, settings.play_area, asked), "Carter", cfg, rng)
+    assert is_sentence(str(refused.value)) and repr(next(iter(asked))) in str(refused.value)
+
+
+def test_switch_that_is_not_on_or_off_refused(settings, cfg, rng, feature):
+    for value in ("yes", 1, None, [True]):
+        with pytest.raises(LobbyError) as refused:
+            new_lobby(Settings(settings.ruleset, settings.points_limit, settings.play_area, {feature.name: value}),
+                      "Carter", cfg, rng)
+        assert is_sentence(str(refused.value)) and feature.title in str(refused.value)
+
+
+@pytest.mark.parametrize("asked", ["on", ["on"], 3])
+def test_switches_that_are_not_a_table_refused(settings, cfg, rng, asked):
+    with pytest.raises(LobbyError) as refused:
+        new_lobby(Settings(settings.ruleset, settings.points_limit, settings.play_area, asked), "Carter", cfg, rng)
+    assert is_sentence(str(refused.value))
+
+
+def test_switch_pinned_by_a_scenario_cannot_be_changed(cfg, feature):
+    pins = {feature.name: feature.default}
+    assert checked_switches(cfg.default_ruleset, {feature.name: feature.default}, pins)[feature.name] is feature.default
+    assert checked_switches(cfg.default_ruleset, None, {feature.name: not feature.default})[feature.name] is (
+        not feature.default)
+    with pytest.raises(LobbyError) as refused:
+        checked_switches(cfg.default_ruleset, {feature.name: not feature.default}, pins)
+    assert is_sentence(str(refused.value)) and feature.title in str(refused.value)
+
+
+def test_a_lobby_saved_before_switches_existed_loads_with_the_rules_defaults(settings, cfg, rng):
+    lobby, _ = new_lobby(settings, "Carter", cfg, rng)
+    saved = lobby.to_storage()
+    del saved["settings"]["features"]
+    old = Lobby.from_storage(saved)
+    assert old.settings.features is None
+    assert old.settings.switches == {f.name: f.default for f in list_features(cfg.default_ruleset)}

@@ -17,6 +17,8 @@ be rebuilt (the rules changed under it in a deploy, or its files are damaged) is
 stage is saved, so it stays ended. A finished game that cannot be rebuilt stays finished when its summary was
 saved: the players keep their result, though the game can no longer be replayed. A summary that cannot be read
 counts as not saved. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
+A lobby saved before its settings held the rules' feature switches takes those of its game's record when it has
+a game that can be rebuilt, and the rules' defaults otherwise.
 
 Old games. ``prune_finished`` keeps the most recently saved ended games and deletes the rest; ``prune_idle``
 deletes unfinished games in which nothing has been saved for a while. Both say which passcodes they deleted, and
@@ -31,11 +33,11 @@ import json
 import os
 import shutil
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from armada.engine.records import GameRecord
+from armada.engine.records import GameRecord, record_switches
 from armada.web.lobby import Lobby, Stage, clear_ready
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState
@@ -230,8 +232,8 @@ class Store:
                 clear_ready(lobby)  # people say they are ready again, which starts a new setup
         elif stage in _WITH_GAME:
             try:
-                room = GameRoom.from_record(GameRecord.from_json(_read(folder / RECORD_FILE)),
-                                            _read(folder / SCENARIO_FILE))
+                record = GameRecord.from_json(_read(folder / RECORD_FILE))
+                room = GameRoom.from_record(record, _read(folder / SCENARIO_FILE))
             except Exception as error:  # changed rules or answers that no longer fit (ValueError), damaged files
                 summary = _read_summary(folder) if stage is Stage.FINISHED else None
                 if summary is not None:  # the players keep their result
@@ -242,6 +244,9 @@ class Store:
                                "so it has been ended.")
                     lobby.stage = Stage.ENDED_BY_UPDATE
             else:
+                if lobby.settings.features is None:  # saved before switches were settings: the record has them
+                    ref = record.ruleset_ref or record.ruleset_id
+                    lobby.settings = replace(lobby.settings, features=record_switches(record, ref))
                 if stage is Stage.PLAYING and room.over:  # stopped between saving the last answer and the stage
                     lobby.stage = Stage.FINISHED
                 if lobby.stage is Stage.FINISHED:

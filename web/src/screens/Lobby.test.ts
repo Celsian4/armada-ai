@@ -24,7 +24,12 @@ function lobbyOf(seats: LobbySeat[], isHost: boolean): LobbyState {
   return {
     passcode: SEAT.passcode,
     stage: 'lobby',
-    settings: { ruleset: OPTIONS.default_ruleset, points_limit: OPTIONS.points.presets[1], play_area: 'wide' },
+    settings: {
+      ruleset: OPTIONS.default_ruleset,
+      points_limit: OPTIONS.points.presets[1],
+      play_area: 'wide',
+      features: Object.fromEntries(OPTIONS.features[OPTIONS.default_ruleset].map((f, i) => [f.name, i === 0])),
+    },
     seats,
     is_host: isHost,
     problems: [],
@@ -72,6 +77,23 @@ describe('Lobby', () => {
     expect(seatItem(0).getByText(/host/i)).toBeTruthy()
     expect(seatItem(0).getByText(/you/i)).toBeTruthy()
     expect(seatItem(1).getByText(/waiting for/i)).toBeTruthy()
+  })
+
+  it('shows which of the rules\' switches the game runs with, by their titles', async () => {
+    await lobby(asHost())
+    const [first, second] = OPTIONS.features[OPTIONS.default_ruleset]
+    const settings = within(screen.getByRole('region', { name: 'Rules options' }))
+    expect(settings.getByText(first.title).closest('div')!.textContent).toMatch(/On$/)
+    expect(settings.getByText(second.title).closest('div')!.textContent).toMatch(/Off$/)
+  })
+
+  it('shows the real server\'s switches of a real lobby', async () => {
+    const real = lobbyOpen.lobby
+    const [feature] = realOptions.features[real.settings.ruleset]
+    const switchedOff = { ...real, settings: { ...real.settings, features: { [feature.name]: false } } }
+    await lobby(switchedOff, { offered: realOptions })
+    const settings = within(screen.getByRole('region', { name: 'Rules options' }))
+    expect(settings.getByText(feature.title).closest('div')!.textContent).toMatch(/Off$/)
   })
 
   it('the invite link carries the passcode and never the seat\'s token', async () => {

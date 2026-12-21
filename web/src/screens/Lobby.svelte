@@ -114,6 +114,16 @@
     outbox.send({ type: 'set_bot', seat, bot: botAsked, faction: side })
   }
 
+  /** The game's switches, in the order the rules declare them and called what the rules call them (so
+   *  once the server's offer has arrived), each with whether the game runs with it on. */
+  const switches = $derived.by(() => {
+    if (!$lobby) return []
+    const { ruleset, features } = $lobby.settings
+    return (options?.features[ruleset] ?? [])
+      .filter((feature) => feature.name in features)
+      .map((feature) => ({ name: feature.name, title: feature.title, on: features[feature.name] }))
+  })
+
   const seatName = (seat: LobbySeat) => (seat.bot === null ? seat.name : botLabel(seat.bot, options))
 </script>
 
@@ -153,6 +163,20 @@
           <dd>{playAreaLabel($lobby.settings.play_area, options)}</dd>
         </div>
       </dl>
+
+      {#if switches.length}
+        <section class="switches" aria-labelledby="rules-options">
+          <h2 class="muted small" id="rules-options">Rules options</h2>
+          <dl class="settings">
+            {#each switches as feature (feature.name)}
+              <div>
+                <dt class="muted small">{feature.title}</dt>
+                <dd>{feature.on ? TEXT.switchOn : TEXT.switchOff}</dd>
+              </div>
+            {/each}
+          </dl>
+        </section>
+      {/if}
     </Panel>
 
     <ul class="seats" aria-label="Seats">
@@ -289,6 +313,22 @@
     margin: var(--space-5) 0 0;
     padding-top: var(--space-4);
     border-top: var(--border-width) solid var(--color-line);
+  }
+
+  .switches {
+    margin-top: var(--space-4);
+  }
+
+  .switches h2 {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: normal;
+  }
+
+  .switches .settings {
+    margin-top: var(--space-2);
+    padding-top: 0;
+    border-top: 0;
   }
 
   dd {

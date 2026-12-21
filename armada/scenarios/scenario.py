@@ -235,6 +235,11 @@ def _play_area_value(pa: PlayArea) -> str:
     return "{ " + ", ".join(f"{k} = {_toml_number(v)}" for k, v in sizes.items()) + " }"
 
 
+def _toml_key(name: str) -> str:
+    """``name`` as a TOML key: bare when TOML allows it, otherwise quoted."""
+    return name if name and all(c.isascii() and (c.isalnum() or c in "_-") for c in name) else _toml_string(name)
+
+
 def scenario_to_toml(s: Scenario, title: str = "") -> str:
     """``s`` as scenario file text that ``scenario_from_text`` reads back equal to ``s``; ``title`` is kept if given."""
     lines = []
@@ -251,4 +256,7 @@ def scenario_to_toml(s: Scenario, title: str = "") -> str:
     for name, pose in s.obstacles:
         lines += ["", "[[obstacle]]", f"name = {_toml_string(name)}"]
         lines += [f"{k} = {v}" for k, v in _pose_items(pose)]
+    if s.features:
+        lines += ["", "[features]"] + [f"{_toml_key(name)} = {'true' if on else 'false'}"
+                                          for name, on in sorted(s.features.items())]
     return "\n".join(lines) + "\n"

@@ -297,6 +297,9 @@ export const TEXT = {
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",
   rematch: 'A rematch takes both players back to fleet building, with the same fleets to start from.',
   replayShowHidden: "Show both sides' hidden information",
+  /** How the lobby says whether one of the rules' switches is on. */
+  switchOn: 'On',
+  switchOff: 'Off',
   replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {
     connecting: 'Connecting',

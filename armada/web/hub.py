@@ -356,7 +356,8 @@ class Hub:
 
     async def create(self, settings: dict[str, Any], name: str, client_addr: str | None = None) -> dict[str, str]:
         """A new lobby with ``name`` as its host: ``{passcode, token}``. ``settings`` is ``{ruleset, points_limit,
-        play_area}`` (the ruleset may be left out for the default). ``HubError`` says what is wrong.
+        play_area, features}`` (the ruleset may be left out for the default; ``features`` maps some of the rules'
+        switches to on or off, the rest keep the rules' defaults). ``HubError`` says what is wrong.
 
         At most ``create_attempts_per_minute`` attempts per ``client_addr``, refused or not: then
         ``RateLimited``. With no address (tests, the server's own use) there is no limit.
@@ -368,7 +369,7 @@ class Hub:
             raise HubError(BAD_SETTINGS)
         area = settings["play_area"]
         wanted = Settings(settings.get("ruleset", self._cfg.default_ruleset), settings["points_limit"],
-                          tuple(area) if isinstance(area, list) else area)
+                          tuple(area) if isinstance(area, list) else area, settings.get("features"))
         while True:  # a passcode names one lobby: draw again when it is taken
             try:
                 lobby, token = lobbies.new_lobby(wanted, name, self._cfg, self._rng)
@@ -730,8 +731,8 @@ class Hub:
         assert table is not None
         scenario = setup_stage.to_scenario(table)
         text = scenario_to_toml(scenario)
-        room = GameRoom(load_ruleset(lobby.settings.ruleset), scenario, text, lobby.seed,
-                        [seat.bot or HUMAN for seat in lobby.seats])
+        compiled = load_ruleset(lobby.settings.ruleset, features=lobby.settings.switches)
+        room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats])
         self._store.save_game(lobby.passcode, room.record(), text)
         entry.room, entry.setup, entry.summary = room, None, None
         lobby.stage = Stage.PLAYING

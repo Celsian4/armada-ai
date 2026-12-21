@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gzip
 import json
 import logging
 import os
@@ -14,6 +15,8 @@ from concurrent.futures import Executor, Future, ThreadPoolExecutor
 
 import pytest
 
+from armada.engine.records import record_ruleset
+from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
 from armada.web.config import load_web_config
@@ -171,9 +174,10 @@ async def two_people_playing(hub: Hub, cfg) -> tuple[str, list[str], list[Client
     return passcode, tokens, clients
 
 
-async def person_and_bot(hub: Hub, cfg, start: bool = True) -> tuple[str, str, Client]:
-    """A lobby of one person against a bot; with ``start`` the person is ready and has placed, so the game is on."""
-    made = await hub.create(settings(cfg), "Carter")
+async def person_and_bot(hub: Hub, cfg, start: bool = True, settings_: dict | None = None) -> tuple[str, str, Client]:
+    """A lobby of one person against a bot (made with ``settings_``, else ``settings(cfg)``); with ``start`` the
+    person is ready and has placed, so the game is on."""
+    made = await hub.create(settings(cfg) if settings_ is None else settings_, "Carter")
     passcode, token = made["passcode"], made["token"]
     client = await connected(hub, passcode, token)
     await hub.handle(passcode, token, fleet_message(cfg, HOST_SEAT))
@@ -1159,6 +1163,54 @@ def test_rematch(cfg, tmp_path, pool):
         await hub.idle()
         assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING and not hub.room(passcode).over
         assert client.last("game")["view"]["answered"] == hub.room(passcode).answered
+
+    asyncio.run(go())
+
+
+def test_a_game_made_with_a_switch_off_is_played_recorded_replayed_and_rematched_with_it_off(cfg, tmp_path, pool):
+    """The host's choice of the rules' switches reaches the game, its record, its replay and the next game."""
+    feature = next(f for f in list_features(cfg.default_ruleset) if f.default)  # one that is on unless switched off
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        wanted = {**settings(cfg), "features": {feature.name: False}}
+        passcode, token, client = await person_and_bot(hub, cfg, settings_=wanted)
+        assert client.last("lobby")["lobby"]["settings"]["features"][feature.name] is False
+        room = hub.room(passcode)
+        assert dict(room.record().features)[feature.name] is False
+        await person_plays(hub, passcode, token)
+        record = room.record()
+        assert dict(record.features)[feature.name] is False
+        assert dict(record_ruleset(record).raw.features)[feature.name] is False  # a replay's rules have it off
+        steps = json.loads(gzip.decompress(await hub.replay(passcode, token)))
+        assert len(steps["steps"]) == len(record.answers) + 1
+
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert client.last("lobby")["lobby"]["settings"]["features"][feature.name] is False
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        assert dict(hub.room(passcode).record().features)[feature.name] is False
+        return passcode, token
+
+    passcode, token = asyncio.run(go())
+
+    async def restarted():  # the game in play goes on with it off after the server restarts
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        assert dict(hub.room(passcode).record().features)[feature.name] is False
+        client = await connected(hub, passcode, token)
+        assert client.last("lobby")["lobby"]["settings"]["features"][feature.name] is False
+
+    asyncio.run(restarted())
+
+
+def test_a_game_with_an_unknown_switch_is_refused(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        with pytest.raises(HubError) as refused:
+            await hub.create({**settings(cfg), "features": {"no_such": True}}, "Carter")
+        assert is_sentence(str(refused.value)) and "'no_such'" in str(refused.value)
 
     asyncio.run(go())
 

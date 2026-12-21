@@ -154,3 +154,12 @@ def test_heading_needs_exactly_one_form(old, new, field):
     with pytest.raises(RulesetError) as e:
         scenario_from_text(text.replace(old, new, 1), "x")
     assert e.value.field == field
+
+
+def test_round_trip_feature_pins():
+    """A scenario that pins feature switches keeps them when written and read back."""
+    s = replace(CORE, features={"damage_effects": False})
+    back = scenario_from_text(scenario_to_toml(s), "x")
+    assert back.features == {"damage_effects": False}
+    assert back == s
+    assert "features" not in tomllib.loads(scenario_to_toml(CORE))  # nothing pinned, nothing written

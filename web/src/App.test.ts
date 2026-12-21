@@ -11,7 +11,7 @@ import type { Lobby, Stage } from './lib/types'
 const lobbyAt = (stage: Stage): Lobby => ({
   passcode: 'ABC234',
   stage,
-  settings: { ruleset: 'rules', points_limit: 0, play_area: 'table' },
+  settings: { ruleset: 'rules', points_limit: 0, play_area: 'table', features: {} },
   seats: [],
   is_host: false,
   problems: [],

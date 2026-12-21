@@ -14,7 +14,7 @@
   import { presetLabel, sentenceOf, tidyPasscode } from '../lib/format'
   import { type RecentGame, loadRecentGames, recentGames, rememberGame } from '../lib/recent'
   import { enter, forgetInvite, invitedTo, notice, resumeSetAside, setAside } from '../lib/session'
-  import type { NewSettings, Options, Seat } from '../lib/types'
+  import type { FeatureOption, NewSettings, Options, Seat } from '../lib/types'
   import { Button, ChoicePills, Panel, TextField } from '../lib/ui'
 
   /** The value of the "Custom" pill; a preset's value is its points, or its name after `PRESET`. */
@@ -49,6 +49,11 @@
   let areaChoice = $state(CUSTOM)
   let customWidth = $state<number | null>(null)
   let customLength = $state<number | null>(null)
+  /** By ruleset id, each of its switches as chosen: changing the rules keeps each one's own choices. */
+  let switches = $state<Record<string, Record<string, boolean>>>({})
+  const offeredSwitches = $derived<FeatureOption[]>(options?.features[ruleset] ?? [])
+  /** The id of a switch's help text; by its place, since a name from the rules' data need not suit an id. */
+  const switchHelpId = (index: number) => `${uid}-switch-${index}-help`
 
   async function askOptions(): Promise<void> {
     optionsError = null
@@ -64,6 +69,12 @@
       areaChoice = area ? PRESET + area.name : CUSTOM
       customWidth = area?.width_in ?? offered.play_areas.custom.min_in
       customLength = area?.length_in ?? offered.play_areas.custom.min_in
+      switches = Object.fromEntries(
+        Object.entries(offered.features).map(([id, features]) => [
+          id,
+          Object.fromEntries(features.map((feature) => [feature.name, feature.default])),
+        ]),
+      )
       options = offered
     } catch (error) {
       optionsError = sentenceOf(error)
@@ -104,6 +115,7 @@
       points_limit: (pointsChoice === CUSTOM ? customPoints : Number(pointsChoice)) as number,
       play_area:
         areaChoice === CUSTOM ? [customWidth as number, customLength as number] : areaChoice.slice(PRESET.length),
+      features: { ...switches[ruleset] },
     }
   }
 
@@ -209,6 +221,25 @@
               choices={options.rulesets.map((r) => ({ value: r.id, label: r.title }))}
               bind:value={ruleset}
             />
+
+            {#if offeredSwitches.length}
+              <fieldset class="switches">
+                <legend class="muted small">Rules options</legend>
+                {#each offeredSwitches as feature, index (feature.name)}
+                  <div class="switch">
+                    <label>
+                      <input
+                        type="checkbox"
+                        aria-describedby={switchHelpId(index)}
+                        bind:checked={switches[ruleset][feature.name]}
+                      />
+                      {feature.title}
+                    </label>
+                    <p class="muted small" id={switchHelpId(index)}>{feature.description}</p>
+                  </div>
+                {/each}
+              </fieldset>
+            {/if}
 
             <div class="rows tight">
               <ChoicePills
@@ -419,6 +450,36 @@
 
   .rows.tight {
     gap: var(--space-3);
+  }
+
+  .switches {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .switches legend {
+    margin-bottom: var(--space-2);
+    padding: 0;
+  }
+
+  .switch label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-height-small);
+    cursor: pointer;
+  }
+
+  .switch input {
+    accent-color: var(--color-accent);
+  }
+
+  .switch p {
+    margin: 0;
   }
 
   .size {

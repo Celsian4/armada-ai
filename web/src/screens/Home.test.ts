@@ -35,6 +35,15 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const chosen = (groupName: string) =>
   (group(groupName).getAllByRole('radio') as HTMLInputElement[]).filter((radio) => radio.checked).map((radio) => radio.value)
 const [SMALL, WIDE] = OPTIONS.play_areas.presets.map(presetLabel)
+/** The switches of a ruleset, each as the server's default has it. */
+const defaultSwitches = (ruleset: string, offered = OPTIONS) =>
+  Object.fromEntries(offered.features[ruleset].map((f) => [f.name, f.default]))
+const switchBox = (title: string) => screen.getByRole('checkbox', { name: title }) as HTMLInputElement
+const descriptionOf = (element: Element) =>
+  (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent?.trim())
+    .join(' ')
 const savedRecent = () => JSON.parse(localStorage.getItem(RECENT_GAMES_STORAGE_KEY) ?? '[]') as { passcode: string }[]
 
 beforeEach(installFakeSocket)
@@ -77,6 +86,7 @@ describe('Home: create a game', () => {
         ruleset: OPTIONS.default_ruleset,
         points_limit: OPTIONS.defaults.points,
         play_area: OPTIONS.defaults.play_area,
+        features: defaultSwitches(OPTIONS.default_ruleset),
       },
     })
   })
@@ -104,8 +114,62 @@ describe('Home: create a game', () => {
         ruleset: realOptions.default_ruleset,
         points_limit: realOptions.defaults.points,
         play_area: realOptions.defaults.play_area,
+        features: defaultSwitches(realOptions.default_ruleset, realOptions),
       },
     })
+  })
+
+  it('offers the switches of the chosen rules, each with its description, at the server\'s default', async () => {
+    await home()
+    const offered = OPTIONS.features[OPTIONS.default_ruleset]
+    const switches = within(screen.getByRole('group', { name: 'Rules options' })).getAllByRole('checkbox')
+    expect(switches).toHaveLength(offered.length)
+    for (const feature of offered) {
+      expect(switchBox(feature.title).checked).toBe(feature.default)
+      expect(descriptionOf(switchBox(feature.title))).toBe(feature.description)
+    }
+    // Other rules, other switches.
+    await choose('Rules', OPTIONS.rulesets[0].title)
+    for (const feature of offered) expect(screen.queryByRole('checkbox', { name: feature.title })).toBeNull()
+    for (const feature of OPTIONS.features[OPTIONS.rulesets[0].id]) {
+      expect(switchBox(feature.title).checked).toBe(feature.default)
+    }
+  })
+
+  it('sends the switches as chosen, and keeps each rules\' own choices', async () => {
+    const requests = await home(created)
+    await type('Your name', 'Ada')
+    const [on, off] = OPTIONS.features[OPTIONS.default_ruleset]
+    await fireEvent.click(switchBox(on.title))
+    await fireEvent.click(switchBox(off.title))
+    await choose('Rules', OPTIONS.rulesets[0].title)
+    await choose('Rules', OPTIONS.rulesets[1].title)
+    expect(switchBox(on.title).checked).toBe(!on.default)
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({
+      settings: { ruleset: OPTIONS.default_ruleset, features: { [on.name]: !on.default, [off.name]: !off.default } },
+    })
+  })
+
+  it('a ruleset with no switches offers none and sends none', async () => {
+    const offered = { ...OPTIONS, features: { ...OPTIONS.features, [OPTIONS.default_ruleset]: [] } }
+    const requests = await home({ ...created, '/options': { status: 200, body: offered } })
+    expect(screen.queryByRole('group', { name: 'Rules options' })).toBeNull()
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({ settings: { features: {} } })
+  })
+
+  it('the real server\'s switches are offered with their own titles and sent off when switched off', async () => {
+    const requests = await home({ ...created, '/options': { status: 200, body: realOptions } })
+    const [feature] = realOptions.features[realOptions.default_ruleset]
+    expect(switchBox(feature.title).checked).toBe(feature.default)
+    expect(descriptionOf(switchBox(feature.title))).toBe(feature.description)
+    await fireEvent.click(switchBox(feature.title))
+    await press('Create game')
+    await settle()
+    expect(requests.at(-1)?.body).toMatchObject({ settings: { features: { [feature.name]: !feature.default } } })
   })
 
   it('test_custom_size_shows_inputs', async () => {
@@ -151,6 +215,7 @@ describe('Home: create a game', () => {
           ruleset: OPTIONS.rulesets[0].id,
           points_limit: OPTIONS.points.presets[0],
           play_area: OPTIONS.play_areas.presets[0].name,
+          features: defaultSwitches(OPTIONS.rulesets[0].id),
         },
       },
     })
@@ -171,7 +236,12 @@ describe('Home: create a game', () => {
     await settle()
     expect(requests.at(-1)?.body).toEqual({
       name: 'Ada',
-      settings: { ruleset: OPTIONS.default_ruleset, points_limit: 250, play_area: [48, 40.5] },
+      settings: {
+        ruleset: OPTIONS.default_ruleset,
+        points_limit: 250,
+        play_area: [48, 40.5],
+        features: defaultSwitches(OPTIONS.default_ruleset),
+      },
     })
   })
 

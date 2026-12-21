@@ -6,16 +6,17 @@ Pure model, no networking: the hub calls these functions from players' messages 
 
 from __future__ import annotations
 
+import functools
 import math
 import random
 import secrets
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
 from armada.data.config import Measurements, PlayArea
-from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, FeatureInfo, RulesetError, list_features
 from armada.scenarios.scenario import PLAYERS
 from armada.seats.registry import HUMAN, validate_seat_name
 from armada.web.config import WebConfig
@@ -44,20 +45,43 @@ class Stage(StrEnum):
 _OPEN_STAGES = (Stage.LOBBY, Stage.FLEETS)  # seats, fleets and ready flags can still change
 
 
+@functools.cache
+def _features(ruleset: str) -> tuple[FeatureInfo, ...]:
+    """The feature switches a built-in ruleset declares (they do not change while the server runs); none for
+    rules that are no longer there."""
+    try:
+        return list_features(ruleset)
+    except (RulesetError, OSError):
+        return ()
+
+
 @dataclass(frozen=True)
 class Settings:
     ruleset: str
     points_limit: int
     play_area: str | tuple[float, float]  # a preset's name, or a custom (width_in, length_in)
+    # The rules' feature switches by name. None in a lobby saved before switches were settings: the rules'
+    # defaults (the store gives a game in play its record's own). As asked for, until ``new_lobby`` checks them.
+    features: Mapping[str, bool] | None = field(default=None, hash=False)
+
+    @property
+    def switches(self) -> dict[str, bool]:
+        """Every switch the rules declare, on or off: the chosen ones, the rules' defaults for the rest. A saved
+        switch the rules no longer declare is left out."""
+        defaults = {f.name: f.default for f in _features(self.ruleset)}
+        return defaults | {name: on for name, on in (self.features or {}).items() if name in defaults}
 
     def to_json(self) -> dict[str, Any]:
         area = self.play_area if isinstance(self.play_area, str) else list(self.play_area)
-        return {"ruleset": self.ruleset, "points_limit": self.points_limit, "play_area": area}
+        return {"ruleset": self.ruleset, "points_limit": self.points_limit, "play_area": area,
+                "features": self.switches}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Settings:
         area = data["play_area"]
-        return cls(data["ruleset"], data["points_limit"], area if isinstance(area, str) else tuple(area))
+        features = data.get("features")
+        return cls(data["ruleset"], data["points_limit"], area if isinstance(area, str) else tuple(area),
+                   None if features is None else dict(features))
 
 
 @dataclass
@@ -160,10 +184,39 @@ def _is_whole_number(value: object) -> bool:
     return type(value) is int  # ``type is``: true/false are not numbers here
 
 
+def checked_switches(ruleset: str, asked: object, pins: Mapping[str, bool] | None = None) -> dict[str, bool]:
+    """Every switch ``ruleset`` declares, on or off: its defaults, then a scenario's ``pins``, then the switches
+    ``asked`` for (a browser's: any value at all), as ``armada.rulesets.switches.resolve_switches`` decides them.
+    ``LobbyError`` for a name the rules do not declare, a value that is not on or off, a pinned switch asked
+    the other way, and a switch that is on while one it needs is off."""
+    features = {f.name: f for f in _features(ruleset)}
+    asked = {} if asked is None else asked
+    pins = pins or {}
+    if not isinstance(asked, Mapping):
+        raise LobbyError("The rules' switches are given by name, each on or off.")
+    for name, value in asked.items():
+        if name not in features:
+            if not features:
+                raise LobbyError(f"These rules have no switches, so {name!r} cannot be set.")
+            raise LobbyError(f"These rules have no switch called {name!r}; they have: {', '.join(features)}.")
+        if not isinstance(value, bool):
+            raise LobbyError(f"{features[name].title} is either on or off.")
+        if name in pins and pins[name] != value:
+            raise LobbyError(f"{features[name].title} is always {'on' if pins[name] else 'off'} in this scenario.")
+    on = {name: f.default for name, f in features.items()} | dict(pins) | dict(asked)
+    for name, feature in features.items():
+        for need in feature.requires if on[name] else ():
+            if need in features and not on[need]:
+                raise LobbyError(f"{feature.title} needs {features[need].title}, which is off.")
+    return on
+
+
 def _checked_settings(settings: Settings, cfg: WebConfig) -> Settings:
-    """``settings`` if the config allows them (a custom table as a tuple); otherwise ``LobbyError``."""
+    """``settings`` if the config and the rules allow them (a custom table as a tuple, every switch named);
+    otherwise ``LobbyError``."""
     if settings.ruleset not in _ruleset_ids():
         raise LobbyError(f"There are no rules called {settings.ruleset!r}; choose one of: {', '.join(_ruleset_ids())}.")
+    switches = checked_switches(settings.ruleset, settings.features)
     points = settings.points_limit
     if not _is_whole_number(points) or not cfg.points_min <= points <= cfg.points_max:
         raise LobbyError(f"Fleet points must be a whole number from {cfg.points_min} to {cfg.points_max}.")
@@ -172,13 +225,13 @@ def _checked_settings(settings: Settings, cfg: WebConfig) -> Settings:
         if area not in cfg.play_area_presets:
             raise LobbyError(f"There is no table called {area!r}; choose one of: {', '.join(cfg.play_area_presets)}, "
                              "or give a custom size.")
-        return settings
+        return Settings(settings.ruleset, points, area, switches)
     low, high = cfg.custom_area_min_in, cfg.custom_area_max_in
     sides = tuple(area) if isinstance(area, Sequence) else ()
     if (len(sides) != CUSTOM_AREA_SIDES
             or not all(type(side) in (int, float) and math.isfinite(side) and low <= side <= high for side in sides)):
         raise LobbyError(f"A custom table's width and length must each be from {low} to {high} inches.")
-    return Settings(settings.ruleset, points, sides)
+    return Settings(settings.ruleset, points, sides, switches)
 
 
 def play_area(settings: Settings, m: Measurements) -> PlayArea:

@@ -2,10 +2,10 @@
 
 Routes::
 
-    GET  /api/options    what a new game can be: rules, sides, fleet points, tables, bots, what each is called and
-                         what the screens start from (from config and the game's data)
+    GET  /api/options    what a new game can be: rules, their feature switches, sides, fleet points, tables, bots,
+                         what each is called and what the screens start from (from config and the game's data)
     GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules
-    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area}} -> 201 {passcode, token}
+    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?}} -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}
     POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
                          players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
@@ -62,7 +62,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from armada.data.config import load_measurements
-from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, list_features
 from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
 from armada.web.config import WebConfig
 from armada.web.fleets import catalog, fleet_rules
@@ -147,6 +147,13 @@ def _factions(rulesets: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]
     return {r["id"]: [{"id": side, "name": side} for side in fleet_rules(r["id"]).factions] for r in rulesets}
 
 
+def _features(rulesets: list[dict[str, str]]) -> dict[str, list[dict[str, Any]]]:
+    """The feature switches a new game can be given under each ruleset, as its manifests declare them: a
+    switch's ``name`` is what a game's ``features`` take; its title, description and default are the rules'."""
+    return {r["id"]: [{"name": f.name, "title": f.title, "description": f.description, "default": f.default}
+                      for f in list_features(r["id"])] for r in rulesets}
+
+
 def options(cfg: WebConfig) -> dict[str, Any]:
     """What the lobby screens offer, from the config, the rulesets and the seat registry. Nothing about the
     server itself (addresses, folders) belongs here: every visitor can read it."""
@@ -156,6 +163,7 @@ def options(cfg: WebConfig) -> dict[str, Any]:
         "rulesets": rulesets,
         "default_ruleset": cfg.default_ruleset,
         "factions": _factions(rulesets),
+        "features": _features(rulesets),
         "defaults": {"points": cfg.default_points, "play_area": cfg.default_play_area, "bot": cfg.default_bot,
                      "bot_style": cfg.default_bot_style or None},  # None: the default bot has no play styles
         "points": {"presets": list(cfg.points_presets), "min": cfg.points_min, "max": cfg.points_max},

@@ -12,6 +12,24 @@ const fixture: Options = {
     "amg-1.6.0": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}],
     "tournament-2025": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}]
   },
+  "features": {
+    "amg-1.6.0": [
+      {
+        "name": "damage_effects",
+        "title": "Damage card effects",
+        "description": "Face-up damage cards apply their printed effects. Off: they only count as damage.",
+        "default": true
+      }
+    ],
+    "tournament-2025": [
+      {
+        "name": "damage_effects",
+        "title": "Damage card effects",
+        "description": "Face-up damage cards apply their printed effects. Off: they only count as damage.",
+        "default": true
+      }
+    ]
+  },
   "defaults": {"points": 400, "play_area": "standard", "bot": "random", "bot_style": null},
   "points": {"presets": [180, 400, 500], "min": 100, "max": 1000},
   "play_areas": {

@@ -84,6 +84,13 @@ export const OPTIONS: Options = {
       { id: 'side-w', name: 'Western Fleet' },
     ],
   },
+  features: {
+    'rules-a': [{ name: 'fog', title: 'Fog of war', description: 'Ships far away are hidden.', default: false }],
+    'rules-b': [
+      { name: 'echoes', title: 'Echo dice', description: 'A blank die is rolled again once.', default: true },
+      { name: 'tides', title: 'Solar tides', description: 'Speed changes by one each round.', default: false },
+    ],
+  },
   defaults: { points: 300, play_area: 'wide', bot: 'cadet', bot_style: 'bold' },
   points: { presets: [150, 300], min: 90, max: 700 },
   play_areas: {

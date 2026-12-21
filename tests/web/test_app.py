@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from armada.data.config import load_measurements
-from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, list_features
 from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
 from armada.web import __main__ as entry_point
 from armada.web.__main__ import HIDDEN, HideTokens, log_config
@@ -115,6 +115,25 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
     assert any(bot["styles"] for bot in options["bots"])
     assert options["name_max_chars"] == cfg.name_max_chars
     assert options["passcode_length"] == cfg.passcode_length
+
+
+def test_options_list_each_rulesets_switches_with_their_defaults(cfg, tmp_path):
+    """The feature switches a new game can be given, by ruleset as the rules' own data declares them."""
+    with serve(cfg, tmp_path) as client:
+        options = client.get("/api/options").json()
+    assert sorted(options["features"]) == sorted(r["id"] for r in options["rulesets"])
+    for ruleset, switches in options["features"].items():
+        assert switches == [{"name": f.name, "title": f.title, "description": f.description, "default": f.default}
+                            for f in list_features(ruleset)]
+    assert options["features"][cfg.default_ruleset]  # the default rules have a switch to offer
+
+
+def test_a_game_made_with_an_unknown_switch_is_refused_with_a_sentence(cfg, tmp_path):
+    with serve(cfg, tmp_path) as client:
+        response = client.post("/api/lobbies", json={"name": "Sam", "settings": {**settings(cfg),
+                                                                                 "features": {"no_such": True}}})
+    assert response.status_code == 400
+    assert "no_such" in response.json()["error"] and is_sentence(response.json()["error"])
 
 
 def test_options_carry_the_defaults_of_a_new_game(cfg, tmp_path):

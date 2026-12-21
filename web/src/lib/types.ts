@@ -54,6 +54,18 @@ export interface BotOption {
   styles: BotStyle[]
 }
 
+/** One of a ruleset's feature switches, as its own data declares it. */
+export interface FeatureOption {
+  /** What a game's `features` take. */
+  name: string
+  /** What the page calls it. */
+  title: string
+  /** What it does, shown as its help text. */
+  description: string
+  /** Whether a new game has it on unless it is switched. */
+  default: boolean
+}
+
 /** A side a player can choose. */
 export interface FactionOption {
   /** What `set_bot` and `fleet` take, and what a card's `faction` says. */
@@ -80,6 +92,8 @@ export interface Options {
   default_ruleset: string
   /** By ruleset id: the sides a player can choose under those rules. */
   factions: Record<string, FactionOption[]>
+  /** By ruleset id: the switches a new game under those rules can be given; empty when it has none. */
+  features: Record<string, FeatureOption[]>
   defaults: OptionDefaults
   points: { presets: number[]; min: number; max: number }
   play_areas: { presets: PlayAreaPreset[]; custom: { min_in: number; max_in: number } }
@@ -133,10 +147,18 @@ export interface Settings {
   ruleset: string
   points_limit: number
   play_area: PlayAreaChoice
+  /** Every switch the rules declare, by name: whether the game runs with it on. */
+  features: Record<string, boolean>
 }
 
-/** What `POST /api/lobbies` takes: without a ruleset the server uses its default. */
-export type NewSettings = Omit<Settings, 'ruleset'> & { ruleset?: string }
+/**
+ * What `POST /api/lobbies` takes: without a ruleset the server uses its default, and a switch left out
+ * keeps the rules' default.
+ */
+export type NewSettings = Omit<Settings, 'ruleset' | 'features'> & {
+  ruleset?: string
+  features?: Record<string, boolean>
+}
 
 /** A seat in a game: what `POST /api/lobbies` and `POST /api/join` answer, and what the browser keeps. */
 export interface Seat {
