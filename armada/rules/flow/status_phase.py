@@ -58,4 +58,4 @@ class StatusPhase(Step):
 
 @registry.flow_module("status_phase.standard")
 def _module(ctx: EngineContext) -> registry.FlowModule:
-    return registry.FlowModule("status_phase.standard", begin=StatusPhase)
+    return registry.FlowModule("status_phase.standard", begin=StatusPhase, phase=PHASE)

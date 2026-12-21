@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { commandLabel } from '../lib/commands'
 import { gameCourse, gameDecision } from '../lib/fixtures'
 import type { DecisionOption } from '../lib/types'
-import { propsFor, withDecision } from '../testing/decisions'
+import { option, propsFor, withDecision } from '../testing/decisions'
 import CommandDial from './CommandDial.svelte'
 
 const VIEW = gameDecision.view // the real server's: your own set_dial decision, four commands
@@ -78,7 +78,7 @@ describe('CommandDial', () => {
   })
 
   it('gives a command it has no drawing for a face and a name all the same', () => {
-    const options = [...OPTIONS, { index: 4, label: 'jam_signals' }]
+    const options = [...OPTIONS, option(4, 'jam_signals')]
     render(CommandDial, propsFor(withDecision(VIEW, { kind: 'set_dial', ship: 2, options })))
     expect(radio('Jam signals')).toBeTruthy()
     expect(document.querySelectorAll('[data-dial-face]')).toHaveLength(5)

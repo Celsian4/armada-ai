@@ -84,7 +84,8 @@ def test_view_shape():
     r = room((HUMAN, BOT))
     for player in (0, 1):
         v = r.view(player)
-        assert v["scene"] == game_scene(r.game, player)
+        assert v["scene"] == game_scene(r.game, player, table=True)
+        assert set(v) == {"scene", "log", "answered", "seats", "you"}
         assert v["answered"] == len(r.game.state.history)
         assert v["seats"] == [HUMAN, BOT] and v["you"] == player
         assert "thinking" not in v
@@ -273,10 +274,13 @@ def test_preview_reasons():
     for i, o in enumerate(pending(r).options):
         got = r.preview(me, list(o.payload[1]), o.payload[2])
         assert got["legal"] and got["reason"] is None and got["option_index"] == i
-    assert r.preview(me, [0] * (limits["speed"] + 1), "left")["reason"] == WRONG_JOINTS
-    assert r.preview(me, [0] * limits["speed"], "upwards")["reason"] == NOT_OFFERED
+    # the reason is a whole sentence for the player, the one a refused answer of that course gets
+    assert r.preview(me, [0] * (limits["speed"] + 1), "left")["reason"] == COURSE_REFUSALS[WRONG_JOINTS]
+    assert r.preview(me, [0] * limits["speed"], "upwards")["reason"] == COURSE_REFUSALS[NOT_OFFERED]
     huge = r.preview(me, [10**30] * limits["speed"], limits["sides"][0])
-    assert not huge["legal"] and huge["reason"]
+    assert not huge["legal"] and is_sentence(huge["reason"])
+    # the dev display's preview keeps its short reasons
+    assert moves.preview(r.game, [0] * (limits["speed"] + 1), "left")["reason"] == WRONG_JOINTS
     json.dumps(huge)
     assert r.view(0)["answered"] == n  # a preview changes nothing
 
@@ -396,6 +400,33 @@ def test_reload_of_a_finished_game():
     r = _finished((BOT, BOT), SEED)
     back = GameRoom.from_record(r.record(), TEXT)
     assert back.over and back.view(0) == r.view(0) and back.record() == r.record()
+
+
+def test_the_view_is_the_table_scene_with_the_log():
+    r = room((BOT, BOT))
+    first_round = r.game.state.round
+    play(r, random.Random(SEED), lambda r: r.game.state.round != first_round)
+    for player in (0, 1):
+        view = r.view(player)
+        assert view["scene"] == game_scene(r.game, player, r._last_course, table=True)
+        assert {"rules", "measures", "attack"} <= set(view["scene"])
+        log = view["log"]
+        assert [e["kind"] for e in log[:2]] == ["round_started", "phase_started"]
+        assert log[-1]["round"] == r.game.state.round and {e["kind"] for e in log} >= {"ship_moved", "dial_revealed"}
+        json.dumps(view)
+    mine = [e for e in r.view(0)["log"] if e["kind"] == "dial_set"]
+    assert {"command" in e for e in mine} == {True, False}  # my dials by name, the opponent's only as set
+
+
+def test_a_reloaded_room_tells_the_same_log():
+    r = room((BOT, BOT))
+    play(r, random.Random(SEED), lambda r: r.view(0)["scene"]["attack"] is not None
+         and r.view(0)["scene"]["attack"]["pool"])
+    assert not r.over
+    back = GameRoom.from_record(r.record(), TEXT)
+    for player in (0, 1):
+        assert back.view(player) == r.view(player)
+    assert back.view(0)["scene"]["attack"]["pool"]
 
 
 def test_from_record_refuses_a_changed_ruleset():

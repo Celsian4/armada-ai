@@ -96,4 +96,4 @@ class ShipPhase(Step):
 
 @registry.flow_module("ship_phase.standard")
 def _module(ctx: EngineContext) -> registry.FlowModule:
-    return registry.FlowModule("ship_phase.standard", begin=ShipPhase)
+    return registry.FlowModule("ship_phase.standard", begin=ShipPhase, phase=PHASE)

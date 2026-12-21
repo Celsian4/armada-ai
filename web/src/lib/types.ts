@@ -259,8 +259,18 @@ export interface SetupView {
 export interface SceneShip extends ShipGeometry {
   uid: number
   owner: PlayerIndex
+  /** The ship's card: also what its art is looked up by. */
   card_id: string
+  /** The card's name. */
   name: string
+  /** What to call the ship: its card's name, numbered when its fleet holds several of that card. */
+  title: string
+  /** Its place in its owner's fleet, from 1. */
+  number: number
+  /** From its card: the damage cards that destroy it, its command dials, each hull zone's most shields. */
+  hull: number
+  command: number
+  max_shields: ByZone<number>
   pose: Pose
   speed: number
   shields: ByZone<number>
@@ -279,10 +289,91 @@ export interface SceneShip extends ShipGeometry {
   activated: boolean
 }
 
-export interface DecisionOption {
+/**
+ * What an option is about (`armada/view/options.py`): never read it out of the label. Ships are uids, hull
+ * zones their names; `token_index` is an index into the defender's `tokens`, `die_index` into the attack's
+ * `pool`, `card_index` into the ship's `faceup` (or its face-down cards), `obstacle` into the scene's
+ * `obstacles`, `joint` counts the tool's joints from 0.
+ */
+export type OptionFields =
+  | { kind: 'ship'; ship: number }
+  | { kind: 'zone'; zone: string }
+  | { kind: 'token'; token_index: number }
+  /** A die of that color, not yet rolled (removed from an obstructed attack). */
+  | { kind: 'die'; color: string }
+  | { kind: 'pool_die'; die_index: number }
+  | { kind: 'color'; color: string }
+  | { kind: 'joint'; joint: number }
+  /** The clicks of each joint (positive turns left) and the tool's side. */
+  | { kind: 'course'; clicks: number[]; side: string }
+  | { kind: 'obstacle'; obstacle: number }
+  | { kind: 'faceup'; card_index: number; card: string }
+  | { kind: 'facedown'; card_index: number }
+  | { kind: 'command'; command: string }
+  /** `dial`, `token`, `both`, `not_now`: which half of a command to spend. */
+  | { kind: 'choice'; choice: string }
+  /** `standard` or `none`: the critical effect. */
+  | { kind: 'effect'; effect: string }
+  | { kind: 'speed'; speed: number }
+  | { kind: 'amount'; amount: number }
+  /** A line of a menu paid for with points: its cost and what it does. */
+  | { kind: 'item'; cost: number; item: string }
+  /** A rule that applies now (`command.navigate`), and the object it belongs to. */
+  | { kind: 'entry'; entry: string; key: unknown[] }
+  /** `pass`, `none`, `done`: say no; `value`: a payload the server has no fields for (read `payload`). */
+  | { kind: 'pass' | 'none' | 'done' | 'value' }
+
+export type DecisionOption = {
   /** What `answer {option}` takes. */
   index: number
   label: string
+  /** The engine's own value for the option, tuples as lists; what it means is in the fields beside it. */
+  payload: unknown
+} & OptionFields
+
+/** One die of an attack's pool, as it lies. */
+export interface PoolDie {
+  color: string
+  /** The face showing, as the ruleset's dice name it (`hit_crit`). */
+  face: string
+  /** How many of each icon that face shows: `hit`, `crit`, `accuracy`. */
+  icons: Record<string, number>
+  /** Spent (an accuracy): it no longer counts and cannot be chosen. */
+  spent: boolean
+  /** It may not be modified (rerolled, removed). */
+  locked: boolean
+}
+
+/**
+ * The attack being resolved, under the engine's names (`armada.rules.attack.AttackState`). Public: both players
+ * are sent the same. Ships are uids; `spent_dice` and `locked` are indexes into `pool`, `locked_tokens` and
+ * `spent_tokens` into the defender's `tokens`.
+ */
+export interface Attack {
+  attacker: number
+  attacking_zone: string
+  defender: number
+  defending_zone: string
+  /** The attack range band: `close`, `medium`, `long`. */
+  range: string
+  obstructed: boolean
+  /** Empty until the dice are rolled. */
+  pool: PoolDie[]
+  spent_dice: number[]
+  locked: number[]
+  /** The defender's tokens an accuracy locked: they cannot be spent in this attack. */
+  locked_tokens: number[]
+  /** The defender's tokens spent in this attack, in order; `spent_types` their names. */
+  spent_tokens: number[]
+  spent_types: string[]
+  /** The critical effect the attacker chose (`standard`); null before the choice and when none is taken. */
+  critical: string | null
+  /** The engine's damage total, once it has totaled it (defense tokens then change it); null before. */
+  damage: number | null
+  /** What the engine would total from the pool as it lies now: the hits and criticals of the dice not spent. */
+  pool_damage: number
+  /** Damage the defender sends to other hull zones' shields: `[zone, amount]`. */
+  redirects: [string, number][]
 }
 
 export interface PendingDecision {
@@ -312,6 +403,101 @@ export interface SceneEvent {
   data: unknown
 }
 
+/** What the ruleset fixes for the whole game. */
+export interface SceneRules {
+  /** How many rounds the game lasts. */
+  rounds: number
+  /** The phases of a round, in order: the values `Scene.phase` takes while the game runs (it ends as `over`). */
+  phases: string[]
+  /** The hull zones in their cyclic order: each is adjacent to its neighbours. */
+  hull_zones: string[]
+}
+
+/**
+ * The measuring tools (`armada/data/measurements.toml`): lengths in millimetres (the table's unit), angles in
+ * degrees.
+ */
+export interface Measures {
+  /** The far end of each attack range band, measured from the attacking hull zone. */
+  range_ruler: { close_mm: number; medium_mm: number; long_mm: number }
+  /** The far end of distance 1, 2, ... */
+  distance_band_end_mm: number[]
+  maneuver_tool: {
+    /** From the ship's guides to joint 1. */
+    start_length_mm: number
+    /** Joint 1 to 2, 2 to 3, ... */
+    segment_lengths_mm: number[]
+    segment_width_mm: number
+    /** The yaw of one click. */
+    click_deg: number
+    /** How far behind the base's front edge the tool's guides sit. */
+    notch_from_front_mm: number
+    /** `after_joint`: the yaw at the last joint turns the ship; `before_joint`: it does not. */
+    final_heading: string
+  }
+}
+
+interface LogStamp {
+  /** The round and phase it happened in. */
+  round: number
+  phase: string
+}
+
+/**
+ * One line of the log (`armada/view/log.py`), as this player may know it. Ships are uids (`ship`, `attacker`,
+ * `defender`), `token_index` an index into the ship's `tokens`, poses `[x mm, y mm, heading radians]`.
+ */
+export type LogEntry = LogStamp &
+  (
+    | { kind: 'round_started' | 'phase_started' }
+    | { kind: 'ship_activated' | 'ship_destroyed'; ship: number }
+    | { kind: 'dial_revealed' | 'command_resolved'; ship: number; command: string }
+    /** A token lost over the ship's limit is `discarded`. */
+    | { kind: 'command_token_gained' | 'command_token_spent' | 'command_token_discarded'; ship: number; command: string }
+    /** `command` only for your own ships. */
+    | { kind: 'dial_set'; ship: number; command?: string }
+    | { kind: 'speed_changed'; ship: number; speed: number; was: number }
+    | { kind: 'ship_moved'; ship: number; speed: number; from: Pose; to: Pose }
+    | {
+        kind: 'attack_declared'
+        attacker: number
+        attacking_zone: string
+        defender: number
+        defending_zone: string
+        range: string
+        obstructed: boolean
+      }
+    /** `dice_changed`: a die was added, rerolled or removed; `pool` is the whole pool after it. */
+    | { kind: 'dice_rolled' | 'dice_changed'; attacker: number; pool: { color: string; face: string }[] }
+    /** The defender's token the accuracy locks. */
+    | { kind: 'accuracy_spent'; attacker: number; defender: number; token_index: number; token_type: string }
+    /** `state`: what the token is now (`exhausted`, `discarded`). */
+    | { kind: 'defense_token_spent'; ship: number; token_index: number; token_type: string; state: string }
+    /** `was`: the total before a defense token changed it. */
+    | { kind: 'damage_totaled'; attacker: number; defender: number; damage: number; was?: number }
+    /** `shields`: what the zone has left; `redirected`: an attack's damage sent to a zone other than the one attacked. */
+    | {
+        kind: 'shields_lost'
+        ship: number
+        zone: string
+        amount: number
+        shields: number
+        attack: boolean
+        redirected: boolean
+      }
+    | { kind: 'shields_gained'; ship: number; zone: string; amount: number; shields: number }
+    | { kind: 'shields_moved'; ship: number; from_zone: string; to_zone: string; amount: number }
+    /** `amount` damage cards; `zone` when they are an attack's damage on the hull zone attacked. */
+    | { kind: 'hull_damaged'; ship: number; amount: number; attack: boolean; zone?: string }
+    /** `card`: the name of a face-up card; a face-down one has none. */
+    | { kind: 'damage_card_dealt' | 'damage_card_discarded'; ship: number; face: 'faceup' | 'facedown'; card?: string }
+    | { kind: 'pass_token_spent'; player: PlayerIndex }
+    | { kind: 'score_changed'; player: PlayerIndex; score: number; was: number }
+    | { kind: 'deck_reshuffled'; deck: number }
+    /** An event of the engine the log has no fields for. */
+    | { kind: 'event'; event: string; data: unknown }
+  )
+
 export interface GameResult {
   scores: number[]
   /** The rules always name a winner: there is no draw. */
@@ -329,11 +515,13 @@ export interface Trace {
   differs: boolean
 }
 
-/** The table as one player sees it (`game_scene`). */
+/** The table as one player sees it (`game_scene` with `table`). */
 export interface Scene {
   game_over: boolean
   result: GameResult | null
   play_area: { width: number; depth: number }
+  rules: SceneRules
+  measures: Measures
   obstacles: ObstacleShape[]
   round: number
   phase: string
@@ -341,7 +529,10 @@ export interface Scene {
   turn_player: PlayerIndex
   players: { index: PlayerIndex; score: number; pass_tokens: number }[]
   ships: SceneShip[]
+  /** The attack being resolved; null when there is none. */
+  attack: Attack | null
   pending: Pending | null
+  /** The engine's own events, positional; `GameView.log` tells the same and more, with names. */
   events: SceneEvent[]
   trace: Trace | null
 }
@@ -359,6 +550,8 @@ export interface CourseLimits {
 /** One player's view of the game (`GameRoom.view`). */
 export interface GameView {
   scene: Scene
+  /** Everything that has happened, oldest first, as this player may know it. */
+  log: LogEntry[]
   /** The number of answers so far: send it back with an answer, so a stale one is told apart. */
   answered: number
   /** Who sits where: `human` or a bot's name, per player. */
@@ -378,7 +571,8 @@ export interface PreviewActual {
  * What a setting of the maneuver tool would do (`moves.preview`).
  *
  * Legal: `reason` is null, `option_index` names the course among the decision's options, and `planned`, `tool`
- * and `actual` are all there. Not legal: `reason` says which rule it breaks, `option_index` and `actual` are
+ * and `actual` are all there. Not legal: `reason` says which rule it breaks, as a whole sentence to show as it
+ * is (the one a refused `course` answer gets), `option_index` and `actual` are
  * null and `differs` is false; `planned` and `tool` are still there when the course can be drawn (too many
  * clicks, the tool over the ship's end position), and null and empty when it cannot (the wrong number of
  * joints, no course asked).

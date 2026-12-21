@@ -8,6 +8,13 @@ included) and the order of the damage deck. Two checks after every answer of who
 * by indifference: the view is exactly the same when everything hidden from the player is replaced by something
   else, so it cannot depend on it. This covers what cannot be checked by name (a command or a card id is also a
   word the view may rightly use for the player's own dials and for face-up cards).
+
+What the game table reads is held to both: the attack being resolved (public: the same for both players, and the
+engine's own state), the options' payloads (only ever the viewer's own, or of a decision not hidden), the rules
+and measures (the same in every view) and the log. The log is kept by the room as the game goes, so replacing
+the room's game does not reach it: its lines are checked by name, and its making is checked for indifference
+where it is made, by ``changes`` over the player's observations of the games before and after each step with
+everything hidden replaced in both.
 """
 
 from __future__ import annotations
@@ -18,12 +25,14 @@ import json
 import random
 
 from armada.engine.game import Game
+from armada.engine.observation import observe
 from armada.engine.steps import Decision
-from armada.rules.attack import DAMAGE_CARD_DEALT, FACEUP
+from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, FACEDOWN, FACEUP
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.command_phase import DIAL_SET
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import load_scenario, scenario_to_toml
+from armada.view.log import changes
 from armada.web.room import GameRoom
 
 RS = "amg-1.6.0"
@@ -86,6 +95,44 @@ def never_shown(g: Game) -> set[str]:
     return hidden - shown
 
 
+# What the views show beyond the position: each must come up in the games played, or its check checked nothing.
+TABLE = ("attack", "dice", "payloads", "log_attack", "log_dials", "log_facedown", "log_steps", "log_sensitive")
+
+
+def check_log(room: GameRoom, player: int, log: list[dict], seen: dict[str, int]) -> None:
+    """By name: the log tells the opponent's dials only as set, and a face-down card only as dealt."""
+    s = room.game.state
+    commands = room.game.ctx.ruleset.rules.commands
+    for e in log:
+        assert {"kind", "round", "phase"} <= set(e)
+        if e["kind"] == DIAL_SET and s.ships[e["ship"]].owner != player:
+            assert set(e) == {"kind", "round", "phase", "ship"}
+            assert not [c for c in commands if json.dumps(c) in json.dumps(e)], e
+            seen["log_dials"] += 1
+        if e["kind"] == DAMAGE_CARD_DEALT and e["face"] == FACEDOWN:
+            assert set(e) == {"kind", "round", "phase", "ship", "face"}
+            seen["log_facedown"] += 1
+        seen["log_attack"] += e["kind"] == "dice_rolled"
+
+
+def check_step_between(before: Game, after: Game, rng: random.Random, seen: dict[str, int],
+                       logs: list[list[dict]]) -> None:
+    """The lines the log gains in the step from ``before`` to ``after`` are the same with everything hidden
+    replaced, before and after: the log is made of nothing its reader may not know. ``logs`` gathers them."""
+    for player in PLAYERS:
+        told = changes(after.ctx, observe(before, player), observe(after, player))
+        other = changes(after.ctx, observe(perturbed(before, player, rng), player),
+                        observe(perturbed(after, player, rng), player))
+        assert told == other
+        logs[player] += told
+        seen["log_steps"] += bool(told)
+        # the check above can fail: replacing what the player may see (their own dial's command) changes the lines
+        if any(e["kind"] == DIAL_SET and "command" in e for e in told):
+            shown = changes(after.ctx, observe(before, player), observe(perturbed(after, 1 - player, rng), player))
+            assert shown != told
+            seen["log_sensitive"] += 1
+
+
 def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> None:
     g = room.game
     s = g.state
@@ -114,12 +161,31 @@ def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> Non
         assert not leaked, leaked
         seen["facedown"] += any(ship.facedown for ship in s.ships)
 
+        # the log
+        check_log(room, player, view["log"], seen)
+
+        # the attack is public: the engine's state, the same for both players
+        attack = s.bindings.get(ATTACK)
+        assert (scene["attack"] is None) == (attack is None)
+        if attack is not None:
+            assert scene["attack"] == room.view(1 - player)["scene"]["attack"]
+            assert [(d["color"], d["face"]) for d in scene["attack"]["pool"]] == list(attack.pool)
+            assert "deferred" not in scene["attack"]
+            seen["attack"] += 1
+            seen["dice"] += bool(attack.pool)
+        assert scene["rules"] == room.view(1 - player)["scene"]["rules"]
+        assert scene["measures"] == room.view(1 - player)["scene"]["measures"]
+
         # a decision hidden from the opponent, and the course tool
         if isinstance(p, Decision):
             mine = p.player == player
             if p.hidden_from_opponent and not mine:
                 assert scene["pending"]["options"] is None and "options" not in view
+                assert "payload" not in set(keys(view))  # no option of anyone's, so no payload either
                 seen["hidden_decision"] += 1
+            else:
+                assert all({"payload", "kind"} <= set(o) for o in scene["pending"]["options"])
+                seen["payloads"] += 1
             if p.kind == COURSE:
                 assert ("course" in view) == mine
                 seen["course"] += 1
@@ -136,12 +202,23 @@ def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> Non
 
 
 def test_views_never_hold_hidden_info():
-    seen = dict.fromkeys(("opponent_dials", "facedown", "hidden_decision", "course", "sensitive"), 0)
+    seen = dict.fromkeys(("opponent_dials", "facedown", "hidden_decision", "course", "sensitive", *TABLE), 0)
     for seed in SEEDS:
         room = GameRoom(COMPILED, SCENARIO, TEXT, seed, (BOT, BOT))
         rng = random.Random(seed)
         check_views(room, rng, seen)
+        logs = [changes(room.game.ctx, None, observe(room.game, player)) for player in PLAYERS]
         while not room.over:
+            before = room.game.clone()
+            taken = len(before.state.history)
             room.bot_move()
             check_views(room, rng, seen)
+            # the room took the bot's answer and then every step nobody chooses: the log's steps, one by one
+            for answer in room.game.state.history[taken:]:
+                step = before.clone()
+                step.resolve_chance(answer) if not isinstance(step.current(), Decision) else step.apply(answer)
+                check_step_between(before, step, rng, seen, logs)
+                before = step
+        # the log the room sends is those lines and no others: what was checked is what a browser gets
+        assert [room.view(player)["log"] for player in PLAYERS] == logs
     assert all(seen.values()), seen  # every kind of hidden thing came up in these games

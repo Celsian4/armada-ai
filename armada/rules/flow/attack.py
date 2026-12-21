@@ -123,6 +123,11 @@ def _icons(ctx: EngineContext, a: AttackState, icon: str) -> list[int]:
     return [i for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice for _ in range(icons[face][icon])]
 
 
+def pool_damage(ctx: EngineContext, a: AttackState) -> int:
+    """The damage the pool shows now: each unspent die's hit and critical icons."""
+    return len(_icons(ctx, a, "hit")) + len(_icons(ctx, a, "crit"))
+
+
 def _drop_attack(g: GameState) -> None:
     """Drop the rest of the current attack's steps, down to (not including) its EndAttack."""
     while g.stack and not isinstance(g.stack[-1], EndAttack):
@@ -335,11 +340,11 @@ class CriticalEffect(Step):
 
 @dataclass(frozen=True)
 class TotalDamage(Step):
-    """The damage total: each unspent die's hit and critical icons."""
+    """The damage total: ``pool_damage``."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        set_attack(g, replace(a, damage=len(_icons(ctx, a, "hit")) + len(_icons(ctx, a, "crit"))))
+        set_attack(g, replace(a, damage=pool_damage(ctx, a)))
         return None
 
 

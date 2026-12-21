@@ -6,7 +6,7 @@ const fixture: ServerMessageOf<'preview'> = {
   "type": "preview",
   "result": {
     "legal": false,
-    "reason": "wrong number of joints",
+    "reason": "A course needs one setting for each joint the ship's speed uses.",
     "option_index": null,
     "planned": null,
     "tool": [],

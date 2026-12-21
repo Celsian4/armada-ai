@@ -2,7 +2,9 @@
 
 A room holds the true game and never hands it out to a browser. ``view(player)`` is built from
 ``game_scene(game, player)``, which reads only ``observe(game, player)``: the opponent's unrevealed dials, the
-identity of face-down damage cards and the deck order are not in it. Legality is the engine's: an answer is the
+identity of face-down damage cards and the deck order are not in it. Its ``log`` is the player's own too
+(``armada.view.log``): every line is read off two successive observations of that player, so a reloaded room,
+which applies the record's answers again, tells the same log. Legality is the engine's: an answer is the
 index of an offered option, a course is looked up among the offered courses, and everything else is refused with
 a ``RoomError`` whose message is a whole sentence for the player, capital and full stop included (the page
 shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
@@ -44,6 +46,7 @@ from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
 from armada.view import moves
+from armada.view.log import PublicLog
 from armada.view.scene import CourseEntry, game_scene
 
 # Every refusal is a whole sentence: the page shows it as it is.
@@ -56,8 +59,8 @@ NO_SUCH_OPTION = "That is not one of the options."
 NO_COURSE_ASKED = "No course is being asked for."
 BAD_COURSE = "A course is a list of whole numbers and a side."
 NOT_A_BOT_DECISION = "No bot has a decision to make."
-# Why a course is refused, by the reason ``moves.preview`` gives for it (a preview's ``reason`` stays that
-# short text, which the dev display shows too; a refused answer is a sentence).
+# Why a course is refused, by the reason ``moves.preview`` gives for it. ``moves.preview`` keeps its short
+# reasons, which the dev display shows; the room's own ``preview`` and a refused answer give these sentences.
 COURSE_REFUSALS = {
     moves.WRONG_JOINTS: "A course needs one setting for each joint the ship's speed uses.",
     moves.BEYOND_CHART: "That course turns further than the ship's speed chart allows.",
@@ -85,6 +88,7 @@ class GameRoom:
         self._game = new_game(compiled, scenario, seed, auto_single=False)
         self._game.current()  # run setup up to the first ask
         self._last_course: CourseEntry | None = None
+        self._log = PublicLog(self._game)
         self._bots = self._build_bots()
         for answer in _recorded:
             if self._game.current() is None:
@@ -157,12 +161,15 @@ class GameRoom:
     def view(self, player: int) -> dict[str, Any]:
         """What ``player`` may see, as plain JSON: nothing in it is hidden from them.
 
-        ``scene`` is ``game_scene`` for the player, with the last course answered as its trace; ``course`` (the
-        limits of the maneuver tool) is there only while the pending course decision is this player's.
+        ``scene`` is ``game_scene`` for the player with everything the game table reads (``table``), the last
+        course answered as its trace; ``log`` is what has happened, as the player may know it, oldest first;
+        ``course`` (the limits of the maneuver tool) is there only while the pending course decision is this
+        player's.
         """
         self._check_player(player)
         out: dict[str, Any] = {
-            "scene": game_scene(self._game, player, self._last_course),
+            "scene": game_scene(self._game, player, self._last_course, table=True),
+            "log": self._log.entries(player),
             "answered": self.answered, "seats": list(self._seats), "you": player,
         }
         if self._course_pending_for(player):
@@ -196,12 +203,16 @@ class GameRoom:
     def preview(self, player: int, clicks: Sequence[int], side: str | None) -> dict[str, Any]:
         """``moves.preview`` of a course, for the player whose course decision is pending; changes nothing.
 
-        Its ``actual`` is where the engine would leave the ship, which the player is about to see anyway.
+        Its ``actual`` is where the engine would leave the ship, which the player is about to see anyway. Its
+        ``reason``, when the course is not legal, is the whole sentence a refused answer of that course gets.
         """
         self._check_player(player)
         if not self._course_pending_for(player):
             raise RoomError(NO_COURSE_ASKED)
-        return moves.preview(self._game, _course(clicks, side), side)
+        result = moves.preview(self._game, _course(clicks, side), side)
+        if result["reason"] is not None:
+            result["reason"] = COURSE_REFUSALS.get(result["reason"], COURSE_REFUSALS[moves.NOT_OFFERED])
+        return result
 
     def bot_move(self) -> None:
         """Ask the bot whose decision is pending and apply its answer.
@@ -250,6 +261,7 @@ class GameRoom:
         p = g.current()
         if isinstance(p, Chance):
             g.resolve_chance(payload)
+            self._log.advance(g)
             return
         moved = None  # the ship a course moves and where it stood, read before the answer changes it
         if isinstance(p, Decision) and p.kind == COURSE:
@@ -260,6 +272,7 @@ class GameRoom:
         if moved is not None:
             _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
             self._last_course = CourseEntry(step, *moved, clicks, side)
+        self._log.advance(g)
 
     def _settle(self) -> None:
         """Take every step nobody chooses: chance, and decisions with a single option."""

@@ -164,7 +164,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [161.85860233521467, 194.1860289495939]],
             ["right", [199.1832732810105, 176.50669245785684]],
             ["rear", [164.57956998844463, 151.6908946983637]]
-          ]
+          ],
+          "title": "Victory II-class Star Destroyer 1",
+          "number": 1,
+          "hull": 8,
+          "command": 3,
+          "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
           "uid": 1,
@@ -274,7 +279,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [624.8486983275922, 429.1145468891947]],
             ["right", [620.6452946754049, 388.0290093152895]],
             ["rear", [585.7003761806212, 412.3619658021804]]
-          ]
+          ],
+          "title": "Victory II-class Star Destroyer 2",
+          "number": 2,
+          "hull": 8,
+          "command": 3,
+          "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
           "uid": 2,
@@ -384,7 +394,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [-108.68398680492903, 359.94839349600625]],
             ["right", [-104.51104664289416, 386.92758122292037]],
             ["rear", [-81.43670648481874, 369.5463003072506]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 1",
+          "number": 1,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
           "uid": 3,
@@ -494,7 +509,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [12.66771084093779, 497.45159464173145]],
             ["right", [-8.266660503852766, 514.9742113526686]],
             ["rear", [18.54213035024429, 525.7363130498875]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 2",
+          "number": 2,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
           "uid": 4,
@@ -604,7 +624,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [154.6178747562209, 108.44051478609737]],
             ["right", [132.54663599664403, 92.37345470599092]],
             ["rear", [128.59810337498521, 120.99063818263124]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 3",
+          "number": 3,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         }
       ],
       "pending": null,
@@ -689,8 +714,708 @@ const fixture: ServerMessageOf<'game'> = {
           [130.22134226643809, 152.73960238058078]
         ],
         "differs": false
-      }
+      },
+      "rules": {
+        "rounds": 6,
+        "phases": ["command", "ship", "squadron", "status"],
+        "hull_zones": ["front", "right", "rear", "left"]
+      },
+      "measures": {
+        "range_ruler": {"close_mm": 123.5, "medium_mm": 186.5, "long_mm": 304.8},
+        "distance_band_end_mm": [76.5, 124.5, 185.5, 245.0, 304.8],
+        "maneuver_tool": {
+          "start_length_mm": 60.0,
+          "segment_lengths_mm": [60.0, 60.0, 60.0],
+          "segment_width_mm": 25.0,
+          "click_deg": 22.5,
+          "notch_from_front_mm": 0.0,
+          "final_heading": "after_joint"
+        }
+      },
+      "attack": null
     },
+    "log": [
+      {"kind": "round_started", "round": 1, "phase": "command"},
+      {"kind": "phase_started", "round": 1, "phase": "command"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "navigate"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "squadron"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "navigate"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "squadron"},
+      {"kind": "phase_started", "round": 1, "phase": "ship"},
+      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 2},
+      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 2, "command": "navigate"},
+      {"kind": "command_token_gained", "round": 1, "phase": "ship", "ship": 2, "command": "navigate"},
+      {
+        "kind": "ship_moved",
+        "round": 1,
+        "phase": "ship",
+        "ship": 2,
+        "speed": 3,
+        "from": [324.29905895433535, 783.2438749296396, -1.724252857949315],
+        "to": [296.7851677760834, 605.3591206862494, -1.724252857949315]
+      },
+      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 1, "command": "navigate"},
+      {"kind": "command_resolved", "round": 1, "phase": "ship", "ship": 1, "command": "navigate"},
+      {"kind": "speed_changed", "round": 1, "phase": "ship", "ship": 1, "speed": 1, "was": 2},
+      {
+        "kind": "ship_moved",
+        "round": 1,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [330.09231758642846, 131.4385013008199, 1.4688424623193603],
+        "to": [322.2242056944424, 213.38504315077452, 1.0761433806206362]
+      },
+      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 3},
+      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 3, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 1,
+        "phase": "ship",
+        "ship": 3,
+        "speed": 3,
+        "from": [106.97456701392025, 853.9835641880538, -1.4823118654804288],
+        "to": [117.73426172417173, 644.2417250507641, -2.267710028877877]
+      },
+      {"kind": "pass_token_spent", "round": 1, "phase": "ship", "player": 0},
+      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 4, "command": "concentrate_fire"},
+      {"kind": "command_token_gained", "round": 1, "phase": "ship", "ship": 4, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 1,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 2,
+        "from": [225.00744804759302, 815.5255734926166, -1.7269464351008215],
+        "to": [192.79378093367842, 687.8354750025869, -2.1196455167995456]
+      },
+      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 0, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 1,
+        "phase": "ship",
+        "ship": 0,
+        "speed": 1,
+        "from": [192.66178288029903, 103.9231282277032, 1.5211380523367137],
+        "to": [180.5209378081126, 185.34636070372537, 1.1284389706379896]
+      },
+      {"kind": "round_started", "round": 2, "phase": "command"},
+      {"kind": "phase_started", "round": 2, "phase": "command"},
+      {"kind": "dial_set", "round": 2, "phase": "command", "ship": 2},
+      {"kind": "dial_set", "round": 2, "phase": "command", "ship": 3},
+      {"kind": "dial_set", "round": 2, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 2, "phase": "command", "ship": 0, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 2, "phase": "command", "ship": 1, "command": "concentrate_fire"},
+      {"kind": "phase_started", "round": 2, "phase": "ship"},
+      {"kind": "ship_activated", "round": 2, "phase": "ship", "ship": 2},
+      {"kind": "dial_revealed", "round": 2, "phase": "ship", "ship": 2, "command": "navigate"},
+      {"kind": "command_resolved", "round": 2, "phase": "ship", "ship": 2, "command": "navigate"},
+      {"kind": "command_token_spent", "round": 2, "phase": "ship", "ship": 2, "command": "navigate"},
+      {
+        "kind": "ship_moved",
+        "round": 2,
+        "phase": "ship",
+        "ship": 2,
+        "speed": 3,
+        "from": [296.7851677760834, 605.3591206862494, -1.724252857949315],
+        "to": [250.79716465618702, 380.9925873445359, -2.9023501030454875]
+      },
+      {"kind": "ship_activated", "round": 2, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 2, "phase": "ship", "ship": 1, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 2,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [322.2242056944424, 213.38504315077452, 1.0761433806206362],
+        "to": [346.3146020635179, 292.10477199108504, 0.683444298921912]
+      },
+      {"kind": "ship_activated", "round": 2, "phase": "ship", "ship": 3},
+      {"kind": "dial_revealed", "round": 2, "phase": "ship", "ship": 3, "command": "repair"},
+      {"kind": "command_token_gained", "round": 2, "phase": "ship", "ship": 3, "command": "repair"},
+      {"kind": "command_resolved", "round": 2, "phase": "ship", "ship": 3, "command": "repair"},
+      {"kind": "command_token_spent", "round": 2, "phase": "ship", "ship": 3, "command": "repair"},
+      {
+        "kind": "ship_moved",
+        "round": 2,
+        "phase": "ship",
+        "ship": 3,
+        "speed": 3,
+        "from": [117.73426172417173, 644.2417250507641, -2.267710028877877],
+        "to": [2.2005251685425122, 506.2129029972, -2.267710028877877]
+      },
+      {"kind": "ship_destroyed", "round": 2, "phase": "ship", "ship": 3},
+      {"kind": "score_changed", "round": 2, "phase": "ship", "player": 0, "score": 57, "was": 0},
+      {"kind": "ship_activated", "round": 2, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 2, "phase": "ship", "ship": 0, "command": "navigate"},
+      {"kind": "command_token_gained", "round": 2, "phase": "ship", "ship": 0, "command": "navigate"},
+      {"kind": "command_resolved", "round": 2, "phase": "ship", "ship": 0, "command": "navigate"},
+      {"kind": "command_token_spent", "round": 2, "phase": "ship", "ship": 0, "command": "navigate"},
+      {"kind": "speed_changed", "round": 2, "phase": "ship", "ship": 0, "speed": 0, "was": 1},
+      {"kind": "ship_activated", "round": 2, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 2, "phase": "ship", "ship": 4, "command": "squadron"},
+      {"kind": "command_token_gained", "round": 2, "phase": "ship", "ship": 4, "command": "squadron"},
+      {"kind": "command_resolved", "round": 2, "phase": "ship", "ship": 4, "command": "squadron"},
+      {"kind": "command_token_spent", "round": 2, "phase": "ship", "ship": 4, "command": "squadron"},
+      {
+        "kind": "ship_moved",
+        "round": 2,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 2,
+        "from": [192.79378093367842, 687.8354750025869, -2.1196455167995456],
+        "to": [134.58066130161984, 569.70963403617, -1.7269464351008215]
+      },
+      {"kind": "round_started", "round": 3, "phase": "command"},
+      {"kind": "phase_started", "round": 3, "phase": "command"},
+      {"kind": "dial_set", "round": 3, "phase": "command", "ship": 2},
+      {"kind": "dial_set", "round": 3, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 3, "phase": "command", "ship": 0, "command": "squadron"},
+      {"kind": "dial_set", "round": 3, "phase": "command", "ship": 1, "command": "concentrate_fire"},
+      {"kind": "phase_started", "round": 3, "phase": "ship"},
+      {"kind": "ship_activated", "round": 3, "phase": "ship", "ship": 2},
+      {"kind": "dial_revealed", "round": 3, "phase": "ship", "ship": 2, "command": "squadron"},
+      {
+        "kind": "attack_declared",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 2,
+        "attacking_zone": "rear",
+        "defender": 1,
+        "defending_zone": "left",
+        "range": "close",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 2,
+        "pool": [{"color": "red", "face": "blank"}, {"color": "red", "face": "blank"}]
+      },
+      {
+        "kind": "defense_token_spent",
+        "round": 3,
+        "phase": "ship",
+        "ship": 1,
+        "token_index": 0,
+        "token_type": "brace",
+        "state": "exhausted"
+      },
+      {
+        "kind": "attack_declared",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 2,
+        "attacking_zone": "front",
+        "defender": 0,
+        "defending_zone": "front",
+        "range": "close",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 2,
+        "pool": [
+          {"color": "red", "face": "accuracy"},
+          {"color": "red", "face": "blank"},
+          {"color": "red", "face": "blank"}
+        ]
+      },
+      {
+        "kind": "ship_moved",
+        "round": 3,
+        "phase": "ship",
+        "ship": 2,
+        "speed": 3,
+        "from": [250.79716465618702, 380.9925873445359, -2.9023501030454875],
+        "to": [63.263977197500296, 323.9310368277585, -3.2950491847442116]
+      },
+      {"kind": "ship_activated", "round": 3, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 3, "phase": "ship", "ship": 0, "command": "squadron"},
+      {"kind": "command_token_gained", "round": 3, "phase": "ship", "ship": 0, "command": "squadron"},
+      {"kind": "command_resolved", "round": 3, "phase": "ship", "ship": 0, "command": "squadron"},
+      {"kind": "command_token_spent", "round": 3, "phase": "ship", "ship": 0, "command": "squadron"},
+      {
+        "kind": "attack_declared",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "attacking_zone": "front",
+        "defender": 4,
+        "defending_zone": "front",
+        "range": "long",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "pool": [
+          {"color": "red", "face": "hit_hit"},
+          {"color": "red", "face": "blank"},
+          {"color": "red", "face": "accuracy"}
+        ]
+      },
+      {
+        "kind": "accuracy_spent",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "defender": 4,
+        "token_index": 0,
+        "token_type": "evade"
+      },
+      {
+        "kind": "shields_lost",
+        "round": 3,
+        "phase": "ship",
+        "ship": 4,
+        "zone": "front",
+        "amount": 2,
+        "shields": 1,
+        "attack": true,
+        "redirected": false
+      },
+      {
+        "kind": "attack_declared",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "attacking_zone": "left",
+        "defender": 2,
+        "defending_zone": "left",
+        "range": "close",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "pool": [
+          {"color": "red", "face": "blank"},
+          {"color": "red", "face": "crit"},
+          {"color": "blue", "face": "hit"}
+        ]
+      },
+      {
+        "kind": "defense_token_spent",
+        "round": 3,
+        "phase": "ship",
+        "ship": 2,
+        "token_index": 0,
+        "token_type": "evade",
+        "state": "exhausted"
+      },
+      {
+        "kind": "dice_changed",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 0,
+        "pool": [
+          {"color": "red", "face": "blank"},
+          {"color": "red", "face": "blank"},
+          {"color": "blue", "face": "hit"}
+        ]
+      },
+      {
+        "kind": "shields_lost",
+        "round": 3,
+        "phase": "ship",
+        "ship": 2,
+        "zone": "left",
+        "amount": 1,
+        "shields": 0,
+        "attack": true,
+        "redirected": false
+      },
+      {"kind": "ship_activated", "round": 3, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 3, "phase": "ship", "ship": 4, "command": "navigate"},
+      {"kind": "command_token_gained", "round": 3, "phase": "ship", "ship": 4, "command": "navigate"},
+      {
+        "kind": "ship_moved",
+        "round": 3,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 2,
+        "from": [134.58066130161984, 569.70963403617, -1.7269464351008215],
+        "to": [102.61162852464261, 437.3575418972592, -1.3342473534020973]
+      },
+      {"kind": "ship_activated", "round": 3, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 3, "phase": "ship", "ship": 1, "command": "squadron"},
+      {
+        "kind": "attack_declared",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 1,
+        "attacking_zone": "left",
+        "defender": 4,
+        "defending_zone": "front",
+        "range": "long",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 3,
+        "phase": "ship",
+        "attacker": 1,
+        "pool": [{"color": "red", "face": "blank"}, {"color": "red", "face": "hit_hit"}]
+      },
+      {
+        "kind": "defense_token_spent",
+        "round": 3,
+        "phase": "ship",
+        "ship": 4,
+        "token_index": 2,
+        "token_type": "brace",
+        "state": "exhausted"
+      },
+      {
+        "kind": "shields_lost",
+        "round": 3,
+        "phase": "ship",
+        "ship": 4,
+        "zone": "front",
+        "amount": 1,
+        "shields": 0,
+        "attack": true,
+        "redirected": false
+      },
+      {
+        "kind": "ship_moved",
+        "round": 3,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [346.3146020635179, 292.10477199108504, 0.683444298921912],
+        "to": [398.69596222645015, 355.61332270193316, 0.2907452172231879]
+      },
+      {
+        "kind": "shields_lost",
+        "round": 3,
+        "phase": "ship",
+        "ship": 1,
+        "zone": "front",
+        "amount": 2,
+        "shields": 1,
+        "attack": false,
+        "redirected": false
+      },
+      {"kind": "round_started", "round": 4, "phase": "command"},
+      {"kind": "phase_started", "round": 4, "phase": "command"},
+      {"kind": "dial_set", "round": 4, "phase": "command", "ship": 2},
+      {"kind": "dial_set", "round": 4, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 4, "phase": "command", "ship": 0, "command": "navigate"},
+      {"kind": "dial_set", "round": 4, "phase": "command", "ship": 1, "command": "repair"},
+      {"kind": "phase_started", "round": 4, "phase": "ship"},
+      {"kind": "ship_activated", "round": 4, "phase": "ship", "ship": 2},
+      {"kind": "dial_revealed", "round": 4, "phase": "ship", "ship": 2, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 4,
+        "phase": "ship",
+        "ship": 2,
+        "speed": 3,
+        "from": [63.263977197500296, 323.9310368277585, -3.2950491847442116],
+        "to": [-106.5975167239116, 373.4379873594633, -3.2950491847442116]
+      },
+      {"kind": "ship_destroyed", "round": 4, "phase": "ship", "ship": 2},
+      {"kind": "score_changed", "round": 4, "phase": "ship", "player": 0, "score": 114, "was": 57},
+      {"kind": "ship_activated", "round": 4, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 4, "phase": "ship", "ship": 0, "command": "concentrate_fire"},
+      {"kind": "ship_activated", "round": 4, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 4, "phase": "ship", "ship": 4, "command": "repair"},
+      {"kind": "command_resolved", "round": 4, "phase": "ship", "ship": 4, "command": "repair"},
+      {
+        "kind": "shields_gained",
+        "round": 4,
+        "phase": "ship",
+        "ship": 4,
+        "zone": "front",
+        "amount": 1,
+        "shields": 1
+      },
+      {
+        "kind": "ship_moved",
+        "round": 4,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 2,
+        "from": [102.61162852464261, 437.3575418972592, -1.3342473534020973],
+        "to": [145.10689127749438, 308.0004856776302, -1.7269464351008215]
+      },
+      {"kind": "ship_activated", "round": 4, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 4, "phase": "ship", "ship": 1, "command": "concentrate_fire"},
+      {"kind": "command_token_gained", "round": 4, "phase": "ship", "ship": 1, "command": "concentrate_fire"},
+      {
+        "kind": "ship_moved",
+        "round": 4,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [398.69596222645015, 355.61332270193316, 0.2907452172231879],
+        "to": [471.39369893664497, 394.2420941440379, -0.10195386447553623]
+      },
+      {
+        "kind": "shields_lost",
+        "round": 4,
+        "phase": "ship",
+        "ship": 1,
+        "zone": "left",
+        "amount": 2,
+        "shields": 1,
+        "attack": false,
+        "redirected": false
+      },
+      {"kind": "round_started", "round": 5, "phase": "command"},
+      {"kind": "phase_started", "round": 5, "phase": "command"},
+      {"kind": "dial_set", "round": 5, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 5, "phase": "command", "ship": 0, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 5, "phase": "command", "ship": 1, "command": "concentrate_fire"},
+      {"kind": "phase_started", "round": 5, "phase": "ship"},
+      {"kind": "ship_activated", "round": 5, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 5, "phase": "ship", "ship": 4, "command": "squadron"},
+      {"kind": "command_token_gained", "round": 5, "phase": "ship", "ship": 4, "command": "squadron"},
+      {"kind": "command_token_discarded", "round": 5, "phase": "ship", "ship": 4, "command": "squadron"},
+      {
+        "kind": "attack_declared",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 4,
+        "attacking_zone": "left",
+        "defender": 1,
+        "defending_zone": "right",
+        "range": "long",
+        "obstructed": true
+      },
+      {
+        "kind": "attack_declared",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 4,
+        "attacking_zone": "rear",
+        "defender": 1,
+        "defending_zone": "rear",
+        "range": "long",
+        "obstructed": true
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 4,
+        "pool": [{"color": "red", "face": "accuracy"}]
+      },
+      {"kind": "command_resolved", "round": 5, "phase": "ship", "ship": 4, "command": "concentrate_fire"},
+      {"kind": "command_token_spent", "round": 5, "phase": "ship", "ship": 4, "command": "concentrate_fire"},
+      {
+        "kind": "dice_changed",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 4,
+        "pool": [{"color": "red", "face": "crit"}]
+      },
+      {
+        "kind": "defense_token_spent",
+        "round": 5,
+        "phase": "ship",
+        "ship": 1,
+        "token_index": 1,
+        "token_type": "redirect",
+        "state": "exhausted"
+      },
+      {"kind": "damage_totaled", "round": 5, "phase": "ship", "attacker": 4, "defender": 1, "damage": 1},
+      {
+        "kind": "shields_lost",
+        "round": 5,
+        "phase": "ship",
+        "ship": 1,
+        "zone": "right",
+        "amount": 1,
+        "shields": 2,
+        "attack": true,
+        "redirected": true
+      },
+      {"kind": "command_resolved", "round": 5, "phase": "ship", "ship": 4, "command": "navigate"},
+      {"kind": "command_token_spent", "round": 5, "phase": "ship", "ship": 4, "command": "navigate"},
+      {"kind": "speed_changed", "round": 5, "phase": "ship", "ship": 4, "speed": 1, "was": 2},
+      {
+        "kind": "ship_moved",
+        "round": 5,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 1,
+        "from": [145.10689127749438, 308.0004856776302, -1.7269464351008215],
+        "to": [122.46883753284519, 234.9183929507175, -1.3342473534020973]
+      },
+      {"kind": "ship_activated", "round": 5, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 5, "phase": "ship", "ship": 0, "command": "squadron"},
+      {"kind": "ship_activated", "round": 5, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 5, "phase": "ship", "ship": 1, "command": "concentrate_fire"},
+      {
+        "kind": "attack_declared",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 1,
+        "attacking_zone": "rear",
+        "defender": 4,
+        "defending_zone": "rear",
+        "range": "long",
+        "obstructed": true
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 1,
+        "pool": [{"color": "red", "face": "blank"}]
+      },
+      {"kind": "command_resolved", "round": 5, "phase": "ship", "ship": 1, "command": "concentrate_fire"},
+      {
+        "kind": "dice_changed",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 1,
+        "pool": [{"color": "red", "face": "blank"}, {"color": "red", "face": "crit"}]
+      },
+      {
+        "kind": "defense_token_spent",
+        "round": 5,
+        "phase": "ship",
+        "ship": 4,
+        "token_index": 0,
+        "token_type": "evade",
+        "state": "exhausted"
+      },
+      {
+        "kind": "dice_changed",
+        "round": 5,
+        "phase": "ship",
+        "attacker": 1,
+        "pool": [{"color": "red", "face": "blank"}]
+      },
+      {
+        "kind": "ship_moved",
+        "round": 5,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [471.39369893664497, 394.2420941440379, -0.10195386447553623],
+        "to": [550.0492597913037, 369.9430066601373, 0.2907452172231879]
+      },
+      {
+        "kind": "shields_lost",
+        "round": 5,
+        "phase": "ship",
+        "ship": 1,
+        "zone": "right",
+        "amount": 2,
+        "shields": 0,
+        "attack": false,
+        "redirected": false
+      },
+      {"kind": "round_started", "round": 6, "phase": "command"},
+      {"kind": "phase_started", "round": 6, "phase": "command"},
+      {"kind": "dial_set", "round": 6, "phase": "command", "ship": 4},
+      {"kind": "dial_set", "round": 6, "phase": "command", "ship": 0, "command": "squadron"},
+      {"kind": "dial_set", "round": 6, "phase": "command", "ship": 1, "command": "navigate"},
+      {"kind": "phase_started", "round": 6, "phase": "ship"},
+      {"kind": "ship_activated", "round": 6, "phase": "ship", "ship": 4},
+      {"kind": "dial_revealed", "round": 6, "phase": "ship", "ship": 4, "command": "navigate"},
+      {
+        "kind": "attack_declared",
+        "round": 6,
+        "phase": "ship",
+        "attacker": 4,
+        "attacking_zone": "left",
+        "defender": 0,
+        "defending_zone": "left",
+        "range": "close",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 6,
+        "phase": "ship",
+        "attacker": 4,
+        "pool": [{"color": "red", "face": "hit_hit"}, {"color": "blue", "face": "accuracy"}]
+      },
+      {
+        "kind": "shields_lost",
+        "round": 6,
+        "phase": "ship",
+        "ship": 0,
+        "zone": "left",
+        "amount": 2,
+        "shields": 1,
+        "attack": true,
+        "redirected": false
+      },
+      {
+        "kind": "attack_declared",
+        "round": 6,
+        "phase": "ship",
+        "attacker": 4,
+        "attacking_zone": "front",
+        "defender": 0,
+        "defending_zone": "left",
+        "range": "close",
+        "obstructed": false
+      },
+      {
+        "kind": "dice_rolled",
+        "round": 6,
+        "phase": "ship",
+        "attacker": 4,
+        "pool": [
+          {"color": "red", "face": "accuracy"},
+          {"color": "red", "face": "blank"},
+          {"color": "red", "face": "blank"}
+        ]
+      },
+      {"kind": "command_resolved", "round": 6, "phase": "ship", "ship": 4, "command": "navigate"},
+      {"kind": "speed_changed", "round": 6, "phase": "ship", "ship": 4, "speed": 2, "was": 1},
+      {
+        "kind": "ship_moved",
+        "round": 6,
+        "phase": "ship",
+        "ship": 4,
+        "speed": 2,
+        "from": [122.46883753284519, 234.9183929507175, -1.3342473534020973],
+        "to": [143.58225537643247, 100.40698474604415, -0.9415482717033732]
+      },
+      {"kind": "ship_activated", "round": 6, "phase": "ship", "ship": 1},
+      {"kind": "dial_revealed", "round": 6, "phase": "ship", "ship": 1, "command": "repair"},
+      {"kind": "command_token_gained", "round": 6, "phase": "ship", "ship": 1, "command": "repair"},
+      {
+        "kind": "ship_moved",
+        "round": 6,
+        "phase": "ship",
+        "ship": 1,
+        "speed": 1,
+        "from": [550.0492597913037, 369.9430066601373, 0.2907452172231879],
+        "to": [622.7469965014985, 408.5717781022421, -0.10195386447553623]
+      },
+      {"kind": "ship_activated", "round": 6, "phase": "ship", "ship": 0},
+      {"kind": "dial_revealed", "round": 6, "phase": "ship", "ship": 0, "command": "navigate"},
+      {"kind": "command_resolved", "round": 6, "phase": "ship", "ship": 0, "command": "navigate"}
+    ],
     "answered": 231,
     "seats": ["human", "human"],
     "you": 0

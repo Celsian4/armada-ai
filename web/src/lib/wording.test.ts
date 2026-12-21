@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { option } from '../testing/decisions'
+
 import { gameCourse, gameDecision, gameDialRevealed, gameFaceup, gameHidden, gameOpponent, gameOver } from './fixtures'
 import type { PendingDecision, SceneEvent } from './types'
 import {
@@ -18,7 +20,7 @@ import {
 const scene = gameCourse.view.scene
 const asGrace: Wording = { scene, who: { you: 1, names: ['Ada', 'You'] } }
 const asAda: Wording = { scene, who: { you: 0, names: ['You', 'Grace'] } }
-const label = (kind: string, text: string, wording = asGrace) => optionLabel({ kind }, { index: 0, label: text }, wording)
+const label = (kind: string, text: string, wording = asGrace) => optionLabel({ kind }, option(0, text), wording)
 const decision = (kind: string, prompt: string, context: [string, unknown][] = []): PendingDecision => ({
   type: 'decision', player: 1, kind, prompt, context, options: [], hidden: false, is_course: false, ship: null,
 })
@@ -47,8 +49,8 @@ describe('optionLabel', () => {
   it('names the ship an option is about', () => {
     expect(label('activate_ship', 'activate ship 3')).toBe('Activate your Nebulon-B Escort Frigate 2')
     expect(label('attack_target', 'ship 1')).toBe("Ada's Victory II-class Star Destroyer 2")
-    expect(optionShip({ index: 0, label: 'activate ship 3' })).toBe(3)
-    expect(optionShip({ index: 1, label: 'pass (spend a pass token)' })).toBeNull()
+    expect(optionShip(option(0, 'activate ship 3'))).toBe(3)
+    expect(optionShip(option(1, 'pass (spend a pass token)'))).toBeNull()
   })
 
   it('words the one-word answers of use_command', () => {

@@ -17,6 +17,11 @@ PHASE_SLOTS = ("command_phase", "ship_phase", "squadron_phase", "status_phase") 
 FIRST_ROUND = 1
 
 
+def phases(ctx: EngineContext) -> tuple[str, ...]:
+    """The names ``GameState.phase`` takes during a round, in order: one from each of the ruleset's phase modules."""
+    return tuple(m.phase for m in (registry.module_for(ctx, slot) for slot in PHASE_SLOTS) if m.phase is not None)
+
+
 @dataclass(frozen=True)
 class Round(Step):
     """Run one round's phases in order; the status phase starts the next round or ends the game."""

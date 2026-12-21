@@ -10,7 +10,7 @@ import {
 import { botLabel } from '../lib/format'
 import { connection, enter, leave } from '../lib/session'
 import type { GameView, Lobby as LobbyState, LobbySeat, PendingDecision } from '../lib/types'
-import { withDecision } from '../testing/decisions'
+import { option, withDecision } from '../testing/decisions'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Table from './Table.svelte'
 
@@ -60,7 +60,7 @@ const pendingOf = (view: GameView) => view.scene.pending as PendingDecision
 /** A real view in which you (Grace, seat 1) are asked which ship to activate: ships 2 and 4 can, or pass. */
 const ACTIVATE = withDecision(gameCourse.view, {
   kind: 'activate_ship', prompt: 'activate a ship or pass',
-  options: [{ index: 0, label: 'activate ship 2' }, { index: 1, label: 'activate ship 4' }, { index: 2, label: 'pass (spend a pass token)' }],
+  options: [option(0, 'activate ship 2'), option(1, 'activate ship 4'), option(2, 'pass (spend a pass token)')],
 })
 
 beforeEach(installFakeSocket)
@@ -188,7 +188,7 @@ describe('answering', () => {
   it('a decision without a control of its own is answered through the list of options', async () => {
     const view = withDecision(gameCourse.view, {
       kind: 'spend_defense_token', prompt: 'spend a defense token',
-      options: [{ index: 0, label: 'evade' }, { index: 1, label: 'brace' }, { index: 2, label: 'done' }],
+      options: [option(0, 'evade'), option(1, 'brace'), option(2, 'done')],
     })
     await table(view)
     await fireEvent.click(within(decisionArea()!).getByRole('button', { name: 'Brace' }))

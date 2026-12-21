@@ -6,7 +6,7 @@ const fixture: ServerMessageOf<'preview'> = {
   "type": "preview",
   "result": {
     "legal": false,
-    "reason": "beyond the speed chart",
+    "reason": "That course turns further than the ship's speed chart allows.",
     "option_index": null,
     "planned": [
       [384.2874495782585, 507.49109505536126],

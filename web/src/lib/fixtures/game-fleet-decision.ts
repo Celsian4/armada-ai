@@ -164,7 +164,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [172.03723852273166, 104.94815019953371]],
             ["right", [213.2863272378664, 102.89810625587269]],
             ["rear", [190.81326868025212, 66.72903467439524]]
-          ]
+          ],
+          "title": "Victory II-class Star Destroyer 1",
+          "number": 1,
+          "hull": 8,
+          "command": 3,
+          "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
           "uid": 1,
@@ -274,7 +279,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [309.5495487994759, 133.5402031269135]],
             ["right", [350.63508637338106, 129.3367994747263]],
             ["rear", [326.30212988649015, 94.39188097994263]]
-          ]
+          ],
+          "title": "Victory II-class Star Destroyer 2",
+          "number": 2,
+          "hull": 8,
+          "command": 3,
+          "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
           "uid": 2,
@@ -384,7 +394,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [337.7886528177924, 781.1574048486221]],
             ["right", [310.8094650908783, 785.330345010657]],
             ["rear", [328.19074600654807, 808.4046851687324]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 1",
+          "number": 1,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
           "uid": 3,
@@ -494,7 +509,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [120.5711655330278, 855.189801606725]],
             ["right", [93.3779684948127, 852.7773267693826]],
             ["rear", [104.7246912132339, 879.3439596676493]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 2",
+          "number": 2,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
           "uid": 4,
@@ -604,7 +624,12 @@ const fixture: ServerMessageOf<'game'> = {
             ["left", [238.49137291382257, 813.402775762762]],
             ["right", [211.52352318136346, 817.6483712224712]],
             ["rear", [228.96689348364418, 840.6758099097744]]
-          ]
+          ],
+          "title": "Nebulon-B Escort Frigate 3",
+          "number": 3,
+          "hull": 5,
+          "command": 2,
+          "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         }
       ],
       "pending": {
@@ -614,9 +639,9 @@ const fixture: ServerMessageOf<'game'> = {
         "prompt": "activate a ship or pass",
         "context": [],
         "options": [
-          {"index": 0, "label": "activate ship 2"},
-          {"index": 1, "label": "activate ship 3"},
-          {"index": 2, "label": "activate ship 4"}
+          {"index": 0, "label": "activate ship 2", "payload": ["ship", 2], "kind": "ship", "ship": 2},
+          {"index": 1, "label": "activate ship 3", "payload": ["ship", 3], "kind": "ship", "ship": 3},
+          {"index": 2, "label": "activate ship 4", "payload": ["ship", 4], "kind": "ship", "ship": 4}
         ],
         "hidden": false,
         "is_course": false,
@@ -636,8 +661,43 @@ const fixture: ServerMessageOf<'game'> = {
         {"kind": "dial_set", "data": [1]},
         {"kind": "dial_set", "data": [1]}
       ],
-      "trace": null
+      "trace": null,
+      "rules": {
+        "rounds": 6,
+        "phases": ["command", "ship", "squadron", "status"],
+        "hull_zones": ["front", "right", "rear", "left"]
+      },
+      "measures": {
+        "range_ruler": {"close_mm": 123.5, "medium_mm": 186.5, "long_mm": 304.8},
+        "distance_band_end_mm": [76.5, 124.5, 185.5, 245.0, 304.8],
+        "maneuver_tool": {
+          "start_length_mm": 60.0,
+          "segment_lengths_mm": [60.0, 60.0, 60.0],
+          "segment_width_mm": 25.0,
+          "click_deg": 22.5,
+          "notch_from_front_mm": 0.0,
+          "final_heading": "after_joint"
+        }
+      },
+      "attack": null
     },
+    "log": [
+      {"kind": "round_started", "round": 1, "phase": "command"},
+      {"kind": "phase_started", "round": 1, "phase": "command"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2, "command": "navigate"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2, "command": "navigate"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3, "command": "repair"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4, "command": "concentrate_fire"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4, "command": "squadron"},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1},
+      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1},
+      {"kind": "phase_started", "round": 1, "phase": "ship"}
+    ],
     "answered": 12,
     "seats": ["human", "human"],
     "you": 1

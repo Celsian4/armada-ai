@@ -58,3 +58,217 @@ def test_shape_encoders_are_public():
         assert shown["circle"] == (None if placed.circle is None else [list(placed.circle[0]), placed.circle[1]])
     # the old names stay, for the dev display and its tests
     assert view_scene._poly is view_scene.poly and view_scene._obstacle is view_scene.obstacle_shape
+
+
+# ---- what the game table reads: the rules, the measures, the ships' cards, the attack, structured options ----
+
+def table_scene(game, view):
+    return game_scene(game, view, table=True)
+
+
+def test_without_table_the_scene_is_the_dev_displays():
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    added = {"rules", "measures", "attack"}
+    for view in (0, 1, ALL):
+        plain, full = game_scene(s.game, view), table_scene(s.game, view)
+        assert set(full) - set(plain) == added
+        assert set(full["ships"][0]) - set(plain["ships"][0]) == {"title", "number", "hull", "command", "max_shields"}
+        assert all(set(o) == {"index", "label"} for o in plain["pending"]["options"] or ())
+        for key in set(plain) - {"ships", "pending"}:
+            assert plain[key] == full[key]
+
+def _games(seeds=(1, 2, 3)):
+    """Every position of whole games between random bots, as (session, pending)."""
+    for seed in seeds:
+        s = Session.new(RS, SCEN, seed, ("random", "random"), load_display_config())
+        while (p := s.game.current()) is not None and not s.game.is_over():
+            yield s, p
+            if not s.advance():
+                break
+
+
+def test_scene_says_the_rounds_the_phases_and_the_measures():
+    from dataclasses import asdict
+
+    from armada.rules.flow import command_phase, ship_phase, squadron_phase, status_phase
+
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    ctx = s.ctx
+    for view in (0, 1, ALL):
+        out = table_scene(s.game, view)
+        assert out["rules"] == {
+            "rounds": ctx.ruleset.rules.rounds, "hull_zones": list(ctx.ruleset.rules.hull_zones),
+            "phases": [command_phase.PHASE, ship_phase.PHASE, squadron_phase.PHASE, status_phase.PHASE]}
+        m = out["measures"]
+        assert m["range_ruler"] == asdict(ctx.measurements.ruler)
+        assert set(m["range_ruler"]) == {"close_mm", "medium_mm", "long_mm"}
+        assert m["distance_band_end_mm"] == list(ctx.measurements.distance.band_end_mm)
+        tool = ctx.measurements.tool
+        assert m["maneuver_tool"] == {**asdict(tool), "segment_lengths_mm": list(tool.segment_lengths_mm)}
+        json.dumps(out)
+    phases = {table_scene(g.game, 0)["phase"] for g, _ in _games((1,))}
+    assert phases <= set(table_scene(s.game, 0)["rules"]["phases"]) and len(phases) > 1
+
+
+def test_ships_carry_what_their_cards_say():
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    out = table_scene(s.game, 0)
+    for shown, ship in zip(out["ships"], s.game.state.ships):
+        card = s.ctx.cards[ship.card_id]
+        assert shown["hull"] == card.hull and shown["command"] == card.command
+        assert shown["max_shields"] == [[zone, card.shields[zone]] for zone, _ in shown["shields"]]
+        mine = [x for x in s.game.state.ships if x.owner == ship.owner]
+        assert shown["number"] == mine.index(ship) + 1
+        alike = [x for x in mine if x.card_id == ship.card_id]
+        assert shown["title"] == (card.name if len(alike) == 1 else f"{card.name} {alike.index(ship) + 1}")
+    titles = [(x["owner"], x["title"]) for x in out["ships"]]
+    assert len(set(titles)) == len(titles)  # a title tells a player's ships apart
+
+
+def test_attack_is_the_engines_attack_state():
+    from armada.rules.attack import ATTACK
+    from armada.rules.flow.attack import pool_damage
+
+    seen = dict.fromkeys(("none", "no_dice", "dice", "spent_die", "locked_token", "spent_token", "damage",
+                          "obstructed"), 0)
+    for s, _ in _games():
+        a = s.game.state.bindings.get(ATTACK)
+        for view in (0, 1, ALL):
+            got = table_scene(s.game, view)["attack"]
+            if a is None:
+                assert got is None
+                seen["none"] += 1
+                continue
+            icons = s.ctx.ruleset.dice.icons
+            assert got == {
+                "attacker": a.attacker, "attacking_zone": a.attacking_zone, "defender": a.defender,
+                "defending_zone": a.defending_zone, "range": a.range, "obstructed": a.obstructed,
+                "pool": [{"color": color, "face": face, "icons": dict(icons[face]), "spent": i in a.spent_dice,
+                          "locked": i in a.locked} for i, (color, face) in enumerate(a.pool)],
+                "spent_dice": list(a.spent_dice), "locked": list(a.locked),
+                "locked_tokens": list(a.locked_tokens), "spent_tokens": list(a.spent_tokens),
+                "spent_types": list(a.spent_types), "critical": a.critical, "damage": a.damage,
+                "pool_damage": pool_damage(s.ctx, a), "redirects": [list(r) for r in a.redirects],
+            }
+            json.dumps(got)
+        if a is not None:
+            seen["no_dice"] += not a.pool
+            seen["dice"] += bool(a.pool)
+            seen["spent_die"] += bool(a.spent_dice)
+            seen["locked_token"] += bool(a.locked_tokens)
+            seen["spent_token"] += bool(a.spent_tokens)
+            seen["damage"] += a.damage is not None
+            seen["obstructed"] += a.obstructed
+    assert all(seen[k] for k in seen if k != "obstructed"), seen
+
+
+def test_pool_damage_is_what_the_engine_totals():
+    """``TotalDamage`` writes ``pool_damage``: the hit and critical icons of the dice not spent."""
+    from dataclasses import replace
+
+    from armada.rules.attack import ATTACK, set_attack
+    from armada.rules.flow.attack import TotalDamage, pool_damage
+
+    checked = spent = 0
+    for s, _ in _games():
+        a = s.game.state.bindings.get(ATTACK)
+        if a is None or not a.pool:
+            continue
+        icons = s.ctx.ruleset.dice.icons
+        want = sum(icons[face]["hit"] + icons[face]["crit"] for i, (_, face) in enumerate(a.pool)
+                   if i not in a.spent_dice)
+        assert pool_damage(s.ctx, a) == want
+        state = s.game.state.clone()
+        set_attack(state, replace(a, damage=None))
+        TotalDamage().run(state, s.ctx)
+        assert state.bindings[ATTACK].damage == want
+        checked += 1
+        spent += bool(a.spent_dice)
+    assert checked and spent
+
+
+def test_options_carry_the_engines_payload():
+    from armada.engine.records import _encode
+    from armada.view.options import FIELDS_BY_KIND, option_fields
+
+    kinds: dict[str, set[str]] = {}
+    for s, p in _games():
+        if not isinstance(p, Decision):
+            assert table_scene(s.game, 0)["pending"] == {"type": "chance", "kind": p.kind}
+            continue
+        ctx, state = s.ctx, s.game.state
+        uids = {x.uid for x in state.ships}
+        for view in (0, 1, ALL):
+            shown = table_scene(s.game, view)["pending"]["options"]
+            if p.hidden_from_opponent and view not in (ALL, p.player):
+                assert shown is None
+                continue
+            assert [o["index"] for o in shown] == list(range(len(p.options)))
+            for o, option in zip(shown, p.options):
+                assert o["label"] == option.label and o["payload"] == _encode(option.payload)
+                fields = {k: v for k, v in o.items() if k not in ("index", "label", "payload")}
+                assert fields == option_fields(ctx, p, option.payload)
+                assert set(fields) == {"kind", *FIELDS_BY_KIND[fields["kind"]]}, (p.kind, option)
+                kinds.setdefault(p.kind, set()).add(fields["kind"])
+                if "ship" in fields:
+                    assert fields["ship"] in uids
+                if "zone" in fields:
+                    assert fields["zone"] in ctx.ruleset.rules.hull_zones
+                if "command" in fields:
+                    assert fields["command"] in ctx.ruleset.rules.commands
+                if "color" in fields:
+                    assert fields["color"] in ctx.ruleset.dice.dice
+            json.dumps(shown)
+    # the engine's payloads of these games all have a meaning the page is told: none falls back to a bare value
+    assert not [k for k, found in kinds.items() if "value" in found], kinds
+    assert kinds["activate_ship"] >= {"ship"} and kinds["attack_target"] == {"ship"}
+    assert kinds["attack_zone"] == {"zone", "none"} and kinds["defending_zone"] == {"zone"}
+    assert kinds["set_dial"] == {"command"} and kinds["course"] == {"course"}
+    assert kinds["spend_defense_token"] == {"token", "done"} and kinds["spend_accuracy"] == {"token", "done"}
+    assert kinds["critical_effect"] == {"effect"}
+
+
+def test_option_fields_of_every_payload_the_engine_offers():
+    """One of each payload the engine's steps and blocks build, by the decision that offers it."""
+    from armada.rules.blocks import BLOCK_CHOICE, CHANGE_SPEED, REDIRECT_AMOUNT, SPEND_POINTS
+    from armada.rules.flow.activation import DIAL_OR_TOKEN, DISCARD_COMMAND_TOKEN, USE_COMMAND
+    from armada.rules.flow.attack import CRITICAL_EFFECT, REMOVE_OBSTRUCTED_DIE
+    from armada.rules.flow.maneuver import ADD_YAW, COURSE, OBSTACLE_ORDER
+    from armada.rules.windows import USE_EFFECT
+    from armada.view.options import option_fields
+
+    ctx = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config()).ctx
+    zone, command = ctx.ruleset.rules.hull_zones[0], ctx.ruleset.rules.commands[0]
+    color = next(iter(ctx.ruleset.dice.dice))
+
+    def fields(kind, payload, prompt=""):
+        return option_fields(ctx, Decision(0, kind, prompt, ()), payload)
+
+    assert fields("activate_ship", ("pass",)) == {"kind": "pass"}
+    assert fields(COURSE, ("course", (1, -2), "left")) == {"kind": "course", "clicks": [1, -2], "side": "left"}
+    assert fields(COURSE, ("course", (), None)) == {"kind": "course", "clicks": [], "side": None}
+    assert fields(ADD_YAW, ("joint", 1)) == {"kind": "joint", "joint": 1}
+    assert fields(ADD_YAW, ("none",)) == {"kind": "none"}
+    assert fields(OBSTACLE_ORDER, ("obstacle", 2)) == {"kind": "obstacle", "obstacle": 2}
+    assert fields(REMOVE_OBSTRUCTED_DIE, ("die", color)) == {"kind": "die", "color": color}
+    assert fields(CRITICAL_EFFECT, "standard") == {"kind": "effect", "effect": "standard"}
+    assert fields(DIAL_OR_TOKEN, "token") == {"kind": "choice", "choice": "token"}
+    assert fields(USE_COMMAND, "not_now") == {"kind": "choice", "choice": "not_now"}
+    assert fields(DISCARD_COMMAND_TOKEN, command) == {"kind": "command", "command": command}
+    assert fields(CHANGE_SPEED, 2) == {"kind": "speed", "speed": 2}
+    assert fields(REDIRECT_AMOUNT, 0) == {"kind": "amount", "amount": 0}
+    assert fields(SPEND_POINTS, (1, "recover_shield")) == {"kind": "item", "cost": 1, "item": "recover_shield"}
+    assert fields(SPEND_POINTS, ("done",)) == {"kind": "done"}
+    assert fields(USE_EFFECT, ("command.navigate", ("navigate", 3))) == {
+        "kind": "entry", "entry": "command.navigate", "key": ["navigate", 3]}
+    assert fields(BLOCK_CHOICE, 2, "attack_die") == {"kind": "pool_die", "die_index": 2}
+    assert fields(BLOCK_CHOICE, color, "color_in_pool") == {"kind": "color", "color": color}
+    assert fields(BLOCK_CHOICE, 1, "joint") == {"kind": "joint", "joint": 1}
+    assert fields(BLOCK_CHOICE, zone, "adjacent_hull_zone") == {"kind": "zone", "zone": zone}
+    assert fields(BLOCK_CHOICE, zone, "move_shield from") == {"kind": "zone", "zone": zone}  # a hull zone by its name
+    assert fields(BLOCK_CHOICE, ("faceup", 0, "structural_damage"), "damage_card") == {
+        "kind": "faceup", "card_index": 0, "card": "structural_damage"}
+    assert fields(BLOCK_CHOICE, ("facedown", 1), "damage_card") == {"kind": "facedown", "card_index": 1}
+    # anything else is told as it is, never guessed at
+    assert fields("a kind of the future", ("ship", 1, 2)) == {"kind": "value"}
+    assert fields("a kind of the future", 7) == {"kind": "value"}

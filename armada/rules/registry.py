@@ -51,6 +51,7 @@ class FlowModule:
     name: str
     start: Step | None = None
     begin: Callable[..., Step] | None = None
+    phase: str | None = None  # for a module that runs a phase of the round: the name it gives ``GameState.phase``
 
 
 @dataclass(frozen=True)
@@ -205,19 +206,26 @@ def entry_steps(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., tup
     return register
 
 
-def enter(ctx: Any, slot: str, **args: Any) -> Step:
-    """The step that begins the ruleset's flow module for ``slot``, given that module's keyword arguments.
+def module_for(ctx: Any, slot: str) -> FlowModule:
+    """The ruleset's flow module for ``slot``.
 
     A flow module's name is ``"<slot>.<variant>"``; the ruleset's flow list decides which variant fills a slot.
-    Flow modules (``armada.rules.flow.enter``) and blocks reach each other this way, never by name.
     """
     names = [n for n in ctx.ruleset.flow if n.startswith(slot + ".")]
     if len(names) != 1:
         found = "no module" if not names else f"several modules ({', '.join(names)})"
         raise ValueError(f"flow slot {slot!r}: the ruleset lists {found}; it must list exactly one")
-    module = FLOW_MODULES[names[0]](ctx)
+    return FLOW_MODULES[names[0]](ctx)
+
+
+def enter(ctx: Any, slot: str, **args: Any) -> Step:
+    """The step that begins the ruleset's flow module for ``slot``, given that module's keyword arguments.
+
+    Flow modules (``armada.rules.flow.enter``) and blocks reach each other this way, never by name.
+    """
+    module = module_for(ctx, slot)
     if module.begin is None:
-        raise ValueError(f"flow module {names[0]!r} cannot be entered: it has no begin step")
+        raise ValueError(f"flow module {module.name!r} cannot be entered: it has no begin step")
     return module.begin(**args)
 
 

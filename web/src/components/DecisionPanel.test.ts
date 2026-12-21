@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte'
 import { describe, expect, it, vi } from 'vitest'
 
 import { gameCourse, gameOpponent } from '../lib/fixtures'
-import { asDecider, propsFor, withDecision } from '../testing/decisions'
+import { asDecider, option, propsFor, withDecision } from '../testing/decisions'
 import DecisionPanel from './DecisionPanel.svelte'
 
 /** The real server's `use_effect` decision, read by the player who decides it. */
@@ -17,7 +17,7 @@ describe('DecisionPanel', () => {
   })
 
   it('answers with the index of the option pressed', async () => {
-    const options = [{ index: 7, label: 'evade' }, { index: 9, label: 'done' }]
+    const options = [option(7, 'evade'), option(9, 'done')]
     const answer = vi.fn()
     render(DecisionPanel, propsFor(withDecision(EFFECT, { kind: 'spend_defense_token', options }), { answer }))
     await fireEvent.click(screen.getByRole('button', { name: 'Done' }))

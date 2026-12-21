@@ -14,8 +14,8 @@ added, renamed, removed or changes kind does. Then, or to add an example::
     ARMADA_WRITE_FIXTURES=1 .venv/bin/pytest -q tests/web/test_fixtures.py
     npm --prefix web run check        # says where types.ts no longer fits; fix types.ts, never the files
 
-What is not compared: the ``data`` of an event and the values of a decision's ``context`` (the page treats both
-as unknown), since which of them a game holds depends on how it went.
+What is not compared: the ``data`` of an event, the values of a decision's ``context`` and an option's
+``payload`` (the page treats all three as unknown), since which of them a game holds depends on how it went.
 
 A type is only checked where an example has a value, so the examples must show both sides of everything that
 can be absent. ``NULLABLE`` lists every field ``types.ts`` types as ``| null``: each must be seen as null and
@@ -46,7 +46,9 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from armada.rules.flow.attack import STANDARD
+from armada.rules.blocks import REDIRECT_AMOUNT
+from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDARD
+from armada.rules.windows import DONE, USE_EFFECT
 from armada.web.app import make_app
 from armada.web.config import WebConfig, load_web_config
 from armada.web.fleets import auto_fleet, catalog, fleet_rules
@@ -85,6 +87,10 @@ TYPES = {
     "game-opponent": "ServerMessageOf<'game'>",
     "game-dial-revealed": "ServerMessageOf<'game'>",  # a ship shows its command dial
     "game-faceup": "ServerMessageOf<'game'>",  # a ship has a face-up damage card
+    "game-effect": "ServerMessageOf<'game'>",  # your own: whether to use a rule that applies now (a command)
+    "game-attack": "ServerMessageOf<'game'>",  # mid-attack, dice in the pool: the attacker may spend an accuracy
+    "game-defense-token": "ServerMessageOf<'game'>",  # mid-attack: you are the defender choosing a defense token
+    "game-attack-damage": "ServerMessageOf<'game'>",  # mid-attack: the damage is totaled, a critical effect chosen
     "game-over": "ServerMessageOf<'game'>",
     "preview-legal": "ServerMessageOf<'preview'>",
     "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
@@ -116,13 +122,21 @@ NULLABLE = {
     "game: view.scene.pending.options",
     "game: view.scene.pending.ship",
     "game: view.scene.trace",
+    "game: view.scene.attack",
+    "game: view.scene.attack.damage",
+    "game: view.scene.attack.critical",
     "preview: result.reason",
     "preview: result.option_index",
     "preview: result.planned",
     "preview: result.actual",
 }
 # Lists that no example fills, each with why that is right: the type of their items is then not checked.
-ALWAYS_EMPTY: dict[str, str] = {}
+ALWAYS_EMPTY: dict[str, str] = {
+    "game: view.scene.attack.locked": "no rule of the rulesets locks a die of the pool (the engine has the field "
+                                      "for rules to come), so every die's `locked` is false too",
+    "game: view.scene.attack.redirects": "damage is redirected at the last decision of an attack: it is suffered "
+                                         "and the attack is over before a browser is sent another view",
+}
 HEADER = ("// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:\n"
           f"//   {WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_fixtures.py\n")
 BODY_START = "const fixture: {type} = "
@@ -130,7 +144,7 @@ BODY_END = "\n\nexport default fixture\n"
 INDEX = "index"  # the module that names every example: ``import { gameCourse } from './fixtures'``
 
 # Where the page reads a value as unknown, by the end of its path ("[]" is any item of a list).
-NOT_COMPARED = (("events", "[]", "data"), ("context", "[]", "[]"))
+NOT_COMPARED = (("events", "[]", "data"), ("context", "[]", "[]"), ("options", "[]", "payload"))
 
 
 # ---- the files ----
@@ -368,6 +382,8 @@ async def _two_people(play: Play) -> tuple[str, str]:
             if "game-course" not in made and mine["view"]["course"]["speed"] > 0:
                 made["game-course"] = mine
                 made.update(await _previews(hub, passcode, held[player], browsers[player]))
+        elif pending["kind"] == USE_EFFECT and "game-decision" in made:
+            made.setdefault("game-effect", mine)
         elif pending["ship"] is not None:
             made.setdefault("game-decision", mine)
         else:
@@ -464,6 +480,53 @@ async def _face_up_card(play: Play) -> None:
     play.made["game-faceup"] = browsers[HOST_SEAT].last("game")
 
 
+ATTACK_EXAMPLES = ("game-attack", "game-defense-token", "game-attack-damage")
+ATTACK_GAMES = 8  # games played, at most, until every example of an attack has come up
+
+
+def _keen(decision: Any, pick: random.Random) -> int:
+    """The option of someone who uses everything an attack offers: the attacker spends accuracies and takes the
+    standard critical effect, the defender spends defense tokens and redirects all the damage they can; any
+    other decision is answered at random."""
+    payloads = [option.payload for option in decision.options]
+    if decision.kind in (SPEND_ACCURACY, SPEND_DEFENSE_TOKEN):
+        return pick.choice([index for index, payload in enumerate(payloads) if payload != DONE])
+    if decision.kind == REDIRECT_AMOUNT:
+        return len(payloads) - 1
+    if STANDARD in payloads:
+        return payloads.index(STANDARD)
+    return pick.randrange(len(payloads))
+
+
+async def _attacks(play: Play) -> None:
+    """Games played until the three views of an attack have come up, each the view of the player deciding:
+    dice in the pool and an accuracy to spend; the defender choosing a defense token after an accuracy locked
+    one; and the damage totaled with a critical effect chosen (the defender says how much to redirect)."""
+    hub, made = play.hub, play.made
+    pick = random.Random(SEED)
+    for _ in range(ATTACK_GAMES):
+        passcode, held, browsers = await _two_people_ready(play)
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while not room.over and not all(name in made for name in ATTACK_EXAMPLES):
+            decision, player = room.game.current(), room.waiting_on
+            mine = browsers[player].last("game")
+            attack = mine["view"]["scene"]["attack"]
+            if attack is not None and attack["pool"]:
+                if decision.kind == SPEND_ACCURACY:
+                    made.setdefault("game-attack", mine)
+                defender = next(ship for ship in _ships(mine) if ship["uid"] == attack["defender"])
+                if decision.kind == SPEND_DEFENSE_TOKEN and attack["locked_tokens"] and player == defender["owner"]:
+                    made.setdefault("game-defense-token", mine)
+                if attack["damage"] is not None and attack["critical"] is not None and attack["spent_tokens"]:
+                    made.setdefault("game-attack-damage", mine)
+            await hub.handle(passcode, held[player], {"type": "answer", "option": _keen(decision, pick),
+                                                      "answered": room.answered})
+        if all(name in made for name in ATTACK_EXAMPLES):
+            return
+    raise AssertionError(f"no attack showed {[name for name in ATTACK_EXAMPLES if name not in made]}")
+
+
 async def _game_that_cannot_start(play: Play) -> None:
     """The last ship goes down, but the game cannot be saved (the disk is full, say): the players are told
     something went wrong and are sent the table again, with every ship on it and nobody to place."""
@@ -527,6 +590,7 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             await _removed(play)
             await _face_up_card(play)
             await _game_that_cannot_start(play)
+            await _attacks(play)  # the last games played, so the examples made before keep their values
             await play.hub.shutdown()
 
             for passcode, _ in (finished, playing):
@@ -557,6 +621,15 @@ def _messages(made: dict[str, Any]) -> list[tuple[str, Any]]:
     return out
 
 
+def _keys(value: Any) -> set[str]:
+    """Every key of every object inside ``value``."""
+    if isinstance(value, dict):
+        return set(value).union(*(_keys(item) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_keys(item) for item in value))
+    return set()
+
+
 # ---- the tests ----
 
 def test_there_is_an_example_of_everything_the_browser_reads(served):
@@ -573,7 +646,8 @@ def test_no_seat_token_is_in_an_example(served):
     for name, payload in served.made.items():
         text = json.dumps(payload)
         assert not any(token in text for token in served.tokens), name
-        assert '"token"' not in text and '"host_token"' not in text, name
+        # nothing is sent under a seat token's names ("token" as a value is the game's word: a defense token)
+        assert not {"token", "host_token"} & _keys(payload), name
 
 
 def test_examples_are_the_same_each_time(served, tmp_path):
@@ -688,7 +762,7 @@ def test_nullable_lists_what_types_ts_types_as_null():
 # What is never null or absent on the wire although the code that builds it could say so elsewhere: types.ts
 # types these without null, and every message the browsers were sent while the examples were made is held to it.
 NEVER = ("a chance step as `pending`", "`thinking` without a player", "`turn_player` null", "a result or a summary "
-         "without a winner", "a summary of an unfinished game", "`course` null")
+         "without a winner", "a summary of an unfinished game", "`course` null", "a course option without a side")
 
 
 def test_what_types_ts_rules_out_is_never_sent(served):
@@ -697,12 +771,18 @@ def test_what_types_ts_rules_out_is_never_sent(served):
     games played here to that; ``NEVER`` names the cases."""
     games = [message["view"] for message in served.messages if message["type"] == "game"]
     assert len(games) > 100 and any(view["scene"]["game_over"] for view in games)
+    seen_courses = 0
     for view in games:
         scene = view["scene"]
         assert scene["pending"] is None or scene["pending"]["type"] == "decision"  # never a chance step
         assert type(scene["turn_player"]) is int
         assert scene["result"] is None or type(scene["result"]["winner"]) is int
         assert "course" not in view or view["course"] is not None
+        # a course at speed 0 has no side, but it is the only option, which the room takes itself
+        courses = [o for o in (scene["pending"] or {}).get("options") or () if o["kind"] == "course"]
+        assert all(type(o["side"]) is str for o in courses)
+        seen_courses += bool(courses)
+    assert seen_courses
     thinking = [message for message in served.messages if message["type"] == "thinking"]
     assert thinking and all(type(message["player"]) is int for message in thinking)
     summaries = [message["summary"] for message in served.messages if message["type"] == "summary"]
@@ -712,4 +792,7 @@ def test_what_types_ts_rules_out_is_never_sent(served):
 
 def test_everything_a_player_is_told_is_a_whole_sentence(served):
     told = [message["message"] for message in served.messages if message["type"] in ("error", "ended")]
+    reasons = [message["result"]["reason"] for message in served.messages if message["type"] == "preview"]
+    assert len({reason for reason in reasons if reason is not None}) > 1  # why a course will not do, more than one way
+    told += [reason for reason in reasons if reason is not None]
     assert told and all(is_sentence(text) for text in told), [text for text in told if not is_sentence(text)]
