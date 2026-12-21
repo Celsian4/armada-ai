@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
+import os
 import random
 import threading
+import time
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 
 import pytest
@@ -1362,7 +1365,7 @@ def test_failing_prune_is_logged_and_start_goes_on(cfg, tmp_path, pool, monkeypa
     async def go():
         made = await new_hub(cfg, tmp_path, pool).create(settings(cfg), "Carter")
 
-        def broken(store, keep):
+        def broken(store, keep, spare=()):
             raise OSError("the disk went away")
 
         monkeypatch.setattr(Store, "prune_finished", broken)
@@ -1513,3 +1516,86 @@ def test_summary_found_when_a_player_connects_goes_to_those_already_there(cfg, t
         assert first.messages == [shown]  # the summary alone: the rest they have
 
     asyncio.run(restarted())
+
+
+# ---- how long unfinished games are kept ----
+
+def _quiet_since(tmp_path, passcode: str, when: float) -> None:
+    """The lobby's files last saved at ``when``: nothing has happened in it since."""
+    for saved in (tmp_path / "data" / passcode).iterdir():
+        os.utime(saved, (when, when))
+
+
+def _idle_for(cfg) -> float:
+    """Long enough ago that an unfinished game last touched then counts as idle, by the config."""
+    return time.time() - cfg.unfinished_games_idle_days * hub_module.SECONDS_PER_DAY - 1
+
+
+def test_idle_unfinished_games_are_deleted_when_the_hub_starts(cfg, tmp_path, pool):
+    async def made():
+        hub = new_hub(cfg, tmp_path, pool)
+        quiet = await hub.create(settings(cfg), "Carter")
+        busy = await hub.create(settings(cfg), "Sam")
+        playing, tokens, _ = await two_people_playing(hub, cfg)
+        return quiet, busy, playing, tokens
+
+    quiet, busy, playing, tokens = asyncio.run(made())
+    for passcode in (quiet["passcode"], playing):
+        _quiet_since(tmp_path, passcode, _idle_for(cfg))
+    _quiet_since(tmp_path, busy["passcode"], _idle_for(cfg) + 2)  # touched just within the idle time
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        for passcode, token in ((quiet["passcode"], quiet["token"]), (playing, tokens[0])):
+            assert not (tmp_path / "data" / passcode).exists()
+            with pytest.raises(NotFound):
+                await hub.connect(passcode, token, Client().send)
+        await connected(hub, busy["passcode"], busy["token"])
+
+    asyncio.run(restarted())
+
+
+def test_a_game_with_a_connected_player_is_never_deleted_as_idle(cfg, tmp_path, pool):
+    """While the hub runs, the pruning that follows a new game deletes idle games from the disk and from the
+    hub; a game someone is connected to stays, however long nothing has been saved in it."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        watched = await hub.create(settings(cfg), "Carter")
+        left = await hub.create(settings(cfg), "Sam")
+        watcher = await connected(hub, watched["passcode"], watched["token"])
+        for made in (watched, left):
+            _quiet_since(tmp_path, made["passcode"], _idle_for(cfg))
+        await hub.create(settings(cfg), "Ada")  # pruning runs with the existing pruning
+        assert not (tmp_path / "data" / left["passcode"]).exists()
+        with pytest.raises(NotFound):
+            await hub.join(left["passcode"], "Grace", "addr")
+        assert (tmp_path / "data" / watched["passcode"]).exists()
+        await hub.handle(watched["passcode"], watched["token"], fleet_message(cfg, HOST_SEAT))
+        assert watcher.last("lobby")["lobby"]["seats"][HOST_SEAT]["fleet"]
+
+    asyncio.run(go())
+
+
+def test_finished_games_deleted_from_the_disk_are_dropped_by_the_hub_too(cfg, tmp_path, pool):
+    one = dataclasses.replace(cfg, finished_games_kept=1)
+
+    async def go():
+        hub = new_hub(one, tmp_path, pool)
+        await hub.start()
+        games = []
+        for _ in range(2):
+            passcode, token, client = await person_and_bot(hub, cfg)
+            await person_plays(hub, passcode, token)
+            hub.disconnect(passcode, client.connection)
+            games.append((passcode, token))
+            os.utime(tmp_path / "data" / passcode / LOBBY_FILE, (len(games), len(games)))  # the first is older
+        passcode, token, _ = await person_and_bot(hub, cfg)  # a game finishing prunes; so does a new one
+        assert not (tmp_path / "data" / games[0][0]).exists()
+        with pytest.raises(NotFound):
+            await hub.connect(*games[0], Client().send)
+        assert hub.room(games[0][0]) is None
+        await connected(hub, *games[1])
+
+    asyncio.run(go())

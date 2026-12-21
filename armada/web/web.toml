@@ -18,6 +18,9 @@ ws_send_queue = 64                  # messages that may wait for one browser; a 
 # the environment variable ARMADA_WEB_DATA overrides it.
 data_dir = "data"
 finished_games_kept = 50            # older finished games are deleted
+unfinished_games_idle_days = 14     # a lobby or game not yet over in which nothing has happened for this long (nothing
+                                    # saved, nobody connected) is deleted, when the server starts and whenever old
+                                    # games are tidied (a game finishing, a new game made)
 
 # Lobbies
 passcode_length = 6

@@ -59,6 +59,11 @@ or connects. When the bot's answer applied but saving or sending it failed, ever
 the state again, as after such a fault in ``handle``, and the bot goes on. ``shutdown()`` lets the answer being
 thought out end and starts no more.
 
+Keeping games. The hub keeps the ``finished_games_kept`` most recent ended games and deletes unfinished ones in
+which nothing has been saved for ``unfinished_games_idle_days``: when it starts, when a game finishes and when a
+game is made. What is deleted from the disk is dropped from the hub too; a game with a player connected is never
+deleted.
+
 Saving is synchronous file writing on the event loop: the files are small, and the next message must not be
 handled before the last one is saved. A game is saved before its lobby is saved as ``playing``.
 """
@@ -98,6 +103,7 @@ from armada.web.store import Store
 log = logging.getLogger(__name__)
 
 SECONDS_PER_MINUTE = 60.0  # unit conversion: join and create attempts are limited per minute
+SECONDS_PER_DAY = 86400.0  # unit conversion: how long an unfinished game may lie idle is set in days
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 GZIP_MTIME = 0  # no time in a compressed replay: the same game gives the same bytes
 
@@ -262,6 +268,7 @@ class _Entry:
     connections: dict[int, _Connection] = field(default_factory=dict)
     bot_task: asyncio.Task[None] | None = None
     removed: list[int] = field(default_factory=list)  # connections of a player the host has just removed
+    gone: bool = False  # deleted as old or idle: whoever was waiting for its lock finds no game
 
 
 class Hub:
@@ -291,8 +298,8 @@ class Hub:
     async def start(self) -> None:
         """Read the saved lobbies back and go on where they stopped: a bot whose turn it is to place a ship or
         to answer is asked again, and a game that is over but was not yet saved as finished (or has no saved
-        summary) is finished. What could not be read back is logged; old finished games are deleted, and if
-        that fails it is logged and the hub starts all the same.
+        summary) is finished. What could not be read back is logged; old finished games and idle unfinished ones
+        are deleted first (see ``_prune``), and if that fails it is logged and the hub starts all the same.
 
         Once only: a second call raises ``RuntimeError`` and changes nothing (reading the lobbies again would
         drop the connections and the games in memory).
@@ -370,6 +377,7 @@ class Hub:
         entry = _Entry(lobby)
         self._store.save_lobby(lobby, None)
         self._entries[lobby.passcode] = entry
+        self._prune()  # the data dir grows here: old games make room
         return {"passcode": lobby.passcode, "token": token}
 
     async def join(self, passcode: str, name: str, client_addr: str) -> dict[str, str]:
@@ -380,6 +388,8 @@ class Hub:
         self._count_attempt(self._join_attempts, client_addr, self._cfg.join_attempts_per_minute, TOO_MANY_ATTEMPTS)
         entry = self._entry(passcode)
         async with entry.lock:
+            if entry.gone:
+                raise NotFound(NO_SUCH_GAME)
             try:
                 token = lobbies.join(entry.lobby, name, self._cfg, self._rng)
             except LobbyError as refusal:
@@ -664,6 +674,8 @@ class Hub:
             raise NotFound(NO_SUCH_GAME) from None
 
     def _seat(self, entry: _Entry, token: object) -> int:
+        if entry.gone:
+            raise NotFound(NO_SUCH_GAME)
         try:
             return lobbies.rejoin(entry.lobby, token)  # type: ignore[arg-type]
         except LobbyError:
@@ -754,11 +766,28 @@ class Hub:
             self._prune()
 
     def _prune(self) -> None:
-        """Delete old finished games; tidying that fails is logged and nothing more."""
-        try:
-            self._store.prune_finished(self._cfg.finished_games_kept)
-        except Exception:
-            log.exception("old finished games could not be deleted")
+        """Delete old finished games (beyond ``finished_games_kept``) and unfinished games in which nothing has
+        happened for ``unfinished_games_idle_days``, from the disk and from the hub. A game someone is connected
+        to, or that a bot or a message is being worked on in, is never deleted. Tidying that fails is logged and
+        nothing more."""
+        spare = {passcode for passcode, entry in self._entries.items()
+                 if entry.connections or entry.bot_task is not None or entry.lock.locked()}
+        idle = self._cfg.unfinished_games_idle_days * SECONDS_PER_DAY
+        tidying: list[tuple[str, Callable[[], list[str]]]] = [
+            ("old finished games", lambda: self._store.prune_finished(self._cfg.finished_games_kept, spare)),
+            ("idle unfinished games", lambda: self._store.prune_idle(idle, time.time(), spare)),
+        ]
+        for what, prune in tidying:
+            try:
+                gone = prune()
+            except Exception:
+                log.exception("%s could not be deleted", what)
+                continue
+            for passcode in gone:
+                self._replays.pop(passcode, None)
+                entry = self._entries.pop(passcode, None)
+                if entry is not None:
+                    entry.gone = True
 
     def _save_lobby(self, entry: _Entry) -> None:
         self._store.save_lobby(entry.lobby, entry.setup if entry.lobby.stage is Stage.SETUP else None)

@@ -15,7 +15,7 @@ from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_
 
 INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "create_attempts_per_minute",
               "bot_workers",
-              "finished_games_kept", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
+              "finished_games_kept", "unfinished_games_idle_days", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
               "fleet_max_cards", "max_message_bytes", "ws_send_queue", "default_points")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset", "default_play_area", "default_bot",
               "default_bot_style")

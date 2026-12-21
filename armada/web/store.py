@@ -18,6 +18,10 @@ stage is saved, so it stays ended. A finished game that cannot be rebuilt stays 
 saved: the players keep their result, though the game can no longer be replayed. A summary that cannot be read
 counts as not saved. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
 
+Old games. ``prune_finished`` keeps the most recently saved ended games and deletes the rest; ``prune_idle``
+deletes unfinished games in which nothing has been saved for a while. Both say which passcodes they deleted, and
+spare the ones they are told to (games someone is connected to).
+
 The store has no locks: the hub calls it for one lobby at a time.
 """
 
@@ -26,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -254,23 +259,54 @@ class Store:
 
     # ---- old games ----
 
-    def prune_finished(self, keep: int) -> None:
-        """Delete the oldest ended games beyond the ``keep`` saved most recently. Unfinished games are never
-        touched, and neither is a folder whose lobby cannot be read."""
+    def _saved_lobbies(self) -> list[tuple[Path, Lobby]]:
+        """Each lobby folder with its lobby; a folder whose lobby cannot be read is left out (``load_all``
+        reports it, and it is left for a person to look at)."""
+        found = []
+        for folder in self._lobby_folders():
+            try:
+                found.append((folder, _read_lobby(folder)))
+            except Exception:
+                continue
+        return found
+
+    def prune_finished(self, keep: int, spare: Collection[str] = ()) -> list[str]:
+        """Delete the oldest ended games beyond the ``keep`` saved most recently, except those whose passcode is
+        in ``spare``; the passcodes deleted. Unfinished games are never touched, and neither is a folder whose
+        lobby cannot be read."""
         if keep < 0:
             raise ValueError(f"the number of finished games to keep cannot be negative, got {keep}")
         ended: list[tuple[float, str]] = []
-        for folder in self._lobby_folders():
+        for folder, lobby in self._saved_lobbies():
             try:
-                lobby = _read_lobby(folder)
                 saved = (folder / LOBBY_FILE).stat().st_mtime
-            except Exception:  # unreadable: reported by ``load_all``, and left for a person to look at
+            except OSError:
                 continue
             if lobby.stage in _ENDED:
                 ended.append((saved, lobby.passcode))
         ended.sort(reverse=True)
-        for _, passcode in ended[keep:]:
+        gone = [passcode for _, passcode in ended[keep:] if passcode not in spare]
+        for passcode in gone:
             self.delete(passcode)
+        return gone
+
+    def prune_idle(self, idle_seconds: float, now: float, spare: Collection[str] = ()) -> list[str]:
+        """Delete every unfinished game (lobby, fleets, setup or playing) in whose folder nothing has been saved
+        for ``idle_seconds`` or more before ``now`` (seconds since the epoch, as file times are), except those
+        whose passcode is in ``spare``; the passcodes deleted. A folder whose lobby cannot be read is left."""
+        gone = []
+        for folder, lobby in self._saved_lobbies():
+            if lobby.stage in _ENDED or lobby.passcode in spare:
+                continue
+            try:
+                touched = max(saved.stat().st_mtime for saved in folder.iterdir())
+            except (OSError, ValueError):
+                continue
+            if now - touched >= idle_seconds:
+                gone.append(lobby.passcode)
+        for passcode in gone:
+            self.delete(passcode)
+        return gone
 
 
 def _read_lobby(folder: Path) -> Lobby:

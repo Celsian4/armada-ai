@@ -28,6 +28,7 @@ class WebConfig:
     ws_send_queue: int  # messages that may wait for one browser before it is disconnected
     data_dir: Path  # saved lobbies and games
     finished_games_kept: int
+    unfinished_games_idle_days: int  # an unfinished game nobody has touched for this long is deleted
     passcode_length: int
     passcode_alphabet: str
     name_max_chars: int
@@ -53,7 +54,7 @@ class WebConfig:
     play_area_labels: Mapping[str, str]  # the name shown for each of ``play_area_presets``
 
 
-_WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "fleet_max_cards",
+_WHOLE_NUMBERS = ("port", "finished_games_kept", "unfinished_games_idle_days", "passcode_length", "name_max_chars", "fleet_max_cards",
                   "join_attempts_per_minute", "create_attempts_per_minute", "replay_cache_games",
                   "replay_cache_seconds", "bot_workers", "points_min", "points_max",
                   "custom_area_min_in", "custom_area_max_in",

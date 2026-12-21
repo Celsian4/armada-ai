@@ -723,3 +723,63 @@ def test_prune_refuses_a_negative_count(store):
         store.prune_finished(-1)
 
 
+
+
+# ---- unfinished games nobody has touched for a long time ----
+
+IDLE_SECONDS = 3600  # the tests' own idle time; the server's is the config's
+NOW = 2_000_000_000.0  # the tests' wall clock
+
+
+def _touched_at(store: Store, lobby: Lobby, when: float) -> None:
+    """Every file of the lobby's folder last saved at ``when``."""
+    for saved in _folder(store, lobby).iterdir():
+        os.utime(saved, (when, when))
+
+
+def test_prune_idle_deletes_unfinished_games_quiet_for_the_idle_time(cfg, store):
+    waiting, _ = _lobby(cfg, seed=10)
+    building, _ = _fleets_lobby(cfg, seed=11)
+    placing, setup = _setup_lobby(cfg, seed=12)
+    playing, played_setup, room = _playing_lobby(cfg, seed=13)
+    recent, _ = _fleets_lobby(cfg, seed=14)
+    spared, _ = _fleets_lobby(cfg, seed=15)
+    moved, moved_setup, moved_room = _playing_lobby(cfg, seed=16)
+    finished, _ = _finished_lobby(cfg, store, seed=17)
+    for lobby in (waiting, building, recent, spared):
+        _save(store, lobby)
+    _save(store, placing, setup)
+    _save(store, playing, played_setup, room)
+    _save(store, moved, moved_setup, moved_room)
+    old = NOW - IDLE_SECONDS
+    for lobby in (waiting, building, placing, playing, spared, moved, finished):
+        _touched_at(store, lobby, old)
+    _touched_at(store, recent, old + 1)
+    os.utime(_folder(store, moved) / RECORD_FILE, (old + 1, old + 1))  # its lobby is old, its game was just played
+
+    gone = store.prune_idle(IDLE_SECONDS, NOW, spare={spared.passcode})
+    assert sorted(gone) == sorted(lobby.passcode for lobby in (waiting, building, placing, playing))
+    left = {p.name for p in store.root.iterdir()}
+    assert left == {lobby.passcode for lobby in (recent, spared, moved, finished)}  # a finished game is never idle
+    assert store.prune_idle(IDLE_SECONDS, NOW) == [spared.passcode]
+
+
+def test_prune_idle_leaves_folders_it_cannot_read(cfg, store):
+    lobby, _ = _lobby(cfg)
+    _save(store, lobby)
+    (_folder(store, lobby) / LOBBY_FILE).write_text("{")
+    _touched_at(store, lobby, NOW - IDLE_SECONDS)
+    assert store.prune_idle(IDLE_SECONDS, NOW) == []
+    assert _folder(store, lobby).exists()
+
+
+def test_prune_finished_says_which_games_it_deleted_and_spares_those_asked(cfg, store):
+    ended = []
+    for seed in range(3):
+        lobby, _ = _fleets_lobby(cfg, seed)
+        lobby.stage = Stage.FINISHED
+        _save(store, lobby)
+        _saved_at(store, lobby, 1000 + seed)
+        ended.append(lobby)
+    assert store.prune_finished(1, spare={ended[0].passcode}) == [ended[1].passcode]
+    assert {p.name for p in store.root.iterdir()} == {ended[0].passcode, ended[2].passcode}
