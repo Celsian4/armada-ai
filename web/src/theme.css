@@ -148,6 +148,21 @@
   --color-dial: #24365c; /* the turning disc of a command dial */
   --color-dial-back: #1a2540; /* a dial lying face down */
   --shield-box: 9.5rem; /* the chosen ship's shields, drawn around its base */
+  --table-tool-opacity: 0.28; /* the fill of the maneuver tool's segments, previewed on the table */
+  --table-trace-opacity: 0.6; /* the last move's tool and start, drawn faintly */
+  --table-dash-dot: 1 4; /* where the engine leaves a ship short of the tool's end, and the last move's start */
+  --color-range-close: #9bd8ec; /* the attack range bands from a hull zone: lighter is nearer, and each is named */
+  --color-range-medium: #4f93b0;
+  --color-range-long: #2c5d78;
+  --table-range-opacity: 0.32;
+  --speed-dial-size: 7rem; /* the speed dial */
+  --maneuver-row-value: 5.5rem; /* the setting of one joint, between its two buttons */
+  --die-face-size: 2.25rem; /* one die of the attack's pool, in the dice tray */
+  --die-line: 1; /* a die's edge, in its drawing's units */
+  --die-icon-line: 1.2; /* the ring and cross of an accuracy icon */
+  --die-unknown-dash: 2 2; /* the edge of a die of a colour the theme has no look for */
+  --token-line: 1.5; /* a defense token's rim and icon, in its drawing's units */
+  --token-size: 2.5rem; /* one defense token */
   --tab-min: 9rem; /* the narrowest a ship's tab gets */
 
   /* ---- after the battle: charts and figures ---- */

@@ -91,6 +91,9 @@ TYPES = {
     "game-attack": "ServerMessageOf<'game'>",  # mid-attack, dice in the pool: the attacker may spend an accuracy
     "game-defense-token": "ServerMessageOf<'game'>",  # mid-attack: you are the defender choosing a defense token
     "game-attack-damage": "ServerMessageOf<'game'>",  # mid-attack: the damage is totaled, a critical effect chosen
+    "game-attack-target": "ServerMessageOf<'game'>",  # your own: which ship to attack from a hull zone
+    "game-speed": "ServerMessageOf<'game'>",  # your own: a navigate command changes the ship's speed
+    "game-yaw": "ServerMessageOf<'game'>",  # your own: a navigate command adds a click at a joint of the tool
     "game-over": "ServerMessageOf<'game'>",
     "preview-legal": "ServerMessageOf<'preview'>",
     "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
@@ -481,6 +484,8 @@ async def _face_up_card(play: Play) -> None:
 
 
 ATTACK_EXAMPLES = ("game-attack", "game-defense-token", "game-attack-damage")
+# Decisions of the same games, each the view of the player deciding, by the decision's kind.
+OWN_DECISIONS = {"attack_target": "game-attack-target", "change_speed": "game-speed", "add_yaw": "game-yaw"}
 ATTACK_GAMES = 8  # games played, at most, until every example of an attack has come up
 
 
@@ -501,16 +506,20 @@ def _keen(decision: Any, pick: random.Random) -> int:
 async def _attacks(play: Play) -> None:
     """Games played until the three views of an attack have come up, each the view of the player deciding:
     dice in the pool and an accuracy to spend; the defender choosing a defense token after an accuracy locked
-    one; and the damage totaled with a critical effect chosen (the defender says how much to redirect)."""
+    one; and the damage totaled with a critical effect chosen (the defender says how much to redirect). The
+    decisions of ``OWN_DECISIONS`` are kept on the way, when they come up first."""
     hub, made = play.hub, play.made
     pick = random.Random(SEED)
+    wanted = (*ATTACK_EXAMPLES, *OWN_DECISIONS.values())
     for _ in range(ATTACK_GAMES):
         passcode, held, browsers = await _two_people_ready(play)
         while (room := hub.room(passcode)) is None:
             await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
-        while not room.over and not all(name in made for name in ATTACK_EXAMPLES):
+        while not room.over and not all(name in made for name in wanted):
             decision, player = room.game.current(), room.waiting_on
             mine = browsers[player].last("game")
+            if decision.kind in OWN_DECISIONS:
+                made.setdefault(OWN_DECISIONS[decision.kind], mine)
             attack = mine["view"]["scene"]["attack"]
             if attack is not None and attack["pool"]:
                 if decision.kind == SPEND_ACCURACY:
@@ -522,9 +531,9 @@ async def _attacks(play: Play) -> None:
                     made.setdefault("game-attack-damage", mine)
             await hub.handle(passcode, held[player], {"type": "answer", "option": _keen(decision, pick),
                                                       "answered": room.answered})
-        if all(name in made for name in ATTACK_EXAMPLES):
+        if all(name in made for name in wanted):
             return
-    raise AssertionError(f"no attack showed {[name for name in ATTACK_EXAMPLES if name not in made]}")
+    raise AssertionError(f"no game showed {[name for name in wanted if name not in made]}")
 
 
 async def _game_that_cannot_start(play: Play) -> None:

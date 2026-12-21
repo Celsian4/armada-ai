@@ -30,17 +30,31 @@
   Hidden information: the page draws what the view holds. The opponent's unrevealed dials are the
   server's `null` and a count: drawn face down. Nothing is inferred.
 
-  Layout slots (Task 17 builds on these): `TableTopBar`; `.board` (overlay switches, the `PlayArea`
-  with its `overlays` snippet for anything drawn on the table); `.side` (ship tabs; `.turn`: the
-  attack's summary and the decision's control; the ship panel); `.log`.
+  The table as a control. A click on a ship (or on one of its hull zones) answers the reader's
+  decision when exactly one of its options is that ship (or that hull zone of it): the same as
+  pressing that option's button, lockout included (lib/decisions.ts `optionAt`). Any other click
+  only chooses the ship to look at. The keyboard's way is always the decision's own buttons.
+
+  Drawn on the table besides the ships: the maneuver tool's preview while the reader sets a course
+  (the server's answer to the tool's last `preview`: its segments and where the ship ends, in the
+  maneuver colour; dotted when the server says the course is not allowed), otherwise the last
+  course moved (`scene.trace`, faint, switchable); while the reader chooses an attack, the range
+  bands of the attacking hull zone (or of each zone offered, or of the one pointed at), named in
+  words; the firing arcs on request; the ship and zone an option points at.
+
+  Layout slots: `TableTopBar`; `.board` (overlay switches, the `PlayArea` with its `overlays`
+  snippet for anything drawn on the table); `.side` (ship tabs; `.turn`: the attack's dice tray
+  and the decision's control; the ship panel); `.log`.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte'
 
   import ArcsOverlay from '../components/ArcsOverlay.svelte'
-  import AttackSummary from '../components/AttackSummary.svelte'
   import BattleLog from '../components/BattleLog.svelte'
+  import CoursePath from '../components/CoursePath.svelte'
+  import DiceTray from '../components/DiceTray.svelte'
   import PlayArea from '../components/PlayArea.svelte'
+  import RangeBands, { rangeSpots } from '../components/RangeBands.svelte'
   import ShipPanel from '../components/ShipPanel.svelte'
   import ShipTabs from '../components/ShipTabs.svelte'
   import TableTopBar from '../components/TableTopBar.svelte'
@@ -50,17 +64,17 @@
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
-  import { type TableTarget, controlFor, decisionShip, optionTarget } from '../lib/decisions'
+  import { type TableTarget, controlFor, decisionShip, optionAt, optionTarget } from '../lib/decisions'
   import { botName } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import type { TablePlayer, TableView, Tone } from '../lib/table'
-  import type { LobbySeat, Options, PendingDecision, SceneShip } from '../lib/types'
+  import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
+  import type { LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
   import { type Speaker, logSentence, owned, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
-  const { lobby, game, thinking, lastError, status } = $derived(connection)
+  const { lobby, game, thinking, lastError, status, preview: previewed } = $derived(connection)
 
   // ---- what the game's messages do not say: how the server labels its bots ----
   let options = $state<Options | null>(null)
@@ -126,6 +140,13 @@
     follow = turnBox?.contains(document.activeElement) ?? false
     outbox.send({ type: 'course', clicks, side, answered: view.answered })
   }
+
+  /** Ask where a setting of the maneuver tool goes: not an answer, so not through the sender (it ends no wait). */
+  function preview(clicks: number[], side: string | null): void {
+    if (connected) connection.send({ type: 'preview', clicks, side })
+  }
+  /** The server's answer to the maneuver tool's last preview, while the reader sets a course (the connection forgets it with every view). */
+  const coursePreview = $derived(mine?.kind === 'course' ? $previewed : null)
 
   // A refusal is about the view it came to: the next view is the truth, and the old words go.
   let answeredSeen: number | null = null
@@ -200,6 +221,8 @@
   const offered = $derived(
     new Set(mine && scene ? (mine.options ?? []).flatMap((option) => optionTarget(mine, option, scene)?.ship ?? []) : []),
   )
+  /** Whether a click on the table can answer: options that are ships or hull zones (lib/decisions.ts `optionAt`). */
+  const pickable = $derived((mine?.options ?? []).some((option) => option.kind === 'ship' || option.kind === 'zone'))
   /** The hull zones of the attack being resolved, marked while no option points elsewhere. */
   const attackMarks = $derived.by(() => {
     const attack = scene?.attack
@@ -235,6 +258,13 @@
   function select(uid: number): void {
     picked = uid
   }
+  /** A click on a ship of the table: it is chosen, and it answers the decision when it is one of its options. */
+  function clickedShip(uid: number, point: Point | null): void {
+    select(uid)
+    if (!mine || !scene || busy) return
+    const option = optionAt(mine, scene, uid, point)
+    if (option !== null) answer(option)
+  }
   function find(ship: SceneShip): void {
     playArea?.showSpot([ship.pose[0], ship.pose[1]])
   }
@@ -252,6 +282,32 @@
   // ---- overlays ----
   let showZones = $state(true)
   let showArcs = $state(false)
+  let showRange = $state(true)
+  let showTrace = $state(true)
+
+  /** The course being set: the ship and the server's answer about it. */
+  const courseShip = $derived(mine?.kind === 'course' ? shipBy(view?.course?.ship ?? mine.ship) : null)
+  /** The last course moved, when nothing is being set. */
+  const trace = $derived(!coursePreview && scene?.trace ? scene.trace : null)
+  const traceShip = $derived(shipBy(trace?.ship))
+
+  /** While the reader chooses an attack: the ship that attacks and the hull zones whose ranges to draw. */
+  const ranges = $derived.by(() => {
+    if (!mine || !scene || !['attack_zone', 'attack_target', 'defending_zone'].includes(mine.kind)) return null
+    const of = (key: string) => mine.context.find(([name]) => name === key)?.[1]
+    const attacker = shipBy(mine.kind === 'attack_zone' ? (mine.ship ?? (of('ship') as number | undefined)) : (of('attacker') as number | undefined))
+    if (!attacker || attacker.destroyed) return null
+    const named = of('attacking_zone')
+    const offered = (mine.options ?? []).flatMap((option) => (option.kind === 'zone' ? [option.zone] : []))
+    const pointed = mine.kind === 'attack_zone' && hinted?.ship === attacker.uid && hinted.zone ? [hinted.zone] : null
+    const zones = typeof named === 'string' ? [named] : (pointed ?? offered)
+    return zones.length ? { ship: attacker, zones } : null
+  })
+  const rangeLabels = $derived(
+    ranges && showRange && scene
+      ? ranges.zones.flatMap((zone) => rangeSpots(ranges.ship, zone, scene.measures.range_ruler).map((spot) => ({ ...spot, zone })))
+      : [],
+  )
   /** Ships still in play, with or without their hull zone lines. */
   const onTable = $derived(
     (scene?.ships ?? []).filter((ship) => !ship.destroyed).map((ship) => (showZones ? ship : { ...ship, zones: [] })),
@@ -273,9 +329,22 @@
         <span class="label">Show</span>
         <button type="button" class="switch" aria-pressed={showZones} onclick={() => (showZones = !showZones)}>Hull zones</button>
         <button type="button" class="switch" aria-pressed={showArcs} onclick={() => (showArcs = !showArcs)}>Firing arcs</button>
+        {#if ranges}
+          <button type="button" class="switch" aria-pressed={showRange} onclick={() => (showRange = !showRange)}>Range</button>
+        {:else if scene.trace && !coursePreview}
+          <button type="button" class="switch" aria-pressed={showTrace} onclick={() => (showTrace = !showTrace)}>Last move</button>
+        {/if}
         {#if showArcs}
           <span class="muted small">
             {chosen && !chosen.destroyed ? `Arcs of ${shipTitle(scene, chosen.uid)}.` : 'Choose a ship to see its arcs.'}
+          </span>
+        {:else if ranges && showRange}
+          <span class="muted small" data-range-words>
+            Range from {shipTitle(scene, ranges.ship.uid)}, {ranges.zones.map((zone) => zone).join(', ')}: close, medium and long, in its firing arc.
+          </span>
+        {:else if trace && traceShip && showTrace}
+          <span class="muted small" data-trace-words>
+            Last move: {shipTitle(scene, traceShip.uid)}{trace.differs ? ', stopped short of the end of the tool' : ''}.
           </span>
         {/if}
         <span class="gap"></span>
@@ -296,17 +365,38 @@
         wheel={stacked ? 'modifier' : 'plain'}
         {selected}
         nameAlways={(ship) => !artFor({ id: ship.card_id }) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
-        onship={(ship) => 'uid' in ship && select(ship.uid)}
+        onship={(ship, _key, point) => 'uid' in ship && clickedShip(ship.uid, point)}
       >
         {#snippet overlays(table: TableView)}
+          {#if ranges && showRange}
+            <RangeBands ship={ranges.ship} zones={ranges.zones} ruler={scene.measures.range_ruler} {table} />
+          {/if}
           {#if showArcs && chosen && !chosen.destroyed}
             <ArcsOverlay ship={chosen} tone={players[chosen.owner]?.tone ?? 'plain'} {table} />
+          {/if}
+          {#if coursePreview && courseShip}
+            <CoursePath
+              ship={courseShip}
+              tool={coursePreview.tool}
+              planned={coursePreview.planned}
+              actual={coursePreview.differs ? (coursePreview.actual?.base ?? null) : null}
+              variant={coursePreview.legal ? 'preview' : 'refused'}
+            />
+          {:else if trace && showTrace}
+            <CoursePath ship={traceShip} tool={trace.tool} planned={trace.differs ? trace.planned : null} start={trace.start} variant="trace" />
           {/if}
           {#if hinted}
             {#if hintedShip && !hintedShip.destroyed}<TargetOutline ship={hintedShip} zone={hinted.zone} />{/if}
           {:else}
             {#each attackMarks as mark (mark.ship.uid)}<TargetOutline ship={mark.ship} zone={mark.zone} base={false} />{/each}
           {/if}
+        {/snippet}
+        {#snippet over(table: TableView)}
+          {#each rangeLabels as spot (`${spot.zone}-${spot.band}`)}
+            <span class="range-name" data-range-label={spot.band} style:left={toPercent(table, spot.at).left} style:top={toPercent(table, spot.at).top}>
+              {spot.band}
+            </span>
+          {/each}
         {/snippet}
       </PlayArea>
     {:else}
@@ -332,14 +422,27 @@
     <div class="turn" bind:this={turnBox} tabindex="-1">
       {#if $lastError}<p class="refusal" role="alert">{$lastError}</p>{/if}
       {#if outbox.notSent}<p class="refusal" role="alert">{TEXT.notSent}</p>{/if}
-      <!-- Read only, until Task 17's dice tray takes this place: what the attack's decisions are about. -->
-      {#if scene?.attack && wording}<AttackSummary attack={scene.attack} {wording} />{/if}
+      <!-- What the attack's decisions are about: the same for both players. -->
+      {#if scene?.attack && wording}<DiceTray attack={scene.attack} {wording} />{/if}
       {#if view && mine && Control}
         <section class="card decision chamfer" aria-label="Your decision" aria-busy={settling} data-settling={settling}>
           <span class="label yours">Your decision</span>
           <!-- Each decision starts its control afresh (a dial that was turned, a list that was scrolled). -->
           {#key view.answered}
-            <Control {view} decision={mine} {who} {busy} {selected} {select} highlight={(target) => (hinted = target)} {answer} {course} />
+            <Control
+              {view}
+              decision={mine}
+              {who}
+              {busy}
+              {selected}
+              {select}
+              highlight={(target) => (hinted = target)}
+              {answer}
+              {course}
+              {preview}
+              previewed={coursePreview}
+            />
+            {#if pickable}<p class="small muted pick-hint">{TEXT.pickOnTable}</p>{/if}
           {/key}
         </section>
       {:else}
@@ -516,6 +619,18 @@
 
   .small {
     font-size: var(--text-sm);
+  }
+
+  /* A range band's name over the table, on a chip like a ship's name. */
+  .range-name {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0 var(--space-1);
+    background: color-mix(in srgb, var(--color-ground) calc(var(--table-chip-opacity) * 100%), transparent);
+    color: var(--color-text);
+    font-family: var(--font-display);
+    font-size: var(--text-xs);
+    pointer-events: none;
   }
 
   .log {

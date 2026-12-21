@@ -129,6 +129,12 @@ export const TABLE_ONE_COLUMN_QUERY = '(max-width: 60rem)'
  */
 export const DECISION_LOCKOUT_MS = 400
 /**
+ * How long the maneuver tool waits after the last click before it asks the server where that
+ * course goes (a `preview`), in milliseconds: clicking through a joint's settings asks once, for
+ * the setting the player stops at.
+ */
+export const PREVIEW_DEBOUNCE_MS = 150
+/**
  * How near the left or right edge of the table (as a part of its width) a ship must be for its name
  * to be written from the ship's middle away from that edge, instead of centred on the ship: the
  * edge would cut a centred name off. (Up and down a name is always on the ship's side that is
@@ -248,6 +254,9 @@ export const TEXT = {
   notSent: 'That was not sent: this page is not connected to the game server right now.',
   wheelNeedsModifier: 'Hold Ctrl (⌘ on a Mac) and scroll to zoom the table, or pinch it.',
   chooseCommand: 'Choose a command: turn the dial or pick one from the list.',
+  checkingCourse: 'Checking where that course goes…',
+  courseNotChecked: 'The course has not been checked yet; the server will say if it is not allowed.',
+  pickOnTable: 'You can also choose by clicking that ship or hull zone on the table.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",

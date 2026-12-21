@@ -213,6 +213,17 @@ export function withinBounds(shape: Polygon, box: Polygon): boolean {
   return shape.every(([x, y]) => x >= minX && x <= maxX && y >= minY && y <= maxY)
 }
 
+/** Whether a point is inside a polygon (even-odd rule: a point on the edge may fall either way). */
+export function inside([x, y]: Point, polygon: Polygon): boolean {
+  let within = false
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i]
+    const [xj, yj] = polygon[j]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within
+  }
+  return within
+}
+
 /** A polygon as the `points` of an SVG `<polygon>`. */
 export function pointsOf(polygon: Polygon): string {
   return polygon.map(([x, y]) => `${x},${y}`).join(' ')

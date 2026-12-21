@@ -580,7 +580,8 @@ describe('PlayArea', () => {
       expect(all(container, '[data-selected]')).toHaveLength(1)
       expect(all(container, '[data-ship-label]')[1].classList.contains('named')).toBe(true)
       await fireEvent.click(tokens[3])
-      expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid)
+      // Where on the table: jsdom lays nothing out, so the page cannot tell (null).
+      expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid, null)
     })
 
     it('a click on a ship is the ship\'s: it is not also a click on the table under it', async () => {

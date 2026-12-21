@@ -95,6 +95,16 @@ describe('theme', () => {
     expect(contrast('--color-die-black-edge', '--color-die-black')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
   })
 
+  it('the icons on a die\'s face show on every die colour', () => {
+    for (const die of ['--color-die-red', '--color-die-blue', '--color-die-black'])
+      expect(contrast('--color-text', die), `icons on ${die}`).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+  })
+
+  it('the maneuver colour shows on the table, and a defense token\'s icon on its disc', () => {
+    expect(contrast('--color-maneuver', '--color-table')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+    expect(contrast('--color-text', '--color-dial')).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST) // a token's icon
+  })
+
   it('reduced motion zeroes every duration token', () => {
     const durations = Object.values(MOTION_TOKENS).filter((name) => name.includes('duration'))
     expect(durations.length).toBeGreaterThan(0)

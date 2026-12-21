@@ -15,9 +15,13 @@ import type { Component } from 'svelte'
 
 import ActivateShip from '../components/ActivateShip.svelte'
 import CommandDial from '../components/CommandDial.svelte'
-import CourseStopgap from '../components/CourseStopgap.svelte'
 import DecisionPanel from '../components/DecisionPanel.svelte'
-import type { DecisionOption, GameView, PendingDecision, Scene } from './types'
+import DefenseTokens from '../components/DefenseTokens.svelte'
+import ManeuverTool from '../components/ManeuverTool.svelte'
+import SpeedDial from '../components/SpeedDial.svelte'
+import YawControl from '../components/YawControl.svelte'
+import { inside } from './table'
+import type { DecisionOption, GameView, PendingDecision, Point, PreviewResult, Scene } from './types'
 import type { Speaker } from './wording'
 
 /** What every decision control is given. The decision is the reader's own and not concealed. */
@@ -45,6 +49,13 @@ export interface DecisionProps {
   answer: (option: number) => void
   /** Answer a course decision with the maneuver tool's setting. */
   course: (clicks: number[], side: string | null) => void
+  /**
+   * Ask the server where a setting of the maneuver tool would take the ship (a `preview` message;
+   * no answer). The answer comes as `previewed`, and the screen draws it on the table.
+   */
+  preview: (clicks: number[], side: string | null) => void
+  /** The server's answer to the last `preview` asked for this decision; null before any. */
+  previewed: PreviewResult | null
 }
 
 export type DecisionControl = Component<DecisionProps>
@@ -52,7 +63,11 @@ export type DecisionControl = Component<DecisionProps>
 const CONTROLS: Record<string, DecisionControl> = {
   set_dial: CommandDial,
   activate_ship: ActivateShip,
-  course: CourseStopgap, // Task 17 replaces this with the maneuver tool
+  course: ManeuverTool,
+  change_speed: SpeedDial,
+  add_yaw: YawControl,
+  spend_accuracy: DefenseTokens,
+  spend_defense_token: DefenseTokens,
 }
 
 /** The control for a decision of this kind. */
@@ -119,4 +134,21 @@ export function decisionShip(decision: PendingDecision): DecisionShip | null {
   }
   const subject = decision.ship ?? shipIn(decision, 'ship') ?? shipIn(decision, 'attacker')
   return subject === null ? null : { ship: subject, role: 'subject' }
+}
+
+/**
+ * The option a click on the table chooses: the one option that points at this ship and, when the
+ * option is a hull zone, at the hull zone of that ship the click is in (`point`, in table
+ * coordinates; null when the screen could not tell where on the ship it was). Null when no option
+ * or more than one fits: the click then only chooses the ship to look at, and the panel's buttons
+ * remain the way to answer.
+ */
+export function optionAt(decision: PendingDecision, scene: Pick<Scene, 'attack' | 'ships'>, uid: number, point: Point | null): number | null {
+  const ship = scene.ships.find((one) => one.uid === uid)
+  const zone = point && ship ? (ship.zones.find(([, outline]) => inside(point, outline))?.[0] ?? null) : null
+  const fits = (decision.options ?? []).filter((option) => {
+    const target = optionTarget(decision, option, scene)
+    return target?.ship === uid && (target.zone === null || target.zone === zone)
+  })
+  return fits.length === 1 ? fits[0].index : null
 }

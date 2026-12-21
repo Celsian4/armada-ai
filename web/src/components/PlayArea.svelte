@@ -41,6 +41,7 @@
 
   `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
   controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
+  It is told where on the table the click was, so a screen can tell the hull zone.
   `selected` (a game ship's `uid`, or a setup ship's place in the list) is outlined and named.
   A game ship is labelled with its `title`: its name and, apart from it, the number that tells it
   from its fleet's others of the same card (a long name is cut short; the number never is).
@@ -123,8 +124,12 @@
     wheel?: 'plain' | 'modifier'
     /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`): outlined and named. */
     selected?: number | null
-    /** A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). */
-    onship?: (ship: SetupShip | SceneShip, key: number) => void
+    /**
+     * A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). `point` is where
+     * on the table it was (null where the page cannot tell: no layout), so a screen can tell which
+     * hull zone was clicked.
+     */
+    onship?: (ship: SetupShip | SceneShip, key: number, point: Point | null) => void
   }
 
   let {
@@ -268,7 +273,7 @@
   function shipClicked(event: MouseEvent, ship: SetupShip | SceneShip, key: number): void {
     if (!onship) return
     event.stopPropagation()
-    onship(ship, key)
+    onship(ship, key, pointOf(event))
   }
 
   // ---- looking closer (only when `zoomable`) ----

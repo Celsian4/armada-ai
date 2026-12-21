@@ -1,0 +1,64 @@
+import { render, screen, within } from '@testing-library/svelte'
+import { describe, expect, it } from 'vitest'
+
+import { gameAttack, gameAttackDamage, gameDefenseToken } from '../lib/fixtures'
+import type { GameView } from '../lib/types'
+import { speakerOf } from '../testing/decisions'
+import DiceTray from './DiceTray.svelte'
+
+const trayOf = (view: GameView) => render(DiceTray, { attack: view.scene.attack!, wording: { scene: view.scene, who: speakerOf(view.you) } })
+const text = (element: HTMLElement) => element.textContent!.replace(/\s+/g, ' ').trim()
+const tray = () => screen.getByRole('region', { name: 'Attack being resolved' })
+const dice = () => within(within(tray()).getByRole('list', { name: 'Attack dice' })).getAllByRole('listitem')
+
+describe('DiceTray', () => {
+  it('test_dice_tray_counts_by_colour: the pool is counted by colour, in words', () => {
+    const attack = gameAttack.view.scene.attack! // red hit + hit, red accuracy, blue crit
+    trayOf(gameAttack.view)
+    const byColour = new Map<string, number>()
+    for (const die of attack.pool) byColour.set(die.color, (byColour.get(die.color) ?? 0) + 1)
+    const counts = [...byColour].map(([colour, count]) => `${count} ${colour}`)
+    expect(counts).toEqual(['2 red', '1 blue'])
+    expect(text(within(tray()).getByTestId('dice-count'))).toBe(`${attack.pool.length} dice: ${counts.join(', ')}`)
+  })
+
+  it('shows each die with its colour as a shape and a word, and its face as icons and words', () => {
+    const attack = gameAttack.view.scene.attack!
+    trayOf(gameAttack.view)
+    expect(dice().map(text)).toEqual(['Red: hit + hit', 'Red: accuracy', 'Blue: crit'])
+    for (const [index, die] of attack.pool.entries()) {
+      const shown = dice()[index].querySelector('[data-die]')!
+      expect(shown.getAttribute('data-color')).toBe(die.color)
+      // One icon per hit, crit and accuracy the face shows, drawn on the die.
+      for (const [icon, count] of Object.entries(die.icons)) expect(shown.querySelectorAll(`[data-icon="${icon}"]`)).toHaveLength(count)
+    }
+    // No two colours share a shape: colour is never the only cue.
+    const shapes = new Map(attack.pool.map((die, index) => [die.color, dice()[index].querySelector('[data-die]')!.getAttribute('data-shape')]))
+    expect(new Set(shapes.values()).size).toBe(shapes.size)
+  })
+
+  it('names who attacks whom, from which hull zone and at what range', () => {
+    trayOf(gameAttack.view)
+    const words = text(tray())
+    expect(words).toContain("Your Victory II-class Star Destroyer 1, left hull zone attacks Grace's Nebulon-B Escort Frigate 2, rear hull zone")
+    expect(words).toContain('At medium range.')
+    expect(words).toContain(`Damage so far ${gameAttack.view.scene.attack!.pool_damage}`)
+    expect(within(tray()).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('says which dice are spent and which tokens are locked', () => {
+    trayOf(gameDefenseToken.view)
+    expect(dice().map(text)).toContain('Red: accuracy (spent)')
+    expect(text(tray())).toContain('Defense tokens locked by accuracy: evade.')
+    expect(text(within(tray()).getByTestId('dice-count'))).toMatch(/1 spent/)
+  })
+
+  it('gives the engine\'s total once it is made, and what was spent against it', () => {
+    trayOf(gameAttackDamage.view)
+    const words = text(tray())
+    expect(words).toContain(`Damage ${gameAttackDamage.view.scene.attack!.damage}`)
+    expect(words).not.toContain('Damage so far')
+    expect(words).toContain('Defense tokens spent: redirect, brace.')
+    expect(words).toContain('Critical effect: standard.')
+  })
+})

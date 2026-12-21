@@ -41,6 +41,6 @@ export function propsFor(view: GameView, over: Partial<DecisionProps> = {}): Dec
   if (decision?.type !== 'decision') throw new Error('the view has no pending decision')
   return {
     view, decision, who: speakerOf(view.you), busy: false, selected: null,
-    select: vi.fn(), highlight: vi.fn(), answer: vi.fn(), course: vi.fn(), ...over,
+    select: vi.fn(), highlight: vi.fn(), answer: vi.fn(), course: vi.fn(), preview: vi.fn(), previewed: null, ...over,
   }
 }

@@ -3,24 +3,32 @@ import { describe, expect, it } from 'vitest'
 import ActivateShip from '../components/ActivateShip.svelte'
 import CommandDial from '../components/CommandDial.svelte'
 import DecisionPanel from '../components/DecisionPanel.svelte'
+import DefenseTokens from '../components/DefenseTokens.svelte'
+import ManeuverTool from '../components/ManeuverTool.svelte'
+import SpeedDial from '../components/SpeedDial.svelte'
+import YawControl from '../components/YawControl.svelte'
 import { option } from '../testing/decisions'
-import { controlFor, decisionShip, hasOwnControl, optionTarget } from './decisions'
-import { gameAttack, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
-import type { PendingDecision } from './types'
+import { controlFor, decisionShip, hasOwnControl, optionAt, optionTarget } from './decisions'
+import { gameAttack, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
+import type { Point, PendingDecision, Polygon } from './types'
 
 describe('controlFor', () => {
   it('test_unknown_kind_uses_decision_panel', () => {
     expect(controlFor('a_kind_of_tomorrow')).toBe(DecisionPanel)
     expect(hasOwnControl('a_kind_of_tomorrow')).toBe(false)
     // Decisions of today that have no control of their own.
-    for (const kind of ['dial_or_token', 'use_command', 'discard_command_token', 'spend_defense_token'])
+    for (const kind of ['dial_or_token', 'use_command', 'discard_command_token', 'attack_zone', 'attack_target', 'defending_zone', 'redirect_amount', 'remove_obstructed_die', 'critical_effect'])
       expect(controlFor(kind)).toBe(DecisionPanel)
   })
 
-  it('gives the dial to set_dial and the ship list to activate_ship', () => {
+  it('gives each decision with a control of its own that control', () => {
     expect(controlFor('set_dial')).toBe(CommandDial)
     expect(controlFor('activate_ship')).toBe(ActivateShip)
-    expect(hasOwnControl('course')).toBe(true)
+    expect(controlFor('course')).toBe(ManeuverTool)
+    expect(controlFor('change_speed')).toBe(SpeedDial)
+    expect(controlFor('add_yaw')).toBe(YawControl)
+    expect(controlFor('spend_accuracy')).toBe(DefenseTokens)
+    expect(controlFor('spend_defense_token')).toBe(DefenseTokens)
   })
 
   it('is not fooled by a kind named like something every object has', () => {
@@ -75,5 +83,46 @@ describe('what a decision points at on the table', () => {
     expect(decisionShip(asked('attack_zone', [['ship', 1]]))).toEqual({ ship: 1, role: 'subject' })
     expect(decisionShip(pendingOf(gameFleetDecision.view))).toBeNull()
     expect(decisionShip(asked('a_kind_of_tomorrow', []))).toBeNull()
+  })
+})
+
+describe('a click on the table', () => {
+  const pendingOf = (view: { scene: { pending: unknown } }) => view.scene.pending as PendingDecision
+  /** The mean of a convex outline's corners: inside it. */
+  const middle = (outline: Polygon): Point => [outline.reduce((sum, [x]) => sum + x, 0) / outline.length, outline.reduce((sum, [, y]) => sum + y, 0) / outline.length]
+
+  it('on a ship that is an option chooses that option, wherever on the ship it is', () => {
+    const target = pendingOf(gameAttackTarget.view) // the real server's: attack ship 2 or ship 4
+    const scene = gameAttackTarget.view.scene
+    for (const offered of target.options!) {
+      if (offered.kind !== 'ship') continue
+      expect(optionAt(target, scene, offered.ship, null)).toBe(offered.index)
+      const ship = scene.ships.find((one) => one.uid === offered.ship)!
+      expect(optionAt(target, scene, offered.ship, middle(ship.zones[0][1]))).toBe(offered.index)
+    }
+    expect(optionAt(target, scene, 0, null)).toBeNull() // the attacker itself is no target
+  })
+
+  it('on a hull zone that is an option chooses it; on another zone, or nowhere in particular, nothing', () => {
+    const scene = gameAttackTarget.view.scene
+    const defender = scene.ships.find((one) => one.uid === 2)!
+    const [front, rear] = ['front', 'rear'].map((zone) => defender.zones.find(([name]) => name === zone)![1])
+    const left = defender.zones.find(([name]) => name === 'left')![1]
+    const zone = {
+      type: 'decision', player: 0, kind: 'defending_zone', prompt: 'defending hull zone', hidden: false, is_course: false, ship: null,
+      context: [['attacker', 0], ['attacking_zone', 'front'], ['defender', 2]],
+      options: [option(4, 'front (long)', { kind: 'zone', zone: 'front' }), option(7, 'rear (long)', { kind: 'zone', zone: 'rear' })],
+    } satisfies PendingDecision
+    expect(optionAt(zone, scene, 2, middle(front))).toBe(4)
+    expect(optionAt(zone, scene, 2, middle(rear))).toBe(7)
+    expect(optionAt(zone, scene, 2, middle(left))).toBeNull()
+    expect(optionAt(zone, scene, 2, null)).toBeNull()
+    expect(optionAt(zone, scene, 0, middle(front))).toBeNull()
+  })
+
+  it('chooses nothing when two options fit the same ship', () => {
+    const scene = gameAttackTarget.view.scene
+    const twice = { ...pendingOf(gameAttackTarget.view), options: [option(0, 'a', { kind: 'ship', ship: 2 }), option(1, 'b', { kind: 'ship', ship: 2 })] }
+    expect(optionAt(twice, scene, 2, null)).toBeNull()
   })
 })

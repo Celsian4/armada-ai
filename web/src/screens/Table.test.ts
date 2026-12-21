@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DECISION_LOCKOUT_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
+import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
-  gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, lobbyWithBot, options as OPTIONS,
+  gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
+  gameOpponent, gameOver, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
@@ -205,7 +205,7 @@ describe('answering', () => {
   describe('the lockout of a control that has just come up', () => {
     /** A decision answered with plain buttons, the same one twice running (as "Done" after "Done"). */
     const TOKENS = withDecision(gameCourse.view, {
-      kind: 'spend_defense_token', prompt: 'spend a defense token',
+      kind: 'discard_command_token', prompt: 'discard a command token',
       options: [option(0, 'evade'), option(1, 'done', { kind: 'done' })],
     })
     const done = () => within(decisionArea()!).getByRole<HTMLButtonElement>('button', { name: 'Done' })
@@ -245,13 +245,13 @@ describe('answering', () => {
       expect(sent()).toHaveLength(1)
     })
 
-    it('covers the course controls too', async () => {
+    it('covers the maneuver tool too', async () => {
       await table(gameCourse.view, { ready: false })
-      const straight = button(/Straight ahead at speed/)
-      expect(straight.disabled).toBe(true)
-      straight.disabled = false
-      await fireEvent.click(straight)
-      expect(sent()).toHaveLength(0)
+      const move = button('Move ship')
+      expect(move.disabled).toBe(true)
+      move.disabled = false
+      await fireEvent.click(move)
+      expect(sent().filter((message) => message.type === 'course')).toHaveLength(0)
     })
 
     it('is a guard, not an animation: it applies with reduced motion as well', async () => {
@@ -324,7 +324,7 @@ describe('answering', () => {
 
   it('a decision without a control of its own is answered through the list of options', async () => {
     const view = withDecision(gameCourse.view, {
-      kind: 'spend_defense_token', prompt: 'spend a defense token',
+      kind: 'a_kind_of_tomorrow', prompt: 'choose a thing',
       options: [option(0, 'evade'), option(1, 'brace'), option(2, 'done', { kind: 'done' })],
     })
     await table(view)
@@ -332,22 +332,38 @@ describe('answering', () => {
     expect(sent()).toEqual([{ type: 'answer', option: 1, answered: view.answered }])
   })
 
-  it('a course can be answered straight ahead with a course message (until the maneuver tool is built)', async () => {
+  it('a course is set on the maneuver tool, previewed by the server, and answered with a course message', async () => {
     await table(gameCourse.view)
     const limits = gameCourse.view.course!
-    await press(/Straight ahead at speed/)
-    expect(sent()).toEqual([
-      { type: 'course', clicks: limits.max_clicks.map(() => 0), side: limits.sides[0], answered: gameCourse.view.answered },
-    ])
+    // The tool asks where it goes as it comes up (the lockout has passed: so has the preview's wait).
+    expect(sent()).toEqual([{ type: 'preview', clicks: limits.max_clicks.map(() => 0), side: limits.sides[0] }])
+    await press('Joint 3: one click more to the left')
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    expect(sent().at(-1)).toEqual({ type: 'preview', clicks: [0, 0, 1], side: limits.sides[0] })
+    // Each answer is drawn on the table: the tool's segments and where the ship ends, as a ghost.
+    FakeSocket.last.receive({ type: 'preview', result: previewLegal.result })
+    FakeSocket.last.receive({ type: 'preview', result: previewLegal.result })
+    await settle()
+    expect(document.querySelectorAll('[data-course="preview"] [data-course-tool]')).toHaveLength(previewLegal.result.tool.length)
+    expect(document.querySelector('[data-course-planned]')!.getAttribute('points')).toBe(previewLegal.result.planned!.map(([x, y]) => `${x},${y}`).join(' '))
+    expect(document.querySelector('[data-course="preview"] .ghost')).not.toBeNull()
+    await press('Move ship')
+    expect(sent().at(-1)).toEqual({ type: 'course', clicks: [0, 0, 1], side: limits.sides[0], answered: gameCourse.view.answered })
   })
 
-  it('and by any course the engine offers', async () => {
+  it('a course the server will not allow is drawn as such, says why, and cannot be sent', async () => {
     await table(gameCourse.view)
-    const options = pendingOf(gameCourse.view).options!
-    const offered = within(decisionArea()!).getAllByRole('button').filter((one) => /Joint|Straight ahead \(/.test(one.textContent!))
-    expect(offered).toHaveLength(options.length)
-    await fireEvent.click(offered[3])
-    expect(sent()).toEqual([{ type: 'answer', option: options[3].index, answered: gameCourse.view.answered }])
+    FakeSocket.last.receive({ type: 'preview', result: previewIllegal.result })
+    await settle()
+    expect(document.querySelector('[data-course="refused"]')).not.toBeNull()
+    expect(within(decisionArea()!).getByText(previewIllegal.result.reason!)).toBeTruthy()
+    expect(button('Move ship').disabled).toBe(true)
+  })
+
+  it('sends no preview while not connected', async () => {
+    await table(gameCourse.view, { open: false })
+    await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
+    expect(sent()).toHaveLength(0)
   })
 
   it('does not answer while not connected, and says so', async () => {
@@ -738,6 +754,78 @@ describe('what a decision points at', () => {
     ])
     await fireEvent.click(buttons[1])
     expect(sent()).toEqual([{ type: 'answer', option: 8, answered: twice.answered }])
+  })
+})
+
+describe('the table as a control, and what is drawn on it', () => {
+  const shipToken = (view: GameView, uid: number) => shipsOnTable()[view.scene.ships.filter((ship) => !ship.destroyed).findIndex((ship) => ship.uid === uid)]
+
+  it('a click on a ship that is one of the options answers with that option, as its button does', async () => {
+    const view = gameAttackTarget.view // the real server's: you (Ada) choose between Grace's ships 2 and 4
+    await table(view, { lobby: lobbyOf(0) })
+    const offered = pendingOf(view).options!.find((one) => one.kind === 'ship' && one.ship === 4)!
+    await fireEvent.click(shipToken(view, 4))
+    expect(sent()).toEqual([{ type: 'answer', option: offered.index, answered: view.answered }])
+    expect(selectedTab().id).toBe('ship-tab-4')
+  })
+
+  it('a click on a ship that is not an option only chooses it; nothing is answered during the lockout either', async () => {
+    const view = gameAttackTarget.view
+    await table(view, { lobby: lobbyOf(0), ready: false })
+    await fireEvent.click(shipToken(view, 2)) // an option, but the control has only just come up
+    await fireEvent.click(shipToken(view, 1)) // your own ship: not an option
+    expect(sent()).toHaveLength(0)
+    expect(selectedTab().id).toBe('ship-tab-1')
+    expect(screen.getByText(TEXT.pickOnTable)).toBeTruthy()
+  })
+
+  it('while choosing an attack, the range bands of the attacking hull zone are drawn and named', async () => {
+    const view = gameAttackTarget.view // ship 0 attacks from its front
+    await table(view, { lobby: lobbyOf(0) })
+    const zone = document.querySelector('[data-range-ship="0"] [data-range-zone]')!
+    expect(zone.getAttribute('data-range-zone')).toBe('front')
+    const ruler = view.scene.measures.range_ruler
+    expect([...zone.querySelectorAll('[data-range-band]')].map((band) => [band.getAttribute('data-range-band'), Number(band.getAttribute('stroke-width'))])).toEqual([
+      ['long', 2 * ruler.long_mm], ['medium', 2 * ruler.medium_mm], ['close', 2 * ruler.close_mm],
+    ])
+    expect([...document.querySelectorAll('[data-range-label]')].map((label) => label.textContent!.trim())).toEqual(['close', 'medium', 'long'])
+    expect(document.querySelector('[data-range-words]')!.textContent).toContain('Range from Victory II-class Star Destroyer 1, front')
+    await press('Range')
+    expect(document.querySelector('[data-range-zone]')).toBeNull()
+    expect(document.querySelector('[data-range-label]')).toBeNull()
+  })
+
+  it('draws no range bands for a decision that is not about choosing an attack', async () => {
+    await table(gameDecision.view)
+    expect(document.querySelector('[data-range-zone]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Range' })).toBeNull()
+  })
+
+  it('draws the last course moved, faintly, until switched off', async () => {
+    const view = gameAttack.view
+    const trace = view.scene.trace!
+    await table(view, { lobby: lobbyOf(0) })
+    const drawn = document.querySelector('[data-course="trace"]')!
+    expect(drawn.querySelectorAll('[data-course-tool]')).toHaveLength(trace.tool.length)
+    expect(drawn.querySelector('[data-course-start]')!.getAttribute('points')).toBe(trace.start.map(([x, y]) => `${x},${y}`).join(' '))
+    expect(document.querySelector('[data-trace-words]')!.textContent).toContain(`Last move: ${view.scene.ships.find((ship) => ship.uid === trace.ship)!.title}`)
+    await press('Last move')
+    expect(document.querySelector('[data-course="trace"]')).toBeNull()
+  })
+
+  it('a speed is set on the speed dial', async () => {
+    const view = gameSpeed.view
+    await table(view, { lobby: lobbyOf(0) })
+    await press('Faster')
+    await press('Set speed 2')
+    expect(sent()).toEqual([{ type: 'answer', option: pendingOf(view).options!.find((one) => one.kind === 'speed' && one.speed === 2)!.index, answered: view.answered }])
+  })
+
+  it('the defender spends a token on the token itself', async () => {
+    const view = gameDefenseToken.view
+    await table(view, { lobby: lobbyOf(1) })
+    await press('Spend the brace token (2)')
+    expect(sent()).toEqual([{ type: 'answer', option: pendingOf(view).options![1].index, answered: view.answered }])
   })
 })
 
