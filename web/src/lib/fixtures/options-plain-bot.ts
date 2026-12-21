@@ -1,0 +1,44 @@
+// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:
+//   ARMADA_WRITE_FIXTURES=1 .venv/bin/pytest -q tests/web/test_fixtures.py
+import type { Options } from '../types'
+
+const fixture: Options = {
+  "rulesets": [
+    {"id": "amg-1.6.0", "title": "Rules Reference 1.6.0 with Errata 5.5"},
+    {"id": "tournament-2025", "title": "Tournament Regulations v4.0 over Rules Reference 1.6.0"}
+  ],
+  "default_ruleset": "amg-1.6.0",
+  "factions": {
+    "amg-1.6.0": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}],
+    "tournament-2025": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}]
+  },
+  "defaults": {"points": 400, "play_area": "standard", "bot": "random", "bot_style": null},
+  "points": {"presets": [180, 400, 500], "min": 100, "max": 1000},
+  "play_areas": {
+    "presets": [
+      {"name": "core", "label": "Core set", "width_in": 36.0, "length_in": 36.0},
+      {"name": "standard", "label": "Standard", "width_in": 72.0, "length_in": 36.0}
+    ],
+    "custom": {"min_in": 36, "max_in": 72}
+  },
+  "bots": [
+    {"name": "random", "label": "Random", "styles": []},
+    {"name": "habit", "label": "Habit", "styles": []},
+    {
+      "name": "beginner",
+      "label": "Beginner",
+      "styles": [
+        {"name": "beginner@hyperpassive", "style": "hyperpassive", "label": "Hyperpassive"},
+        {"name": "beginner@passive", "style": "passive", "label": "Passive"},
+        {"name": "beginner@neutral", "style": "neutral", "label": "Neutral"},
+        {"name": "beginner@aggressive", "style": "aggressive", "label": "Aggressive"},
+        {"name": "beginner@hyperaggressive", "style": "hyperaggressive", "label": "Hyperaggressive"}
+      ]
+    }
+  ],
+  "name_max_chars": 24,
+  "passcode_length": 6,
+  "passcode_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+}
+
+export default fixture

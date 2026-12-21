@@ -3,7 +3,8 @@
 Pure model, no networking. ``start_setup`` makes the table, ``place`` and ``auto_place`` each put one ship
 down for the player whose turn it is, and ``to_scenario`` turns the finished table into the engine's
 ``Scenario``. Players alternate from the first player; a player with no ships left is skipped, and a
-player's ships go down in fleet order. Every refusal is a ``LobbyError`` whose text a player can read.
+player's ships go down in fleet order. Every refusal is a ``LobbyError`` whose text is a whole sentence a
+player can read: the page shows it as it is.
 """
 
 from __future__ import annotations
@@ -21,10 +22,25 @@ from armada.geometry.primitives import Polygon, Pose
 from armada.geometry.shapes import Obstacle, PlacedShip, ShipShape
 from armada.scenarios.random_scenario import place_obstacles, random_ship_placement
 from armada.scenarios.scenario import PLAYERS, Scenario, ShipPlacement
-from armada.view.scene import obstacle_shape, poly  # the page's one encoding of shapes, shared with the game scene
+# The page's one encoding of shapes, shared with the game scene.
+from armada.view.scene import obstacle_shape, poly, ship_geometry
 from armada.web.config import WebConfig
 from armada.web.fleets import catalog
 from armada.web.lobby import LobbyError
+
+# The refusals, each a whole sentence; the braces are filled in where it is raised.
+EVERY_SHIP_PLACED = "Every ship is already placed."
+NOT_YOUR_TURN = "It is not your turn to place a ship."
+NOT_A_NUMBER = "The ship's {what} must be a number."
+NOT_A_SHIP = "{card!r} is not a ship that can be placed."
+OBSTACLES_DO_NOT_FIT = "The obstacles do not fit on this table; choose a larger one."
+SPEED_NOT_ON_CHART = "That speed is not on {name}'s speed chart."
+OFF_THE_TABLE = "That is off the table."
+OUTSIDE_ZONE = "That is outside your deployment zone."
+OVERLAPS = "That overlaps {what}."
+NO_ROOM_LEFT = "There is no room left in your deployment zone for {name}."
+
+OWN_FRAME = Pose(0.0, 0.0, 0.0)  # the pose at which a ship's shapes on the table are its shapes in its own frame
 
 Fleets = tuple[tuple[str, ...], tuple[str, ...]]  # each player's ship card ids, in the order they are placed
 Placed = tuple[tuple[ShipPlacement, ...], tuple[ShipPlacement, ...]]  # each player's ships on the table so far
@@ -58,7 +74,13 @@ class SetupState:
         return None if player is None else (player, len(self.placed[player]))
 
     def to_json(self) -> dict[str, Any]:
-        """The table for the page. Nothing here is hidden: both players watch the same setup."""
+        """The table for the page. Nothing here is hidden: both players watch the same setup.
+
+        Each placed ship carries ``base``, ``zones``, ``arcs`` and ``targeting`` exactly as the game scene sends
+        them (``ship_geometry``), in table coordinates. ``next.local`` is the same four for the ship to place
+        next, in the ship's own frame: millimetres, origin at the centre of its base, +x toward its front, +y
+        to its left. A point of it is on the table, for a ship at ``(x, y)`` heading ``h`` (anticlockwise from
+        +x), at ``(x + px cos h - py sin h, y + px sin h + py cos h)``: turn by the heading, then move."""
         m = load_measurements()
         pa = self.play_area
         nxt = self.next_card
@@ -68,7 +90,7 @@ class SetupState:
             "obstacles": [obstacle_shape(o) for o in _placed_obstacles(self)],
             "ships": [{"card_id": p.card_id, "name": load_ship_card(p.card_id).name, "owner": owner,
                        "x": p.pose.x, "y": p.pose.y, "heading_deg": math.degrees(p.pose.heading), "speed": p.speed,
-                       "base": poly(_placed_ship(p, m).base)}
+                       **ship_geometry(_placed_ship(p, m))}
                       for owner, fleet in enumerate(self.placed) for p in fleet],
             "first_player": self.first_player,
             "to_place": self.to_place,
@@ -109,11 +131,14 @@ def _zone(pa: PlayArea, player: int, m: Measurements) -> Polygon:
 
 
 def _next_json(card_id: str, nxt: tuple[int, int], m: Measurements) -> dict[str, Any]:
-    """What the page needs to draw the next ship's ghost and offer its speeds."""
+    """What the page needs to draw the next ship's ghost at any pose and offer its speeds; ``local`` is its
+    shapes in its own frame (see ``SetupState.to_json``): the ship as it stands at the origin, heading along +x."""
     card, size = load_ship_card(card_id), load_ship_geometry(card_id).base_size
     base = m.bases[size]
+    own_frame = PlacedShip(ShipShape.build(load_ship_geometry(card_id), m), OWN_FRAME)
     return {"player": nxt[0], "index": nxt[1], "card_id": card_id, "name": card.name, "base_size": size,
-            "base_mm": {"width_mm": base.width_mm, "length_mm": base.length_mm}, "speeds": sorted(card.speed_chart)}
+            "base_mm": {"width_mm": base.width_mm, "length_mm": base.length_mm}, "speeds": sorted(card.speed_chart),
+            "local": ship_geometry(own_frame)}
 
 
 def _placed_obstacles(state: SetupState) -> list[Obstacle]:
@@ -146,15 +171,15 @@ def _card_to_place(state: SetupState, player: int) -> str:
     """The card ``player`` places now; ``LobbyError`` when it is not their turn."""
     nxt = state.next_card
     if nxt is None:
-        raise LobbyError("every ship is already placed")
+        raise LobbyError(EVERY_SHIP_PLACED)
     if nxt[0] != player:
-        raise LobbyError("it is not your turn to place a ship")
+        raise LobbyError(NOT_YOUR_TURN)
     return state.fleets[player][nxt[1]]
 
 
 def _number(value: object, what: str) -> float:
     """A finite number from a browser's message."""
-    refusal = LobbyError(f"the ship's {what} must be a number")
+    refusal = LobbyError(NOT_A_NUMBER.format(what=what))
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise refusal
     try:
@@ -180,7 +205,7 @@ def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str
     for fleet in fleets:
         for card_id in fleet:
             if card_id not in ships:
-                raise LobbyError(f"{card_id} is not a ship that can be placed")
+                raise LobbyError(NOT_A_SHIP.format(card=card_id))
     unknown = sorted(set(cfg.obstacle_kinds) - set(load_obstacles()))
     if unknown:
         raise ValueError(f"unknown obstacle kinds in the web settings: {', '.join(unknown)}")
@@ -188,7 +213,7 @@ def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str
         _, obstacles = place_obstacles(cfg.obstacle_kinds, play_area, random.Random(f"{seed}:setup"),
                                        load_measurements())
     except ValueError:  # every kind exists, so this is ``place_obstacles`` finding no legal place
-        raise LobbyError("the obstacles do not fit on this table; choose a larger one") from None
+        raise LobbyError(OBSTACLES_DO_NOT_FIT) from None
     first = random.Random(f"{seed}:first").randrange(PLAYERS)
     return SetupState(ruleset, play_area, obstacles, (tuple(fleets[0]), tuple(fleets[1])), ((), ()), first)
 
@@ -203,16 +228,16 @@ def place(state: SetupState, player: int, x: object, y: object, heading_deg: obj
     pose = Pose(_number(x, "x position"), _number(y, "y position"), math.radians(_number(heading_deg, "heading")))
     card = load_ship_card(card_id)
     if type(speed) is not int or speed not in card.speed_chart:
-        raise LobbyError(f"that speed is not on {card.name}'s speed chart")
+        raise LobbyError(SPEED_NOT_ON_CHART.format(name=card.name))
     placement = ShipPlacement(card_id, pose, speed)
     ship = _placed_ship(placement, m)
     if not inside_play_area(ship, state.play_area, m.epsilon_mm):
-        raise LobbyError("that is off the table")
+        raise LobbyError(OFF_THE_TABLE)
     if not in_deployment_zone(ship, state.play_area, player, m):
-        raise LobbyError("that is outside your deployment zone")
+        raise LobbyError(OUTSIDE_ZONE)
     for label, other in _taken(state, m):
         if components_overlap(ship, other, m.epsilon_mm):
-            raise LobbyError(f"that overlaps {label}")
+            raise LobbyError(OVERLAPS.format(what=label))
     return _with_ship(state, player, placement)
 
 
@@ -230,7 +255,7 @@ def auto_place(state: SetupState, player: int, seed: int) -> SetupState:
         placement, _ = random_ship_placement(card_id, player, state.play_area, rng, m, taken)
     except ValueError:
         name = load_ship_card(card_id).name
-        raise LobbyError(f"there is no room left in your deployment zone for {name}") from None
+        raise LobbyError(NO_ROOM_LEFT.format(name=name)) from None
     return _with_ship(state, player, placement)
 
 

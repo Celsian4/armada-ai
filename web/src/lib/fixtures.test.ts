@@ -18,27 +18,43 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['lobbyOpen', fixtures.lobbyOpen, (c) => c.lobby, fixtures.lobbyOpen.lobby],
   ['lobbyFleets', fixtures.lobbyFleets, (c) => c.lobby, fixtures.lobbyFleets.lobby],
   ['lobbyWithBot', fixtures.lobbyWithBot, (c) => c.lobby, fixtures.lobbyWithBot.lobby],
+  ['lobbySetup', fixtures.lobbySetup, (c) => c.lobby, fixtures.lobbySetup.lobby],
+  ['lobbyPlaying', fixtures.lobbyPlaying, (c) => c.lobby, fixtures.lobbyPlaying.lobby],
+  ['lobbyFinished', fixtures.lobbyFinished, (c) => c.lobby, fixtures.lobbyFinished.lobby],
+  ['lobbyEndedByUpdate', fixtures.lobbyEndedByUpdate, (c) => c.lobby, fixtures.lobbyEndedByUpdate.lobby],
   ['setup', fixtures.setup, (c) => c.setup, fixtures.setup.setup],
+  ['setupDone', fixtures.setupDone, (c) => c.setup, fixtures.setupDone.setup],
   ['gameDecision', fixtures.gameDecision, (c) => c.game, fixtures.gameDecision.view],
+  ['gameFleetDecision', fixtures.gameFleetDecision, (c) => c.game, fixtures.gameFleetDecision.view],
+  ['gameDialRevealed', fixtures.gameDialRevealed, (c) => c.game, fixtures.gameDialRevealed.view],
+  ['gameFaceup', fixtures.gameFaceup, (c) => c.game, fixtures.gameFaceup.view],
   ['gameHidden', fixtures.gameHidden, (c) => c.game, fixtures.gameHidden.view],
   ['gameCourse', fixtures.gameCourse, (c) => c.game, fixtures.gameCourse.view],
   ['gameOpponent', fixtures.gameOpponent, (c) => c.game, fixtures.gameOpponent.view],
   ['gameOver', fixtures.gameOver, (c) => c.game, fixtures.gameOver.view],
   ['previewLegal', fixtures.previewLegal, (c) => c.preview, fixtures.previewLegal.result],
   ['previewIllegal', fixtures.previewIllegal, (c) => c.preview, fixtures.previewIllegal.result],
+  ['previewUndrawable', fixtures.previewUndrawable, (c) => c.preview, fixtures.previewUndrawable.result],
   ['thinking', fixtures.thinking, (c) => c.thinking, fixtures.thinking.player],
   ['error', fixtures.error, (c) => c.lastError, fixtures.error.message],
   ['ended', fixtures.ended, (c) => c.ended, fixtures.ended.message],
+  ['endedByUpdate', fixtures.endedByUpdate, (c) => c.ended, fixtures.endedByUpdate.message],
   ['summary', fixtures.summary, (c) => c.summary, fixtures.summary.summary],
 ]
-const HTTP: { options: Options; catalog: Catalog } = { options: fixtures.options, catalog: fixtures.catalog }
+const HTTP: { options: Options; optionsPlainBot: Options; catalog: Catalog } = {
+  options: fixtures.options,
+  optionsPlainBot: fixtures.optionsPlainBot,
+  catalog: fixtures.catalog,
+}
+/** Examples that are everything one connection was sent, in order. */
+const SEQUENCES: { finishedUnreplayable: ServerMessage[] } = { finishedUnreplayable: fixtures.finishedUnreplayable }
 
 beforeEach(installFakeSocket)
 afterEach(removeFakeSocket)
 
 describe('what the real server sends', () => {
   it('every example is used here', () => {
-    const used = [...MESSAGES.map(([name]) => name), ...Object.keys(HTTP)]
+    const used = [...MESSAGES.map(([name]) => name), ...Object.keys(HTTP), ...Object.keys(SEQUENCES)]
     expect(used.sort()).toEqual(Object.keys(fixtures).sort())
   })
 
@@ -85,6 +101,22 @@ describe('what the real server sends', () => {
     expect(gameHidden.view.scene.ships.some((ship) => ship.dials === null)).toBe(true)
     expect(gameOver.view.scene).toMatchObject({ game_over: true, pending: null })
     expect(gameOver.view.scene.result).not.toBeNull()
+    // A decision about one ship names it; one about which ship to take names none.
+    expect(pending(gameDecision).ship).not.toBeNull()
+    expect(pending(fixtures.gameFleetDecision)).toMatchObject({ player: fixtures.gameFleetDecision.view.you, ship: null })
+    expect(fixtures.gameDialRevealed.view.scene.ships.some((ship) => ship.revealed_dial !== null)).toBe(true)
+    expect(fixtures.gameFaceup.view.scene.ships.some((ship) => ship.faceup.length > 0)).toBe(true)
+
+    expect(fixtures.lobbySetup.lobby.stage).toBe('setup')
+    expect(fixtures.lobbyPlaying.lobby.stage).toBe('playing')
+    expect(fixtures.lobbyFinished.lobby.stage).toBe('finished')
+    expect(fixtures.lobbyEndedByUpdate.lobby.stage).toBe('ended_by_update')
+    expect(screenFor(fixtures.lobbyEndedByUpdate.lobby, fixtures.endedByUpdate.message)).toBe('ended')
+    expect(fixtures.lobbyFinished.lobby.seats.every((seat) => 'fleet' in seat)).toBe(true) // fleets are open once play begins
+    expect(fixtures.lobbyOpen.lobby.seats.map((seat) => seat.host)).toEqual([true, false])
+    expect(fixtures.setup.setup.next?.local.zones.length).toBe(fixtures.setup.setup.ships[0].zones.length)
+    expect(fixtures.setupDone.setup).toMatchObject({ done: true, to_place: null, next: null })
+    expect(fixtures.previewUndrawable.result).toMatchObject({ legal: false, planned: null, tool: [], actual: null })
 
     expect(fixtures.previewLegal.result).toMatchObject({ legal: true, reason: null })
     expect(fixtures.previewLegal.result.actual?.base.length).toBeGreaterThan(0)
@@ -101,5 +133,19 @@ describe('what the real server sends', () => {
     const bot = options.bots.find((b) => b.name === options.defaults.bot)
     expect(bot?.styles.map((s) => s.style)).toContain(options.defaults.bot_style)
     expect(catalog.cards.map((card) => card.id)).toEqual(expect.arrayContaining(fixtures.lobbyFleets.lobby.seats[0].fleet ?? []))
+    // A default bot without play styles: there is no style to start from.
+    const plain = HTTP.optionsPlainBot
+    expect(plain.defaults.bot_style).toBeNull()
+    expect(plain.bots.find((b) => b.name === plain.defaults.bot)?.styles).toEqual([])
+  })
+
+  it('a finished game that can no longer be replayed comes as its lobby and summary, with no game', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    expect(SEQUENCES.finishedUnreplayable.map((message) => message.type)).toEqual(['lobby', 'summary'])
+    for (const message of SEQUENCES.finishedUnreplayable) FakeSocket.last.receive(JSON.stringify(message))
+    expect(get(connection.lobby)?.stage).toBe('finished')
+    expect(get(connection.summary)?.finished).toBe(true)
+    expect(get(connection.game)).toBeNull()
   })
 })

@@ -562,6 +562,26 @@ def test_a_socket_address_loses_its_whole_query_however_the_key_is_spelled():
     assert other.getMessage() == '"GET /api/options?x=1"'  # only a socket's address is touched
 
 
+def test_a_quote_in_a_socket_query_does_not_end_the_hidden_part():
+    """A browser may put a quote in the query; the server still reads the token that follows it."""
+    spelled = "".join(f"%{ord(c):02x}" for c in TOKEN_PARAM[:1]) + TOKEN_PARAM[1:]
+    for quote in ("'", '"'):
+        for address in (f"{SOCKET_PATH}?a={quote}&{spelled}=s3cr-et_x", f"{SOCKET_PATH}?{quote}{spelled}=s3cr-et_x",
+                        f"/x?a=1{quote}{SOCKET_PATH}?{spelled}=s3cr-et_x"):
+            for message, args in (('%s - "WebSocket %s" [accepted]', ("127.0.0.1:5", address)),
+                                  (f'127.0.0.1:5 - "WebSocket {address}" [accepted]', ()),
+                                  (f"a socket at {address} failed", ())):
+                record = logging.LogRecord("uvicorn.error", logging.INFO, __file__, 1, message, args, None)
+                HideTokens().filter(record)
+                line = record.getMessage()
+                assert "s3cr-et_x" not in line and f"?{HIDDEN}" in line, line
+                assert not args or line.endswith(f'?{HIDDEN}" [accepted]'), line  # the line's own quote stays
+    whole = logging.LogRecord("uvicorn.error", logging.INFO, __file__, 1,
+                              f'x - "WebSocket {SOCKET_PATH}?a=\'&b=s3cr-et_x" [accepted]', (), None)
+    HideTokens().filter(whole)
+    assert whole.getMessage() == f'x - "WebSocket {SOCKET_PATH}?{HIDDEN}" [accepted]'  # up to the blank, quote kept
+
+
 def test_the_apps_own_log_is_written_like_the_servers_and_without_tokens():
     """``armada.web`` loggers: INFO is written, with the server's formatter, by a handler that hides tokens."""
     config = log_config()

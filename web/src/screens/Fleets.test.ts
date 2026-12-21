@@ -18,7 +18,7 @@ const CORVETTE = of(REBELS)[0]
 const LIMIT = DESTROYER.points * 2 + 1
 
 const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): LobbySeat => ({
-  taken: true, name, is_you: isYou, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
+  taken: true, name, is_you: isYou, host: false, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
   ...(isYou ? { fleet: [] } : {}),
   ...more,
 })

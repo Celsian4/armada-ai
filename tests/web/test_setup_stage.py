@@ -14,11 +14,14 @@ from armada.engine.setup import new_game
 from armada.geometry.overlap import components_overlap, in_deployment_zone, in_setup_area, inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import Obstacle, PlacedShip, ShipShape
-from armada.scenarios.scenario import PLAYERS, Scenario, scenario_from_text, scenario_to_toml
+from armada.scenarios.scenario import PLAYERS, Scenario, ShipPlacement, scenario_from_text, scenario_to_toml
+from armada.view.scene import game_scene, ship_geometry
 from armada.web.config import load_web_config
 from armada.web.fleets import catalog
 from armada.web.lobby import LobbyError
+from armada.web import setup_stage
 from armada.web.setup_stage import SetupState, auto_place, place, start_setup, to_scenario
+from tests.web.sentences import is_sentence
 
 M = load_measurements()
 SEED = 11
@@ -110,7 +113,7 @@ def test_obstacles_legal_and_seeded(cfg, pa):
 
 def test_obstacles_that_do_not_fit_are_refused(cfg):
     tiny = PlayArea.custom(ZONE_DEPTH, ZONE_DEPTH)  # nowhere on it is far enough from the edges for an obstacle
-    with pytest.raises(LobbyError, match="obstacles do not fit"):
+    with pytest.raises(LobbyError, match="The obstacles do not fit on this table; choose a larger one\\.$"):
         _start(cfg, tiny)
 
 
@@ -122,7 +125,7 @@ def test_unknown_obstacle_kind_is_a_config_error_not_a_player_message(cfg, pa):
 
 
 def test_unknown_ship_refused(cfg, pa):
-    with pytest.raises(LobbyError, match="not a ship"):
+    with pytest.raises(LobbyError, match="^'no-such-ship' is not a ship that can be placed\\.$"):
         _start(cfg, pa, fleets=((SMALL,), ("no-such-ship",)))
 
 
@@ -142,12 +145,12 @@ def test_not_your_turn_refused(cfg, pa):
     state = _start(cfg, pa)
     other = 1 - state.first_player
     x, y = _free_spot(state, other)
-    with pytest.raises(LobbyError, match="not your turn"):
+    with pytest.raises(LobbyError, match="^It is not your turn to place a ship\\.$"):
         place(state, other, x, y, _facing_deg(other), _speed(state.fleets[other][0]))
-    with pytest.raises(LobbyError, match="not your turn"):
+    with pytest.raises(LobbyError, match="^It is not your turn to place a ship\\.$"):
         auto_place(state, other, SEED)
     done = _place_all(state)
-    with pytest.raises(LobbyError, match="already placed"):
+    with pytest.raises(LobbyError, match="^Every ship is already placed\\.$"):
         place(done, other, x, y, _facing_deg(other), _speed(state.fleets[other][0]))
 
 
@@ -166,13 +169,13 @@ def test_place_outside_zone_refused(cfg, pa):
     player = state.to_place
     speed = _speed(state.fleets[player][0])
     x, y = _free_spot(state, player)
-    with pytest.raises(LobbyError, match="outside your deployment zone"):
+    with pytest.raises(LobbyError, match="^That is outside your deployment zone\\.$"):
         place(state, player, x, pa.depth_mm / 2, _facing_deg(player), speed)
-    with pytest.raises(LobbyError, match="outside your deployment zone"):  # the opponent's zone
+    with pytest.raises(LobbyError, match="^That is outside your deployment zone\\.$"):  # the opponent's zone
         place(state, player, x, pa.depth_mm - y, _facing_deg(player), speed)
-    with pytest.raises(LobbyError, match="off the table"):
+    with pytest.raises(LobbyError, match="^That is off the table\\.$"):
         place(state, player, x, 0.0 if player == 0 else pa.depth_mm, _facing_deg(player), speed)
-    with pytest.raises(LobbyError, match="off the table"):
+    with pytest.raises(LobbyError, match="^That is off the table\\.$"):
         place(state, player, -pa.width_mm, y, _facing_deg(player), speed)
     assert place(state, player, x, y, _facing_deg(player), speed).placed[player][0].pose == Pose(
         x, y, math.radians(_facing_deg(player)))
@@ -185,7 +188,7 @@ def test_overlap_refused(cfg, pa):
     state = _place_next(state)
     state = _place_next(state)
     name = load_ship_card(SMALL).name
-    with pytest.raises(LobbyError, match=f"overlaps {name}"):
+    with pytest.raises(LobbyError, match=f"^That overlaps {name}\\.$"):
         place(state, first, x, y, _facing_deg(first), _speed(SMALL))
 
 
@@ -196,7 +199,7 @@ def test_overlapping_an_obstacle_refused(cfg, pa):
     x, y = _free_spot(state, player)
     kind = cfg.obstacle_kinds[0]
     blocked = replace(state, obstacles=((kind, Pose(x, y, 0.0)),))
-    with pytest.raises(LobbyError, match="overlaps the " + kind.replace("_", " ")):
+    with pytest.raises(LobbyError, match="^That overlaps the " + kind.replace("_", " ") + "\\.$"):
         place(blocked, player, x, y, _facing_deg(player), _speed(state.fleets[player][0]))
 
 
@@ -206,7 +209,7 @@ def test_bad_speed_refused(cfg, pa):
     x, y = _free_spot(state, player)
     chart = load_ship_card(state.fleets[player][0]).speed_chart
     for speed in (max(chart) + 1, -1, 1.5, "2", None, True):
-        with pytest.raises(LobbyError, match="speed"):
+        with pytest.raises(LobbyError, match="^That speed is not on .+'s speed chart\\.$"):
             place(state, player, x, y, _facing_deg(player), speed)
 
 
@@ -218,7 +221,7 @@ def test_bad_numbers_refused(cfg, pa, bad):
     x, y = _free_spot(state, player)
     speed = _speed(state.fleets[player][0])
     for args in ((bad, y, _facing_deg(player)), (x, bad, _facing_deg(player)), (x, y, bad)):
-        with pytest.raises(LobbyError, match="must be a number"):
+        with pytest.raises(LobbyError, match="^The ship's .+ must be a number\\.$"):
             place(state, player, *args, speed)
 
 
@@ -250,7 +253,7 @@ def test_auto_place_with_no_room_left(cfg, pa):
     with pytest.raises(LobbyError) as refusal:
         while state.to_place is not None:
             state = auto_place(state, state.to_place, SEED)
-    assert str(refusal.value) == f"there is no room left in your deployment zone for {name}"
+    assert str(refusal.value) == f"There is no room left in your deployment zone for {name}."
     assert state.to_place == 0 and 0 < len(state.placed[0]) < too_many
 
 
@@ -322,3 +325,79 @@ def test_new_game_starts(cfg, pa):
     assert game.current() is not None
     assert (game.state.round, game.state.phase) == (1, "command")
     assert game.state.first_player == state.first_player
+
+
+def test_every_refusal_is_a_whole_sentence(cfg, pa):
+    """The page shows a refusal as it is: no capital or full stop is added there."""
+    templates = {name: value for name, value in vars(setup_stage).items() if name.isupper() and isinstance(value, str)}
+    filled = {name: text.format(what="x position", card="a-card", name="A Ship") for name, text in templates.items()}
+    assert len(filled) >= 10 and all(is_sentence(text) for text in filled.values()), filled
+    state = _start(cfg, pa)
+    player = state.to_place
+    x, y = _free_spot(state, player)
+    card = state.fleets[player][0]
+    speed = _speed(card)
+    refused = [
+        lambda: place(state, 1 - player, x, y, 0.0, speed),  # not their turn
+        lambda: place(state, player, "x", y, 0.0, speed),  # not a number
+        lambda: place(state, player, x, y, 0.0, None),  # not a speed
+        lambda: place(state, player, -pa.width_mm, y, 0.0, speed),  # off the table
+        lambda: place(state, player, x, pa.depth_mm / 2, 0.0, speed),  # outside the zone
+        lambda: _start(cfg, pa, fleets=((SMALL,), ("no-such-ship",))),
+        lambda: place(_place_all(state), player, x, y, 0.0, speed),  # nothing left to place
+    ]
+    for attempt in refused:
+        with pytest.raises(LobbyError) as refusal:
+            attempt()
+        assert is_sentence(str(refusal.value)), str(refusal.value)
+
+
+GEOMETRY = ("base", "zones", "arcs", "targeting")  # what a ship's token is drawn from, in setup as in the game
+
+
+def test_placed_ships_carry_the_geometry_the_game_scene_sends(cfg, pa):
+    """A setup token is drawn from the same shapes as the game's: the page needs no second way of drawing."""
+    state = _start(cfg, pa)
+    while state.to_place is not None:
+        state = auto_place(state, state.to_place, SEED)
+    shown = json.loads(json.dumps(state.to_json()))["ships"]
+    scene = json.loads(json.dumps(game_scene(new_game(cfg.default_ruleset, to_scenario(state), SEED), 0)))
+    assert len(shown) == len(scene["ships"]) == sum(len(fleet) for fleet in state.fleets)
+    for ship, in_game in zip(shown, scene["ships"]):
+        assert (ship["card_id"], ship["owner"]) == (in_game["card_id"], in_game["owner"])
+        assert {key: ship[key] for key in GEOMETRY} == {key: in_game[key] for key in GEOMETRY}
+        assert sorted(zone for zone, _ in ship["zones"]) == ["front", "left", "rear", "right"]
+        assert len(ship["base"]) == 4
+
+
+def _moved(point: list[float], pose: Pose) -> tuple[float, float]:
+    """A point of a ship's own frame on the table, for a ship at ``pose``: turned by its heading, then moved."""
+    cos, sin = math.cos(pose.heading), math.sin(pose.heading)
+    return pose.x + cos * point[0] - sin * point[1], pose.y + sin * point[0] + cos * point[1]
+
+
+def test_next_ship_comes_with_its_shapes_in_its_own_frame(cfg, pa):
+    """``next.local``: origin at the base's centre, +x forward, +y to the ship's left, millimetres. Turned by a
+    heading and moved to a spot it is exactly what the server sends for the ship once it is placed there."""
+    state = _start(cfg, pa)
+    player = state.to_place
+    card_id = state.fleets[player][0]
+    local = json.loads(json.dumps(state.to_json()))["next"]["local"]
+    assert sorted(local) == sorted(GEOMETRY)
+    shape = ShipShape.build(load_ship_geometry(card_id), M)
+    assert local == json.loads(json.dumps(ship_geometry(PlacedShip(shape, Pose(0.0, 0.0, 0.0)))))
+    assert max(x for x, _ in local["base"]) == pytest.approx(shape.length_mm / 2)  # its length lies along +x
+    assert max(y for _, y in local["base"]) == pytest.approx(shape.width_mm / 2)
+    front = dict(local["zones"])["front"]
+    assert sum(x for x, _ in front) > 0  # the front hull zone is toward +x
+    assert dict(local["targeting"])["left"][1] > 0  # and the left one toward +y
+
+    pose = Pose(pa.width_mm / 3, pa.depth_mm / 2, math.radians(_facing_deg(player) + 30.0))  # nowhere special
+    there = [(ShipPlacement(card_id, pose, _speed(card_id)),) if seat == player else () for seat in range(PLAYERS)]
+    (placed,) = json.loads(json.dumps(replace(state, placed=(there[0], there[1])).to_json()))["ships"]
+    assert [_moved(p, pose) for p in local["base"]] == [pytest.approx(p) for p in placed["base"]]
+    for (zone, outline), (placed_zone, placed_outline) in zip(local["zones"], placed["zones"], strict=True):
+        assert zone == placed_zone
+        assert [_moved(p, pose) for p in outline] == [pytest.approx(p) for p in placed_outline]
+    for (zone, point), (placed_zone, placed_point) in zip(local["targeting"], placed["targeting"], strict=True):
+        assert zone == placed_zone and _moved(point, pose) == pytest.approx(placed_point)

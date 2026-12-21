@@ -489,3 +489,17 @@ def test_view_survives_a_saved_card_that_is_gone(settings, cfg, rng, rules):
     view = Lobby.from_storage(stored).to_json(host)
     assert view["seats"][HOST_SEAT]["ships"] == len(fleet)
     assert view["problems"]
+
+
+def test_every_viewer_is_told_which_seat_is_the_hosts(settings, cfg, rng, rules, bot_name):
+    """``host`` marks the seat of the player who made the game, whoever looks: the page needs no rule of its own."""
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    for viewer in (host, guest, None, "not a token"):
+        view = lobby.to_json(viewer)
+        assert [seat["host"] for seat in view["seats"]] == [index == HOST_SEAT for index in range(len(lobby.seats))]
+        assert all(type(seat["host"]) is bool for seat in view["seats"])
+        assert view["is_host"] == any(seat["host"] and seat["is_you"] for seat in view["seats"])
+    alone, token = new_lobby(settings, "Carter", cfg, rng)
+    assert [seat["host"] for seat in alone.to_json(token)["seats"]] == [True, False]  # an empty seat is nobody's
+    set_bot(alone, token, GUEST_SEAT, bot_name, rules.factions[1])
+    assert [seat["host"] for seat in alone.to_json(token)["seats"]] == [True, False]

@@ -13,7 +13,7 @@
   import { tick } from 'svelte'
 
   import RemovePlayer from '../components/RemovePlayer.svelte'
-  import { COPY_NOTE_MS, HOST_SEAT, INVITE_PARAM, TEXT } from '../config'
+  import { COPY_NOTE_MS, INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
   import { botLabel, factionName, playAreaLabel, sentenceOf } from '../lib/format'
@@ -114,13 +114,6 @@
     outbox.send({ type: 'set_bot', seat, bot: botAsked, faction: side })
   }
 
-  /**
-   * Whether a seat is the host's. The lobby message says only whether its reader is the host
-   * (`is_host`), so the host knows their own seat from the message; for a guest no field names the
-   * host's seat, and the page goes by the server's rule that the host has seat `HOST_SEAT`.
-   */
-  const isHostSeat = (seat: LobbySeat, index: number) => ($lobby?.is_host ? seat.is_you : !seat.is_you && index === HOST_SEAT)
-
   const seatName = (seat: LobbySeat) => (seat.bot === null ? seat.name : botLabel(seat.bot, options))
 </script>
 
@@ -167,7 +160,7 @@
         <li class={['seat', { open: !seat.taken, yours: seat.is_you }]}>
           <p class="who">
             <span class="muted small">Seat {index + 1}</span>
-            {#if isHostSeat(seat, index)}<span class="tag">Host</span>{/if}
+            {#if seat.host}<span class="tag">Host</span>{/if}
             {#if seat.is_you}<span class="tag">You</span>{/if}
           </p>
 

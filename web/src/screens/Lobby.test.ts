@@ -14,8 +14,8 @@ const SEAT = { passcode: 'ABC234', token: 'secret-token' }
 const FACTIONS = OPTIONS.factions[OPTIONS.default_ruleset]
 const [DRIFTER, CADET] = OPTIONS.bots
 
-const person = (name: string, isYou: boolean): LobbySeat => ({
-  taken: true, name, is_you: isYou, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
+const person = (name: string, isYou: boolean, host = false): LobbySeat => ({
+  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
 })
 const empty: LobbySeat = { ...person('', false), taken: false }
 const bot = (name: string): LobbySeat => ({ ...person(name, false), is_bot: true, bot: name, faction: FACTIONS[0].id, ready: true })
@@ -30,8 +30,8 @@ function lobbyOf(seats: LobbySeat[], isHost: boolean): LobbyState {
     problems: [],
   }
 }
-const asHost = (other: LobbySeat = empty) => lobbyOf([person('Ada', true), other], true)
-const asGuest = () => lobbyOf([person('Ada', false), person('Grace', true)], false)
+const asHost = (other: LobbySeat = empty) => lobbyOf([person('Ada', true, true), other], true)
+const asGuest = () => lobbyOf([person('Ada', false, true), person('Grace', true)], false)
 
 async function lobby(state: LobbyState, { open = true, offered = OPTIONS } = {}) {
   const requests = installFakeApi({ '/options': { status: 200, body: offered } })
@@ -173,7 +173,7 @@ describe('Lobby', () => {
   })
 
   it('a guest gets no bot or remove controls', async () => {
-    await lobby(lobbyOf([person('Ada', false), empty], false))
+    await lobby(lobbyOf([person('Ada', false, true), empty], false))
     expect(screen.queryByRole('button', { name: 'Fill with a bot' })).toBeNull()
     expect(screen.queryByRole('button', { name: /remove/i })).toBeNull()
   })
@@ -361,5 +361,19 @@ describe('Lobby: what the page says', () => {
     expect(seatItem(0).queryByText('Host')).toBeTruthy()
     expect(seatItem(1).queryByText('Host')).toBeNull()
     expect(seatItem(1).queryByText('You')).toBeTruthy()
+  })
+
+  it('the host tag goes by the server\'s `host` flag, not by which seat comes first', async () => {
+    // No server seats the host second; a made-up lobby that does shows the page has no rule of its own.
+    await lobby(lobbyOf([person('Grace', true), person('Ada', false, true)], false))
+    expect(seatItem(0).queryByText('Host')).toBeNull()
+    expect(seatItem(1).queryByText('Host')).toBeTruthy()
+  })
+
+  it('the real server\'s lobbies carry the flag: the first seat is tagged for the host and for a bot\'s opponent', async () => {
+    await lobby(lobbyWithBot.lobby)
+    expect(lobbyWithBot.lobby.seats.map((seat) => seat.host)).toEqual([true, false])
+    expect(seatItem(0).queryByText('Host')).toBeTruthy()
+    expect(seatItem(1).queryByText('Host')).toBeNull()
   })
 })

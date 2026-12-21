@@ -4,8 +4,9 @@ A room holds the true game and never hands it out to a browser. ``view(player)``
 ``game_scene(game, player)``, which reads only ``observe(game, player)``: the opponent's unrevealed dials, the
 identity of face-down damage cards and the deck order are not in it. Legality is the engine's: an answer is the
 index of an offered option, a course is looked up among the offered courses, and everything else is refused with
-a ``RoomError`` whose message is a plain sentence for the player. The values of ``answer``, ``answer_course`` and
-``preview`` come from a browser, so any value of any type is either accepted or refused with a ``RoomError``.
+a ``RoomError`` whose message is a whole sentence for the player, capital and full stop included (the page
+shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
+of any type is either accepted or refused with a ``RoomError``.
 
 The game runs with ``auto_single=False``, so its history is the record's answer list. After every answer the room
 takes the steps nobody chooses, as the display's ``Session`` does in live play: chance is sampled with the game's
@@ -45,15 +46,24 @@ from armada.seats.registry import HUMAN, make_seat
 from armada.view import moves
 from armada.view.scene import CourseEntry, game_scene
 
-GAME_OVER = "the game is over"
-ALREADY_ANSWERED = "that decision has already been answered"
-NOT_YOUR_DECISION = "it is not your decision"
-BOT_SEAT = "that seat is played by a bot"
-NO_SUCH_PLAYER = "there is no such player"
-NO_SUCH_OPTION = "that is not one of the options"
-NO_COURSE_ASKED = "no course is being asked for"
-BAD_COURSE = "a course is a list of whole numbers and a side"
-NOT_A_BOT_DECISION = "no bot has a decision to make"
+# Every refusal is a whole sentence: the page shows it as it is.
+GAME_OVER = "The game is over."
+ALREADY_ANSWERED = "That decision has already been answered."
+NOT_YOUR_DECISION = "It is not your decision."
+BOT_SEAT = "That seat is played by a bot."
+NO_SUCH_PLAYER = "There is no such player."
+NO_SUCH_OPTION = "That is not one of the options."
+NO_COURSE_ASKED = "No course is being asked for."
+BAD_COURSE = "A course is a list of whole numbers and a side."
+NOT_A_BOT_DECISION = "No bot has a decision to make."
+# Why a course is refused, by the reason ``moves.preview`` gives for it (a preview's ``reason`` stays that
+# short text, which the dev display shows too; a refused answer is a sentence).
+COURSE_REFUSALS = {
+    moves.WRONG_JOINTS: "A course needs one setting for each joint the ship's speed uses.",
+    moves.BEYOND_CHART: "That course turns further than the ship's speed chart allows.",
+    moves.TOOL_OVERLAPS: "The maneuver tool would overlap the ship's final position on this side.",
+    moves.NOT_OFFERED: "That is not a course this ship can take.",
+}
 
 SCENARIO_NAME = "the room's scenario"  # names the scenario text in errors about it
 
@@ -179,7 +189,8 @@ class GameRoom:
             raise RoomError(NO_COURSE_ASKED)
         payload = moves.course_payload(_course(clicks, side), side)
         if not any(o.payload == payload for o in decision.options):
-            raise RoomError(moves.preview(self._game, clicks, side)["reason"] or moves.NOT_OFFERED)
+            reason = moves.preview(self._game, clicks, side)["reason"]
+            raise RoomError(COURSE_REFUSALS.get(reason, COURSE_REFUSALS[moves.NOT_OFFERED]))
         self._answer(payload)
 
     def preview(self, player: int, clicks: Sequence[int], side: str | None) -> dict[str, Any]:

@@ -81,8 +81,8 @@ log = logging.getLogger(__name__)
 SECONDS_PER_MINUTE = 60.0  # unit conversion: join and create attempts are limited per minute
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
-TOO_MANY_ATTEMPTS = "too many attempts, wait a minute"
-TOO_MANY_GAMES = "too many new games, wait a minute"
+TOO_MANY_ATTEMPTS = "Too many attempts from here; wait a minute and try again."
+TOO_MANY_GAMES = "Too many new games from here; wait a minute and try again."
 NO_SUCH_GAME = "There is no game with that passcode."
 NO_SEAT = "You do not have a seat in this game; join it with the passcode."
 REMOVED = "The host removed you from this game."
@@ -347,29 +347,34 @@ class Hub:
     async def connect(self, passcode: str, token: str, send: Send) -> int:
         """Register a connection of the player holding ``token`` and send it the player's current state (the
         pending decision included). Returns the connection's id, for ``disconnect`` and ``handle``.
-        ``NotFound`` for an unknown passcode or token. If the state cannot be built, that fault is raised and the
-        connection is not registered: nothing is sent to it later."""
+        ``NotFound`` for an unknown passcode or token. If the state cannot be built or the bot cannot be started,
+        that fault is raised and the connection is not registered: nothing is sent to it, then or later.
+
+        A game found over here is finished (see ``_finish_if_over``): the players already connected are then
+        sent the new state, or, when only the summary of a finished game was missing, that summary."""
         entry = self._entry(passcode)
         self._seat(entry, token)
         async with entry.lock:
             seat = self._seat(entry, token)
+            stage, had_summary = entry.lobby.stage, entry.summary is not None
             try:
-                stage = entry.lobby.stage
                 try:
                     self._finish_if_over(entry)  # left over by a failed save: tried again for whoever comes back
                 except Exception:
                     log.exception("game %s: its end could not be saved", entry.lobby.passcode)
                 messages = self._state(entry, seat, with_lobby=True)  # before registering: it may raise
-                room = entry.room
-                if entry.lobby.stage is Stage.PLAYING and room is not None and room.bot_to_move:
-                    messages.append({"type": "thinking", "player": room.waiting_on})
-                if entry.lobby.stage is not stage:  # the game has just been finished: the others learn it too
-                    await self._publish(entry, stage_changed=True)
-                connection = next(self._connection_ids)
-                entry.connections[connection] = _Connection(seat, send)
-                await self._send(entry, connection, messages)
-            finally:
+            finally:  # before registering as well: when this fails, nothing is sent to the connection later
                 self._wake_bot(entry)
+            room = entry.room
+            if entry.lobby.stage is Stage.PLAYING and room is not None and room.bot_to_move:
+                messages.append({"type": "thinking", "player": room.waiting_on})
+            if entry.lobby.stage is not stage:  # the game has just been finished: the others learn it too
+                await self._publish(entry, stage_changed=True)
+            elif entry.summary is not None and not had_summary:  # a finished game's summary, missing until now
+                await self._send_all(entry, {"type": "summary", "summary": entry.summary})
+            connection = next(self._connection_ids)
+            entry.connections[connection] = _Connection(seat, send)
+            await self._send(entry, connection, messages)
         return connection
 
     def disconnect(self, passcode: str, connection: int) -> None:
@@ -549,8 +554,9 @@ class Hub:
     def _finish_if_over(self, entry: _Entry) -> None:
         """Finish the lobby of a game that is over: work its summary out, save that, and only then save the
         lobby as finished, so a stop in between leaves a lobby still marked as playing, which is finished here
-        the next time round. A finished lobby whose summary was never saved has it saved too. Does nothing
-        otherwise, so it is safe to call again after a save that failed."""
+        the next time round. The lobby is finished in memory only once that save has succeeded: when it fails,
+        the stage is as it was and the next call tries again. A finished lobby whose summary was never saved
+        has it saved too. Does nothing otherwise, so it is safe to call again after a save that failed."""
         room, lobby = entry.room, entry.lobby
         if room is None or lobby.stage not in _WITH_GAME or not room.over:
             return
@@ -562,7 +568,11 @@ class Hub:
             entry.summary = made  # kept only once saved: a failed save is tried again
         if lobby.stage is Stage.PLAYING:
             lobby.stage = Stage.FINISHED
-            self._save_lobby(entry)
+            try:
+                self._save_lobby(entry)
+            except BaseException:
+                lobby.stage = Stage.PLAYING  # finished only once that is saved: the next call tries again
+                raise
             self._prune()
 
     def _prune(self) -> None:

@@ -16,6 +16,18 @@ added, renamed, removed or changes kind does. Then, or to add an example::
 
 What is not compared: the ``data`` of an event and the values of a decision's ``context`` (the page treats both
 as unknown), since which of them a game holds depends on how it went.
+
+A type is only checked where an example has a value, so the examples must show both sides of everything that
+can be absent. ``NULLABLE`` lists every field ``types.ts`` types as ``| null``: each must be seen as null and
+with a value somewhere in the examples, a null anywhere else fails, and so does a ``| null`` in ``types.ts``
+that is not in the list. ``ALWAYS_EMPTY`` does the same for lists no example fills. A field that turns out
+never to be null on the wire is typed without null instead (``NEVER`` says which, and a test holds every
+message the browsers were sent while the examples were made to it).
+
+Some examples need the server to be in a state a browser cannot bring about by itself; they are made with the
+real code all the same, and each says how: ``setup-done`` (the game could not be saved when the last ship went
+down), ``ended-by-update``, ``lobby-ended-by-update`` and ``finished-unreplayable`` (the hub was started again
+after the saved games' rules had changed), ``options-plain-bot`` (settings whose default bot has no play styles).
 """
 
 from __future__ import annotations
@@ -25,21 +37,26 @@ import itertools
 import json
 import os
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
+from armada.rules.flow.attack import STANDARD
 from armada.web.app import make_app
 from armada.web.config import WebConfig, load_web_config
 from armada.web.fleets import auto_fleet, catalog, fleet_rules
 from armada.web.hub import Hub
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
-from armada.web.store import Store
+from armada.web.store import RECORD_FILE, Store
+from tests.web.sentences import is_sentence
 
 FIXTURES_DIR = Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "fixtures"
+TYPES_FILE = FIXTURES_DIR.parent / "types.ts"
 WRITE_ENV = "ARMADA_WRITE_FIXTURES"  # set (to anything) to write the files instead of checking them
 SEED = 20261220  # of the hub (passcodes, game seeds) and of the answers the people give
 BOT = "random"
@@ -50,23 +67,62 @@ LINE_CHARS = 110  # a list or object that fits in this many characters is writte
 # Every example and its type in web/src/lib/types.ts.
 TYPES = {
     "options": "Options",
+    "options-plain-bot": "Options",  # the default bot has no play styles
     "catalog": "Catalog",
     "lobby-open": "ServerMessageOf<'lobby'>",
     "lobby-fleets": "ServerMessageOf<'lobby'>",
     "lobby-with-bot": "ServerMessageOf<'lobby'>",
+    "lobby-setup": "ServerMessageOf<'lobby'>",
+    "lobby-playing": "ServerMessageOf<'lobby'>",
+    "lobby-finished": "ServerMessageOf<'lobby'>",
+    "lobby-ended-by-update": "ServerMessageOf<'lobby'>",
     "setup": "ServerMessageOf<'setup'>",
-    "game-decision": "ServerMessageOf<'game'>",
+    "setup-done": "ServerMessageOf<'setup'>",  # every ship placed, but the game could not be started
+    "game-decision": "ServerMessageOf<'game'>",  # your own, about one ship
+    "game-fleet-decision": "ServerMessageOf<'game'>",  # your own, about no ship in particular
     "game-hidden": "ServerMessageOf<'game'>",
     "game-course": "ServerMessageOf<'game'>",
     "game-opponent": "ServerMessageOf<'game'>",
+    "game-dial-revealed": "ServerMessageOf<'game'>",  # a ship shows its command dial
+    "game-faceup": "ServerMessageOf<'game'>",  # a ship has a face-up damage card
     "game-over": "ServerMessageOf<'game'>",
     "preview-legal": "ServerMessageOf<'preview'>",
-    "preview-illegal": "ServerMessageOf<'preview'>",
+    "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
+    "preview-undrawable": "ServerMessageOf<'preview'>",  # not legal, and nothing to draw
     "thinking": "ServerMessageOf<'thinking'>",
     "error": "ServerMessageOf<'error'>",
-    "ended": "ServerMessageOf<'ended'>",
+    "ended": "ServerMessageOf<'ended'>",  # removed by the host
+    "ended-by-update": "ServerMessageOf<'ended'>",
     "summary": "ServerMessageOf<'summary'>",
+    # Everything a connection is sent for a finished game that can no longer be replayed: no ``game`` message.
+    "finished-unreplayable": "ServerMessage[]",
 }
+HTTP_EXAMPLES = {"options": "options", "options-plain-bot": "options", "catalog": "catalog"}  # name -> what it answers
+MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "error"}  # the hub's list
+
+# Every field types.ts types as ``| null``, by where it is in a message of a kind (or in an HTTP answer): each
+# must be seen both null and with a value somewhere in the examples. "[]" is any item of a list.
+NULLABLE = {
+    "options: defaults.bot_style",
+    "lobby: lobby.seats[].bot",
+    "setup: setup.obstacles[].circle",
+    "setup: setup.to_place",
+    "setup: setup.next",
+    "game: view.scene.result",
+    "game: view.scene.obstacles[].circle",
+    "game: view.scene.ships[].dials",
+    "game: view.scene.ships[].revealed_dial",
+    "game: view.scene.pending",
+    "game: view.scene.pending.options",
+    "game: view.scene.pending.ship",
+    "game: view.scene.trace",
+    "preview: result.reason",
+    "preview: result.option_index",
+    "preview: result.planned",
+    "preview: result.actual",
+}
+# Lists that no example fills, each with why that is right: the type of their items is then not checked.
+ALWAYS_EMPTY: dict[str, str] = {}
 HEADER = ("// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:\n"
           f"//   {WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_fixtures.py\n")
 BODY_START = "const fixture: {type} = "
@@ -100,7 +156,7 @@ def _file(name: str) -> Path:
 
 def _module(name: str, payload: Any) -> str:
     kind = TYPES[name]
-    imported = kind.split("<")[0]
+    imported = kind.split("<")[0].removesuffix("[]")
     return (f"{HEADER}import type {{ {imported} }} from '../types'\n\n"
             f"{BODY_START.format(type=kind)}{_written(payload)}{BODY_END}")
 
@@ -199,10 +255,29 @@ class Browser:
         return [m for m in self.messages if m["type"] == kind][-1]
 
 
-async def _connected(hub: Hub, passcode: str, token: str) -> Browser:
-    browser = Browser()
-    browser.connection = await hub.connect(passcode, token, browser.send)
-    return browser
+@dataclass
+class Play:
+    """The server being played, and what comes of it."""
+
+    cfg: WebConfig
+    hub: Hub
+    store: Store
+    made: dict[str, Any] = field(default_factory=dict)  # every example by its name
+    tokens: set[str] = field(default_factory=set)  # the seat tokens that were handed out
+    browsers: list[Browser] = field(default_factory=list)  # every connection there was
+
+    async def connected(self, passcode: str, token: str) -> Browser:
+        browser = Browser()
+        self.browsers.append(browser)
+        browser.connection = await self.hub.connect(passcode, token, browser.send)
+        return browser
+
+
+@dataclass(frozen=True)
+class Served:
+    made: dict[str, Any]
+    tokens: set[str]
+    messages: list[dict[str, Any]]  # every message any browser was sent while the examples were made
 
 
 def _settings(cfg: WebConfig) -> dict[str, Any]:
@@ -220,8 +295,13 @@ def _pending(message: dict[str, Any]) -> dict[str, Any] | None:
     return message["view"]["scene"]["pending"]
 
 
-async def _previews(hub: Hub, passcode: str, token: str, browser: Browser) -> tuple[dict[str, Any], dict[str, Any]]:
-    """A legal and an illegal preview for the course decision ``browser`` is looking at."""
+def _ships(message: dict[str, Any]) -> list[dict[str, Any]]:
+    return message["view"]["scene"]["ships"]
+
+
+async def _previews(hub: Hub, passcode: str, token: str, browser: Browser) -> dict[str, dict[str, Any]]:
+    """The previews of the course decision ``browser`` is looking at: a legal one, one that is not legal but can
+    be drawn, and one that cannot even be drawn."""
     limits = browser.last("game")["view"]["course"]
 
     async def ask(clicks: list[int], side: str) -> dict[str, Any]:
@@ -231,25 +311,29 @@ async def _previews(hub: Hub, passcode: str, token: str, browser: Browser) -> tu
 
     illegal = await ask([most + 1 for most in limits["max_clicks"]], limits["sides"][0])
     assert not illegal["result"]["legal"] and illegal["result"]["planned"] is not None
+    undrawable = await ask([], limits["sides"][0])  # a joint too few: there is no course to draw
+    assert not undrawable["result"]["legal"] and undrawable["result"]["planned"] is None
     for side in limits["sides"]:
         for clicks in itertools.product(*(range(-most, most + 1) for most in limits["max_clicks"])):
             legal = await ask(list(clicks), side)
             if legal["result"]["legal"]:
-                return legal, illegal
+                return {"preview-legal": legal, "preview-illegal": illegal, "preview-undrawable": undrawable}
     raise AssertionError("no course of the tool was legal")
 
 
-async def _two_people(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens: set[str]) -> None:
-    """A whole game between two people who answer at random: the lobby, fleets, setup, the game, its summary."""
+async def _two_people(play: Play) -> tuple[str, str]:
+    """A whole game between two people who answer at random: the lobby, fleets, setup, the game, its summary.
+    Returns the passcode and the host's token."""
+    hub, cfg, made = play.hub, play.cfg, play.made
     pick = random.Random(SEED)
     seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
     passcode = seat["passcode"]
-    host = await _connected(hub, passcode, seat["token"])
+    host = await play.connected(passcode, seat["token"])
     made["lobby-open"] = host.last("lobby")
     assert made["lobby-open"]["lobby"]["stage"] == Stage.LOBBY
     held = [seat["token"], (await hub.join(passcode, NAMES[GUEST_SEAT], "a visitor"))["token"]]
-    tokens.update(held)
-    browsers = [host, await _connected(hub, passcode, held[GUEST_SEAT])]
+    play.tokens.update(held)
+    browsers = [host, await play.connected(passcode, held[GUEST_SEAT])]
 
     # A fleet over the points limit: saved, and the lobby says what is wrong with it.
     legal = _fleet(cfg, HOST_SEAT)
@@ -266,11 +350,13 @@ async def _two_people(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens: se
     for player in PLAYERS:
         await hub.handle(passcode, held[player], _fleet(cfg, player))
         await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
+    made["lobby-setup"] = host.last("lobby")
     await hub.handle(passcode, held[host.last("setup")["setup"]["to_place"]], {"type": "auto_place"})
     made["setup"] = host.last("setup")
     assert made["setup"]["setup"]["ships"] and made["setup"]["setup"]["next"] is not None
     while (room := hub.room(passcode)) is None:
         await hub.handle(passcode, held[host.last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    made["lobby-playing"] = host.last("lobby")
 
     while not room.over:
         player = room.waiting_on
@@ -281,28 +367,37 @@ async def _two_people(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens: se
         if pending["is_course"]:
             if "game-course" not in made and mine["view"]["course"]["speed"] > 0:
                 made["game-course"] = mine
-                made["preview-legal"], made["preview-illegal"] = await _previews(hub, passcode, held[player],
-                                                                                 browsers[player])
-        else:
+                made.update(await _previews(hub, passcode, held[player], browsers[player]))
+        elif pending["ship"] is not None:
             made.setdefault("game-decision", mine)
+        else:
+            made.setdefault("game-fleet-decision", mine)
         if _pending(theirs)["options"] is None:  # type: ignore[index]
             made.setdefault("game-hidden", theirs)
         elif theirs["view"]["scene"]["trace"] is not None:
             made.setdefault("game-opponent", theirs)
+        if any(ship["revealed_dial"] is not None for ship in _ships(mine)):
+            made.setdefault("game-dial-revealed", mine)
         await hub.handle(passcode, held[player], {"type": "answer", "option": pick.randrange(len(pending["options"])),
                                                   "answered": mine["view"]["answered"]})
     made["game-over"] = host.last("game")
     made["summary"] = host.last("summary")
+    made["lobby-finished"] = host.last("lobby")
     assert "course" in made["game-course"]["view"] and "course" not in made["game-opponent"]["view"]
     assert made["game-over"]["view"]["scene"]["result"] is not None and made["summary"]["summary"]["finished"]
+    stages = {name: made[f"lobby-{name}"]["lobby"]["stage"] for name in ("setup", "playing", "finished")}
+    assert stages == {"setup": Stage.SETUP, "playing": Stage.PLAYING, "finished": Stage.FINISHED}
+    return passcode, held[HOST_SEAT]
 
 
-async def _person_and_bot(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens: set[str]) -> None:
-    """A person who fills the other seat with the bot: the lobby with a bot in it, ``thinking`` and ``error``."""
+async def _person_and_bot(play: Play) -> tuple[str, str]:
+    """A person who fills the other seat with the bot: the lobby with a bot in it, ``thinking`` and ``error``.
+    Returns the passcode and the person's token; the game is left as it stands, the person to answer."""
+    hub, cfg, made = play.hub, play.cfg, play.made
     seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
     passcode, token = seat["passcode"], seat["token"]
-    tokens.add(token)
-    browser = await _connected(hub, passcode, token)
+    play.tokens.add(token)
+    browser = await play.connected(passcode, token)
     await hub.handle(passcode, token, {"type": "ready", "ready": True})  # refused: there is no fleet yet
     made["error"] = browser.last("error")
     await hub.handle(passcode, token, {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT,
@@ -322,73 +417,172 @@ async def _person_and_bot(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens
                                            "option": pick.randrange(len(view["scene"]["pending"]["options"]))})
         await hub.idle()
     made["thinking"] = browser.last("thinking")
+    assert not room.over
+    return passcode, token
 
 
-async def _removed(hub: Hub, cfg: WebConfig, made: dict[str, Any], tokens: set[str]) -> None:
+async def _removed(play: Play) -> None:
     """A guest the host removes is told so with ``ended``."""
-    seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
+    hub = play.hub
+    seat = await hub.create(_settings(play.cfg), NAMES[HOST_SEAT])
     passcode = seat["passcode"]
     guest_token = (await hub.join(passcode, NAMES[GUEST_SEAT], "a visitor"))["token"]
-    tokens.update((seat["token"], guest_token))
-    guest = await _connected(hub, passcode, guest_token)
+    play.tokens.update((seat["token"], guest_token))
+    guest = await play.connected(passcode, guest_token)
     await hub.handle(passcode, seat["token"], {"type": "remove_player", "seat": GUEST_SEAT})
-    made["ended"] = guest.last("ended")
+    play.made["ended"] = guest.last("ended")
 
 
-def _from_server(cfg: WebConfig, folder: Path) -> tuple[dict[str, Any], set[str]]:
-    """Every example by its name, fresh from the server, and the seat tokens that were handed out meanwhile."""
+async def _two_people_ready(play: Play) -> tuple[str, list[str], list[Browser]]:
+    """Two people with legal fleets, both ready: the table is laid and no ship is placed."""
+    hub, cfg = play.hub, play.cfg
+    seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
+    passcode = seat["passcode"]
+    held = [seat["token"], (await hub.join(passcode, NAMES[GUEST_SEAT], "a visitor"))["token"]]
+    play.tokens.update(held)
+    browsers = [await play.connected(passcode, token) for token in held]
+    for player in PLAYERS:
+        await hub.handle(passcode, held[player], _fleet(cfg, player))
+        await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
+    return passcode, held, browsers
+
+
+async def _face_up_card(play: Play) -> None:
+    """A second game, played until a ship has a face-up damage card. The players answer at random, except that
+    an attacker always takes the standard critical effect (the first damage card face up)."""
+    hub = play.hub
+    passcode, held, browsers = await _two_people_ready(play)
+    while (room := hub.room(passcode)) is None:
+        await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    pick = random.Random(SEED)
+    while not any(ship["faceup"] for ship in _ships(browsers[HOST_SEAT].last("game"))):
+        assert not room.over, "the game ended before any damage card was dealt face up"
+        decision, player = room.game.current(), room.waiting_on
+        standard = [index for index, option in enumerate(decision.options) if option.payload == STANDARD]
+        option = standard[0] if standard else pick.randrange(len(decision.options))
+        await hub.handle(passcode, held[player], {"type": "answer", "option": option, "answered": room.answered})
+    play.made["game-faceup"] = browsers[HOST_SEAT].last("game")
+
+
+async def _game_that_cannot_start(play: Play) -> None:
+    """The last ship goes down, but the game cannot be saved (the disk is full, say): the players are told
+    something went wrong and are sent the table again, with every ship on it and nobody to place."""
+    hub = play.hub
+    passcode, held, browsers = await _two_people_ready(play)
+    table = lambda: browsers[HOST_SEAT].last("setup")["setup"]  # noqa: E731
+    while sum(len(cards) for cards in table()["unplaced"]) > 1:
+        await hub.handle(passcode, held[table()["to_place"]], {"type": "auto_place"})
+
+    def disk_full(*args: Any) -> None:
+        raise OSError("no space left on device")
+
+    play.store.save_game = disk_full  # type: ignore[method-assign]
+    try:
+        await hub.handle(passcode, held[table()["to_place"]], {"type": "auto_place"})
+    finally:
+        del play.store.save_game  # type: ignore[attr-defined]
+    play.made["setup-done"] = browsers[HOST_SEAT].last("setup")
+    shown = table()
+    assert shown["done"] and shown["next"] is None and shown["to_place"] is None and hub.room(passcode) is None
+
+
+def _rules_changed(folder: Path, passcode: str) -> None:
+    """The saved game of ``passcode`` as an update of the rules leaves it: made under rules that are no more."""
+    path = folder / passcode / RECORD_FILE
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["ruleset_hash"]
+    path.write_text(json.dumps({**record, "ruleset_hash": "the rules before the update"}), encoding="utf-8")
+
+
+async def _after_an_update(play: Play, finished: tuple[str, str], playing: tuple[str, str]) -> None:
+    """What the players of a finished game and of a game still being played are sent when they come back after
+    the server was started again with changed rules. ``play.hub`` is that new server."""
+    back = await play.connected(*finished)
+    play.made["finished-unreplayable"] = list(back.messages)
+    assert [m["type"] for m in back.messages] == ["lobby", "summary"]  # no game to show, only its result
+    back = await play.connected(*playing)
+    assert [m["type"] for m in back.messages] == ["lobby", "ended"]
+    play.made["lobby-ended-by-update"], play.made["ended-by-update"] = back.messages
+    assert back.messages[0]["lobby"]["stage"] == Stage.ENDED_BY_UPDATE
+
+
+def _from_server(cfg: WebConfig, folder: Path) -> Served:
+    """Every example by its name, fresh from the server."""
     made: dict[str, Any] = {}
-    tokens: set[str] = set()
     with TestClient(make_app(cfg, store_root=folder / "app", static_dir=folder / "no-static")) as client:
         made["options"] = client.get("/api/options").json()
         made["catalog"] = client.get("/api/catalog").json()
+    plain = next(bot["name"] for bot in made["options"]["bots"] if not bot["styles"])
+    plain_cfg = replace(cfg, default_bot=plain, default_bot_style="")
+    with TestClient(make_app(plain_cfg, store_root=folder / "app-plain", static_dir=folder / "no-static")) as client:
+        made["options-plain-bot"] = client.get("/api/options").json()
 
-    async def play() -> None:
+    async def serve() -> Play:
         with ThreadPoolExecutor(1) as executor:
-            hub = Hub(cfg, Store(folder / "hub"), executor, rng=random.Random(SEED))
-            await hub.start()
-            await _two_people(hub, cfg, made, tokens)
-            await _person_and_bot(hub, cfg, made, tokens)
-            await _removed(hub, cfg, made, tokens)
-            await hub.shutdown()
+            store = Store(folder / "hub")
+            play = Play(cfg, Hub(cfg, store, executor, rng=random.Random(SEED)), store, made)
+            await play.hub.start()
+            finished = await _two_people(play)
+            playing = await _person_and_bot(play)
+            await _removed(play)
+            await _face_up_card(play)
+            await _game_that_cannot_start(play)
+            await play.hub.shutdown()
 
-    asyncio.run(play())
-    return made, tokens
+            for passcode, _ in (finished, playing):
+                _rules_changed(folder / "hub", passcode)
+            play.hub = Hub(cfg, store, executor, rng=random.Random(SEED))
+            await play.hub.start()
+            await _after_an_update(play, finished, playing)
+            await play.hub.shutdown()
+        return play
+
+    play = asyncio.run(serve())
+    return Served(made, play.tokens, [message for browser in play.browsers for message in browser.messages])
 
 
 @pytest.fixture(scope="module")
-def served(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], set[str]]:
+def served(tmp_path_factory: pytest.TempPathFactory) -> Served:
     return _from_server(load_web_config(), tmp_path_factory.mktemp("fixtures"))
+
+
+def _messages(made: dict[str, Any]) -> list[tuple[str, Any]]:
+    """Every example as (what it is an example of, the payload): a message's kind, or an HTTP answer's name."""
+    out: list[tuple[str, Any]] = []
+    for name, payload in made.items():
+        if name in HTTP_EXAMPLES:
+            out.append((HTTP_EXAMPLES[name], payload))
+        else:
+            out += [(message["type"], message) for message in (payload if isinstance(payload, list) else [payload])]
+    return out
 
 
 # ---- the tests ----
 
 def test_there_is_an_example_of_everything_the_browser_reads(served):
-    made, _ = served
-    assert set(made) == set(TYPES)
-    kinds = {message["type"] for name, message in made.items() if name not in ("options", "catalog")}
-    assert kinds == {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "error"}  # the hub's list
+    assert set(served.made) == set(TYPES)
+    kinds = {kind for kind, _ in _messages(served.made)}
+    assert kinds == MESSAGE_KINDS | set(HTTP_EXAMPLES.values())
+    assert {message["type"] for message in served.messages} == MESSAGE_KINDS
 
 
 def test_no_seat_token_is_in_an_example(served):
     """A token is a seat's secret: the server sends it only as the answer to creating or joining a game, and no
     example is one of those."""
-    made, tokens = served
-    assert tokens
-    for name, payload in made.items():
+    assert served.tokens
+    for name, payload in served.made.items():
         text = json.dumps(payload)
-        assert not any(token in text for token in tokens), name
+        assert not any(token in text for token in served.tokens), name
         assert '"token"' not in text and '"host_token"' not in text, name
 
 
 def test_examples_are_the_same_each_time(served, tmp_path):
-    again, _ = _from_server(load_web_config(), tmp_path)
-    assert again == served[0]
+    assert _from_server(load_web_config(), tmp_path).made == served.made
 
 
 @pytest.mark.parametrize("name", sorted(TYPES))
 def test_committed_example_has_the_structure_the_server_sends(served, name):
-    made, _ = served
+    made = served.made
     if os.environ.get(WRITE_ENV):
         FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
         _file(name).write_text(_module(name, made[name]), encoding="utf-8")
@@ -424,3 +618,98 @@ def test_a_changed_structure_is_noticed():
 def _read_back(payload: Any) -> bool:
     """Whether ``payload`` survives being written the way the files are."""
     return json.loads(_written(payload)) == payload
+
+
+# ---- both sides of everything that can be absent ----
+
+NULL, VALUE, EMPTY, FILLED = "null", "a value", "an empty list", "a list with items"
+
+
+def _sides(value: Any, path: tuple[str, ...], seen: dict[str, set[str]]) -> None:
+    """Note, for every place in ``value``, whether it is null or has a value, and for a list whether it has
+    items. A place is its path as ``_differences`` writes it; what the page reads as unknown is left out."""
+    if any(path[-len(end):] == end for end in NOT_COMPARED):
+        return
+    where = "".join(part if part == "[]" else f".{part}" for part in path[1:])
+    at = f"{path[0]}: {where.removeprefix('.')}"
+    if isinstance(value, list):
+        seen.setdefault(at, set()).update({VALUE, FILLED if value else EMPTY})
+        for item in value:
+            _sides(item, (*path, "[]"), seen)
+        return
+    seen.setdefault(at, set()).add(NULL if value is None else VALUE)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _sides(item, (*path, key), seen)
+
+
+def _seen(made: dict[str, Any]) -> dict[str, set[str]]:
+    seen: dict[str, set[str]] = {}
+    for kind, payload in _messages(made):
+        _sides(payload, (kind,), seen)
+    return seen
+
+
+def test_every_nullable_field_is_shown_both_null_and_with_a_value(served):
+    seen = _seen(served.made)
+    never_shown = sorted(set(NULLABLE) - set(seen))
+    assert not never_shown, f"no example has these fields at all: {never_shown}"
+    one_sided = {path: sorted(seen[path]) for path in sorted(NULLABLE) if not {NULL, VALUE} <= seen[path]}
+    assert not one_sided, ("types.ts is not checked where an example never has a value (or never null). Add an "
+                           f"example with the other side, or type the field as what it always is: {one_sided}")
+    unlisted = sorted(path for path, sides in seen.items() if NULL in sides and path not in NULLABLE)
+    assert not unlisted, f"null in an example, but not in NULLABLE (and is it `| null` in types.ts?): {unlisted}"
+
+
+def test_every_list_has_items_in_some_example(served):
+    """An empty list fits any type: a list no example fills must be listed, with the reason, in ALWAYS_EMPTY."""
+    seen = _seen(served.made)
+    empty = {path for path, sides in seen.items() if EMPTY in sides and FILLED not in sides}
+    assert empty == set(ALWAYS_EMPTY), (sorted(empty - set(ALWAYS_EMPTY)), sorted(set(ALWAYS_EMPTY) - empty))
+
+
+def test_a_one_sided_field_is_noticed():
+    """The check itself: a field that is always null, and a null nobody listed, are both found."""
+    seen = _seen({"error": {"type": "error", "message": None, "more": [{"a": None}, {"a": 1}], "none": []}})
+    assert seen["error: message"] == {NULL} and seen["error: more[].a"] == {NULL, VALUE}
+    assert seen["error: more"] == {VALUE, FILLED} and seen["error: none"] == {VALUE, EMPTY}
+    listed = _seen({"finished-unreplayable": [{"type": "ended", "message": None}]})
+    assert listed == {"ended: ": {VALUE}, "ended: type": {VALUE}, "ended: message": {NULL}}
+
+
+def test_nullable_lists_what_types_ts_types_as_null():
+    """A ``| null`` added to types.ts needs a line in NULLABLE (and so an example of both sides); one taken out
+    of types.ts must leave NULLABLE too."""
+    typed = set(re.findall(r"^\s+(\w+)\??:[^\n]*\|\s*null\b", TYPES_FILE.read_text(encoding="utf-8"), re.MULTILINE))
+    listed = {re.split(r"[.\[\] ]+", path)[-1] for path in NULLABLE}
+    assert typed == listed, (sorted(typed - listed), sorted(listed - typed))
+
+
+# What is never null or absent on the wire although the code that builds it could say so elsewhere: types.ts
+# types these without null, and every message the browsers were sent while the examples were made is held to it.
+NEVER = ("a chance step as `pending`", "`thinking` without a player", "`turn_player` null", "a result or a summary "
+         "without a winner", "a summary of an unfinished game", "`course` null")
+
+
+def test_what_types_ts_rules_out_is_never_sent(served):
+    """The room takes chance steps itself and the hub sends ``thinking`` only for a bot's decision and a summary
+    only of a game that is over, so the page's types leave those cases out. This holds every message of the
+    games played here to that; ``NEVER`` names the cases."""
+    games = [message["view"] for message in served.messages if message["type"] == "game"]
+    assert len(games) > 100 and any(view["scene"]["game_over"] for view in games)
+    for view in games:
+        scene = view["scene"]
+        assert scene["pending"] is None or scene["pending"]["type"] == "decision"  # never a chance step
+        assert type(scene["turn_player"]) is int
+        assert scene["result"] is None or type(scene["result"]["winner"]) is int
+        assert "course" not in view or view["course"] is not None
+    thinking = [message for message in served.messages if message["type"] == "thinking"]
+    assert thinking and all(type(message["player"]) is int for message in thinking)
+    summaries = [message["summary"] for message in served.messages if message["type"] == "summary"]
+    assert summaries and all(s["finished"] is True and type(s["winner"]) is int and type(s["margin"]) is int
+                             for s in summaries)
+
+
+def test_everything_a_player_is_told_is_a_whole_sentence(served):
+    told = [message["message"] for message in served.messages if message["type"] in ("error", "ended")]
+    assert told and all(is_sentence(text) for text in told), [text for text in told if not is_sentence(text)]

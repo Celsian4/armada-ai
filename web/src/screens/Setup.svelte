@@ -5,8 +5,8 @@
   ghost's pose and the chosen speed, or `auto_place` for a place of the server's choosing.
 
   The server decides what is legal. The page never moves the ghost into a legal place by itself: it
-  sends what the player set, and shows the server's refusal above the table with the ghost left
-  where it was. (It does say when the ghost is not wholly inside the zone the server sent, since
+  sends what the player set, and shows the server's refusal (a sentence, shown as it came) above
+  the table with the ghost left where it was. (It does say when the ghost is not wholly inside the zone the server sent, since
   that much can be seen from the message; "Place ship" stays available all the same.)
 
   Steering the ghost, each way complete by itself: the pointer (it follows the mouse until a click
@@ -191,12 +191,6 @@
   })
 
   // ---- words ----
-  /** A refusal of the setup stage arrives as a clause ("that overlaps the station"): shown as a sentence. */
-  function asSentence(text: string): string {
-    const clause = text.trim()
-    return clause.charAt(0).toUpperCase() + clause.slice(1) + (/[.!?]$/.test(clause) ? '' : '.')
-  }
-
   const turnLine = $derived.by(() => {
     if (!$setup) return 'Waiting for the table.'
     if (!next) return 'Every ship is placed. The battle is about to begin.'
@@ -222,7 +216,7 @@
   </header>
 
   <p class="turn" role="status" aria-label="Turn">{turnLine}</p>
-  {#if $lastError}<p class="refusal" role="alert">{asSentence($lastError)}</p>{/if}
+  {#if $lastError}<p class="refusal" role="alert">{$lastError}</p>{/if}
   {#if notSent}<p class="refusal" role="alert">{TEXT.notSent}</p>{/if}
 
   <div class="layout">
@@ -246,7 +240,14 @@
           {#snippet overlays()}
             {#if ghost && ghostBase && next}
               <g data-ghost={outside ? 'outside' : 'inside'}>
-                <ShipToken cardId={next.card_id} pose={ghost} base={ghostBase} ghost {outside} />
+                <ShipToken
+                  cardId={next.card_id}
+                  pose={ghost}
+                  base={ghostBase}
+                  localZones={next.local.zones}
+                  ghost
+                  {outside}
+                />
               </g>
             {/if}
           {/snippet}

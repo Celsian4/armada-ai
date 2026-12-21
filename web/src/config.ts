@@ -27,13 +27,6 @@ export const PLAYER_NAME_STORAGE_KEY = 'armada.name'
 export const INVITE_PARAM = 'join'
 
 /**
- * The seat of the player who made the game (`HOST_SEAT` in armada/web/lobby.py). A lobby message says
- * whether its reader is the host (`is_host`) but not which seat the host has, so for a guest the
- * page goes by this.
- */
-export const HOST_SEAT = 0
-
-/**
  * Which field of the home screen a refusal of the server is about, by a word of its sentence (the
  * server sends a sentence only, no field). A sentence that matches none is about the whole form.
  */

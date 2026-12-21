@@ -20,6 +20,7 @@ from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MAN
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, LobbyError, Stage
 from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
 from armada.web.store import LOBBY_FILE, RECORD_FILE, SUMMARY_FILE, Store
+from tests.web.sentences import is_sentence
 
 BOT = "random"
 SEED = 11
@@ -68,12 +69,16 @@ def pool():
 class Client:
     """A browser's end of a connection: collects what the hub sends, as the JSON it would travel as."""
 
+    told: list[str] = []  # every ``error`` and ``ended`` text any client was sent in the test that is running
+
     def __init__(self) -> None:
         self.messages: list[dict] = []
         self.connection: int | None = None
 
     async def send(self, message: dict) -> None:
         self.messages.append(json.loads(json.dumps(message)))
+        if message["type"] in ("error", "ended"):
+            Client.told.append(message["message"])
 
     def of(self, kind: str) -> list[dict]:
         return [m for m in self.messages if m["type"] == kind]
@@ -83,6 +88,14 @@ class Client:
 
     def clear(self) -> None:
         self.messages.clear()
+
+
+@pytest.fixture(autouse=True)
+def every_refusal_is_a_whole_sentence():
+    """Whatever a test makes the hub say to a player, the page shows as it is: it must read as a sentence."""
+    Client.told.clear()
+    yield
+    assert all(is_sentence(text) for text in Client.told), [text for text in Client.told if not is_sentence(text)]
 
 
 class NeverRuns(Executor):
@@ -240,7 +253,7 @@ def test_join_rate_limited(cfg, tmp_path, pool):
                 await hub.join(wrong, "Sam", "guesser")
         with pytest.raises(RateLimited, match=TOO_MANY_ATTEMPTS):
             await hub.join(passcode, "Sam", "guesser")  # even the right passcode, now
-        assert TOO_MANY_ATTEMPTS == "too many attempts, wait a minute"
+        assert is_sentence(TOO_MANY_ATTEMPTS) and "wait a minute" in TOO_MANY_ATTEMPTS
         clock.now += SECONDS_PER_MINUTE / 2
         with pytest.raises(RateLimited):
             await hub.join(passcode, "Sam", "guesser")
@@ -262,7 +275,7 @@ def test_create_rate_limited(cfg, tmp_path, pool):
             await hub.create("not settings", "Carter", "maker")  # a refused attempt counts too
         with pytest.raises(RateLimited, match=TOO_MANY_GAMES):
             await hub.create(settings(cfg), "Carter", "maker")
-        assert TOO_MANY_GAMES != TOO_MANY_ATTEMPTS and TOO_MANY_GAMES.endswith(", wait a minute")
+        assert TOO_MANY_GAMES != TOO_MANY_ATTEMPTS and is_sentence(TOO_MANY_GAMES) and "wait a minute" in TOO_MANY_GAMES
         assert len(Store(tmp_path / "data").load_all()[0]) == cfg.create_attempts_per_minute - 1
         await hub.create(settings(cfg), "Sam", "someone else")  # limits are per address
         passcode = (await hub.create(settings(cfg), "Sam"))["passcode"]  # and no address is never limited
@@ -332,7 +345,7 @@ def test_full_flow_to_round_one(cfg, tmp_path, pool):
         assert not setup["done"] and setup["ships"] == []
         waiting = 1 - setup["to_place"]
         await hub.handle(passcode, tokens[waiting], {"type": "auto_place"})
-        assert "not your turn" in clients[waiting].last("error")["message"]
+        assert clients[waiting].last("error")["message"] == setup_stage.NOT_YOUR_TURN
 
         ships = sum(len(fleet) for fleet in setup["unplaced"])
         turns = []
@@ -357,7 +370,7 @@ def test_full_flow_to_round_one(cfg, tmp_path, pool):
 
 def test_setup_that_cannot_begin_goes_back_to_fleets(cfg, tmp_path, pool, monkeypatch):
     def no_room(*args, **kw):
-        raise LobbyError("the obstacles do not fit on this table; choose a larger one")
+        raise LobbyError(setup_stage.OBSTACLES_DO_NOT_FIT)
 
     monkeypatch.setattr(setup_stage, "start_setup", no_room)
 
@@ -367,7 +380,7 @@ def test_setup_that_cannot_begin_goes_back_to_fleets(cfg, tmp_path, pool, monkey
         for seat in PLAYERS:
             await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
             await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
-        assert "obstacles do not fit" in clients[GUEST_SEAT].last("error")["message"]
+        assert clients[GUEST_SEAT].last("error")["message"] == setup_stage.OBSTACLES_DO_NOT_FIT
         assert not clients[HOST_SEAT].of("error")
         for client in clients:  # both see the lobby back at fleet building, nobody ready
             lobby = client.messages[-1]["lobby"]
@@ -1304,3 +1317,90 @@ def test_shutdown_waits_for_the_bot_and_starts_no_more_turns(cfg, tmp_path, monk
             asyncio.run(go(pool))
         finally:
             go_on.set()  # never leave the worker thread waiting
+
+
+# ---- review leftovers: a failed save of the end, a failing wake, a summary found late ----
+
+def test_lobby_that_could_not_be_saved_as_finished_is_saved_when_a_player_connects(cfg, tmp_path, pool, monkeypatch):
+    save_lobby = Store.save_lobby
+    faults = [OSError("no space left on device")]
+
+    def disk_full_once(store, lobby, setup):
+        if lobby.stage is Stage.FINISHED and faults:
+            raise faults.pop()
+        save_lobby(store, lobby, setup)
+
+    monkeypatch.setattr(Store, "save_lobby", disk_full_once)
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        assert not faults
+        on_disk = lambda: json.loads((tmp_path / "data" / passcode / LOBBY_FILE).read_text())["stage"]  # noqa: E731
+        assert on_disk() == Stage.PLAYING.value
+        assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING  # nobody is told what is not saved
+        client.clear()
+        back = await connected(hub, passcode, token)
+        assert on_disk() == Stage.FINISHED.value  # tried again, and saved this time
+        for anyone in (client, back):
+            assert [m["type"] for m in anyone.messages] == ["lobby", "game", "summary"]
+            assert anyone.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+
+    asyncio.run(go())
+
+
+def test_connection_is_not_registered_when_waking_the_bot_fails(cfg, tmp_path, pool, monkeypatch):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        wake = Hub._wake_bot
+
+        def broken(hub: Hub, entry) -> None:
+            raise RuntimeError("no task could be started")
+
+        monkeypatch.setattr(Hub, "_wake_bot", broken)
+        late = Client()
+        with pytest.raises(RuntimeError, match="no task could be started"):
+            await hub.connect(passcode, tokens[HOST_SEAT], late.send)
+        monkeypatch.setattr(Hub, "_wake_bot", wake)
+        told = list(late.messages)
+        decider = room.waiting_on
+        await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": room.answered})
+        assert clients[HOST_SEAT].messages[-1]["type"] == "game"
+        assert late.messages == told == []  # it was told it could not connect: nothing is sent to it, then or later
+
+    asyncio.run(go())
+
+
+def test_summary_found_when_a_player_connects_goes_to_those_already_there(cfg, tmp_path, pool, monkeypatch):
+    async def plays():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        return passcode, token, client.last("summary")
+
+    passcode, token, shown = asyncio.run(plays())
+    (tmp_path / "data" / passcode / SUMMARY_FILE).unlink()  # finished on disk, but its summary is gone
+    save_summary = Store.save_summary
+    faults = [OSError("no space left on device")] * 2  # when the hub starts, and when the first player connects
+
+    def disk_full_twice(store, code, summary):
+        if faults:
+            raise faults.pop()
+        save_summary(store, code, summary)
+
+    monkeypatch.setattr(Store, "save_summary", disk_full_twice)
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        first = await connected(hub, passcode, token)
+        assert not faults and [m["type"] for m in first.messages] == ["lobby", "game"]
+        first.clear()
+        second = await connected(hub, passcode, token)
+        assert [m["type"] for m in second.messages] == ["lobby", "game", "summary"] and second.last("summary") == shown
+        assert first.messages == [shown]  # the summary alone: the rest they have
+
+    asyncio.run(restarted())

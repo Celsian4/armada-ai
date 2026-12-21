@@ -14,9 +14,12 @@ from armada.rules.compiler import load_ruleset
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
+from armada.view import moves
 from armada.view.moves import NOT_OFFERED, WRONG_JOINTS, course_limits, course_payload
 from armada.view.scene import game_scene
-from armada.web.room import ALREADY_ANSWERED, GAME_OVER, GameRoom, RoomError
+from armada.web import room as room_module
+from armada.web.room import ALREADY_ANSWERED, COURSE_REFUSALS, GAME_OVER, GameRoom, RoomError
+from tests.web.sentences import is_sentence
 
 RS = "amg-1.6.0"
 SEED = 5
@@ -210,12 +213,15 @@ def test_course_not_offered_refused_with_the_reason():
     r = course_room()
     me, n = r.waiting_on, r.view(0)["answered"]
     speed = r.view(me)["course"]["speed"]
-    with pytest.raises(RoomError, match=WRONG_JOINTS):
+    with pytest.raises(RoomError) as refusal:
         r.answer_course(me, [0] * (speed + 1), "left", n)
-    with pytest.raises(RoomError, match=NOT_OFFERED):
+    assert str(refusal.value) == COURSE_REFUSALS[WRONG_JOINTS]
+    with pytest.raises(RoomError) as refusal:
         r.answer_course(me, [0] * speed, "upwards", n)
-    with pytest.raises(RoomError):
+    assert str(refusal.value) == COURSE_REFUSALS[NOT_OFFERED]
+    with pytest.raises(RoomError) as refusal:
         r.answer_course(me, [10**30] * speed, "left", n)
+    assert str(refusal.value) in COURSE_REFUSALS.values()
     assert r.view(0)["answered"] == n
 
 
@@ -437,3 +443,15 @@ def test_from_record_refuses_answers_after_the_game_is_over():
     rec = _finished((BOT, BOT), SEED).record()
     with pytest.raises(ValueError):
         GameRoom.from_record(_with_answer(rec, rec.answers[-1]), TEXT)
+
+
+def test_every_refusal_is_a_whole_sentence():
+    """The page shows a refusal as it is: no capital or full stop is added there."""
+    names = ("GAME_OVER", "ALREADY_ANSWERED", "NOT_YOUR_DECISION", "BOT_SEAT", "NO_SUCH_PLAYER", "NO_SUCH_OPTION",
+             "NO_COURSE_ASKED", "BAD_COURSE", "NOT_A_BOT_DECISION")
+    texts = {name: getattr(room_module, name) for name in names}
+    assert all(is_sentence(text) for text in texts.values()), texts
+    reasons = {value for name, value in vars(moves).items()
+               if name in ("WRONG_JOINTS", "BEYOND_CHART", "TOOL_OVERLAPS", "NOT_OFFERED")}
+    assert set(COURSE_REFUSALS) == reasons and len(reasons) == 4  # a sentence for every reason a preview gives
+    assert all(is_sentence(text) for text in COURSE_REFUSALS.values()), COURSE_REFUSALS

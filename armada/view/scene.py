@@ -102,12 +102,21 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None) -> dict[s
         "dials": None if v.dials is None else list(v.dials), "dial_count": v.dial_count,
         "revealed_dial": v.revealed_dial, "command_tokens": list(v.command_tokens), "faceup": list(v.faceup),
         "facedown_count": v.facedown_count, "destroyed": v.destroyed, "activated": v.activated,
-        "base": poly(placed.base), "zones": _by_zone(placed.zones, poly), "arcs": _by_zone(placed.arc_regions, poly),
-        "targeting": _by_zone(placed.targeting, list),
+        **ship_geometry(placed),
     }
     if facedown is not None:
         out["facedown"] = facedown
     return out
+
+
+def ship_geometry(placed: PlacedShip) -> dict[str, Any]:
+    """The shapes a ship's token is drawn from, for a ship at ``placed``'s pose: its ``base``, and by hull zone
+    (pairs, in the ship's own order of zones) the zone's outline (``zones``), its firing arc (``arcs``) and its
+    targeting point (``targeting``). The game scene sends these for every ship and the setup stage for every
+    ship placed; for a ship at the pose ``(0, 0, 0)`` they are the ship's own frame (origin at the centre of the
+    base, +x forward, +y to its left), which is how the setup stage sends the next ship's."""
+    return {"base": poly(placed.base), "zones": _by_zone(placed.zones, poly),
+            "arcs": _by_zone(placed.arc_regions, poly), "targeting": _by_zone(placed.targeting, list)}
 
 
 def obstacle_shape(o: Obstacle) -> dict[str, Any]:

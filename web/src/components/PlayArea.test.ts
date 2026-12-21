@@ -65,9 +65,9 @@ describe('PlayArea', () => {
     expect(table.getAttribute('transform')).toBe(svgTransform(tableView(SETUP.play_area, null)))
   })
 
-  it('draws hull zone lines only where the payload carries them (the game scene, not setup)', () => {
+  it('draws hull zone lines from the shapes the payload carries: the setup message and the game scene both do', () => {
     const inSetup = render(PlayArea, { area: SETUP.play_area, ships: SETUP.ships })
-    expect(all(inSetup.container, '[data-hull-zone]')).toHaveLength(0)
+    expect(all(inSetup.container, '[data-hull-zone]')).toHaveLength(SETUP.ships.length * SETUP.ships[0].zones.length)
     inSetup.unmount()
 
     const inGame = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships })

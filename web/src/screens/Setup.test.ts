@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SEND_PENDING_MS, SETUP_STEPS, TEXT } from '../config'
 import { lobbyWithBot, options as OPTIONS, setup as setupMessage } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
-import { centreOf, svgTransform, tableView } from '../lib/table'
+import { centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
 import type { Lobby as LobbyState, LobbySeat, SetupView } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Setup from './Setup.svelte'
@@ -21,8 +21,8 @@ const SCREEN = { a: 0.5, b: 0, c: 0, d: 0.5, e: 40, f: 100 }
 /** A pointer position that many millimetres right and down of the SVG's top left corner. */
 const at = (right: number, down: number) => ({ clientX: SCREEN.e + right * SCREEN.a, clientY: SCREEN.f + down * SCREEN.d })
 
-const person = (name: string, isYou: boolean, faction: string): LobbySeat => ({
-  taken: true, name, is_you: isYou, is_bot: false, bot: null, faction, ready: true, ships: 2, points: 100,
+const person = (name: string, isYou: boolean, faction: string, host = false): LobbySeat => ({
+  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction, ready: true, ships: 2, points: 100,
 })
 /** The lobby of a game in setup, seen from seat `you`. */
 function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {
@@ -32,7 +32,7 @@ function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {
     stage: 'setup',
     problems: [],
     is_host: you === 0,
-    seats: seats ?? [person('Ada', you === 0, 'Galactic Empire'), person('Grace', you === 1, 'Rebel Alliance')],
+    seats: seats ?? [person('Ada', you === 0, 'Galactic Empire', true), person('Grace', you === 1, 'Rebel Alliance')],
   }
 }
 /** The same table with the other player to place. */
@@ -72,7 +72,7 @@ async function placed() {
   await press('Place ship')
   const message = sent()[before]
   // Let the next press through: the server answers, here with a refusal that changes nothing on the table.
-  await refuse('that overlaps the station')
+  await refuse('That overlaps the station.')
   return message as { type: string; x: number; y: number; heading_deg: number; speed: number }
 }
 
@@ -93,6 +93,40 @@ afterEach(() => {
 })
 
 describe('Setup', () => {
+  it('shows a refusal exactly as the server worded it: the page mends nothing', async () => {
+    await setupScreen()
+    await refuse('words the server sent, as they are')
+    expect(screen.getByRole('alert').textContent).toBe('words the server sent, as they are')
+  })
+
+  it('draws the hull zone lines of the ships placed, from the shapes the server sent', async () => {
+    const { container } = await setupScreen()
+    const ships = [...container.querySelectorAll('[data-ship]')]
+    expect(ships.length).toBeGreaterThan(0)
+    ships.forEach((ship, index) => {
+      const lines = [...ship.querySelectorAll('[data-hull-zone]')]
+      expect(lines.map((line) => line.getAttribute('data-hull-zone'))).toEqual(TABLE.ships[index].zones.map(([zone]) => zone))
+      expect(lines[0].getAttribute('points')).toBe(pointsOf(TABLE.ships[index].zones[0][1]))
+    })
+  })
+
+  it('draws the ghost\'s hull zone lines from the next ship\'s own shapes, turned and moved by the ghost\'s pose', async () => {
+    await setupScreen()
+    const lines = () => [...ghost()!.querySelectorAll('[data-hull-zone]')]
+    expect(lines().map((line) => line.getAttribute('data-hull-zone'))).toEqual(NEXT.local.zones.map(([zone]) => zone))
+    // The outlines are the ship's own frame as sent; the group around them carries the pose (see `SetupNext.local`).
+    expect(lines()[0].getAttribute('points')).toBe(pointsOf(NEXT.local.zones[0][1]))
+    const [x, y] = centreOf(TABLE.zones[0])
+    expect(lines()[0].parentElement!.getAttribute('transform')).toBe(`translate(${x} ${y}) rotate(90)`)
+
+    await fireEvent.click(table(), at(300, 800))
+    await press('Rotate left')
+    expect(lines()[0].parentElement!.getAttribute('transform')).toBe(
+      `translate(300 ${D - 800}) rotate(${90 + SETUP_STEPS.rotateDeg})`,
+    )
+    expect(lines()[0].getAttribute('points')).toBe(pointsOf(NEXT.local.zones[0][1])) // the shapes themselves never change
+  })
+
   it('draws the server\'s table: its size, obstacles and the ships placed so far', async () => {
     const { container } = await setupScreen()
     expect(container.querySelector('svg.table')!.getAttribute('viewBox')).toBe(`0 0 ${W} ${D}`)
@@ -253,9 +287,9 @@ describe('Setup', () => {
     const asked = sent()[0]
     expect(asked).toMatchObject({ x: 300, y: D - 400 })
 
-    await refuse('that is outside your deployment zone')
+    await refuse('That is outside your deployment zone.')
     const alert = screen.getByRole('alert')
-    expect(alert.textContent).toContain('That is outside your deployment zone.')
+    expect(alert.textContent).toBe('That is outside your deployment zone.')
     expect(alert.compareDocumentPosition(container.querySelector('.play-area')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(ghost()).not.toBeNull()
 
@@ -322,7 +356,7 @@ describe('Setup', () => {
   it('stops placing automatically when the server refuses', async () => {
     await setupScreen()
     await press('Place all my ships automatically')
-    await refuse('there is no room left in your deployment zone for Victory II-class Star Destroyer')
+    await refuse('There is no room left in your deployment zone for Victory II-class Star Destroyer.')
     expect(screen.getByRole('alert').textContent).toContain('There is no room left')
     await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
     expect(sent()).toHaveLength(1)

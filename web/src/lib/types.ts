@@ -152,6 +152,8 @@ export interface LobbySeat {
   taken: boolean
   name: string
   is_you: boolean
+  /** Whether this is the seat of the player who made the game; the same for every reader. */
+  host: boolean
   is_bot: boolean
   /** The bot's name (see `BotOption`), or null for a person or an empty seat. */
   bot: string | null
@@ -178,6 +180,21 @@ export interface Lobby {
 
 // ---- setup ----
 
+/**
+ * The shapes a ship's token is drawn from (`ship_geometry` in armada/view/scene.py). The game scene
+ * sends them for every ship and the setup message for every ship placed, both in table coordinates;
+ * the setup message's `next.local` is the same four in the ship's own frame.
+ */
+export interface ShipGeometry {
+  /** The outline of the base. */
+  base: Polygon
+  /** The outline of each hull zone. */
+  zones: ByZone<Polygon>
+  /** Each hull zone's firing arc: a region that reaches far beyond the table, so clip it. */
+  arcs: ByZone<Polygon>
+  /** Each hull zone's targeting point. */
+  targeting: ByZone<Point>
+}
 
 export interface ObstacleShape {
   name: string
@@ -187,7 +204,7 @@ export interface ObstacleShape {
   circle: [Point, number] | null
 }
 
-export interface SetupShip {
+export interface SetupShip extends ShipGeometry {
   card_id: string
   name: string
   owner: PlayerIndex
@@ -195,7 +212,6 @@ export interface SetupShip {
   y: number
   heading_deg: number
   speed: number
-  base: Polygon
 }
 
 /** The ship to place next: enough to draw its ghost and offer its speeds. */
@@ -208,6 +224,14 @@ export interface SetupNext {
   base_size: string
   base_mm: { width_mm: number; length_mm: number }
   speeds: number[]
+  /**
+   * Its shapes in the ship's own frame: millimetres, the origin at the centre of the base, +x toward
+   * the ship's front, +y to its left. For a ship at `(x, y)` with heading `h` (anticlockwise from
+   * +x) a point `(px, py)` of it is on the table at
+   * `(x + px·cos h − py·sin h, y + px·sin h + py·cos h)`: turned by the heading, then moved. In SVG,
+   * inside the table's group: `translate(x y) rotate(heading_deg)`.
+   */
+  local: ShipGeometry
 }
 
 /** The table during setup (`SetupState.to_json`). Nothing in it is hidden: both players see the same. */
@@ -218,6 +242,11 @@ export interface SetupView {
   obstacles: ObstacleShape[]
   ships: SetupShip[]
   first_player: PlayerIndex
+  /**
+   * Whose turn it is to place a ship. Null, with `next`, only when every ship is down and the game
+   * could not be started (a fault of the server's, told with an `error` message): otherwise the
+   * game begins with the last ship and no further `setup` message comes.
+   */
   to_place: PlayerIndex | null
   next: SetupNext | null
   /** Card ids still to place, per player. */
@@ -227,7 +256,7 @@ export interface SetupView {
 
 // ---- game ----
 
-export interface SceneShip {
+export interface SceneShip extends ShipGeometry {
   uid: number
   owner: PlayerIndex
   card_id: string
@@ -240,16 +269,14 @@ export interface SceneShip {
   /** The ship's command dials, top first; null when they are the opponent's (hidden). */
   dials: string[] | null
   dial_count: number
+  /** The command of the dial the ship revealed when it was activated; null when none is showing. */
   revealed_dial: string | null
   command_tokens: string[]
+  /** The names of its face-up damage cards, as the damage deck spells them (`structural_damage`). */
   faceup: string[]
   facedown_count: number
   destroyed: boolean
   activated: boolean
-  base: Polygon
-  zones: ByZone<Polygon>
-  arcs: ByZone<Polygon>
-  targeting: ByZone<Point>
 }
 
 export interface DecisionOption {
@@ -270,16 +297,15 @@ export interface PendingDecision {
   hidden: boolean
   /** True when it is answered with the maneuver tool (`course`), not an option. */
   is_course: boolean
-  /** The uid of the ship it concerns, when there is one. */
+  /** The uid of the ship it concerns; null for a decision about no ship in particular (which ship to activate). */
   ship: number | null
 }
 
-export interface PendingChance {
-  type: 'chance'
-  kind: string
-}
-
-export type Pending = PendingDecision | PendingChance
+/**
+ * What the game waits on. Always a decision: the server takes the steps nobody chooses (dice, cards
+ * drawn) itself before it sends a view, so a browser never sees one pending.
+ */
+export type Pending = PendingDecision
 
 export interface SceneEvent {
   kind: string
@@ -288,7 +314,8 @@ export interface SceneEvent {
 
 export interface GameResult {
   scores: number[]
-  winner: PlayerIndex | null
+  /** The rules always name a winner: there is no draw. */
+  winner: PlayerIndex
   margin: number
 }
 
@@ -311,7 +338,7 @@ export interface Scene {
   round: number
   phase: string
   first_player: PlayerIndex
-  turn_player: PlayerIndex | null
+  turn_player: PlayerIndex
   players: { index: PlayerIndex; score: number; pass_tokens: number }[]
   ships: SceneShip[]
   pending: Pending | null
@@ -338,7 +365,7 @@ export interface GameView {
   seats: string[]
   you: PlayerIndex
   /** Present only while the pending course decision is yours. */
-  course?: CourseLimits | null
+  course?: CourseLimits
 }
 
 /** Where the engine would leave the ship after a course: it may have been stopped short, or destroyed. */
@@ -391,13 +418,16 @@ export interface DiceLuck {
   expected: number
 }
 
-/** The statistics of a game (`stats.summary`); lists "per player" are indexed by player. */
+/**
+ * The statistics of a finished game (`stats.summary`); lists "per player" are indexed by player.
+ * The server works a summary out only once a game is over, so one always has a winner.
+ */
 export interface Summary {
-  /** False for a game that did not reach its end: then `winner` and `margin` are null. */
+  /** Always true in a `summary` message. */
   finished: boolean
   scores: number[]
-  winner: PlayerIndex | null
-  margin: number | null
+  winner: PlayerIndex
+  margin: number
   rounds: number
   /** Per player: points for destroyed enemy ships, cumulative, one entry per round begun. */
   points_by_round: number[][]
@@ -418,7 +448,8 @@ export type ServerMessage =
   | { type: 'game'; view: GameView }
   | { type: 'summary'; summary: Summary }
   | { type: 'ended'; message: string }
-  | { type: 'thinking'; player: PlayerIndex | null }
+  /** The bot at seat `player` is working out its answer. */
+  | { type: 'thinking'; player: PlayerIndex }
   | { type: 'preview'; result: PreviewResult }
   | { type: 'error'; message: string }
 

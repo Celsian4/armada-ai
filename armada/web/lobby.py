@@ -95,14 +95,18 @@ class Lobby:
     seed: int  # the game's randomness (obstacles, first player, dice) starts here; never sent to a browser
 
     def to_json(self, viewer_token: str | None) -> dict[str, Any]:
-        """The lobby as one viewer may see it: no tokens, and no opponent's fleet while fleets are being built."""
+        """The lobby as one viewer may see it: no tokens, and no opponent's fleet while fleets are being built.
+
+        A seat's ``host`` says, to every viewer alike, whether it is the seat of the player who made the game;
+        ``is_host`` whether the viewer is that player."""
         viewer = _seat_of(self, viewer_token)
         fleets_shown = self.stage not in _OPEN_STAGES
         cards = _cards_by_id()
         seats = []
         for index, seat in enumerate(self.seats):
             fleet = [cards[card_id] for card_id in seat.fleet if card_id in cards]  # a saved card may be gone since
-            shown = {"taken": seat.taken, "name": seat.name, "is_you": index == viewer, "is_bot": seat.bot is not None,
+            shown = {"taken": seat.taken, "name": seat.name, "is_you": index == viewer, "host": index == HOST_SEAT,
+                     "is_bot": seat.bot is not None,
                      "bot": seat.bot, "faction": seat.faction, "ready": seat.ready,
                      "ships": sum(card.kind == "ship" for card in fleet), "points": sum(card.points for card in fleet)}
             if fleets_shown or index == viewer:
@@ -261,12 +265,13 @@ def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], c
     if faction not in factions:
         raise LobbyError(f"{faction!r} is not a side in this game; choose one of: {', '.join(factions)}.")
     known = _cards_by_id()
-    if isinstance(card_ids, str) or not isinstance(card_ids, Sequence):
+    if (isinstance(card_ids, str) or not isinstance(card_ids, Sequence)
+            or not all(isinstance(card_id, str) for card_id in card_ids)):
         raise LobbyError("A fleet is a list of cards.")
     if len(card_ids) > cfg.fleet_max_cards:
         raise LobbyError(f"A fleet can have at most {cfg.fleet_max_cards} cards.")
     for card_id in card_ids:
-        if not isinstance(card_id, str) or card_id not in known:
+        if card_id not in known:
             raise LobbyError(f"{card_id!r} is not a card you can play.")
     seat.faction, seat.fleet, seat.ready = faction, tuple(card_ids), False
 
