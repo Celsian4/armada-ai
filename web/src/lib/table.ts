@@ -230,11 +230,30 @@ export function gridLines(length: number, step: number): { at: number; index: nu
   return lines
 }
 
-/** The heading of a ship that faces straight up the table's y axis: from player 0's edge toward player 1's. */
+/**
+ * The heading of a ship that faces straight up the table's y axis: from player 0's edge toward
+ * player 1's. As a viewer sees the table (`poseAsSeen`) it is the heading of a ship that faces up
+ * their screen.
+ */
 export const HEADING_UP_DEG = 90
 
 /** A heading kept within (-180, 180]. */
 export function wrapDegrees(degrees: number): number {
   const turned = ((((degrees + 180) % 360) + 360) % 360) - 180
   return turned === -180 ? 180 : turned
+}
+
+/**
+ * A pose as the viewer sees it on their screen, for telling them where a ship is: millimetres from
+ * the left and from the bottom of the table as it lies before them, and the heading anticlockwise
+ * from their right (`HEADING_UP_DEG` faces up the screen, away from their own edge). For words
+ * only: what is drawn and what is sent stay in the server's coordinates.
+ */
+export function poseAsSeen(view: TableView, pose: TablePose): { right: number; up: number; headingDeg: number } {
+  const [right, down] = toSvg(view, [pose.x, pose.y])
+  const turn = pose.headingDeg / DEGREES_PER_RADIAN
+  const { a, b, c, d } = view.matrix
+  // The direction the ship faces, through the turning part of the view; the screen's y grows downward.
+  const [across, downward] = [a * Math.cos(turn) + c * Math.sin(turn), b * Math.cos(turn) + d * Math.sin(turn)]
+  return { right, up: view.depth - down, headingDeg: wrapDegrees(Math.atan2(-downward, across) * DEGREES_PER_RADIAN) }
 }

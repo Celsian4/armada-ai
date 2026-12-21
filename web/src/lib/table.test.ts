@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 
 import { catalog, gameDecision, setup as setupMessage } from './fixtures'
 import {
+  HEADING_UP_DEG,
   baseAt,
   baseSize,
+  boundsOf,
+  centreOf,
   clientToTable,
   fromSvg,
   gridLines,
+  poseAsSeen,
   poseOf,
   screenStepToTable,
   svgTransform,
@@ -92,6 +96,27 @@ describe('the table on the screen', () => {
     close(screenStepToTable(tableView(AREA, 1), 10, 0), [-10, 0])
     close(screenStepToTable(tableView(AREA, 1), 0, 10), [0, -10])
   })
+
+  it('says a pose as the viewer sees it: from the left and the bottom of their screen, up the screen for both seats', () => {
+    // Each seat's ship in the middle of its own zone, facing the other player (the start of a placement).
+    const facing = [HEADING_UP_DEG, -HEADING_UP_DEG]
+    for (const viewer of [0, 1]) {
+      const view = tableView(AREA, viewer)
+      const [x, y] = centreOf(SETUP.zones[viewer])
+      const seen = poseAsSeen(view, { x, y, headingDeg: facing[viewer] })
+      expect(seen.headingDeg).toBeCloseTo(HEADING_UP_DEG, 6)
+      const [sx, sy] = toSvg(view, [x, y])
+      expect(seen.right).toBeCloseTo(sx, 6)
+      expect(seen.up).toBeCloseTo(D - sy, 6)
+      expect(seen.up).toBeLessThan(D / 2) // their own zone is at the bottom of their screen
+    }
+    // The first seat's view is the table's own frame; the second's is it turned half round.
+    const pose = { x: 300, y: 100, headingDeg: 30 }
+    expect(poseAsSeen(tableView(AREA, 0), pose)).toEqual({ right: 300, up: 100, headingDeg: 30 })
+    const turned = poseAsSeen(tableView(AREA, 1), pose)
+    close([turned.right, turned.up], [W - 300, D - 100])
+    expect(turned.headingDeg).toBeCloseTo(-150, 6)
+  })
 })
 
 describe('shapes', () => {
@@ -125,8 +150,12 @@ describe('shapes', () => {
 
   it('knows a shape inside a zone from one that sticks out', () => {
     const zone = SETUP.zones[0]
-    expect(withinBounds(baseAt({ x: 400, y: 90, headingDeg: 90 }, 63, 102), zone)).toBe(true)
-    expect(withinBounds(baseAt({ x: 400, y: 160, headingDeg: 90 }, 63, 102), zone)).toBe(false)
+    const { width_mm: width, length_mm: length } = SETUP.next!.base_mm
+    const [x, y] = centreOf(zone)
+    const { maxY } = boundsOf(zone)
+    expect(withinBounds(baseAt({ x, y, headingDeg: HEADING_UP_DEG }, width, length), zone)).toBe(true)
+    // Moved up until its front is over the zone's line.
+    expect(withinBounds(baseAt({ x, y: maxY - length / 4, headingDeg: HEADING_UP_DEG }, width, length), zone)).toBe(false)
   })
 
   it('spaces grid lines from the origin and leaves the edges out', () => {

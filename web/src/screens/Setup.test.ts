@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SEND_PENDING_MS, SETUP_STEPS, TEXT } from '../config'
 import { lobbyWithBot, options as OPTIONS, setup as setupMessage } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
-import { centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
+import { HEADING_UP_DEG, centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
 import type { Lobby as LobbyState, LobbySeat, SetupView } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Setup from './Setup.svelte'
@@ -39,6 +39,8 @@ function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {
 function turnOf(player: number, table: SetupView = TABLE): SetupView {
   return { ...table, to_place: player, next: { ...NEXT, player } }
 }
+/** The same table with my second ship to place: the server's answer to a placement, once the turn is back. */
+const secondShip = (): SetupView => ({ ...TABLE, next: { ...NEXT, index: 1 } })
 
 const tell = async (table: SetupView) => {
   FakeSocket.last.receive({ type: 'setup', setup: table })
@@ -63,9 +65,28 @@ async function setupScreen({ you = 0, table = TABLE as SetupView | null, open = 
 const sent = () => FakeSocket.last.sent.map((text) => JSON.parse(text))
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const press = (name: string | RegExp) => fireEvent.click(button(name))
+/**
+ * Whether a button says it cannot be used now. The setup controls say it with `aria-disabled` and
+ * are never `disabled`: a browser takes the focus away from a button that becomes disabled.
+ */
+function off(control: HTMLButtonElement): boolean {
+  expect(control.disabled).toBe(false)
+  return control.getAttribute('aria-disabled') === 'true'
+}
 const table = () => screen.getByRole('application', { name: /^Play area/ })
 const ghost = () => document.querySelector('[data-ghost]')
+/** Where the ghost is drawn: read from the group that carries its pose. */
+function ghostPose(): { x: number; y: number; heading: number } {
+  const transform = ghost()!.querySelector('[data-hull-zone]')!.parentElement!.getAttribute('transform')!
+  const [x, y, heading] = [...transform.matchAll(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)].map(Number)
+  return { x, y, heading }
+}
 const highlights = () => [...document.querySelectorAll('[data-zone-highlight]')].map((el) => el.getAttribute('data-zone-highlight'))
+/** Set the spot where the ghost is, without moving or turning it: a turn one way and back. */
+async function pin(): Promise<void> {
+  await press('Rotate left')
+  await press('Rotate right')
+}
 /** Where "Place ship" would put the ship now: asked of the page by placing, read from the message. */
 async function placed() {
   const before = sent().length
@@ -117,12 +138,12 @@ describe('Setup', () => {
     // The outlines are the ship's own frame as sent; the group around them carries the pose (see `SetupNext.local`).
     expect(lines()[0].getAttribute('points')).toBe(pointsOf(NEXT.local.zones[0][1]))
     const [x, y] = centreOf(TABLE.zones[0])
-    expect(lines()[0].parentElement!.getAttribute('transform')).toBe(`translate(${x} ${y}) rotate(90)`)
+    expect(lines()[0].parentElement!.getAttribute('transform')).toBe(`translate(${x} ${y}) rotate(${HEADING_UP_DEG})`)
 
     await fireEvent.click(table(), at(300, 800))
     await press('Rotate left')
     expect(lines()[0].parentElement!.getAttribute('transform')).toBe(
-      `translate(300 ${D - 800}) rotate(${90 + SETUP_STEPS.rotateDeg})`,
+      `translate(300 ${D - 800}) rotate(${HEADING_UP_DEG + SETUP_STEPS.rotateDeg})`,
     )
     expect(lines()[0].getAttribute('points')).toBe(pointsOf(NEXT.local.zones[0][1])) // the shapes themselves never change
   })
@@ -145,8 +166,90 @@ describe('Setup', () => {
     expect(highlights()).toEqual([])
     expect(ghost()).toBeNull()
     expect(screen.getByRole('status', { name: 'Turn' }).textContent).toContain(`Grace is placing ${NEXT.name}`)
-    expect(screen.queryByRole('button', { name: 'Place ship' })).toBeNull()
-    expect(screen.queryByRole('application')).toBeNull() // nothing on the table to steer
+  })
+
+  it('keeps the controls in the page while the other player places: there, off, and saying why', async () => {
+    await setupScreen()
+    await tell(turnOf(1))
+    expect(table().getAttribute('tabindex')).toBe('0') // still a stop for the Tab key, with the same role
+    const controls = ['Place ship', 'Rotate left', 'Rotate right', 'Move left', 'Move right', 'Move up', 'Move down']
+    for (const name of controls) expect(off(button(name))).toBe(true)
+    expect(off(button('Place this ship automatically'))).toBe(true)
+    expect(screen.getByText(/Waiting for Grace to place/)).toBeTruthy()
+
+    // Nothing to steer and nothing to send: neither the buttons nor the table's keys do anything.
+    for (const name of [...controls, 'Place this ship automatically']) await press(name)
+    for (const key of ['ArrowLeft', 'q', 'Enter']) await fireEvent.keyDown(table(), { key })
+    await fireEvent.click(table(), at(300, 800))
+    expect(sent()).toEqual([])
+    expect(ghost()).toBeNull()
+
+    await tell(secondShip())
+    expect(off(button('Rotate left'))).toBe(false)
+    expect(screen.queryByText(/Waiting for Grace to place/)).toBeNull()
+  })
+
+  it('places two ships in a row from the keyboard on the table: the focus is still there each time the turn comes back', async () => {
+    await setupScreen()
+    const theTable = table()
+    theTable.focus()
+    await fireEvent.keyDown(theTable, { key: 'ArrowRight' })
+    await fireEvent.keyDown(theTable, { key: 'Enter' })
+    expect(sent()).toHaveLength(1)
+
+    await tell(turnOf(1)) // the server's answer: the ship is down and the other player places
+    expect(theTable.isConnected).toBe(true)
+    expect(document.activeElement).toBe(theTable)
+    expect(table()).toBe(theTable)
+
+    await tell(secondShip()) // my turn again
+    expect(document.activeElement).toBe(theTable)
+    await fireEvent.keyDown(theTable, { key: 'ArrowLeft' })
+    await fireEvent.keyDown(theTable, { key: 'Enter' })
+    expect(sent()).toHaveLength(2)
+    expect(sent()[1].type).toBe('place')
+
+    await tell(turnOf(1, { ...TABLE, unplaced: [[], TABLE.unplaced[1]] })) // my last ship is down; the other player still places
+    expect(document.activeElement).toBe(theTable)
+  })
+
+  it('places two ships in a row from the buttons by keyboard: "Place ship" keeps the focus through every answer', async () => {
+    await setupScreen()
+    await press('Move right')
+    const place = button('Place ship')
+    place.focus()
+    await fireEvent.click(place)
+    expect(sent()).toHaveLength(1)
+    expect(document.activeElement).toBe(place) // waiting for the answer: off, and still where the focus is
+
+    await tell(turnOf(1))
+    expect(place.isConnected).toBe(true)
+    expect(document.activeElement).toBe(place)
+    expect(off(place)).toBe(true)
+
+    await tell(secondShip())
+    expect(document.activeElement).toBe(place)
+    expect(button('Place ship')).toBe(place)
+    await press('Move left')
+    await fireEvent.click(place)
+    expect(sent()).toHaveLength(2)
+
+    await tell(turnOf(1, { ...TABLE, unplaced: [[], TABLE.unplaced[1]] }))
+    expect(place.isConnected).toBe(true) // nothing left of mine to place, and the focus is not thrown to the page
+    expect(document.activeElement).toBe(place)
+  })
+
+  it('the automatic buttons keep the focus too: one button that changes its words, never one that goes away', async () => {
+    await setupScreen()
+    const all = button('Place all my ships automatically')
+    all.focus()
+    await fireEvent.click(all)
+    expect(button('Stop placing automatically')).toBe(all)
+    await tell(turnOf(1))
+    expect(document.activeElement).toBe(all)
+    await fireEvent.click(all)
+    expect(button('Place all my ships automatically')).toBe(all)
+    expect(document.activeElement).toBe(all)
   })
 
   it('highlights the second seat\'s own zone on their turn', async () => {
@@ -158,13 +261,16 @@ describe('Setup', () => {
   it('starts the ghost in the middle of my zone, facing the other player', async () => {
     await setupScreen()
     const [x, y] = centreOf(TABLE.zones[0])
-    expect(await placed()).toMatchObject({ type: 'place', x, y, heading_deg: 90 })
+    expect(ghostPose()).toEqual({ x, y, heading: HEADING_UP_DEG })
+    await pin()
+    expect(await placed()).toMatchObject({ type: 'place', x, y, heading_deg: HEADING_UP_DEG })
   })
 
   it('starts the second seat\'s ghost in their zone, facing the first seat', async () => {
     await setupScreen({ you: 1, table: turnOf(1) })
     const [x1, y1] = centreOf(TABLE.zones[1])
-    expect(await placed()).toMatchObject({ x: x1, y: y1, heading_deg: -90 })
+    await pin()
+    expect(await placed()).toMatchObject({ x: x1, y: y1, heading_deg: -HEADING_UP_DEG })
   })
 
   it('test_place_sends_pose_and_speed', async () => {
@@ -175,7 +281,7 @@ describe('Setup', () => {
     await fireEvent.click(within(screen.getByRole('group', { name: 'Speed' })).getByRole('radio', { name: String(fastest) }))
     await press('Place ship')
     expect(sent()).toEqual([
-      { type: 'place', x: 300, y: D - 800, heading_deg: 90 + SETUP_STEPS.rotateDeg, speed: fastest },
+      { type: 'place', x: 300, y: D - 800, heading_deg: HEADING_UP_DEG + SETUP_STEPS.rotateDeg, speed: fastest },
     ])
   })
 
@@ -187,13 +293,14 @@ describe('Setup', () => {
 
     await tell({ ...TABLE, next: { ...NEXT, index: 1, speeds: [0, 3, 4] } })
     expect(speeds().map((radio) => Number(radio.value))).toEqual([0, 3, 4])
+    await pin()
     expect((await placed()).speed).toBe(0)
   })
 
   it('follows the pointer until a click sets the spot, then stays put', async () => {
     await setupScreen()
     await fireEvent.pointerMove(table(), { ...at(200, 850), pointerType: 'mouse' })
-    expect(await placed()).toMatchObject({ x: 200, y: D - 850 })
+    expect(ghostPose()).toMatchObject({ x: 200, y: D - 850 })
 
     await fireEvent.click(table(), at(500, 820))
     await fireEvent.pointerMove(table(), { ...at(100, 100), pointerType: 'mouse' })
@@ -203,11 +310,33 @@ describe('Setup', () => {
     expect(await placed()).toMatchObject({ x: 520, y: D - 830 })
   })
 
+  it('asks for the spot to be set before "Place ship" works: where the mouse happened to leave the table is not a choice', async () => {
+    await setupScreen()
+    const hint = () => screen.queryByText(/Set the spot first/)
+    expect(off(button('Place ship'))).toBe(true)
+    expect(hint()).not.toBeNull()
+
+    await fireEvent.pointerMove(table(), { ...at(5, 850), pointerType: 'mouse' }) // on its way out over the left edge
+    expect(off(button('Place ship'))).toBe(true)
+    await press('Place ship')
+    await fireEvent.keyDown(table(), { key: 'Enter' })
+    expect(sent()).toEqual([])
+
+    await fireEvent.click(table(), at(300, 800))
+    expect(off(button('Place ship'))).toBe(false)
+    expect(hint()).toBeNull()
+
+    await tell(secondShip()) // a new ship: its spot is to be set again
+    expect(off(button('Place ship'))).toBe(true)
+    await fireEvent.keyDown(table(), { key: 'ArrowUp' }) // the keyboard sets it as well as a click
+    expect(off(button('Place ship'))).toBe(false)
+  })
+
   it('a finger sets the spot by tapping: touching and sliding does not drag the ghost', async () => {
     await setupScreen()
-    const before = await placed()
+    const before = ghostPose()
     await fireEvent.pointerMove(table(), { ...at(200, 850), pointerType: 'touch' })
-    expect(await placed()).toMatchObject({ x: before.x, y: before.y })
+    expect(ghostPose()).toEqual(before)
     await fireEvent.click(table(), at(200, 850))
     expect(await placed()).toMatchObject({ x: 200, y: D - 850 })
   })
@@ -228,8 +357,27 @@ describe('Setup', () => {
     expect(message.y).toBeLessThan(Math.max(...ys))
   })
 
+  it('reads the pose out as the player sees the table, for either seat; what is sent stays the server\'s', async () => {
+    const readout = () => document.querySelector('[data-pose]')!.textContent!.replace(/\s+/g, ' ')
+    for (const you of [0, 1]) {
+      const view = await setupScreen({ you, table: turnOf(you) })
+      // Facing the other player is facing up the screen, whichever seat looks.
+      expect(readout()).toContain(`heading ${HEADING_UP_DEG}°`)
+      await fireEvent.click(table(), at(300, 800))
+      // 300 mm from the left of the screen, and what is left of the depth under 800 mm from its bottom.
+      expect(readout()).toContain(`${300}, ${Math.round(D - 800)} mm`)
+      await press('Rotate left') // anticlockwise on the screen for both
+      expect(readout()).toContain(`heading ${HEADING_UP_DEG + SETUP_STEPS.rotateDeg}°`)
+      const message = await placed()
+      expect(message.heading_deg).toBe((you === 0 ? HEADING_UP_DEG : -HEADING_UP_DEG) + SETUP_STEPS.rotateDeg)
+      view.unmount()
+      leave()
+    }
+  })
+
   it('arrow keys nudge and Q/E turn the ghost, only while the table has focus', async () => {
     await setupScreen()
+    await pin()
     const start = await placed()
 
     // Keys pressed anywhere else do nothing: there is no handler on the page or the window.
@@ -263,11 +411,30 @@ describe('Setup', () => {
 
   it('arrow keys move the ghost the way the second seat sees it', async () => {
     await setupScreen({ you: 1, table: turnOf(1) })
-    const start = await placed()
+    const start = ghostPose()
     await fireEvent.keyDown(table(), { key: 'ArrowRight' })
     await fireEvent.keyDown(table(), { key: 'ArrowUp' })
     // Their right is the table's -x, and up the screen is toward the other player: the table's -y.
     near(await placed(), start.x - SETUP_STEPS.nudgeMm, start.y - SETUP_STEPS.nudgeMm)
+  })
+
+  it('the four move buttons do what the arrow keys do, as each seat sees the table', async () => {
+    for (const you of [0, 1]) {
+      const view = await setupScreen({ you, table: turnOf(you) })
+      const start = ghostPose()
+      const way = you === 0 ? 1 : -1 // the second seat's right and up are the table's -x and -y
+      const moves = within(screen.getByRole('group', { name: 'Move' }))
+      expect(moves.getAllByRole('button')).toHaveLength(4)
+      await press('Move right')
+      await press('Move up')
+      await press('Move up')
+      near(ghostPose(), start.x + way * SETUP_STEPS.nudgeMm, start.y + way * 2 * SETUP_STEPS.nudgeMm)
+      await press('Move left')
+      await press('Move down')
+      near(await placed(), start.x, start.y + way * SETUP_STEPS.nudgeMm) // and a press sets the spot
+      view.unmount()
+      leave()
+    }
   })
 
   it('the rotate buttons do what the keys do, and Enter on the table places', async () => {
@@ -277,7 +444,7 @@ describe('Setup', () => {
     await press('Rotate left')
     await fireEvent.keyDown(table(), { key: 'Enter' })
     expect(sent()).toHaveLength(1)
-    expect(sent()[0].heading_deg).toBe(90 - SETUP_STEPS.rotateDeg)
+    expect(sent()[0].heading_deg).toBe(HEADING_UP_DEG - SETUP_STEPS.rotateDeg)
   })
 
   it('test_refusal_shown: the server\'s sentence above the table, and the ghost stays where it was', async () => {
@@ -298,6 +465,19 @@ describe('Setup', () => {
     expect(sent()[1]).toEqual(asked)
   })
 
+  it('repeats the refusal beside "Place ship", where a phone shows it; only the one above the table is announced', async () => {
+    const { container } = await setupScreen()
+    await fireEvent.click(table(), at(300, 400))
+    await press('Place ship')
+    await refuse('That is outside your deployment zone.')
+    const said = screen.getAllByText('That is outside your deployment zone.')
+    expect(said).toHaveLength(2)
+    const beside = said.find((element) => element.getAttribute('role') !== 'alert')!
+    expect(beside.parentElement).toBe(button('Place ship').parentElement)
+    expect(container.querySelectorAll('[role="alert"], [aria-live="assertive"]')).toHaveLength(1)
+    expect(beside.closest('[role="status"], [aria-live]')).toBeNull()
+  })
+
   it('says so, without colour alone, when the ghost is not wholly inside my zone; the server still decides', async () => {
     await setupScreen()
     expect(screen.queryByText(/outside your deployment zone/)).toBeNull()
@@ -305,34 +485,36 @@ describe('Setup', () => {
     await fireEvent.click(table(), at(300, 400))
     expect(screen.getByText(/outside your deployment zone/)).toBeTruthy()
     expect(ghost()!.getAttribute('data-ghost')).toBe('outside')
-    expect(button('Place ship').disabled).toBe(false)
+    expect(off(button('Place ship'))).toBe(false)
   })
 
   it('sends one place per answer: a second press before the server answers is not sent', async () => {
     await setupScreen()
+    await pin()
     await press('Place ship')
-    expect(button('Place ship').disabled).toBe(true)
+    expect(off(button('Place ship'))).toBe(true)
     await fireEvent.click(button('Place ship'))
     await fireEvent.keyDown(table(), { key: 'Enter' })
     expect(sent()).toHaveLength(1)
 
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } }) // the server's answer: my next ship
-    expect(button('Place ship').disabled).toBe(false)
+    await tell(secondShip()) // the server's answer: my next ship
+    await pin()
+    expect(off(button('Place ship'))).toBe(false)
   })
 
   it('a new ship starts from the middle of my zone again', async () => {
     await setupScreen()
     await fireEvent.click(table(), at(300, 800))
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
+    await tell(secondShip())
     const [x, y] = centreOf(TABLE.zones[0])
-    expect(await placed()).toMatchObject({ x, y, heading_deg: 90 })
+    expect(ghostPose()).toEqual({ x, y, heading: HEADING_UP_DEG })
   })
 
   it('"Place this ship automatically" sends auto_place, once', async () => {
     await setupScreen()
     await press('Place this ship automatically')
     expect(sent()).toEqual([{ type: 'auto_place' }])
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
+    await tell(secondShip())
     expect(sent()).toHaveLength(1) // one ship was asked for, one was placed
   })
 
@@ -343,12 +525,12 @@ describe('Setup', () => {
 
     await tell(turnOf(1)) // the other player's turn: nothing is sent for them
     expect(sent()).toHaveLength(1)
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
+    await tell(secondShip())
     expect(sent()).toHaveLength(2)
 
     await tell(turnOf(1))
     await press('Stop placing automatically')
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
+    await tell(secondShip())
     expect(sent()).toHaveLength(2)
     expect(button('Place all my ships automatically')).toBeTruthy()
   })
@@ -358,16 +540,97 @@ describe('Setup', () => {
     await press('Place all my ships automatically')
     await refuse('There is no room left in your deployment zone for Victory II-class Star Destroyer.')
     expect(screen.getByRole('alert').textContent).toContain('There is no room left')
-    await tell({ ...TABLE, next: { ...NEXT, index: 1 } })
+    await tell(secondShip())
     expect(sent()).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'Stop placing automatically' })).toBeNull()
+  })
+
+  it('stops placing automatically, and says so, when no answer comes: it does not ask a second time', async () => {
+    await setupScreen()
+    await press('Place all my ships automatically')
+    expect(sent()).toEqual([{ type: 'auto_place' }])
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(sent()).toHaveLength(1) // a second auto_place could be answered "not your turn" once the first went through
+    expect(button('Place all my ships automatically')).toBeTruthy()
+    expect(screen.getByText(/No answer came/).closest('[role="status"]')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS * 3)
+    expect(sent()).toHaveLength(1)
+
+    await tell(secondShip()) // the answer, late: the player decides what next
+    expect(sent()).toHaveLength(1)
+    await press('Place all my ships automatically') // starting again is theirs to do, and clears the note
+    expect(sent()).toHaveLength(2)
+    expect(screen.queryByText(/No answer came/)).toBeNull()
+  })
+
+  it('a wait that ran out earlier does not stop a loop started afterwards', async () => {
+    await setupScreen()
+    await pin()
+    await press('Place ship')
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS) // no answer to the place
+    await press('Place all my ships automatically')
+    expect(sent().map((message) => message.type)).toEqual(['place', 'auto_place'])
+    expect(button('Stop placing automatically')).toBeTruthy()
+  })
+
+  it('leaves nothing running when the screen goes away while placing automatically', async () => {
+    const view = await setupScreen()
+    await press('Place all my ships automatically')
+    const socket = FakeSocket.last
+    expect(socket.sent).toHaveLength(1)
+    view.unmount()
+    socket.receive({ type: 'setup', setup: turnOf(1) })
+    socket.receive({ type: 'setup', setup: secondShip() }) // my turn again, and nobody is there to ask
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS * 2)
+    expect(socket.sent).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('lists each fleet\'s ships by name with how far each is: placed, next or waiting', async () => {
+    await setupScreen()
+    const fleets = screen.getByRole('list', { name: 'Fleets' })
+    expect(fleets.closest('[role="application"]')).toBeNull() // ordinary text, outside the table
+    const rowsOf = (name: string) =>
+      within(within(fleets).getByRole('list', { name })).getAllByRole('listitem').map((item) => item.textContent!.replace(/\s+/g, ' ').trim())
+    // Mine: every ship. The fixture has two of the same card to place and none down.
+    expect(rowsOf('Your ships')).toEqual([`${NEXT.name} Next`, `${NEXT.name} Waiting`])
+    // Theirs: what the message shows, which is the ship on the table and the card still to come.
+    const theirs = rowsOf("Grace's ships")
+    expect(theirs).toHaveLength(TABLE.ships.length + TABLE.unplaced[1].length)
+    expect(theirs[0]).toBe(`${TABLE.ships[0].name} Placed`)
+    expect(theirs[1]).toMatch(/ Next$/)
+
+    await tell(turnOf(1, { ...TABLE, ships: [...TABLE.ships, { ...TABLE.ships[0], owner: 0, name: NEXT.name, card_id: NEXT.card_id }], unplaced: [TABLE.unplaced[0].slice(1), TABLE.unplaced[1]] }))
+    expect(rowsOf('Your ships')).toEqual([`${NEXT.name} Placed`, `${NEXT.name} Next`])
+  })
+
+  it('shows every ship\'s name on the table unless the player turns that off; a tap on a ship then names it', async () => {
+    const { container } = await setupScreen()
+    const label = () => container.querySelector('[data-ship-label]')!
+    const names = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show ship names' })
+    expect(names.checked).toBe(true)
+    expect(label().classList.contains('named')).toBe(true)
+
+    await fireEvent.click(names)
+    expect(label().classList.contains('named')).toBe(false)
+    expect(label().textContent).toContain(TABLE.ships[0].name) // still in the page for a screen reader
+
+    const before = ghostPose()
+    await fireEvent.click(container.querySelector('[data-ship]')!, at(700, 100)) // a tap on the ship
+    expect(label().classList.contains('named')).toBe(true)
+    expect(container.querySelector('[data-selected]')).not.toBeNull()
+    expect(ghostPose()).toEqual(before) // the ghost was not sent there
+    expect(off(button('Place ship'))).toBe(true) // and no spot was set
+    await fireEvent.click(container.querySelector('[data-ship]')!, at(700, 100)) // a second tap lets go
+    expect(label().classList.contains('named')).toBe(false)
   })
 
   it('shows how far each fleet is, and names a bot as the server labels it', async () => {
     const bot = lobbyWithBot.lobby.seats[1]
     await setupScreen({ lobby: lobbyOf(0, [person('Ada', true, 'Galactic Empire'), bot]) })
-    const fleets = screen.getByRole('list', { name: 'Fleets' })
-    const rows = within(fleets).getAllByRole('listitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    const rows = [...screen.getByRole('list', { name: 'Fleets' }).querySelectorAll(':scope > li')].map((item) =>
+      item.textContent?.replace(/\s+/g, ' ').trim(),
+    )
     expect(rows[0]).toContain('You')
     expect(rows[0]).toContain(`0 of ${TABLE.unplaced[0].length} placed`)
     expect(rows[1]).toContain(OPTIONS.bots.find((b) => b.name === bot.bot)!.label)
@@ -383,8 +646,11 @@ describe('Setup', () => {
 
   it('does not pretend to send while the page is not connected', async () => {
     await setupScreen({ open: false })
-    expect(button('Place ship').disabled).toBe(true)
-    expect(button('Place this ship automatically').disabled).toBe(true)
+    await pin()
+    expect(off(button('Place ship'))).toBe(true)
+    expect(off(button('Place this ship automatically'))).toBe(true)
+    await press('Place ship')
+    await press('Place this ship automatically')
     expect(sent()).toEqual([])
     expect(TEXT.notSent).not.toBe('')
   })
@@ -398,10 +664,11 @@ describe('Setup', () => {
 
   it('lets the player ask again when no answer comes at all', async () => {
     await setupScreen()
+    await pin()
     await press('Place ship')
-    expect(button('Place ship').disabled).toBe(true)
+    expect(off(button('Place ship'))).toBe(true)
     await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
-    expect(button('Place ship').disabled).toBe(false)
+    expect(off(button('Place ship'))).toBe(false)
   })
 
   it('leave goes home', async () => {

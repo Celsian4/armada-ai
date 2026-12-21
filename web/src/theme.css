@@ -111,6 +111,9 @@
   --table-ghost-opacity: 0.55; /* the drawing of a ship that is not placed yet */
   --table-label-width: 9rem; /* the widest a ship's name gets over the table */
   --table-chip-opacity: 0.85; /* the ground under a label over the table */
+  --table-edge-height: 1.25rem; /* the line in the table's margin that says whose edge it is */
+  --table-edge-room: 3rem; /* both of those lines and their gaps: taken out of the height the table may have */
+  --setup-side-above: 9rem; /* what the setup screen shows above its side column (heading, turn line, a refusal): the column gets the rest of the window's height */
   --table-above: 13rem; /* what a table screen shows above and below the table: the table gets the rest of the window's height */
   --table-min-height: 16rem;
   --side-mark-size: 0.625rem; /* the shape that marks whose a ship is */

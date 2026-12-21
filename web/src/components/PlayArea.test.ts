@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TABLE_KEYS, TABLE_ZOOM } from '../config'
 
 import { gameCourse, gameDecision, setup as setupMessage } from '../lib/fixtures'
-import { centreOf, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
+import { baseAt, centreOf, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
 import type { Point } from '../lib/types'
 import PlayArea from './PlayArea.svelte'
 
 const SETUP = setupMessage.setup
 const SCENE = gameDecision.view.scene
+/** The size of a base the server really has: the next ship's of the setup fixture. */
+const NEXT_BASE = SETUP.next!.base_mm
 
 /** The screen matrix a laid-out SVG would have: half size, its corner at (40, 100) of the window. */
 const SCREEN = { a: 0.5, b: 0, c: 0, d: 0.5, e: 40, f: 100 }
@@ -37,7 +39,7 @@ describe('PlayArea', () => {
   })
 
   it('keeps the shape of the table on the page', () => {
-    const wide = { width_mm: 1828.8, depth_mm: 914.4 }
+    const wide = { width_mm: SETUP.play_area.width_mm * 2, depth_mm: SETUP.play_area.depth_mm }
     const { container } = render(PlayArea, { area: wide })
     const root = container.querySelector<HTMLElement>('.play-area')!
     expect(root.style.getPropertyValue('--table-width')).toBe(String(wide.width_mm))
@@ -106,23 +108,95 @@ describe('PlayArea', () => {
     }
   })
 
-  it('writes a ship\'s name in sight while the pointer is on it, and always for a ship nobody has drawn', async () => {
+  const labelsOf = (container: Element) => all(container, '[data-ship-label]')
+  const named = (label: Element) => label.classList.contains('named')
+
+  it('writes a ship\'s name in sight while the pointer is on it, and always for the ships the screen says', async () => {
     const drawn = SETUP.ships[0]
     const unknown = { ...drawn, card_id: 'a-ship-without-art', name: 'Mystery Cruiser' }
-    const { container } = render(PlayArea, { area: SETUP.play_area, ships: [drawn, unknown] })
-    const [first, second] = all(container, '[data-ship-label]')
-    expect([first.classList.contains('named'), second.classList.contains('named')]).toEqual([false, true])
+    const nameAlways = (ship: { card_id: string }) => ship.card_id === unknown.card_id
+    const { container } = render(PlayArea, { area: SETUP.play_area, ships: [drawn, unknown], nameAlways })
+    const [first, second] = labelsOf(container)
+    expect([named(first), named(second)]).toEqual([false, true])
     expect(first.textContent).toContain(drawn.name) // out of sight, still in the page
+    expect(first.querySelector('.name')!.classList.contains('visually-hidden')).toBe(true) // by the page's one class for that
+    expect(second.querySelector('.name')!.classList.contains('visually-hidden')).toBe(false)
 
     const token = container.querySelector('[data-ship]')!
     await fireEvent.pointerEnter(token)
-    expect(first.classList.contains('named')).toBe(true)
+    expect(named(first)).toBe(true)
     await fireEvent.pointerLeave(token)
-    expect(first.classList.contains('named')).toBe(false)
+    expect(named(first)).toBe(false)
     // A ship without a drawing is its base with a mark at the front.
     expect(all(container, '[data-ship]')[1].querySelector('.art')).toBeNull()
     expect(all(container, '[data-ship]')[1].querySelector('.bow')).not.toBeNull()
     expect(all(container, '[data-ship]')[0].querySelector('.art')).not.toBeNull()
+  })
+
+  it('does not decide by itself which ships are always named: it knows nothing of who has a drawing', () => {
+    const unknown = { ...SETUP.ships[0], card_id: 'a-ship-without-art', name: 'Mystery Cruiser' }
+    const { container } = render(PlayArea, { area: SETUP.play_area, ships: [unknown] })
+    expect(named(labelsOf(container)[0])).toBe(false)
+  })
+
+  it('names every ship in sight when asked to, with no pointer at all', () => {
+    const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships, names: 'always' })
+    expect(labelsOf(container).map(named)).toEqual(SCENE.ships.map(() => true))
+    expect(container.querySelector('[data-ship-label] .name.visually-hidden')).toBeNull()
+  })
+
+  it('names only the chosen ship in the "selected" mode: the pointer passing over a ship shows nothing', async () => {
+    const chosen = SCENE.ships[1]
+    const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships, names: 'selected', selected: chosen.uid })
+    await fireEvent.pointerEnter(container.querySelector('[data-ship]')!)
+    expect(labelsOf(container).map(named)).toEqual(SCENE.ships.map((ship) => ship === chosen))
+  })
+
+  it('puts a ship\'s label on the side away from the nearest edge of the table, as the viewer sees it', () => {
+    const W = SETUP.play_area.width_mm
+    const D = SETUP.play_area.depth_mm
+    const model = SETUP.ships[0]
+    const size = { width: NEXT_BASE.width_mm, length: NEXT_BASE.length_mm }
+    const shipAt = (x: number, y: number) => {
+      const pose = { x, y, headingDeg: model.heading_deg }
+      return { ...model, x, y, base: baseAt(pose, size.width, size.length) }
+    }
+    // Low and left, low and right, high in the middle (in the table's own y, which is up for the first seat).
+    const ships = [shipAt(W * 0.1, D * 0.1), shipAt(W * 0.9, D * 0.1), shipAt(W * 0.5, D * 0.9)]
+    const sides = (container: Element) =>
+      labelsOf(container).map((label) => `${label.getAttribute('data-label-side')} ${label.getAttribute('data-label-align')}`)
+
+    const first = render(PlayArea, { area: SETUP.play_area, ships, viewer: 0 })
+    expect(sides(first.container)).toEqual(['above start', 'above end', 'below centre'])
+    // Over the base, not through it: the label of a ship near the bottom starts at the top of its base.
+    const low = labelsOf(first.container)[0] as HTMLElement
+    const top = Math.max(...ships[0].base.map(([, y]) => y))
+    expect(parseFloat(low.style.top)).toBeCloseTo(parseFloat(toPercent(tableView(SETUP.play_area, 0), [0, top]).top), 3)
+    first.unmount()
+
+    // The second seat sees the same table turned half round: every side is the other one.
+    const second = render(PlayArea, { area: SETUP.play_area, ships, viewer: 1 })
+    expect(sides(second.container)).toEqual(['below end', 'below start', 'above centre'])
+  })
+
+  it('writes whose edge is whose in the table\'s margin, not over the table where ships are', () => {
+    const players = [
+      { name: 'You', tone: 'empire' as const, edge: 'Your edge' },
+      { name: 'Grace', tone: 'rebels' as const, edge: "Grace's edge" },
+    ]
+    for (const viewer of [0, 1]) {
+      const { container, unmount } = render(PlayArea, { area: SETUP.play_area, players, viewer })
+      const frame = container.querySelector('.play-area')!
+      const chips = all(container, '[data-edge]')
+      expect(chips.map((chip) => chip.textContent!.trim())).toEqual(viewer === 0 ? ["Grace's edge", 'Your edge'] : ['Your edge', "Grace's edge"])
+      for (const chip of chips) expect(frame.contains(chip)).toBe(false)
+      // The far edge's name is before the table in the page and the viewer's own after it.
+      const [far, near] = chips
+      expect(near.getAttribute('data-edge')).toBe(String(viewer))
+      expect(far.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(near.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+      unmount()
+    }
   })
 
   it('marks whose ship it is with a shape and words as well as a colour', () => {
@@ -191,16 +265,67 @@ describe('PlayArea', () => {
     }
   })
 
-  it('takes focus and keys only when it is interactive', async () => {
-    const onkeydown = vi.fn()
-    const still = render(PlayArea, { area: SETUP.play_area, label: 'Play area' })
-    expect(still.container.querySelector('.play-area')!.hasAttribute('tabindex')).toBe(false)
-    still.unmount()
+  it('a table that is not interactive ignores keys and the pointer', async () => {
+    layOut()
+    const [onkeydown, onhover, onpoint] = [vi.fn(), vi.fn(), vi.fn()]
+    const { container } = render(PlayArea, { area: SETUP.play_area, label: 'Play area', onkeydown, onhover, onpoint })
+    const root = container.querySelector('.play-area')!
+    expect(root.hasAttribute('tabindex')).toBe(false)
+    expect(root.getAttribute('role')).toBe('group')
+    await fireEvent.keyDown(root, { key: 'q' })
+    await fireEvent.pointerMove(root, { clientX: SCREEN.e + 150, clientY: SCREEN.f + 100 })
+    await fireEvent.click(root, { clientX: SCREEN.e + 150, clientY: SCREEN.f + 100 })
+    for (const heard of [onkeydown, onhover, onpoint]) expect(heard).not.toHaveBeenCalled()
+  })
 
-    const live = render(PlayArea, { area: SETUP.play_area, label: 'Play area', interactive: true, onkeydown })
+  it('`interactive` is the three at once: the pointer reported, a tab stop with keys, and the application role', async () => {
+    layOut()
+    const [onkeydown, onpoint] = [vi.fn(), vi.fn()]
+    const live = render(PlayArea, { area: SETUP.play_area, label: 'Play area', interactive: true, onkeydown, onpoint })
     const root = live.getByRole('application', { name: 'Play area' })
     expect(root.getAttribute('tabindex')).toBe('0')
     await fireEvent.keyDown(root, { key: 'q' })
+    await fireEvent.click(root, { clientX: SCREEN.e + 150, clientY: SCREEN.f + 100 })
+    expect(onkeydown).toHaveBeenCalledTimes(1)
+    expect(onpoint).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the pointer, the focus and the role each by itself', async () => {
+    layOut()
+    const at = { clientX: SCREEN.e + 150, clientY: SCREEN.f + 100 }
+    const cases = [
+      { props: { pointer: true }, role: 'group', tab: false, keys: 0, points: 1 },
+      { props: { focusable: true }, role: 'group', tab: true, keys: 1, points: 0 },
+      { props: { application: true }, role: 'application', tab: false, keys: 0, points: 0 },
+      // Each of them wins over `interactive`: a setup table whose turn it is not keeps its focus and role.
+      { props: { interactive: true, pointer: false }, role: 'application', tab: true, keys: 1, points: 0 },
+      { props: { interactive: false, focusable: true, application: true }, role: 'application', tab: true, keys: 1, points: 0 },
+    ]
+    for (const { props, role, tab, keys, points } of cases) {
+      const [onkeydown, onpoint, onhover] = [vi.fn(), vi.fn(), vi.fn()]
+      const { container, unmount } = render(PlayArea, { area: SETUP.play_area, onkeydown, onpoint, onhover, ...props })
+      const root = container.querySelector('.play-area')!
+      expect(root.getAttribute('role')).toBe(role)
+      expect(root.getAttribute('tabindex')).toBe(tab ? '0' : null)
+      await fireEvent.keyDown(root, { key: 'q' })
+      await fireEvent.pointerMove(root, at)
+      await fireEvent.click(root, at)
+      expect(onkeydown).toHaveBeenCalledTimes(keys)
+      expect(onpoint).toHaveBeenCalledTimes(points)
+      expect(onhover).toHaveBeenCalledTimes(points)
+      unmount()
+    }
+  })
+
+  it('hears only the keys pressed on the table itself, not those of a control laid over it', async () => {
+    const onkeydown = vi.fn()
+    const over = createRawSnippet(() => ({ render: () => '<button data-inner>Inside</button>' }))
+    const { container } = render(PlayArea, { area: SCENE.play_area, interactive: true, zoomable: true, onkeydown, over })
+    await fireEvent.keyDown(container.querySelector('[data-inner]')!, { key: 'Enter' })
+    await fireEvent.keyDown(container.querySelector('[data-inner]')!, { key: TABLE_KEYS.zoomIn[0] })
+    expect(onkeydown).not.toHaveBeenCalled()
+    expect(Number(container.querySelector('[data-zoom]')!.getAttribute('data-zoom'))).toBe(TABLE_ZOOM.min) // nor does the view move
+    await fireEvent.keyDown(container.querySelector('.play-area')!, { key: 'Enter' })
     expect(onkeydown).toHaveBeenCalledTimes(1)
   })
 
@@ -363,6 +488,15 @@ describe('PlayArea', () => {
       expect(all(container, '[data-ship-label]')[1].classList.contains('named')).toBe(true)
       await fireEvent.click(tokens[3])
       expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid)
+    })
+
+    it('a click on a ship is the ship\'s: it is not also a click on the table under it', async () => {
+      layOut()
+      const [onship, onpoint] = [vi.fn(), vi.fn()]
+      const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships, interactive: true, onship, onpoint })
+      await fireEvent.click(all(container, '[data-ship]')[0], { clientX: SCREEN.e + 10, clientY: SCREEN.f + 10 })
+      expect(onship).toHaveBeenCalledTimes(1)
+      expect(onpoint).not.toHaveBeenCalled()
     })
 
     it('has nothing chosen and nothing to click unless asked', async () => {

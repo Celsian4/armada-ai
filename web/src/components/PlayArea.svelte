@@ -5,19 +5,30 @@
   viewer's own edge is at the bottom of the screen). Nothing is ever converted by hand.
 
   It takes the setup message and the game scene as they are: `area` is either one's `play_area`,
-  `ships` either one's ships, `obstacles` are the same in both. Hull zone lines are drawn for ships
-  that carry `zones` (the game scene's). `zones` (deployment zones) are only in the setup message.
+  `ships` either one's ships, `obstacles` are the same in both. Hull zone lines are drawn from the
+  `zones` each ship carries (both messages send them). `zones` (deployment zones) are only in the setup message.
 
   Words and numbers are HTML laid over the SVG, placed with `toPercent` from the same geometry:
-  the mark of each ship's owner (with the ship's name: read out always, in sight while the pointer
-  is on the ship or when the ship has no drawing), obstacle kinds, whose edge is whose, and a
-  screen's `over`.
+  the mark of each ship's owner with the ship's name, obstacle kinds, and a screen's `over`. A
+  ship's name is always in the page for a screen reader; `names` says when it is in sight: `hover`
+  (while the pointer is on the ship, and for the chosen ship), `always`, or `selected` (the chosen
+  ship only). `nameAlways` picks ships that are named in every mode (a screen passes the ships
+  nobody has drawn: the table itself knows nothing of the drawings). The name is on the ship's side
+  that is away from the nearest edge of the table. Whose edge is whose is written in the margin
+  above and below the table, where it covers nothing.
 
-  `interactive` makes the table a focusable control: it then reports the pointer in table
-  coordinates (`onhover`, `onpoint` for a click or tap) and hands its key presses to `onkeydown`
-  (only while it has focus: there is no handler on the page).
+  What a player can do with the table is three things, each a prop of its own:
+    - `pointer`: it reports the pointer in table coordinates (`onhover`, `onpoint` for a click or tap);
+    - `focusable`: it is a stop for the Tab key and hands the keys pressed on it (on the table
+      itself, not on a control inside it; only while it has focus: there is no handler on the page)
+      to `onkeydown`;
+    - `application`: its role is "application" (a control with keys of its own) instead of "group".
+  `interactive` is the three at once; each of them, when given, wins over it. A screen whose table
+  must keep the focus while there is nothing to steer keeps `focusable` and `application` on and
+  turns only `pointer` off. A zoomable table is focusable unless told otherwise.
 
-  Size: as wide as its container, but no taller than `--play-area-max-height` (set it on a parent).
+  Size: as wide as its container, but no taller than `--play-area-max-height` (set it on a parent);
+  the names of the edges are within that height.
 
   `zoomable` lets the player look closer (ships are small at true scale on a full table): buttons
   over the table, the wheel, a pinch, and, with the table in focus, the keys of `TABLE_KEYS`; when
@@ -27,14 +38,13 @@
   call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle.
 
   `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
-  controls elsewhere); `selected` (a game ship's `uid`, or a setup ship's place in the list) is
-  outlined and named.
+  controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
+  `selected` (a game ship's `uid`, or a setup ship's place in the list) is outlined and named.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte'
 
   import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_KEYS, TABLE_LABEL_ROOM, TABLE_ZOOM } from '../config'
-  import { artFor } from '../lib/art'
   import { titled } from '../lib/format'
   import {
     type AreaSize,
@@ -74,10 +84,21 @@
     label?: string
     /** The id of an element that explains how to use the table. */
     describedby?: string
+    /** `pointer`, `focusable` and `application` at once (each of them, when given, wins). */
     interactive?: boolean
+    /** Report the pointer on the table: `onhover` and `onpoint`. */
+    pointer?: boolean
+    /** A stop for the Tab key, whose key presses go to `onkeydown`. Without it: `interactive`, or `zoomable` (for the view's keys). */
+    focusable?: boolean
+    /** The role "application": a control with keys of its own. Otherwise a plain group. */
+    application?: boolean
+    /** When a ship's name is in sight (it is always in the page): see the top of this file. */
+    names?: 'hover' | 'always' | 'selected'
+    /** Ships named in sight whatever `names` says (the ships with no drawing, on a screen that knows them). */
+    nameAlways?: (ship: SetupShip | SceneShip) => boolean
     /** The pointer moved over the table (not for a finger: a touch that slides scrolls the page). */
     onhover?: (point: Point, event: PointerEvent) => void
-    /** A click or tap on the table. */
+    /** A click or tap on the table (not one on a ship, when `onship` takes those). */
     onpoint?: (point: Point, event: MouseEvent) => void
     onkeydown?: (event: KeyboardEvent, view: TableView) => void
     /** SVG drawn over the ships in table coordinates (ghosts, arcs, range bands). */
@@ -95,7 +116,7 @@
     zoomButtons?: boolean
     /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`): outlined and named. */
     selected?: number | null
-    /** A click or tap on a ship. */
+    /** A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). */
     onship?: (ship: SetupShip | SceneShip, key: number) => void
   }
 
@@ -110,6 +131,11 @@
     label = 'Play area',
     describedby,
     interactive = false,
+    pointer,
+    focusable,
+    application,
+    names = 'hover',
+    nameAlways,
     onhover,
     onpoint,
     onkeydown,
@@ -123,6 +149,9 @@
   }: Props = $props()
 
   const view = $derived(tableView(area, viewer))
+  const reportsPointer = $derived(pointer ?? interactive)
+  const takesFocus = $derived(focusable ?? (interactive || zoomable))
+  const isApplication = $derived(application ?? interactive)
   const gridStep = (MM_PER_INCH * INCHES_PER_FOOT) / TABLE_GRID.linesPerFoot
   /** Every so-many-th line is a whole foot from the table's corner: drawn heavier. */
   const lines = (length: number) =>
@@ -131,17 +160,36 @@
   const rows = $derived(lines(view.depth))
   const toneOf = (player: PlayerIndex): Tone => players[player]?.tone ?? 'plain'
 
+  interface LabelPlace {
+    left: string
+    top: string
+    /** Over the ship or under it, as the viewer sees it. */
+    side: 'above' | 'below'
+    /** Where the label is against the ship's middle: centred on it, or starting or ending there. */
+    align: 'start' | 'centre' | 'end'
+  }
+
   /**
-   * A ship's label hangs under its base as the viewer sees it, centred on the ship; a ship at the
-   * very bottom of the table (within `TABLE_LABEL_ROOM` of its depth) has it over its base instead,
-   * so the label is not cut off by the table's edge.
+   * Where a ship's label goes: on the side of its base that is away from the nearest edge of the
+   * table as the viewer sees it. A ship in the lower half of the screen has its label over its
+   * base, one in the upper half under it; a ship within `TABLE_LABEL_ROOM` of the left or right
+   * edge has its label run from the ship's middle away from that edge. (No more than that: two
+   * ships side by side may still write over each other's names.)
    */
-  function under(ship: SetupShip | SceneShip): { left: string; top: string; above: boolean } {
+  function labelPlace(ship: SetupShip | SceneShip): LabelPlace {
     const pose = poseOf(ship)
+    const [x, y] = toSvg(view, [pose.x, pose.y])
     const lowest = ship.base.reduce((low, point) => (toSvg(view, point)[1] > toSvg(view, low)[1] ? point : low))
     const highest = ship.base.reduce((high, point) => (toSvg(view, point)[1] < toSvg(view, high)[1] ? point : high))
-    const above = toSvg(view, lowest)[1] > view.depth * (1 - TABLE_LABEL_ROOM)
-    return { left: toPercent(view, [pose.x, pose.y]).left, top: toPercent(view, above ? highest : lowest).top, above }
+    const side = y > view.depth / 2 ? 'above' : 'below'
+    const across = x / view.width
+    const align = across < TABLE_LABEL_ROOM ? 'start' : across > 1 - TABLE_LABEL_ROOM ? 'end' : 'centre'
+    return {
+      left: toPercent(view, [pose.x, pose.y]).left,
+      top: toPercent(view, side === 'above' ? highest : lowest).top,
+      side,
+      align,
+    }
   }
 
   const middleOf = (obstacle: ObstacleShape): Point => obstacle.circle?.[0] ?? centreOf(obstacle.pieces.flat())
@@ -149,14 +197,24 @@
   const keyOf = (ship: SetupShip | SceneShip, index: number): number => ('uid' in ship ? ship.uid : index)
 
   const obstacleNames = $derived(obstacles.map((obstacle) => ({ obstacle, at: toPercent(view, middleOf(obstacle)) })))
-  const shipNames = $derived(ships.map((ship, index) => ({ ship, key: keyOf(ship, index), at: under(ship) })))
-
-  /**
-   * The ship under the pointer (its key), whose name is then written out. Ships stand close in a
-   * deployment zone, so on the table a ship is known by its drawing and its owner's mark; its name
-   * is always there for a screen reader, and in sight for a ship nobody has drawn yet.
-   */
+  /** The ship under the pointer (its key): named in sight in the `hover` mode. */
   let pointed = $state<number | null>(null)
+
+  const shipNames = $derived(
+    ships.map((ship, index) => {
+      const key = keyOf(ship, index)
+      const named =
+        names === 'always' || key === selected || (names === 'hover' && key === pointed) || (nameAlways?.(ship) ?? false)
+      return { ship, key, at: labelPlace(ship), named }
+    }),
+  )
+
+  /** Whose edge is at the top of the screen and whose at the bottom: written in the table's margin. */
+  const edges = $derived(
+    players.flatMap((player, index) => (player.edge ? [{ index, player, far: index !== view.viewer }] : [])),
+  )
+  const farEdges = $derived(edges.filter((edge) => edge.far))
+  const nearEdges = $derived(edges.filter((edge) => !edge.far))
 
   // ---- the pointer, in table coordinates ----
   let svg = $state<SVGSVGElement>()
@@ -167,20 +225,29 @@
   }
 
   function moved(event: PointerEvent): void {
-    if (!interactive || !onhover || event.pointerType === 'touch') return
+    if (!reportsPointer || !onhover || event.pointerType === 'touch') return
     const point = pointOf(event)
     if (point) onhover(point, event)
   }
 
   function clicked(event: MouseEvent): void {
-    if (!interactive || !onpoint) return
+    if (!reportsPointer || !onpoint) return
     const point = pointOf(event)
     if (point) onpoint(point, event)
   }
 
   function keyed(event: KeyboardEvent): void {
+    // Only the keys pressed on the table itself: a control inside it (a zoom button, a screen's own) has its own keys.
+    if (event.target !== event.currentTarget) return
     if (zoomable && viewKey(event)) return
-    if (interactive) onkeydown?.(event, view)
+    if (takesFocus) onkeydown?.(event, view)
+  }
+
+  /** A click on a ship that the screen takes (`onship`) is not a click on the table under it. */
+  function shipClicked(event: MouseEvent, ship: SetupShip | SceneShip, key: number): void {
+    if (!onship) return
+    event.stopPropagation()
+    onship(ship, key)
   }
 
   // ---- looking closer (only when `zoomable`) ----
@@ -225,7 +292,7 @@
     else if (has(keys.zoomOut)) zoomBy(1 / TABLE_ZOOM.step)
     else if (has(keys.reset)) zoom = WHOLE_TABLE
     // The arrows move the view only where they are not the screen's own (placing a ship in setup).
-    else if (interactive || !zoomedIn) return false
+    else if ((takesFocus && onkeydown) || !zoomedIn) return false
     else if (event.key === keys.left) pan(-TABLE_ZOOM.pan, 0)
     else if (event.key === keys.right) pan(TABLE_ZOOM.pan, 0)
     else if (event.key === keys.up) pan(0, -TABLE_ZOOM.pan)
@@ -303,14 +370,25 @@
   })
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own while `interactive`: role "application", in the tab order, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
+<div class={['play-area-box', { 'with-edges': edges.length > 0 }]} style:--table-width={view.width} style:--table-depth={view.depth}>
+{#snippet edgeRow(row: typeof edges, where: 'far' | 'near')}
+  {#if edges.length}
+    <p class={['edges', where]}>
+      {#each row as { index, player } (index)}
+        <span class="edge" data-edge={index}><SideMark player={index} tone={player.tone} />{player.edge}</span>
+      {/each}
+    </p>
+  {/if}
+{/snippet}
+{@render edgeRow(farEdges, 'far')}
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own when `application`: in the tab order when `focusable`, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
 <div
   bind:this={frame}
-  class={['play-area', { interactive, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship }]}
-  role={interactive ? 'application' : 'group'}
+  class={['play-area', { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship }]}
+  role={isApplication ? 'application' : 'group'}
   aria-label={label}
   aria-describedby={describedby}
-  tabindex={interactive || zoomable ? 0 : undefined}
+  tabindex={takesFocus ? 0 : undefined}
   style:--table-width={view.width}
   style:--table-depth={view.depth}
   onpointermove={(event) => (dragged(event), moved(event))}
@@ -358,7 +436,7 @@
           role="presentation"
           onpointerenter={() => (pointed = keyOf(ship, i))}
           onpointerleave={() => (pointed = null)}
-          onclick={onship && (() => onship(ship, keyOf(ship, i)))}
+          onclick={(event) => shipClicked(event, ship, keyOf(ship, i))}
         >
           <ShipToken
             cardId={ship.card_id}
@@ -378,30 +456,25 @@
   </svg>
 
   <div class="over">
-    {#each players as player, index (index)}
-      {#if player.edge}
-        <span class={['chip', 'edge', { far: index !== view.viewer }]}>
-          <SideMark player={index} tone={player.tone} />{player.edge}
-        </span>
-      {/if}
-    {/each}
-
     {#each obstacleNames as { obstacle, at } (obstacle.name)}
       <span class="chip obstacle-name" data-obstacle-label={obstacle.name} style:left={at.left} style:top={at.top}>
         {titled(obstacle.kind)}
       </span>
     {/each}
 
-    {#each shipNames as { ship, key, at } (key)}
+    {#each shipNames as { ship, key, at, named } (key)}
       <span
-        class={['chip', 'ship-name', { above: at.above, named: key === pointed || key === selected || !artFor({ id: ship.card_id }) }]}
+        class={['chip', 'ship-name', at.side, `align-${at.align}`, { named }]}
         data-ship-label={ship.card_id}
+        data-label-side={at.side}
+        data-label-align={at.align}
         style:left={at.left}
         style:top={at.top}
       >
         <SideMark player={ship.owner} tone={toneOf(ship.owner)} />
         {#if players[ship.owner]}<span class="visually-hidden">{players[ship.owner].name}:</span>{/if}
-        <span class="name">{ship.name}</span>
+        <!-- Out of sight is not out of the page: a screen reader still reads every ship's name. -->
+        <span class={['name', { 'visually-hidden': !named }]}>{ship.name}</span>
       </span>
     {/each}
 
@@ -423,12 +496,47 @@
   {/if}
   {#if zoomable}<span class="visually-hidden" role="status" data-zoom={zoom.scale}>Zoom {zoomPercent}</span>{/if}
 </div>
+{@render edgeRow(nearEdges, 'near')}
+</div>
 
 <style>
+  /* The table with the names of its edges above and below it. */
+  .play-area-box {
+    --edge-room: 0rem;
+    display: grid;
+    gap: var(--space-1);
+    /* As wide as there is room, but never taller than the height it is given: the table keeps its shape. */
+    width: min(
+      100%,
+      calc((var(--play-area-max-height, 100vh) - var(--edge-room)) * var(--table-width) / var(--table-depth))
+    );
+  }
+
+  .with-edges {
+    --edge-room: var(--table-edge-room);
+  }
+
+  .edges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    min-height: var(--table-edge-height);
+    color: var(--color-text-muted);
+    font-family: var(--font-display);
+    font-size: var(--text-xs);
+    line-height: var(--table-edge-height);
+  }
+
+  .edge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    white-space: nowrap;
+  }
+
   .play-area {
     position: relative;
-    /* As wide as there is room, but never taller than the height it is given: the table keeps its shape. */
-    width: min(100%, calc(var(--play-area-max-height, 100vh) * var(--table-width) / var(--table-depth)));
+    width: 100%;
     aspect-ratio: var(--table-width) / var(--table-depth);
     background: var(--color-table);
     outline: var(--border-width) solid var(--color-line);
@@ -439,7 +547,7 @@
     outline-offset: var(--focus-ring-offset);
   }
 
-  .interactive {
+  .pointer {
     cursor: crosshair;
     /* A tap sets a spot; a finger that slides still scrolls the page. */
     touch-action: manipulation;
@@ -542,7 +650,6 @@
   .over {
     position: absolute;
     inset: 0;
-    overflow: hidden;
     pointer-events: none;
   }
 
@@ -560,16 +667,6 @@
     white-space: nowrap;
   }
 
-  .edge {
-    left: var(--space-2);
-    bottom: var(--space-2);
-  }
-
-  .edge.far {
-    top: var(--space-2);
-    bottom: auto;
-  }
-
   /* Straight on the table or on the obstacle itself (theme.test.ts checks both), so the shape stays in sight. */
   .obstacle-name {
     padding: 0;
@@ -577,29 +674,32 @@
     transform: translate(-50%, -50%);
   }
 
+  /* Under the ship or over it, and centred on its middle or running from there away from a near edge. */
   .ship-name {
+    --shift-x: -50%;
+    --shift-y: 0%;
     max-width: var(--table-label-width);
     margin-top: var(--space-1);
-    transform: translateX(-50%);
+    transform: translate(var(--shift-x), var(--shift-y));
     color: var(--color-text);
   }
 
   .ship-name.above {
+    --shift-y: -100%;
     margin-top: calc(-1 * var(--space-1));
-    transform: translate(-50%, -100%);
   }
 
-  .name {
+  .ship-name.align-start {
+    --shift-x: 0%;
+  }
+
+  .ship-name.align-end {
+    --shift-x: -100%;
+  }
+
+  .name:not(:global(.visually-hidden)) {
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  /* Out of sight, not out of the page: a screen reader still reads every ship's name. */
-  .ship-name:not(.named) .name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
   }
 
   .ship-name.named {

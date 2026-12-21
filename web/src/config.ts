@@ -121,10 +121,12 @@ export const GAME_PHASES: readonly { id: string; label: string }[] = [
 export const TABLE_ZOOM = { min: 1, max: 8, step: 1.5, wheel: 1.15, pan: 0.2, dragPx: 5, find: 3 } as const
 
 /**
- * How near the bottom of the table (as a part of its depth) a ship must be for its name to be
- * written over it instead of under it, where the table's edge would cut the name off.
+ * How near the left or right edge of the table (as a part of its width) a ship must be for its name
+ * to be written from the ship's middle away from that edge, instead of centred on the ship: the
+ * edge would cut a centred name off. (Up and down a name is always on the ship's side that is
+ * farther from the table's edge.)
  */
-export const TABLE_LABEL_ROOM = 0.08
+export const TABLE_LABEL_ROOM = 0.3
 
 /** The keys of the game table's view while the table has focus (`KeyboardEvent.key`). */
 export const TABLE_KEYS = {

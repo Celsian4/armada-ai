@@ -33,6 +33,7 @@
   import ZoomButtons from '../components/ZoomButtons.svelte'
   import { SIDE_TONES, TEXT } from '../config'
   import { api } from '../lib/api'
+  import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
   import { controlFor } from '../lib/decisions'
   import { botLabel } from '../lib/format'
@@ -250,6 +251,7 @@
         bind:zoom
         zoomButtons={false}
         {selected}
+        nameAlways={(ship) => !artFor({ id: ship.card_id })}
         onship={(ship) => 'uid' in ship && select(ship.uid)}
       >
         {#snippet overlays(table: TableView)}
