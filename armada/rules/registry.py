@@ -83,6 +83,10 @@ class ChoiceSpec:
 SUBJECT = "subject"
 SUBJECT_ROLES = ("ship", "defender")
 
+# A ``who`` role worked out from a bound name: ``opponent`` is the other player of the ``owner`` binding.
+OPPONENT = "opponent"
+DERIVED_ROLES = {OPPONENT: "owner"}
+
 
 def unmet(needs: frozenset[str] | set[str], names: frozenset[str] | set[str]) -> list[str]:
     """The needs that ``names`` does not meet, sorted; ``SUBJECT`` is met by any of ``SUBJECT_ROLES``."""
@@ -110,6 +114,8 @@ GATHERERS: dict[str, Callable[..., tuple]] = {}
 # Entry kind -> step builder (template, object_key, bindings) -> steps: how a gathered entry of that kind runs.
 # A kind with no builder runs its blocks (``entries.entries_for`` builds a RunBlocks).
 ENTRY_STEPS: dict[str, Callable[..., tuple]] = {}
+# Standing rule name -> its parameter names: what ``standing = { cannot = <name>, <param> = ... }`` may say.
+STANDING: dict[str, tuple[str, ...]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -124,6 +130,7 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "limit": LIMITS,
     "entry gatherer": GATHERERS,
     "entry step builder": ENTRY_STEPS,
+    "standing rule": STANDING,
 })
 
 
@@ -183,6 +190,11 @@ def entry_kind(name: str) -> str:
 
 def limit(name: str) -> str:
     _add("limit", name, name)
+    return name
+
+
+def standing(name: str, *params: str) -> str:
+    _add("standing rule", name, tuple(params))
     return name
 
 
@@ -267,8 +279,10 @@ _ROUND = ("round",)
 moment("command_phase.start", *_ROUND)
 moment("ship_phase.start", *_ROUND)
 moment("activation.start", *_ACTIVATION)
+moment("activation.before_reveal", *_ACTIVATION)  # opens only while the ship has a dial to reveal
 moment("activation.after_reveal", *_ACTIVATION)
 moment("attack.declared", *_ATTACK)
+moment("attack.before_roll", *_ATTACK)
 moment("attack.dice_rolled", *_ATTACK)
 moment("attack.resolve_attack_effects", *_ATTACK)
 moment("attack.spend_defense_tokens", *_ATTACK)
@@ -280,5 +294,7 @@ moment("maneuver.determine_course", *_MANEUVER)
 moment("maneuver.executed", *_MANEUVER)
 moment("ship.overlaps_obstacle", "ship", "owner", "obstacle")
 moment("ship.overlaps_ship", "ship", "owner", "other_ship")
+moment("ship.speed_changed", "ship", "owner")  # the speed dial's value changed (not an overlap's slower move)
+moment("damage_card.dealt_faceup", "ship", "owner", "card")  # card: the index of the card in ship.faceup
 moment("status_phase.start", *_ROUND)
 moment("round.end", *_ROUND)

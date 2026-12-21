@@ -6,7 +6,8 @@ defending hull zone. A target is legal when the defending zone is in the attacki
 no farther than the zone's battery dice reach, and line of sight is not blocked (obstructed marks the attack).
 Then the attack's moments open in spec 12.7 order, each first running the steps deferred to it (``at``):
 
-declared; remove an obstructed die; roll the zone's dice usable at that range as one chance event; dice_rolled;
+declared; before_roll (the zone's dice usable at that range are gathered in ``to_roll``; an entry may remove
+some); remove an obstructed die; roll what is left as one chance event (none left: no attack); dice_rolled;
 resolve_attack_effects (commands such as concentrate fire), then spend accuracy icons, each locking one defender
 token; spend_defense_tokens, then the defender spends tokens (a token's entry runs its blocks); resolve_damage,
 after the attacker picks a critical effect; the damage is totaled; damage_totaled; apply_damage, then the damage
@@ -29,7 +30,7 @@ from armada.geometry.arcs import in_arc
 from armada.geometry.ranges import attack_range
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks, registry
-from armada.rules.attack import ATTACK, AttackState, RollPool, attack_state, set_attack
+from armada.rules.attack import ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack
 from armada.rules.blocks import RunBlocks, holds, run_deferred
 from armada.rules.conditions import RANGE_BANDS, _ship
 from armada.rules.flow import enter
@@ -83,7 +84,9 @@ def _dice_at(ctx: EngineContext, dice: tuple[str, ...], band: str) -> tuple[str,
 
 
 def targets(g: GameState, ctx: EngineContext, uid: int, zone: str) -> tuple[Target, ...]:
-    """Each legal (enemy ship, defending zone) for ``zone`` of ship ``uid``, by ship uid then hull zone order."""
+    """Each legal (enemy ship, defending zone) for ``zone`` of ship ``uid``, by ship uid then hull zone order.
+
+    The attacker's standing rules may forbid a range band or an obstructed target."""
     attacker = _ship(g, uid)
     dice = _battery(ctx, attacker, zone)
     if not dice:
@@ -104,11 +107,12 @@ def targets(g: GameState, ctx: EngineContext, uid: int, zone: str) -> tuple[Targ
                 continue
             band, _ = attack_range(me, zone, target, ctx.measurements)
             rank = _rank(band)
-            if rank is None or rank > reach:
+            if rank is None or rank > reach or not checks.may_attack_at(g, ctx, attacker, band):
                 continue
             sight = line_of_sight(me, zone, target, placed, g.obstacles, eps)
-            if sight.status != BLOCKED:
-                out.append(Target(enemy.uid, dz, band, sight.status == OBSTRUCTED))
+            obstructed = sight.status == OBSTRUCTED
+            if sight.status != BLOCKED and checks.may_target(g, ctx, attacker, obstructed):
+                out.append(Target(enemy.uid, dz, band, obstructed))
     return tuple(out)
 
 
@@ -133,7 +137,10 @@ def _drop_attack(g: GameState) -> None:
 
 @dataclass(frozen=True)
 class ShipAttacks(Step):
-    """Offer the next attack: a hull zone that has not attacked and has a legal target, or no more attacks."""
+    """Offer the next attack: a hull zone that has not attacked and has a legal target, or no more attacks.
+
+    A ship whose standing rules cap its attacks on ships this round, and that has reached the cap, is offered only
+    no more attacks."""
 
     ship: int
     used: tuple[str, ...] = ()  # hull zones that attacked this activation
@@ -142,7 +149,8 @@ class ShipAttacks(Step):
         ship = _ship(g, self.ship)
         if ship.destroyed or len(self.used) >= ctx.ruleset.rules.attacks_per_activation:
             return None
-        zones = [z for z in ctx.ruleset.rules.hull_zones if z not in self.used and targets(g, ctx, self.ship, z)]
+        zones = [z for z in ctx.ruleset.rules.hull_zones if z not in self.used and targets(g, ctx, self.ship, z)
+                 ] if checks.may_attack_ship(g, ctx, ship) else []
         options = tuple(Option(("zone", z), f"attack from {z}") for z in zones) + (Option(NO_MORE, "no more attacks"),)
         return Decision(ship.owner, ATTACK_ZONE, "attack from a hull zone", options, context=(("ship", self.ship),))
 
@@ -188,11 +196,14 @@ class ChooseDefendingZone(Step):
         set_attack(g, AttackState(
             attacker=self.ship, defender=self.defender, attacking_zone=self.zone, defending_zone=t.zone,
             range=t.range, obstructed=t.obstructed, pool=(), locked=(), spent_types=(), damage=None, redirects=(),
-            deferred=()))
-        dice = _dice_at(ctx, _battery(ctx, _ship(g, self.ship), self.zone), t.range)
+            deferred=(), to_roll=_dice_at(ctx, _battery(ctx, _ship(g, self.ship), self.zone), t.range)))
+        key = (checks.SHIP_ATTACKS, self.ship)  # an attack on a ship is declared
+        g.bindings[key] = g.bindings.get(key, 0) + 1
         steps = [
             AttackMoment("attack.declared"),
-            RemoveObstructedDie(dice) if t.obstructed else RollPool(dice),
+            AttackMoment("attack.before_roll"),
+            *((RemoveObstructedDie(),) if t.obstructed else ()),
+            RollGathered(),
             AttackMoment("attack.dice_rolled"),
             AttackMoment("attack.resolve_attack_effects"),
             SpendAccuracy(),
@@ -224,23 +235,31 @@ class AttackMoment(Step):
 
 @dataclass(frozen=True)
 class RemoveObstructedDie(Step):
-    """Obstructed: the attacker removes one die (by color) before rolling. With no dice left, no attack."""
-
-    dice: tuple[str, ...]
+    """Obstructed: the attacker removes one die (by color) from the dice to roll. With none left, nothing to ask."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        options = tuple(Option(("die", c), c) for c in BATTERY_COLORS if c in self.dice)
+        if not a.to_roll:
+            return None
+        options = tuple(Option(("die", c), c) for c in BATTERY_COLORS if c in a.to_roll)
         return Decision(_ship(g, a.attacker).owner, REMOVE_OBSTRUCTED_DIE, "remove a die (obstructed)", options,
                         context=_bindings(a))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
-        i = self.dice.index(payload[1])  # type: ignore[index]
-        dice = self.dice[:i] + self.dice[i + 1:]
-        if dice:
-            g.stack.append(RollPool(dice))
+        set_attack(g, remove_die_to_roll(attack_state(g), payload[1]))  # type: ignore[index]
+
+
+@dataclass(frozen=True)
+class RollGathered(Step):
+    """Roll the dice left to roll; with none left the attack is cancelled."""
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        a = attack_state(g)
+        if a.to_roll:
+            g.stack.append(RollPool(a.to_roll))
         else:
-            _drop_attack(g)  # no dice: the attack is cancelled
+            _drop_attack(g)
+        return None
 
 
 # ---- attack effects and defense tokens ----
@@ -273,7 +292,8 @@ class SpendAccuracy(Step):
 
 @dataclass(frozen=True)
 class SpendDefenseToken(Step):
-    """The defender spends tokens one at a time: one of each type, none locked, none at speed 0.
+    """The defender spends tokens one at a time: one of each type, none locked, none at speed 0, none its standing
+    rules forbid.
 
     Spending readies → exhausts or exhausts → discards the token, then runs its defense_token entry's blocks.
     """
@@ -287,6 +307,7 @@ class SpendDefenseToken(Step):
         for i, (t, state) in enumerate(d.tokens):
             entry = ctx.ruleset.entries.get(f"{DEFENSE_TOKEN}.{t}")
             if (state == DISCARDED or i in a.locked_tokens or t in a.spent_types or entry is None
+                    or not checks.may_spend_token(g, ctx, d, t, state, a.defending_zone)
                     or (entry.condition is not None and not holds(entry.condition, g, ctx, env))):
                 continue
             out.append((i, t))
@@ -318,11 +339,12 @@ class SpendDefenseToken(Step):
 
 @dataclass(frozen=True)
 class CriticalEffect(Step):
-    """With a critical icon in the pool, the attacker may resolve the standard critical effect."""
+    """With a critical icon in the pool, the attacker may resolve the standard critical effect (unless its standing
+    rules say it cannot)."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        if not _icons(ctx, a, "crit"):
+        if not _icons(ctx, a, "crit") or not checks.may_resolve_critical(g, ctx, _ship(g, a.attacker)):
             return None
         options = (Option(STANDARD, "standard: the first damage card face up"), Option(NO_CRITICAL, "none"))
         return Decision(_ship(g, a.attacker).owner, CRITICAL_EFFECT, "critical effect", options,

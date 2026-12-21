@@ -38,7 +38,7 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
             if not isinstance(key, tuple) or not key or not isinstance(key[0], str):
                 raise ValueError(f"{kind} gatherer: object key {key!r} must be a tuple naming the entry first")
             t = ctx.ruleset.entries.get(f"{kind}.{key[0]}")
-            if t is None or t.when != moment:
+            if t is None or moment not in t.moments:
                 continue
             if t.condition is not None and not holds(t.condition, g, ctx, env):
                 continue

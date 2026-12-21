@@ -186,7 +186,8 @@ def test_activation_steps_in_order(flow):
     activate(g)
     answer(g, "dial_or_token", "dial")
     to_checkpoint(g, "maneuver")
-    assert opened == [("activation.start", None, 0), ("activation.after_reveal", "navigate", 1),
+    assert opened == [("activation.start", None, 0), ("activation.before_reveal", None, 0),
+                      ("activation.after_reveal", "navigate", 1),
                       ("attack.resolve_attack_effects", "navigate", 1),
                       ("maneuver.determine_course", "navigate", 1)]
     assert not ship.activated

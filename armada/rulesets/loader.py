@@ -12,14 +12,15 @@ import copy
 import hashlib
 import json
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from pathlib import Path
 
 BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
 MANIFEST_NAME = "ruleset.toml"
-MANIFEST_KEYS = frozenset({"id", "title", "extends", "data", "rules", "flow", "remove", "flow_replace", "flow_add"})
+MANIFEST_KEYS = frozenset({"id", "title", "extends", "data", "rules", "flow", "remove", "flow_replace", "flow_add", "features"})
+FEATURE_KEYS = frozenset({"title", "description", "default", "rules", "data", "flow_replace", "flow_add", "requires"})
 
 
 class RulesetError(Exception):
@@ -47,9 +48,19 @@ class RawRuleset:
     content_hash: str
     sources: dict[str, str] = dc_field(default_factory=dict)  # "kind.name" -> rules file (last layer) defining it
     ref: str = ""  # how to load this ruleset again: a builtin's id, otherwise the leaf folder's absolute path
+    features: tuple[tuple[str, bool], ...] = ()  # every feature declared in the chain with its switch, by name
 
     def __hash__(self) -> int:  # dict fields make the default hash fail
         return hash(self.content_hash)
+
+
+@dataclass(frozen=True)
+class FeatureInfo:
+    name: str
+    title: str
+    description: str
+    default: bool
+    requires: tuple[str, ...]
 
 
 def merge(base: dict, overlay: dict) -> dict:
@@ -98,6 +109,33 @@ def _check_manifest(manifest: dict, manifest_path: Path) -> None:
             ok, what = _MANIFEST_TYPES[key]
             if not ok(value):
                 raise RulesetError(f"{key} must be {what}, got {value!r}", file=str(manifest_path), field=key)
+    _check_features(manifest.get("features", {}), manifest_path)
+
+
+_FEATURE_TYPES = {
+    "title": (lambda v: isinstance(v, str), "a string"),
+    "description": (lambda v: isinstance(v, str), "a string"),
+    "default": (lambda v: isinstance(v, bool), "true or false"),
+    "rules": (_is_str_list, "a list of file names"),
+    "data": (_is_str_list, "a list of file names"),
+    "requires": (_is_str_list, "a list of feature names"),
+    "flow_add": (_is_str_list, "a list of flow module names"),
+    "flow_replace": _MANIFEST_TYPES["flow_replace"],
+}
+
+
+def _check_features(features: object, manifest_path: Path) -> None:
+    if not isinstance(features, dict) or not all(isinstance(v, dict) for v in features.values()):
+        raise RulesetError("features must be a table of feature tables", file=str(manifest_path), field="features")
+    for name, table in features.items():
+        for key, value in table.items():
+            if key not in FEATURE_KEYS:
+                raise RulesetError(f"unknown feature key {key!r}", file=str(manifest_path), entry=name, field=key)
+            ok, what = _FEATURE_TYPES[key]
+            if not ok(value):
+                raise RulesetError(
+                    f"{key} must be {what}, got {value!r}", file=str(manifest_path), entry=name, field=key
+                )
 
 
 def _is_ruleset_dir(p: Path) -> bool:
@@ -136,11 +174,13 @@ def _file_list(manifest: dict, key: str, folder: Path, manifest_path: Path) -> l
     return out
 
 
-def _remove_entries(rules: dict, entries: list, manifest_path: Path) -> dict:
+def _remove_entries(rules: dict, entries: list, manifest_path: Path, skippable: frozenset[str] = frozenset()) -> dict:
     out = copy.deepcopy(rules)
     for item in entries:
         kind, _, name = str(item).partition(".")
         if not name or name not in out.get(kind, {}):
+            if str(item) in skippable:
+                continue
             raise RulesetError(f"cannot remove unknown entry {item!r}", file=str(manifest_path), entry=str(item), field="remove")
         del out[kind][name]
     return out
@@ -164,8 +204,7 @@ def _apply_flow(flow: tuple[str, ...], manifest: dict, manifest_path: Path) -> t
     return flow + tuple(manifest.get("flow_add", ()))
 
 
-def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Sequence[Path] = ()) -> RawRuleset:
-    """Load ``ref`` (a builtin id, an id found in ``search``, or a folder path) with its ``extends`` chain."""
+def _read_chain(ref: str | Path, search: Sequence[Path]) -> tuple[Path, list[Path], list[str], dict[Path, dict]]:
     leaf = _resolve_ref(ref, search)
     folders: list[Path] = []  # leaf first
     seen: list[str] = []
@@ -186,6 +225,85 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
         if "extends" not in manifest:
             break
         folder = _find_by_id(str(manifest["extends"]), search, field="extends", file=str(manifest_path))
+    return leaf, folders, seen, manifests
+
+
+_LAYERED_KEYS = ("data", "rules", "flow_replace", "flow_add")
+
+
+def _merged_features(folders: list[Path], manifests: dict[Path, dict]) -> dict[str, dict]:
+    """The features tables of the chain merged base first (tables by key, scalars and lists replace).
+
+    The result also carries ``_origin``: for each of ``data``, ``rules``, ``flow_replace`` and ``flow_add``
+    that a feature names, the layer folder that named it last (its files are read relative to that folder).
+    """
+    out: dict[str, dict] = {}
+    for folder in reversed(folders):
+        for name, table in manifests[folder].get("features", {}).items():
+            merged = out.setdefault(name, {"_origin": {}})
+            for key, value in table.items():
+                merged[key] = copy.deepcopy(value)
+                if key in _LAYERED_KEYS:
+                    merged["_origin"][key] = folder
+    return out
+
+
+def list_features(ref: str | Path, *, search: Sequence[Path] = ()) -> tuple[FeatureInfo, ...]:
+    """The features ``ref`` declares across its whole ``extends`` chain, by name; reads manifests only."""
+    _, folders, _, manifests = _read_chain(ref, search)
+    merged = _merged_features(folders, manifests)
+    return tuple(
+        FeatureInfo(
+            name=name, title=t.get("title", name), description=t.get("description", ""),
+            default=t.get("default", False), requires=tuple(t.get("requires", ())),
+        )
+        for name, t in sorted(merged.items())
+    )
+
+
+def _resolve_switches(merged: dict[str, dict], chosen: Mapping[str, bool] | None, leaf: Path) -> dict[str, bool]:
+    file = str(leaf / MANIFEST_NAME)
+    chosen = chosen or {}
+    for name in chosen:
+        if name not in merged:
+            raise RulesetError(f"unknown feature {name!r}", file=file, entry=name, field="features")
+    on = {name: bool(chosen.get(name, t.get("default", False))) for name, t in merged.items()}
+    for name, t in merged.items():
+        if not on[name]:
+            continue
+        for need in t.get("requires", ()):
+            if need not in on:
+                raise RulesetError(f"feature {name!r} requires unknown feature {need!r}", file=file, entry=name, field="requires")
+            if not on[need]:
+                raise RulesetError(f"feature {name!r} requires feature {need!r}, which is off", file=file, entry=name, field="requires")
+    return on
+
+
+def _off_feature_entries(merged: dict[str, dict], on: dict[str, bool]) -> frozenset[str]:
+    """Ids ("kind.name") defined by the rules files of features that are off."""
+    ids: set[str] = set()
+    for name, table in merged.items():
+        if not on[name] and "rules" in table:
+            folder = table["_origin"]["rules"]
+            for path in _file_list(table, "rules", folder, folder / MANIFEST_NAME):
+                for kind, entries in _read_toml(path).items():
+                    if isinstance(entries, dict):
+                        ids.update(f"{kind}.{entry}" for entry in entries)
+    return frozenset(ids)
+
+
+def load_raw_ruleset(
+    ref: str | Path, *, allow_python: bool = False, search: Sequence[Path] = (),
+    features: Mapping[str, bool] | None = None,
+) -> RawRuleset:
+    """Load ``ref`` (a builtin id, an id found in ``search``, or a folder path) with its ``extends`` chain.
+
+    ``features`` switches the named features on or off; the rest keep their declared default.
+    """
+    leaf, folders, seen, manifests = _read_chain(ref, search)
+    merged_features = _merged_features(folders, manifests)
+    on = _resolve_switches(merged_features, features, leaf)
+    off_entries = _off_feature_entries(merged_features, on)
 
     data: dict = {}
     rules: dict = {}
@@ -196,7 +314,7 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
         manifest = manifests[folder]
         manifest_path = folder / MANIFEST_NAME
         if "remove" in manifest:
-            rules = _remove_entries(rules, manifest["remove"], manifest_path)
+            rules = _remove_entries(rules, manifest["remove"], manifest_path, off_entries)
             for item in manifest["remove"]:
                 sources.pop(str(item), None)
         for path in _file_list(manifest, "data", folder, manifest_path):
@@ -206,6 +324,18 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
             rules = merge(rules, text)
             _record_sources(sources, text, path)
         flow = _apply_flow(flow, manifest, manifest_path)
+        for fname in manifest.get("features", {}):  # in this layer's order; only the lists this layer named last
+            table = merged_features[fname]
+            if not on[fname]:
+                continue
+            mine = {k: table[k] for k in _LAYERED_KEYS if table["_origin"].get(k) == folder}
+            for path in _file_list(mine, "data", folder, manifest_path):
+                data = merge(data, _read_toml(path))
+            for path in _file_list(mine, "rules", folder, manifest_path):
+                text = _read_toml(path)
+                rules = merge(rules, text)
+                _record_sources(sources, text, path)
+            flow = _apply_flow(flow, {k: mine[k] for k in ("flow_replace", "flow_add") if k in mine}, manifest_path)
         py = folder / "python"
         if py.is_dir():
             if not allow_python and not folder.resolve().is_relative_to(BUILTIN_DIR):
@@ -226,5 +356,6 @@ def load_raw_ruleset(ref: str | Path, *, allow_python: bool = False, search: Seq
         python_dirs=tuple(python_dirs),
         content_hash=digest,
         sources=dict(sorted(sources.items())),
+        features=tuple(sorted(on.items())),
         ref=leaf.name if leaf.resolve().parent == BUILTIN_DIR else str(leaf.resolve()),
     )

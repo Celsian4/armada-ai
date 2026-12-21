@@ -1,8 +1,9 @@
 """activation.ship: reveal a dial, attack, maneuver, then end the activation; and how commands resolve (spec 8.2).
 
-A ship's activation opens activation.start, reveals its top dial (kept, or spent for the matching token), opens
-activation.after_reveal, then enters the attack and maneuver slots, and ends. The attack module owns how many
-attacks there are and the hull zone rule; the maneuver module owns movement.
+A ship's activation opens activation.start, then activation.before_reveal if it has a dial left, reveals its top
+dial (kept, or spent for the matching token; none if an entry discarded it), opens activation.after_reveal, then
+enters the attack and maneuver slots, and ends. The attack module owns how many attacks there are and the hull zone
+rule; the maneuver module owns movement.
 
 Commands resolve through moment windows. The ``command`` gatherer names the commands the activating ship can
 resolve at a moment (its revealed, unspent dial or a held token, not yet resolved this round); each command
@@ -18,8 +19,8 @@ from typing import TYPE_CHECKING
 
 from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
-from armada.rules import registry
-from armada.rules.blocks import Bindings, RunBlocks
+from armada.rules import checks, registry
+from armada.rules.blocks import Bindings, RunBlocks, no_reveal, speed_changed
 from armada.rules.conditions import _ship, eval_value
 from armada.rules.flow import enter
 from armada.rules.windows import OpenMoment
@@ -41,6 +42,9 @@ SHIP_ROLES = ("ship", "attacker")
 
 
 def _token_cap(g: GameState, ctx: EngineContext, ship: ShipState) -> int:
+    """The most command tokens the ship may hold: none if its standing rules say it cannot have any."""
+    if not checks.may_gain_command_token(g, ctx, ship):
+        return 0
     return eval_value(ctx.ruleset.rules.max_command_tokens, g, ctx, {"ship": ship.uid})
 
 
@@ -97,7 +101,25 @@ class ResolveCommand(Step):
         entry_id = f"{COMMAND}.{self.command}"
         t = ctx.ruleset.entries[entry_id]
         seqs = [s for s in (*spent, "then") if getattr(t, s)]
+        g.stack.append(SpeedChangedSince(self.ship, ship.speed))
         g.stack.extend(reversed([RunBlocks(entry_id, s, 0, self.bindings) for s in seqs]))
+
+
+@dataclass(frozen=True)
+class SpeedChangedSince(Step):
+    """After a command resolves: open ``ship.speed_changed`` once if the ship's speed differs from ``before``.
+
+    The halves of one resolution change speed as one change: +1 then +1 is one change, +1 then -1 none.
+    """
+
+    ship: int
+    before: int
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        ship = _ship(g, self.ship)
+        if ship.speed != self.before and not ship.destroyed:
+            g.stack.extend(reversed(speed_changed(g, ship.uid)))
+        return None
 
 
 @registry.entry_steps(COMMAND)
@@ -130,7 +152,8 @@ class CapTokens(Step):
 
 @dataclass(frozen=True)
 class DialOrToken(Step):
-    """Keep the revealed dial, or spend it for its command token (offered only if the ship lacks that token)."""
+    """Keep the revealed dial, or spend it for its command token (offered only if the ship lacks that token and
+    may gain one)."""
 
     ship: int
 
@@ -140,7 +163,7 @@ class DialOrToken(Step):
         if command is None:
             return None
         options = (Option(DIAL, "keep the dial"),)
-        if command not in ship.command_tokens:
+        if command not in ship.command_tokens and checks.may_gain_command_token(g, ctx, ship):
             options += (Option(TOKEN, f"spend it for a {command} token"),)
         return Decision(ship.owner, DIAL_OR_TOKEN, command, options, context=(("ship", ship.uid),))
 
@@ -153,12 +176,27 @@ class DialOrToken(Step):
 
 
 @dataclass(frozen=True)
-class RevealDial(Step):
+class BeforeReveal(Step):
+    """Open ``activation.before_reveal`` if the ship has a dial left to reveal."""
+
     ship: int
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         ship = _ship(g, self.ship)
-        if not ship.dials:
+        if ship.dials and not ship.destroyed:
+            g.stack.append(OpenMoment("activation.before_reveal", (("owner", ship.owner), ("ship", ship.uid))))
+        return None
+
+
+@dataclass(frozen=True)
+class RevealDial(Step):
+    """Reveal the ship's top dial, unless it has none, is destroyed or reveals none this activation."""
+
+    ship: int
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        ship = _ship(g, self.ship)
+        if not ship.dials or ship.destroyed or g.bindings.get(no_reveal(ship.uid)):
             return None
         ship.revealed_dial = ship.dials.pop(0)
         g.events.append(Event(DIAL_REVEALED, tuple(range(len(g.players))), (ship.uid, ship.revealed_dial)))
@@ -168,7 +206,8 @@ class RevealDial(Step):
 
 @dataclass(frozen=True)
 class EndActivation(Step):
-    """Discard an unspent dial, mark the ship activated and forget the activation's command points and yaw.
+    """Discard an unspent dial, mark the ship activated and forget the activation's command points, yaw and
+    no-reveal mark.
 
     A ship destroyed during its activation is not marked: only the activation's points and yaw are forgotten.
     """
@@ -181,7 +220,7 @@ class EndActivation(Step):
             ship.revealed_dial = None
             ship.activated = True
         for k in [k for k in g.bindings if isinstance(k, tuple) and len(k) == 2
-                  and (k[0] == "points" or k == ("added_yaw", ship.uid))]:
+                  and (k[0] == "points" or k in (("added_yaw", ship.uid), no_reveal(ship.uid)))]:
             del g.bindings[k]
         return None
 
@@ -194,6 +233,7 @@ class ActivateShip(Step):
         bindings = (("owner", _ship(g, self.ship).owner), ("ship", self.ship))
         steps = [
             OpenMoment("activation.start", bindings),
+            BeforeReveal(self.ship),
             RevealDial(self.ship),
             OpenMoment("activation.after_reveal", bindings),
             enter(ctx, "attack", ship=self.ship),

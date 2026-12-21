@@ -8,6 +8,7 @@ from functools import lru_cache
 from types import MappingProxyType
 
 import armada.rules.blocks  # noqa: F401  (registers the blocks rule entries call)
+import armada.rules.damage_cards  # noqa: F401  (registers the damage card entry kind and its blocks)
 import armada.rules.flow  # noqa: F401  (registers the built-in flow modules)
 from armada.data.cards import load_ship_card
 from armada.data.config import Measurements, PlayArea, load_measurements, load_obstacles, load_ship_geometry
@@ -80,6 +81,11 @@ def new_game(ruleset: CompiledRuleset | str, scenario: Scenario, seed: int, *, a
     shuffled with the game's own rng, seeded with ``seed``.
     """
     compiled = load_ruleset(ruleset) if isinstance(ruleset, str) else ruleset
+    switched = dict(compiled.raw.features)
+    for name, pinned in sorted(scenario.features.items()):
+        if switched.get(name) != pinned:
+            raise ValueError(f"scenario pins feature {name!r} {'on' if pinned else 'off'} but the ruleset "
+                             f"{compiled.raw.id!r} was loaded with it {'on' if switched.get(name) else 'off'}")
     ctx = build_context(compiled, (p.card_id for fleet in scenario.fleets for p in fleet), scenario.play_area)
     rng = random.Random(seed)
     placements = [(owner, p) for owner, fleet in enumerate(scenario.fleets) for p in fleet]

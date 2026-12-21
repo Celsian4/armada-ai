@@ -41,7 +41,7 @@ from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_fin
 from armada.geometry.overlap import components_overlap, inside_play_area
 from armada.geometry.ranges import component_distance
 from armada.geometry.shapes import PlacedShip
-from armada.rules import registry
+from armada.rules import checks, registry
 from armada.rules.blocks import Bindings
 from armada.rules.conditions import _ship
 from armada.rules.flow import enter
@@ -76,9 +76,11 @@ def added_yaw(g: GameState, uid: int) -> int:
 
 # ---- course options ----
 
-def yaw_chart(ctx: EngineContext, ship: ShipState, joint: int | None, extra: int) -> dict[int, tuple[int, ...]]:
-    """The ship's speed chart, with ``extra`` clicks added to ``joint`` (0-based) at its current speed."""
-    chart = dict(ctx.cards[ship.card_id].speed_chart)
+def yaw_chart(g: GameState, ctx: EngineContext, ship: ShipState, joint: int | None,
+              extra: int) -> dict[int, tuple[int, ...]]:
+    """The ship's speed chart as its standing rules leave it (``checks.yaw_limits``), with ``extra`` clicks added
+    to ``joint`` (0-based) at its current speed."""
+    chart = checks.yaw_limits(g, ctx, ship, ctx.cards[ship.card_id].speed_chart)
     if joint is not None and ship.speed in chart:
         chart[ship.speed] = tuple(n + extra * (j == joint) for j, n in enumerate(chart[ship.speed]))
     return chart
@@ -88,7 +90,7 @@ def course_options(g: GameState, ctx: EngineContext, ship: ShipState, joint: int
     """The ``course`` payloads for ``ship`` at its speed, ``joint`` taking the added yaw (module docstring, step 2)."""
     if ship.speed == 0:
         return (("course", (), None),)
-    chart = yaw_chart(ctx, ship, joint, added_yaw(g, ship.uid))
+    chart = yaw_chart(g, ctx, ship, joint, added_yaw(g, ship.uid))
     placed = ship.placed(ctx.shapes)
     tool = ctx.measurements.tool
     every = [("course", c, side) for c in legal_clicks(chart, ship.speed) for side in SIDES]

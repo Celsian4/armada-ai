@@ -15,6 +15,7 @@ from armada.engine.deck import draw_card, refill
 from armada.engine.events import Event
 from armada.engine.steps import Chance, RunResult, Step
 from armada.rules.conditions import _ship
+from armada.rules.windows import OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -27,6 +28,7 @@ ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool 
 ATTACK = "attack"  # g.bindings key of the current AttackState
 DAMAGE_CARD_DEALT = "damage_card_dealt"  # event kind
 FACEUP, FACEDOWN = "faceup", "facedown"
+DEALT_FACEUP = "damage_card.dealt_faceup"  # moment: a card was just dealt face up (binds ship, owner, card)
 
 
 # ---- attack state ----
@@ -50,6 +52,13 @@ class AttackState:
     locked_tokens: tuple[int, ...] = ()  # defender token indexes that cannot be spent this attack (accuracy)
     spent_tokens: tuple[int, ...] = ()  # defender token indexes spent this attack, in order
     critical: str | None = None  # the critical effect the attacker resolves, if any
+    to_roll: tuple[str, ...] = ()  # the dice gathered to roll, one color each (dice may be removed before the roll)
+
+
+def remove_die_to_roll(a: AttackState, color: str) -> AttackState:
+    """``a`` with one die of ``color`` removed from the dice still to roll."""
+    i = a.to_roll.index(color)
+    return replace(a, to_roll=a.to_roll[:i] + a.to_roll[i + 1:])
 
 
 def attack_state(g: GameState) -> AttackState:
@@ -65,14 +74,18 @@ def set_attack(g: GameState, a: AttackState) -> None:
 
 # ---- damage card helpers (the damage flow, armada.rules.flow.damage, builds on these) ----
 # They change state now and return the steps still to run, in order (as ``Outcome.steps``): when the
-# damage deck runs out mid-deal, a reshuffle, then the rest of the deal. The caller pushes them.
+# damage deck runs out mid-deal, a reshuffle, then the rest of the deal; after a face-up card, its moment, then
+# the rest of the deal. The caller pushes them.
 
 def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple[Step, ...]:
     """Deal ``count`` cards from the top of the ship owner's damage deck, reshuffling first if it runs out.
 
     Each card logs a ``DAMAGE_CARD_DEALT`` event: a face-up card is public; a face-down card is visible to no
-    one, everyone (its owner too) seeing only that the ship was dealt a face-down card.
+    one, everyone (its owner too) seeing only that the ship was dealt a face-down card. Right after a face-up
+    card is placed, the ``DEALT_FACEUP`` moment opens for it, before the rest of the deal.
     """
+    if ship.destroyed:  # a card dealt to a ship that is already destroyed does nothing
+        return ()
     i = g.deck_of_player[ship.owner]
     everyone = tuple(range(len(g.players)))
     for dealt in range(count):
@@ -82,15 +95,18 @@ def deal_cards(g: GameState, ship: ShipState, count: int, faceup: bool) -> tuple
         if faceup:
             ship.faceup.append(card)
             g.events.append(Event(DAMAGE_CARD_DEALT, everyone, (ship.uid, FACEUP, card)))
-        else:
-            ship.facedown.append(card)
-            g.events.append(Event(DAMAGE_CARD_DEALT, (), (ship.uid, FACEDOWN, card), (ship.uid, FACEDOWN)))
+            window = OpenMoment(DEALT_FACEUP, (("card", len(ship.faceup) - 1), ("owner", ship.owner),
+                                               ("ship", ship.uid)))
+            rest = count - dealt - 1
+            return (window,) + ((DealCards(ship.uid, rest, faceup),) if rest else ())
+        ship.facedown.append(card)
+        g.events.append(Event(DAMAGE_CARD_DEALT, (), (ship.uid, FACEDOWN, card), (ship.uid, FACEDOWN)))
     return ()
 
 
 @dataclass(frozen=True)
 class DealCards(Step):
-    """The rest of a deal that waited for a reshuffle."""
+    """The rest of a deal that waited for a reshuffle or for a face-up card's moment."""
 
     ship: int  # uid
     count: int

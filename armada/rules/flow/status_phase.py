@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from armada.engine.steps import RunResult, Step
-from armada.rules import registry
+from armada.rules import checks, registry
 from armada.rules.flow import enter
 from armada.rules.windows import OpenMoment
 
@@ -19,8 +19,8 @@ PHASE = "status"
 
 @dataclass(frozen=True)
 class ReadyShips(Step):
-    """Ready exhausted defense tokens (discarded ones stay discarded), clear each ship's activation and the
-    commands it resolved this round.
+    """Ready exhausted defense tokens (discarded ones stay discarded; none on a ship whose standing rules say it
+    cannot), clear each ship's activation, the commands it resolved and its count of attacks on ships this round.
 
     The first player then flips the initiative token; slice 1 has no squadrons, so the token's side needs
     no state yet.
@@ -28,7 +28,9 @@ class ReadyShips(Step):
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         for s in g.ships:
-            s.tokens = [(t, "ready" if state == "exhausted" else state) for t, state in s.tokens]
+            if checks.may_ready_tokens(g, ctx, s):
+                s.tokens = [(t, "ready" if state == "exhausted" else state) for t, state in s.tokens]
+            g.bindings.pop((checks.SHIP_ATTACKS, s.uid), None)
             s.activated = False
             s.resolved_commands = []
         return None

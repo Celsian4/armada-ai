@@ -195,9 +195,26 @@ function newGame(ev) {
     S.panel = null;
     await send("/api/new", {
       scenario: $("new-scenario").value, ruleset: $("new-ruleset").value,
-      seed: Number($("new-seed").value), seats: chosenSeats(),
+      seed: Number($("new-seed").value), seats: chosenSeats(), features: chosenFeatures(),
     });
   });
+}
+
+// One checkbox per feature the chosen ruleset declares, checked by its default. Only boxes that differ from the
+// default are sent, so a scenario's pins still apply to the rest.
+function buildFeatureBoxes() {
+  const declared = S.options.features[$("new-ruleset").value] || [];
+  $("feature-boxes").replaceChildren(...declared.map((f) => el("label", { title: f.description },
+    el("input", { id: `feature-${f.name}`, type: "checkbox", checked: f.default, "data-default": String(f.default) }),
+    ` ${f.title}`)));
+}
+
+function chosenFeatures() {
+  const out = {};
+  for (const box of document.querySelectorAll("#feature-boxes input")) {
+    if (String(box.checked) !== box.dataset.default) out[box.id.slice("feature-".length)] = box.checked;
+  }
+  return out;
 }
 
 function chosenSeats() {
@@ -881,6 +898,8 @@ function buildStaticControls() {
   const fill = (id, values) => $(id).replaceChildren(...values.map((v) => el("option", { value: v, text: v })));
   fill("new-scenario", o.scenarios);
   fill("new-ruleset", o.rulesets);
+  $("new-ruleset").addEventListener("change", buildFeatureBoxes);
+  buildFeatureBoxes();
   fill("speed", c.playback_speeds);
   $("overlay-boxes").replaceChildren(...OVERLAYS.map((name) => el("label", {},
     el("input", { id: `overlay-${name}`, type: "checkbox", checked: S.overlays[name], onchange: (ev) => {

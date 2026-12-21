@@ -7,3 +7,9 @@ flow = [
   "status_phase.standard", "activation.ship", "attack.ship_vs_ship", "maneuver.standard",
   "damage.standard", "end.standard",
 ]
+
+[features.damage_effects]
+title = "Damage card effects"
+description = "Face-up damage cards apply their printed effects. Off: they only count as damage."
+default = true
+rules = ["damage_cards.toml"]
