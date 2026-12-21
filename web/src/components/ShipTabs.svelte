@@ -2,7 +2,7 @@
   Going ship by ship: one tab per ship of the game, the reader's own first. The chosen tab's ship
   is shown in the panel beside it (`panelId`) and outlined on the table; choosing a ship on the
   table chooses its tab. A real tab list: one tab stop, the arrow keys (and Home, End) move the
-  choice, as the pattern asks.
+  choice, as the pattern asks, in the order the tabs are on the page.
 
   Each tab names the ship, its owner (a mark and hidden words: never colour alone) and, in words,
   what state it is in: `notes` (by uid) carries what the screen knows of the moment ("Can
@@ -11,6 +11,7 @@
 <script lang="ts">
   import type { TablePlayer } from '../lib/table'
   import type { SceneShip } from '../lib/types'
+  import { owned, sentence } from '../lib/wording'
   import SideMark from './SideMark.svelte'
 
   interface Props {
@@ -18,8 +19,8 @@
     ships: SceneShip[]
     /** By player index: how a tab names the owner and the owner's colour. */
     players: TablePlayer[]
-    /** A ship's number among its owner's ships of the same card, when there are several. */
-    numberOf: (uid: number) => number | null
+    /** What a ship's title says after its name (its number among its owner's ships of the same card); '' when nothing. */
+    numberOf: (uid: number) => string
     selected: number | null
     onselect: (uid: number) => void
     /** What to say of a ship right now, by uid. */
@@ -42,20 +43,27 @@
   }
 
   const tabs = $derived(
-    ships.map((ship, index) => ({ ship, index, on: ship.uid === selected, note: noteOf(ship), number: numberOf(ship.uid) })),
+    ships.map((ship) => ({ ship, on: ship.uid === selected, note: noteOf(ship), number: numberOf(ship.uid) })),
   )
   /** The tabs by fleet, in the order of the tabs. */
   const groups = $derived.by(() => {
     const owners = [...new Set(ships.map((ship) => ship.owner))]
     return owners.map((owner) => ({
       owner,
-      caption: owner === you ? 'Your ships' : `${players[owner]?.name ?? `Player ${owner + 1}`}'s ships`,
+      caption: owner === you ? 'Your ships' : sentence(owned(players[owner]?.name ?? `Player ${owner + 1}`, 'ships')),
       tabs: tabs.filter((tab) => tab.ship.owner === owner),
     }))
   })
 
-  function keyed(event: KeyboardEvent, index: number): void {
-    const last = ships.length - 1
+  /** The tab that takes the Tab key when no ship is chosen: the first on the page. */
+  const firstUid = $derived(groups[0]?.tabs[0]?.ship.uid ?? null)
+
+  /** The arrow keys go by the tabs as they are on the page (fleet by fleet), whatever order `ships` came in. */
+  function keyed(event: KeyboardEvent): void {
+    const all = [...(list?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+    const index = all.indexOf(event.currentTarget as HTMLElement)
+    const last = all.length - 1
+    if (index < 0) return
     const to =
       event.key === 'ArrowRight' || event.key === 'ArrowDown' ? (index === last ? 0 : index + 1)
       : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? (index === 0 ? last : index - 1)
@@ -64,8 +72,8 @@
       : null
     if (to === null) return
     event.preventDefault()
-    onselect(ships[to].uid)
-    list?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus()
+    onselect(Number(all[to].dataset.uid))
+    all[to].focus()
   }
 </script>
 
@@ -77,7 +85,7 @@
         <SideMark player={group.owner} tone={players[group.owner]?.tone ?? 'plain'} />{group.caption}
       </span>
       <div class="row" role="presentation">
-  {#each group.tabs as { ship, on, note, number, index } (ship.uid)}
+  {#each group.tabs as { ship, on, note, number } (ship.uid)}
     <button
       type="button"
       role="tab"
@@ -85,13 +93,14 @@
       class={['tab', { on, gone: ship.destroyed }]}
       aria-selected={on}
       aria-controls={panelId}
-      tabindex={on || (selected === null && index === 0) ? 0 : -1}
+      data-uid={ship.uid}
+      tabindex={on || (selected === null && ship.uid === firstUid) ? 0 : -1}
       onclick={() => onselect(ship.uid)}
-      onkeydown={(event) => keyed(event, index)}
+      onkeydown={keyed}
     >
       <span class="visually-hidden">{players[ship.owner]?.name ?? `Player ${ship.owner + 1}`}:</span>
       <span class="name">{ship.name}</span>
-      {#if number !== null}<span class="number">{' '}{number}</span>{/if}
+      {#if number}<span class="number">{' '}{number}</span>{/if}
       {#if note}<span class="note">{' '}<span class="visually-hidden">, </span>{note}</span>{/if}
     </button>
   {/each}

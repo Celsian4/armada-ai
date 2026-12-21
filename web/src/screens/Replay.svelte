@@ -187,7 +187,7 @@
       <p class="round" data-round>Round <span class="number">{scene?.round ?? '–'}</span></p>
     </div>
     {#if scene}
-      <PhaseTracker phase={scene.phase} over={scene.game_over} />
+      <PhaseTracker phases={scene.rules.phases} phase={scene.phase} over={scene.game_over} />
       <span class="gap"></span>
       <span class="score">
         <span class="muted">Score</span>

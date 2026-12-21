@@ -27,17 +27,32 @@ export function titled(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
 
+/** A bot seat's two parts as the server labels them: the bot and, when it has one, its style of play. */
+function botParts(seatBot: string, options: Options | null): { bot: string; style: string | null } {
+  for (const bot of options?.bots ?? []) {
+    if (bot.name === seatBot) return { bot: bot.label, style: null }
+    const style = bot.styles.find((s) => s.name === seatBot)
+    if (style) return { bot: bot.label, style: style.label.toLowerCase() }
+  }
+  return { bot: seatBot, style: null }
+}
+
 /**
  * A bot seat in words ("Beginner bot, aggressive"), from the name `set_bot` took and the labels the
  * server gives. A bot this page was not told about keeps the server's name.
  */
 export function botLabel(seatBot: string, options: Options | null): string {
-  for (const bot of options?.bots ?? []) {
-    if (bot.name === seatBot) return `${bot.label} bot`
-    const style = bot.styles.find((s) => s.name === seatBot)
-    if (style) return `${bot.label} bot, ${style.label.toLowerCase()}`
-  }
-  return `${seatBot} bot`
+  const { bot, style } = botParts(seatBot, options)
+  return style === null ? `${bot} bot` : `${bot} bot, ${style}`
+}
+
+/**
+ * A bot seat as a name inside a sentence ("Beginner bot (neutral) is thinking…"): the style in
+ * brackets, so the sentence does not read as a list.
+ */
+export function botName(seatBot: string, options: Options | null): string {
+  const { bot, style } = botParts(seatBot, options)
+  return style === null ? `${bot} bot` : `${bot} bot (${style})`
 }
 
 /** A side by the name the server gives it under the game's rules; a side this page was not told about keeps its id. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { WHOLE_TABLE, centredOn, clampZoom, panBy, sheetBox, windowToSheet, zoomAt } from './zoom'
+import { WHOLE_TABLE, centredOn, clampZoom, panBy, sheetBox, wheelFactor, wheelZoom, windowToSheet, zoomAt } from './zoom'
 
 const LIMITS = { min: 1, max: 5 }
 
@@ -43,5 +43,46 @@ describe('zoom', () => {
   it('lays the sheet out as many times the window as the scale, shifted by the pan', () => {
     expect(sheetBox(WHOLE_TABLE)).toEqual({ width: '100%', height: '100%', left: '0%', top: '0%' })
     expect(sheetBox({ scale: 4, x: 0.25, y: 0.5 })).toEqual({ width: '400%', height: '400%', left: '-100%', top: '-200%' })
+  })
+
+  // ---- the wheel ----
+  const WHEEL = { perNotch: 1.2, notchPx: 100, linePx: 25, pagePx: 400, most: 1.5 }
+  const MIDDLE = { fx: 0.5, fy: 0.5 }
+  const turn = (deltaY: number, over: Partial<{ deltaMode: number; modifier: boolean }> = {}) => ({ deltaY, deltaMode: 0, modifier: false, ...over })
+
+  it('zooms by how far the wheel was turned: a notch is one step, a trackpad\'s small deltas add up to the same', () => {
+    expect(wheelFactor(-100, 0, WHEEL)).toBeCloseTo(1.2)
+    expect(wheelFactor(100, 0, WHEEL)).toBeCloseTo(1 / 1.2)
+    expect(wheelFactor(0, 0, WHEEL)).toBe(1)
+    // Twenty-five events of 4 px are one notch.
+    expect(wheelFactor(-4, 0, WHEEL) ** 25).toBeCloseTo(1.2)
+    expect(wheelFactor(-4, 0, WHEEL)).toBeLessThan(1.01)
+    // A wheel that counts in lines or pages.
+    expect(wheelFactor(-4, 1, WHEEL)).toBeCloseTo(1.2)
+    expect(wheelFactor(-1, 2, WHEEL)).toBeCloseTo(1.5) // four notches' worth, held to the most one event may do
+    expect(wheelFactor(5000, 0, WHEEL)).toBeCloseTo(1 / 1.5)
+  })
+
+  it('takes the wheel when the zoom changes, and leaves it to the page when it cannot', () => {
+    const closer = wheelZoom(WHOLE_TABLE, turn(-100), MIDDLE, LIMITS, WHEEL, false)
+    expect(closer.taken).toBe(true)
+    expect(closer.zoom.scale).toBeCloseTo(1.2)
+    // The whole table is in sight: turning further out is the page's scroll.
+    expect(wheelZoom(WHOLE_TABLE, turn(100), MIDDLE, LIMITS, WHEEL, false)).toEqual({ zoom: WHOLE_TABLE, taken: false })
+    // As close as it goes: turning further in is the page's too.
+    const closest = { scale: LIMITS.max, x: 0.4, y: 0.4 }
+    expect(wheelZoom(closest, turn(-100), MIDDLE, LIMITS, WHEEL, false)).toEqual({ zoom: closest, taken: false })
+    expect(wheelZoom(closest, turn(100), MIDDLE, LIMITS, WHEEL, false).taken).toBe(true)
+    expect(wheelZoom(WHOLE_TABLE, turn(0), MIDDLE, LIMITS, WHEEL, false).taken).toBe(false)
+  })
+
+  it('where the page scrolls, zooms only with Ctrl or Cmd held, and then never lets the browser zoom the page', () => {
+    expect(wheelZoom(WHOLE_TABLE, turn(-100), MIDDLE, LIMITS, WHEEL, true)).toEqual({ zoom: WHOLE_TABLE, taken: false })
+    const held = wheelZoom(WHOLE_TABLE, turn(-100, { modifier: true }), MIDDLE, LIMITS, WHEEL, true)
+    expect(held.taken).toBe(true)
+    expect(held.zoom.scale).toBeCloseTo(1.2)
+    // At the limit with the key held the event is still the table's: the browser's own zoom would be a surprise.
+    expect(wheelZoom(WHOLE_TABLE, turn(100, { modifier: true }), MIDDLE, LIMITS, WHEEL, true)).toEqual({ zoom: WHOLE_TABLE, taken: true })
+    expect(wheelZoom(WHOLE_TABLE, turn(100, { modifier: true }), MIDDLE, LIMITS, WHEEL, false).taken).toBe(true)
   })
 })

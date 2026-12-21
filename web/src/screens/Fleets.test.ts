@@ -252,18 +252,19 @@ describe('Fleets', () => {
   it('ready and not ready are one button, so keyboard focus stays on it', async () => {
     await fleets(asHost(mine(EMPIRE, [DESTROYER])))
     const ready = button('Ready')
-    expect(ready.getAttribute('aria-pressed')).toBe('false')
+    // The label says what a press does; a pressed state beside it would read "Not ready, pressed" when ready.
+    expect(ready.hasAttribute('aria-pressed')).toBe(false)
     ready.focus()
     await fireEvent.click(ready)
     await say(asHost(mine(EMPIRE, [DESTROYER], { ready: true })))
     expect(button('Not ready')).toBe(ready)
-    expect(ready.getAttribute('aria-pressed')).toBe('true')
+    expect(ready.hasAttribute('aria-pressed')).toBe(false)
+    expect(screen.getByText(/You are ready/).getAttribute('role')).toBe('status')
     expect(document.activeElement).toBe(ready)
 
     await fireEvent.click(ready)
     await say(asHost(mine(EMPIRE, [DESTROYER])))
     expect(button('Ready')).toBe(ready)
-    expect(ready.getAttribute('aria-pressed')).toBe('false')
     expect(document.activeElement).toBe(ready)
   })
 
@@ -304,7 +305,8 @@ describe('Fleets', () => {
     await press(REBELS)
     await settle()
     const question = screen.getByRole('group', { name: 'Switch side' })
-    expect(question.contains(document.activeElement)).toBe(true)
+    // Focus lands on the answer that loses nothing, not on the one that empties the fleet.
+    expect(document.activeElement).toBe(button('Keep my fleet'))
     expect(question.getAttribute('aria-describedby')).toBe(screen.getByText(/empties your fleet/).id)
 
     await press('Keep my fleet')

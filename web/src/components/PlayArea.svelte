@@ -32,7 +32,9 @@
 
   `zoomable` lets the player look closer (ships are small at true scale on a full table): buttons
   over the table, the wheel, a pinch, and, with the table in focus, the keys of `TABLE_KEYS`; when
-  zoomed in, dragging moves the view. The table is drawn on a "sheet" laid out `scale` times the
+  zoomed in, dragging moves the view. The gestures themselves are lib/tableGestures.ts. The wheel
+  is the table's only while it can zoom that way (otherwise the page scrolls); on a page that
+  itself scrolls, pass `wheel="modifier"`: the wheel then zooms only with Ctrl or Cmd held. The table is drawn on a "sheet" laid out `scale` times the
   size of the play area and shifted (lib/zoom.ts); the SVG and the HTML over it are both the
   sheet, so `toPercent` and the browser's own pointer conversion hold at every zoom. A parent can
   call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle.
@@ -40,11 +42,13 @@
   `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
   controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
   `selected` (a game ship's `uid`, or a setup ship's place in the list) is outlined and named.
+  A game ship is labelled with its `title`: its name and, apart from it, the number that tells it
+  from its fleet's others of the same card (a long name is cut short; the number never is).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte'
 
-  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_KEYS, TABLE_LABEL_ROOM, TABLE_ZOOM } from '../config'
+  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_LABEL_ROOM, TABLE_ZOOM } from '../config'
   import { titled } from '../lib/format'
   import {
     type AreaSize,
@@ -62,7 +66,8 @@
     toSvg,
   } from '../lib/table'
   import type { ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
-  import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, panBy, sheetBox, zoomAt } from '../lib/zoom'
+  import { type GestureState, tableGestures, viewKey } from '../lib/tableGestures'
+  import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, sheetBox } from '../lib/zoom'
   import ShipToken from './ShipToken.svelte'
   import SideMark from './SideMark.svelte'
   import ZoomButtons from './ZoomButtons.svelte'
@@ -114,6 +119,8 @@
     zoom?: Zoom
     /** The table's own zoom buttons, in its corner. */
     zoomButtons?: boolean
+    /** `modifier`: the wheel zooms only with Ctrl or Cmd held (a page that itself scrolls); `plain`: the wheel alone. */
+    wheel?: 'plain' | 'modifier'
     /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`): outlined and named. */
     selected?: number | null
     /** A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). */
@@ -144,6 +151,7 @@
     zoomable = false,
     zoom = $bindable(WHOLE_TABLE),
     zoomButtons = true,
+    wheel = 'plain',
     selected = null,
     onship,
   }: Props = $props()
@@ -196,6 +204,11 @@
   /** A game's ship keeps its `uid`; a ship of the setup message is known by its place in the list. */
   const keyOf = (ship: SetupShip | SceneShip, index: number): number => ('uid' in ship ? ship.uid : index)
 
+  /** What a game ship's title says after its name (its number among its fleet's ships of that card), if anything. */
+  function numberOf(ship: SetupShip | SceneShip): string {
+    return 'title' in ship && ship.title.startsWith(ship.name) ? ship.title.slice(ship.name.length).trim() : ''
+  }
+
   const obstacleNames = $derived(obstacles.map((obstacle) => ({ obstacle, at: toPercent(view, middleOf(obstacle)) })))
   /** The ship under the pointer (its key): named in sight in the `hover` mode. */
   let pointed = $state<number | null>(null)
@@ -205,7 +218,7 @@
       const key = keyOf(ship, index)
       const named =
         names === 'always' || key === selected || (names === 'hover' && key === pointed) || (nameAlways?.(ship) ?? false)
-      return { ship, key, at: labelPlace(ship), named }
+      return { ship, key, at: labelPlace(ship), named, number: numberOf(ship) }
     }),
   )
 
@@ -239,7 +252,15 @@
   function keyed(event: KeyboardEvent): void {
     // Only the keys pressed on the table itself: a control inside it (a zoom button, a screen's own) has its own keys.
     if (event.target !== event.currentTarget) return
-    if (zoomable && viewKey(event)) return
+    if (zoomable) {
+      // The arrows move the view only where they are not the screen's own (placing a ship in setup).
+      const next = viewKey(zoom, event.key, !(takesFocus && onkeydown))
+      if (next) {
+        event.preventDefault()
+        zoom = next
+        return
+      }
+    }
     if (takesFocus) onkeydown?.(event, view)
   }
 
@@ -251,112 +272,33 @@
   }
 
   // ---- looking closer (only when `zoomable`) ----
-  let frame = $state<HTMLElement>()
   const sheet = $derived(sheetBox(zoom))
   const zoomedIn = $derived(zoom.scale > TABLE_ZOOM.min)
   /** How a zoom is said: "150%". */
   const zoomPercent = $derived(`${Math.round(zoom.scale * 100)}%`)
 
-  /** A pointer's place in the play area's box, as fractions of it; its middle when the box is not laid out. */
-  function inFrame(clientX: number, clientY: number): { fx: number; fy: number } {
-    const box = frame?.getBoundingClientRect()
-    if (!box || !box.width || !box.height) return { fx: 0.5, fy: 0.5 }
-    return { fx: (clientX - box.left) / box.width, fy: (clientY - box.top) / box.height }
+  /** The wheel, the drag and the pinch (lib/tableGestures.ts) read and change the view through this. */
+  const gestures: GestureState = {
+    get enabled() {
+      return zoomable
+    },
+    get zoom() {
+      return zoom
+    },
+    set zoom(next: Zoom) {
+      zoom = next
+    },
+    get wheelNeedsModifier() {
+      return wheel === 'modifier'
+    },
   }
 
-  const MIDDLE = { fx: 0.5, fy: 0.5 }
-  function zoomBy(factor: number, about = MIDDLE): void {
-    zoom = zoomAt(zoom, factor, about.fx, about.fy, TABLE_ZOOM)
-  }
-  function pan(dx: number, dy: number): void {
-    zoom = panBy(zoom, dx, dy, TABLE_ZOOM)
-  }
+  const gesturesOn = tableGestures(gestures)
 
   /** Bring a spot of the table into the middle of the view, at least `TABLE_ZOOM.find` times closer than the whole table. */
   export function showSpot(point: Point): void {
     const [x, y] = toSvg(view, point)
     zoom = centredOn(Math.max(zoom.scale, TABLE_ZOOM.find), x / view.width, y / view.depth, TABLE_ZOOM)
-  }
-
-  function wheeled(event: WheelEvent): void {
-    if (!zoomable || event.deltaY === 0) return
-    event.preventDefault() // the wheel over the table zooms the table, not the page
-    zoomBy(event.deltaY < 0 ? TABLE_ZOOM.wheel : 1 / TABLE_ZOOM.wheel, inFrame(event.clientX, event.clientY))
-  }
-
-  /** The table's own keys while it has focus. True when the key was one of them. */
-  function viewKey(event: KeyboardEvent): boolean {
-    const keys = TABLE_KEYS
-    const has = (list: readonly string[]) => list.includes(event.key)
-    if (has(keys.zoomIn)) zoomBy(TABLE_ZOOM.step)
-    else if (has(keys.zoomOut)) zoomBy(1 / TABLE_ZOOM.step)
-    else if (has(keys.reset)) zoom = WHOLE_TABLE
-    // The arrows move the view only where they are not the screen's own (placing a ship in setup).
-    else if ((takesFocus && onkeydown) || !zoomedIn) return false
-    else if (event.key === keys.left) pan(-TABLE_ZOOM.pan, 0)
-    else if (event.key === keys.right) pan(TABLE_ZOOM.pan, 0)
-    else if (event.key === keys.up) pan(0, -TABLE_ZOOM.pan)
-    else if (event.key === keys.down) pan(0, TABLE_ZOOM.pan)
-    else return false
-    event.preventDefault()
-    return true
-  }
-
-  /**
-   * Pointers that are down on the table: where each went down and where it was last. One, moved
-   * `dragPx` from where it went down while zoomed in, drags the view; two (fingers) pinch: the
-   * zoom follows the distance between them, about their middle.
-   */
-  const down = new Map<number, { from: Point; last: Point }>()
-  let dragging = false
-  let suppressClick = false
-
-  function span(): { size: number; x: number; y: number } | null {
-    const [a, b] = [...down.values()].map((pointer) => pointer.last)
-    return a && b ? { size: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 } : null
-  }
-
-  function pressed(event: PointerEvent): void {
-    if (!zoomable) return
-    const at: Point = [event.clientX, event.clientY]
-    down.set(event.pointerId, { from: at, last: at })
-    dragging = false
-    suppressClick = false
-  }
-
-  function dragged(event: PointerEvent): void {
-    const pointer = down.get(event.pointerId)
-    if (!zoomable || !pointer) return
-    const at: Point = [event.clientX, event.clientY]
-    if (down.size === 1) {
-      const box = frame?.getBoundingClientRect()
-      if (!zoomedIn || !box?.width || !box.height) return
-      dragging ||= Math.hypot(at[0] - pointer.from[0], at[1] - pointer.from[1]) >= TABLE_ZOOM.dragPx
-      if (!dragging) return
-      suppressClick = true
-      pan(-(at[0] - pointer.last[0]) / box.width, -(at[1] - pointer.last[1]) / box.height)
-      pointer.last = at
-      return
-    }
-    const before = span()
-    pointer.last = at
-    const after = span()
-    if (before && after && before.size > 0) {
-      suppressClick = true
-      zoomBy(after.size / before.size, inFrame(after.x, after.y))
-    }
-  }
-
-  function released(event: PointerEvent): void {
-    down.delete(event.pointerId)
-    dragging = false
-  }
-
-  /** The click that ends a drag or a pinch is not a click on the table or on a ship. */
-  function swallowClick(event: MouseEvent): void {
-    if (!suppressClick) return
-    suppressClick = false
-    event.stopPropagation()
   }
 
   // A table of another size (another game) starts from the whole table again; news of the same
@@ -383,7 +325,7 @@
 {@render edgeRow(farEdges, 'far')}
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own when `application`: in the tab order when `focusable`, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
 <div
-  bind:this={frame}
+  {@attach gesturesOn}
   class={['play-area', { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship }]}
   role={isApplication ? 'application' : 'group'}
   aria-label={label}
@@ -391,15 +333,9 @@
   tabindex={takesFocus ? 0 : undefined}
   style:--table-width={view.width}
   style:--table-depth={view.depth}
-  onpointermove={(event) => (dragged(event), moved(event))}
-  onpointerdown={pressed}
-  onpointerup={released}
-  onpointercancel={released}
-  onpointerleave={released}
-  onclickcapture={swallowClick}
+  onpointermove={moved}
   onclick={clicked}
   onkeydown={keyed}
-  onwheel={wheeled}
 >
  <div class="sheet" data-sheet style:width={sheet.width} style:height={sheet.height} style:left={sheet.left} style:top={sheet.top}>
   <svg bind:this={svg} class="table" viewBox="0 0 {view.width} {view.depth}" aria-hidden="true" focusable="false">
@@ -462,7 +398,7 @@
       </span>
     {/each}
 
-    {#each shipNames as { ship, key, at, named } (key)}
+    {#each shipNames as { ship, key, at, named, number } (key)}
       <span
         class={['chip', 'ship-name', at.side, `align-${at.align}`, { named }]}
         data-ship-label={ship.card_id}
@@ -475,6 +411,7 @@
         {#if players[ship.owner]}<span class="visually-hidden">{players[ship.owner].name}:</span>{/if}
         <!-- Out of sight is not out of the page: a screen reader still reads every ship's name. -->
         <span class={['name', { 'visually-hidden': !named }]}>{ship.name}</span>
+        {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
       </span>
     {/each}
 
@@ -561,6 +498,8 @@
 
   .zoomable {
     overflow: hidden;
+    /* A drag moves the view: it must not select the names on the table on its way. */
+    user-select: none;
     /* A finger still scrolls the page up and down over the whole table; zoomed in, it moves the view. */
     touch-action: pan-y;
   }
@@ -700,6 +639,11 @@
   .name:not(:global(.visually-hidden)) {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* The number is never cut short: it is what tells two ships of one card apart. */
+  [data-ship-number] {
+    flex: none;
   }
 
   .ship-name.named {

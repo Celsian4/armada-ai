@@ -8,7 +8,7 @@
   import { decisionContext, decisionTitle } from '../lib/wording'
   import OptionList from './OptionList.svelte'
 
-  let { view, decision, who, busy, answer }: DecisionProps = $props()
+  let { view, decision, who, busy, answer, highlight }: DecisionProps = $props()
 
   const wording = $derived({ scene: view.scene, who })
   const about = $derived(decisionContext(decision, wording))
@@ -23,7 +23,7 @@
       {/each}
     </ul>
   {/if}
-  <OptionList {view} {decision} {who} {busy} {answer} />
+  <OptionList {view} {decision} {who} {busy} {answer} {highlight} />
 </div>
 
 <style>

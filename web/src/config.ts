@@ -100,26 +100,34 @@ export const SETUP_KEYS = {
 } as const
 
 /**
- * The phases of a round in the order they are played, as the server names them (`scene.phase`:
- * `PHASE` in armada/rules/flow/*_phase.py) and as the phase tracker words them. A phase the page
- * does not know is shown by the server's own name.
- */
-export const GAME_PHASES: readonly { id: string; label: string }[] = [
-  { id: 'command', label: 'Command' },
-  { id: 'ship', label: 'Ship' },
-  { id: 'squadron', label: 'Squadron' },
-  { id: 'status', label: 'Status' },
-]
-
-/**
  * Looking closer at the game table. `min` is the whole table and `max` how many times closer the
- * view may go; one press of a zoom button (or key) multiplies the zoom by `step`, one notch of the
- * wheel by `wheel`; an arrow key moves the view by `pan` of what is in sight. A pointer must move
- * `dragPx` before it drags the view, so a click on a ship stays a click. "Find on table" goes at
- * least `find` times closer.
+ * view may go; one press of a zoom button (or key) multiplies the zoom by `step`; an arrow key
+ * moves the view by `pan` of what is in sight. A pointer must move `dragPx` before it drags the
+ * view, so a click on a ship stays a click. "Find on table" goes at least `find` times closer.
  */
-export const TABLE_ZOOM = { min: 1, max: 8, step: 1.5, wheel: 1.15, pan: 0.2, dragPx: 5, find: 3 } as const
-
+export const TABLE_ZOOM = { min: 1, max: 8, step: 1.5, pan: 0.2, dragPx: 5, find: 3 } as const
+/**
+ * The wheel over the game table zooms by how far it was turned: `perNotch` times closer for every
+ * `notchPx` pixels of `deltaY` (one notch of a mouse wheel; a trackpad sends many small deltas and
+ * so zooms smoothly). A wheel that counts in lines sends `linePx` pixels a line, one that counts in
+ * pages `pagePx` a page. One event never zooms by more than `most` (a button's step).
+ */
+export const TABLE_WHEEL = { perNotch: 1.15, notchPx: 100, linePx: 100 / 3, pagePx: 300, most: TABLE_ZOOM.step } as const
+/**
+ * The game table's one-column layout: below this width the side column goes under the table and
+ * the page itself scrolls. The same query is written out in screens/Table.svelte's style (a media
+ * query cannot read a custom property or a script's constant; Table.test.ts checks that the two
+ * agree). Where the page scrolls, the wheel over the table belongs to the page: zooming takes
+ * Ctrl or Cmd with the wheel (or a pinch).
+ */
+export const TABLE_ONE_COLUMN_QUERY = '(max-width: 60rem)'
+/**
+ * How long a decision's control that has just come up takes no answer, in milliseconds. The
+ * second click of a double click (or a key held down) lands where the answered control was a
+ * moment ago: without this it would answer the next decision too, unseen and for good. A guard,
+ * not an animation: it applies with reduced motion as well.
+ */
+export const DECISION_LOCKOUT_MS = 400
 /**
  * How near the left or right edge of the table (as a part of its width) a ship must be for its name
  * to be written from the ship's middle away from that edge, instead of centred on the ship: the
@@ -238,7 +246,8 @@ export const TEXT = {
   seatGone: 'Your seat in that game is no longer there. Join again with the passcode.',
   messageTooBig: 'That message was too large for the server.',
   notSent: 'That was not sent: this page is not connected to the game server right now.',
-  catalogMissing: 'Ship details could not be loaded: hull and shield limits are not shown.',
+  wheelNeedsModifier: 'Hold Ctrl (⌘ on a Mac) and scroll to zoom the table, or pinch it.',
+  chooseCommand: 'Choose a command: turn the dial or pick one from the list.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",

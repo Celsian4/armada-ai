@@ -1,28 +1,32 @@
 <!--
-  Where the round is: the phases of a round in order (config.ts), the one the server names marked.
-  A phase the page does not know (a newer server's) is shown by its own name, as the current one.
+  Where the round is: the phases of a round in order, the one the server names marked. The list is
+  the game's own (`scene.rules.phases`: the ruleset decides which phases a round has); the page
+  only words the server's identifiers. A phase that is not in the list (the page has no list yet,
+  or a newer server names another) is shown by its own name, as the current one.
 -->
 <script lang="ts">
-  import { GAME_PHASES } from '../config'
   import { plain, sentence } from '../lib/wording'
 
   interface Props {
+    /** The round's phases in order, as the server names them (`scene.rules.phases`). */
+    phases: readonly string[]
     /** `scene.phase`, as the server names it. */
     phase: string
     /** The game is over: no phase is current. */
     over?: boolean
   }
 
-  let { phase, over = false }: Props = $props()
-  const known = $derived(GAME_PHASES.some((one) => one.id === phase))
+  let { phases, phase, over = false }: Props = $props()
+
+  const known = $derived(phases.includes(phase))
   /** The phase to mark; none once the game is over. */
   const now = $derived(over ? null : phase)
 </script>
 
 <ol class="phases" aria-label="Phases of the round">
-  {#each GAME_PHASES as one, index (one.id)}
-    <li class={{ current: one.id === now }} aria-current={one.id === now ? 'step' : undefined}>
-      <span class="chamfer"><span class="number">{index + 1}</span> {one.label}</span>
+  {#each phases as one, index (one)}
+    <li class={{ current: one === now }} aria-current={one === now ? 'step' : undefined} data-phase={one}>
+      <span class="chamfer"><span class="number">{index + 1}</span> {sentence(plain(one))}</span>
     </li>
   {/each}
   {#if over}

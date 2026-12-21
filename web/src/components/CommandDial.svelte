@@ -4,44 +4,72 @@
   order) and turns to bring the chosen face under the window; "Lock in dial" answers with that
   option's index. Nothing is sent before that.
 
+  The dial starts with no command chosen: the window shows the gap before the first face, "Lock in
+  dial" is off and a line says to choose. So a stray click on "Lock in dial" (the second click of a
+  double click that answered the last decision) can never lock a command nobody picked.
+
   Three ways to turn it, each complete: the turn buttons (one face at a time, round and round),
   the list of commands (real radio buttons: the arrow keys move the choice), and a click on the
-  dial itself (one face on). The disc turns the short way and keeps count of whole turns, so it
-  never spins back the long way round; with reduced motion it simply shows the new face.
+  dial itself (one face on). "Next" turns the disc clockwise, as its arrow shows, "previous" the
+  other way. The disc turns the short way and keeps count of whole turns, so it never spins back
+  the long way round; with reduced motion it simply shows the new face.
 
   Under it lies the ship's stack as it will be: the dials already set (the server's list, the next
   to be revealed first) and the new one at the bottom.
 -->
 <script lang="ts">
+  import { TEXT } from '../config'
   import { DIAL_ART, TURN_ARROW, commandFace, dialFacePath, dialWindowPath, ringPath } from '../lib/commands'
   import type { DecisionProps } from '../lib/decisions'
   import { Button } from '../lib/ui'
   import { decisionTitle, shipTitle } from '../lib/wording'
   import DialStack from './DialStack.svelte'
 
-  let { view, decision, who, catalog, busy, answer }: DecisionProps = $props()
+  let { view, decision, who, busy, answer }: DecisionProps = $props()
 
   const wording = $derived({ scene: view.scene, who })
-  const faces = $derived((decision.options ?? []).map((option) => ({ option, ...commandFace(option.label) })))
+  /** A face per option; its command is the option's own field (the label only when a newer server sends another kind). */
+  const faces = $derived(
+    (decision.options ?? []).map((option) => ({ option, ...commandFace(option.kind === 'command' ? option.command : option.label) })),
+  )
   const count = $derived(faces.length)
   /** The angle between two faces of the disc, in degrees. */
   const step = $derived(count ? 360 / count : 0)
 
-  /** How many faces the disc has been turned on from its first (it may be more than one whole turn, or negative). */
-  let turns = $state(0)
-  const position = $derived(count ? ((turns % count) + count) % count : 0)
-  const chosen = $derived(faces[position] ?? null)
+  /**
+   * How many faces the disc has been turned on from its first (it may be more than one whole turn,
+   * or negative); null until the player has turned it: no command is chosen yet.
+   */
+  let turns = $state<number | null>(null)
+  const position = $derived(turns === null || !count ? null : ((turns % count) + count) % count)
+  const chosen = $derived(position === null ? null : (faces[position] ?? null))
+  /**
+   * The disc's turn in degrees, clockwise. The faces are printed anticlockwise round the disc, so
+   * turning it clockwise brings the next one under the window. Before anything is chosen it rests
+   * half a face short of the first: the window shows the gap between two faces.
+   */
+  const turnDeg = $derived(turns === null ? -step / 2 : turns * step)
+
+  /** One face on (`by` 1) or back (-1); from the rest position, to the first face or the last. */
+  function turnBy(by: 1 | -1): void {
+    if (!count) return
+    turns = turns === null ? (by === 1 ? 0 : -1) : turns + by
+  }
 
   /** Turn to a face by the shorter way round. */
   function turnTo(target: number): void {
+    if (position === null || turns === null) {
+      turns = target > count / 2 ? target - count : target
+      return
+    }
     let by = (((target - position) % count) + count) % count
     if (by > count / 2) by -= count
     turns += by
   }
 
   const ship = $derived(decision.ship === null ? null : (view.scene.ships.find((one) => one.uid === decision.ship) ?? null))
-  /** How many dials this ship's stack holds when full: its command value, which only the catalog says. */
-  const full = $derived(ship ? (catalog?.cards.find((card) => card.id === ship.card_id)?.command ?? null) : null)
+  /** How many dials this ship's stack holds when full: its command value (the scene's). */
+  const full = $derived(ship && typeof ship.command === 'number' ? ship.command : null)
 
   // ---- the drawing (lib/commands.ts holds its measures) ----
   const art = DIAL_ART
@@ -65,14 +93,14 @@
     <div class="dial-column">
       <!-- A pointer's shortcut for "next command"; the buttons under it and the list beside it do the same. -->
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="dial" onclick={() => !busy && count && (turns += 1)}>
+      <div class="dial" onclick={() => !busy && turnBy(1)}>
         <svg viewBox="{-art.box} {-art.box} {2 * art.box} {2 * art.box}" aria-hidden="true" focusable="false">
           <circle class="rim" r={art.rim} />
-          <g class="disc" data-dial-disc data-face={position} style:--turn="{-turns * step}deg">
+          <g class="disc" data-dial-disc data-face={position ?? ''} style:--turn="{turnDeg}deg">
             <circle class="plate" r={art.plate} />
             <circle class="grip" r={art.grip} />
             {#each faces as face, index (face.option.index)}
-              <g transform="rotate({index * step})">
+              <g transform="rotate({-index * step})">
                 <line class="spoke" transform="rotate({step / 2})" y1={-art.spoke.from} y2={-art.spoke.to} />
                 <path class="face-plate" d={facePath} />
                 <g data-dial-face={face.id} transform="translate(0 {-art.icon.radius}) scale({iconScale})">
@@ -89,18 +117,19 @@
           <path class="pointer" d={art.pointer} />
         </svg>
       </div>
+      <!-- Each arrow is drawn the way its button turns the disc: previous anticlockwise, next clockwise. -->
       <div class="turning">
-        <Button size="small" aria-label="Turn dial to the previous command" disabled={busy || count < 2} onclick={() => (turns -= 1)}>
-          <svg class="arrow" viewBox="-12 -12 24 24" aria-hidden="true" focusable="false"><path d={TURN_ARROW} transform="scale(-1 1)" /></svg>
+        <Button size="small" aria-label="Turn dial to the previous command" disabled={busy || count < 2} onclick={() => turnBy(-1)}>
+          <svg class="arrow" viewBox="-12 -12 24 24" aria-hidden="true" focusable="false" data-turn="anticlockwise"><path d={TURN_ARROW} transform="scale(-1 1)" /></svg>
         </Button>
-        <Button size="small" aria-label="Turn dial to the next command" disabled={busy || count < 2} onclick={() => (turns += 1)}>
-          <svg class="arrow" viewBox="-12 -12 24 24" aria-hidden="true" focusable="false"><path d={TURN_ARROW} /></svg>
+        <Button size="small" aria-label="Turn dial to the next command" disabled={busy || count < 2} onclick={() => turnBy(1)}>
+          <svg class="arrow" viewBox="-12 -12 24 24" aria-hidden="true" focusable="false" data-turn="clockwise"><path d={TURN_ARROW} /></svg>
         </Button>
       </div>
     </div>
 
     <fieldset class="faces" disabled={busy}>
-      <legend class="label">Command in the window</legend>
+      <legend class="label">Commands</legend>
       {#each faces as face, index (face.option.index)}
         <label class={['face', { on: index === position }]}>
           <input
@@ -117,6 +146,15 @@
       {/each}
     </fieldset>
   </div>
+
+  <!-- What "Lock in dial" would lock, in words, whatever ship (or none) the dial is for. -->
+  <p class={['window-line', { unset: !chosen }]} data-in-window>
+    {#if chosen}
+      <span class="muted">Command in the window:</span> <strong>{chosen.label}</strong>
+    {:else}
+      {TEXT.chooseCommand}
+    {/if}
+  </p>
 
   {#if ship && chosen}
     <div class="stack">
@@ -310,6 +348,14 @@
   .faces:disabled .face {
     cursor: not-allowed;
     opacity: var(--opacity-disabled);
+  }
+
+  .window-line {
+    font-size: var(--text-sm);
+  }
+
+  .window-line.unset {
+    color: var(--color-accent);
   }
 
   .stack {

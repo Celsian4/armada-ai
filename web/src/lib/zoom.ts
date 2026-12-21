@@ -66,3 +66,61 @@ export function sheetBox(zoom: Zoom): { width: string; height: string; left: str
 export function windowToSheet(zoom: Zoom, fx: number, fy: number): { x: number; y: number } {
   return { x: zoom.x + fx / zoom.scale, y: zoom.y + fy / zoom.scale }
 }
+
+// ---- the wheel ----
+
+/** How the wheel zooms (config.ts `TABLE_WHEEL`). */
+export interface WheelRule {
+  /** How many times closer `notchPx` pixels of turning go. */
+  perNotch: number
+  notchPx: number
+  /** What a line and a page of a wheel that counts in those are, in pixels. */
+  linePx: number
+  pagePx: number
+  /** The most one event may zoom by. */
+  most: number
+}
+
+/** One wheel event, as far as zooming goes: `modifier` is Ctrl or Cmd held (a trackpad's pinch arrives so too). */
+export interface WheelTurn {
+  deltaY: number
+  /** `WheelEvent.deltaMode`: 0 pixels, 1 lines, 2 pages. */
+  deltaMode: number
+  modifier: boolean
+}
+
+const DELTA_LINES = 1
+const DELTA_PAGES = 2
+
+/**
+ * How many times closer a wheel event of `deltaY` goes (below 1: further). In proportion to the
+ * turn, so a mouse's notch is one step and a trackpad's stream of small deltas zooms smoothly to
+ * the same place; never more than `rule.most` at once.
+ */
+export function wheelFactor(deltaY: number, deltaMode: number, rule: WheelRule): number {
+  const px = deltaY * (deltaMode === DELTA_LINES ? rule.linePx : deltaMode === DELTA_PAGES ? rule.pagePx : 1)
+  const factor = Math.pow(rule.perNotch, -px / rule.notchPx)
+  return within(factor, 1 / rule.most, rule.most)
+}
+
+/**
+ * What a wheel event over the table does: the view after it, and whether the event is the table's
+ * (`taken`: the page must not scroll or zoom with it too).
+ *
+ * The page keeps the wheel when the table cannot use it: at the end of the zoom in that direction,
+ * and, where the page itself scrolls (`needsModifier`), whenever Ctrl or Cmd is not held. With the
+ * key held the event is always the table's, also at a limit: the browser would zoom the whole page.
+ */
+export function wheelZoom(
+  zoom: Zoom,
+  turn: WheelTurn,
+  about: { fx: number; fy: number },
+  limits: ZoomLimits,
+  rule: WheelRule,
+  needsModifier: boolean,
+): { zoom: Zoom; taken: boolean } {
+  if (turn.deltaY === 0 || (needsModifier && !turn.modifier)) return { zoom, taken: false }
+  const next = zoomAt(zoom, wheelFactor(turn.deltaY, turn.deltaMode, rule), about.fx, about.fy, limits)
+  if (next.scale === zoom.scale) return { zoom, taken: turn.modifier }
+  return { zoom: next, taken: true }
+}

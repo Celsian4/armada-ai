@@ -27,7 +27,7 @@
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
-  import { Button, ConnectionStatus, Panel, focusFirst } from '../lib/ui'
+  import { Button, ConnectionStatus, Panel } from '../lib/ui'
 
   let { connection }: { connection: Connection } = $props()
   const id = $props.id()
@@ -151,7 +151,8 @@
     else if (fleet.length) {
       switchingTo = faction
       await tick()
-      focusFirst(question)
+      // To the answer that loses nothing: a stray Enter must not empty the fleet.
+      ;(question?.querySelector<HTMLElement>('[data-keep]') ?? question)?.focus()
     } else change(faction, [])
   }
 
@@ -258,7 +259,7 @@
               <p id="{id}-switch">Switching to the {sideName(switchingTo)} empties your fleet: its ships cannot fight for the other side.</p>
               <div class="actions">
                 <Button variant="primary" disabled={!connected} onclick={switchSide}>Switch to the {sideName(switchingTo)}</Button>
-                <Button onclick={closeQuestion}>Keep my fleet</Button>
+                <Button data-keep onclick={closeQuestion}>Keep my fleet</Button>
               </div>
             </div>
           {/if}
@@ -368,7 +369,6 @@
           <!-- One button for both ways, never taken out of the page: keyboard focus stays on it when the server answers. -->
           <Button
             variant={me.ready ? 'secondary' : 'primary'}
-            aria-pressed={me.ready}
             disabled={me.ready ? !connected : !canBeReady}
             onclick={() => outbox.send({ type: 'ready', ready: !me.ready })}
           >

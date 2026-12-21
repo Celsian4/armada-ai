@@ -25,8 +25,15 @@ function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+/** A colour token's value, followed through any `var(--other-token)` it is defined as. */
+function colour(name: string): string {
+  const value = token(name)
+  const other = /^var\((--[\w-]+)\)$/.exec(value)
+  return other ? colour(other[1]) : value
+}
+
 function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(token(a)), luminance(token(b))].sort((x, y) => y - x)
+  const [hi, lo] = [luminance(colour(a)), luminance(colour(b))].sort((x, y) => y - x)
   return (hi + 0.05) / (lo + 0.05)
 }
 
@@ -62,6 +69,10 @@ describe('theme', () => {
     }
     // The chosen ship's outline shows on the table and on a base of either side.
     expect(contrast('--color-table-select', '--color-table')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+    // It is the text colour by reference, not a second copy of its value.
+    expect(token('--color-table-select')).toBe('var(--color-text)')
+    // What an option or the attack points at shows on the table too.
+    expect(contrast('--color-table-target', '--color-table')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
   })
 
   it('text on accent controls is readable', () => {

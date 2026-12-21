@@ -1,59 +1,70 @@
 <!--
   The game table: the round and its phases on top, the table in the middle (drawn to scale, with
-  zoom), and a side column for going ship by ship: a tab per ship, the chosen ship's state, and
-  under it whatever the game is waiting for. The battle log is under the table.
+  zoom), and a side column for going ship by ship: a tab per ship, whatever the game is waiting
+  for, and a ship's state. The battle log is under the table.
 
-  Everything shown is one `game` message (the reader's own view: lib/types.ts `GameView`). The page
-  holds nothing of the game but which ship is chosen and which overlays are on.
+  Everything shown is one `game` message (the reader's own view: lib/types.ts `GameView`), the
+  cards' numbers and the rounds and phases of the game included. The page holds nothing of the game
+  but which ship is chosen and which overlays are on.
 
   Decisions. When the pending decision is the reader's own, its control is shown: the one
   lib/decisions.ts names for its `kind`, or `DecisionPanel` (every option as a button) for any
   other, so no decision can leave the game stuck. Every answer carries the view's `answered` count;
-  the server refuses a stale or doubled answer with a sentence, shown here, and the next `game`
-  message is the truth either way. While an answer is on its way nothing more is sent (lib/sender).
-  When the decision is somebody else's there are no controls: a line says who is deciding what,
-  or whose bot is thinking.
+  the server refuses a stale or doubled answer with a sentence, shown here until the next view (a
+  new view is the truth: an old refusal says nothing about it). While an answer is on its way
+  nothing more is sent (lib/sender). When the decision is somebody else's, or the game waits for
+  something this page does not know, there are no controls: a line says who is deciding what, or
+  whose bot is thinking.
+
+  The lockout. A control that has just come up takes no answer for `DECISION_LOCKOUT_MS`: it is
+  shown disabled (`busy`) and `answer`/`course` do nothing. The second click of a double click, or
+  a key held down, lands where the last control was; without this it would answer the next
+  decision unseen. It is done here, once, for every control.
+
+  What a decision points at. An option that refers to a ship or a hull zone is outlined on the
+  table and its ship shown in the panel while the pointer is on the option or it has focus
+  (`highlight`, from the controls). An attack is decided with the defender in the panel; the panel
+  says when the ship it shows is not the one chosen in the tabs. The chosen ship changes by itself
+  only when the ship the pending decision is about changes.
 
   Hidden information: the page draws what the view holds. The opponent's unrevealed dials are the
   server's `null` and a count: drawn face down. Nothing is inferred.
 
-  Layout slots (Task 17 builds on these): `.top` (tracker), `.board` (overlay switches, the
-  `PlayArea` with its `overlays` snippet for anything drawn on the table), `.side` (ship tabs,
-  ship panel, and `.turn`: the decision's control), `.log`.
+  Layout slots (Task 17 builds on these): `TableTopBar`; `.board` (overlay switches, the `PlayArea`
+  with its `overlays` snippet for anything drawn on the table); `.side` (ship tabs; `.turn`: the
+  attack's summary and the decision's control; the ship panel); `.log`.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte'
 
+  import ArcsOverlay from '../components/ArcsOverlay.svelte'
+  import AttackSummary from '../components/AttackSummary.svelte'
   import BattleLog from '../components/BattleLog.svelte'
-  import PhaseTracker from '../components/PhaseTracker.svelte'
   import PlayArea from '../components/PlayArea.svelte'
   import ShipPanel from '../components/ShipPanel.svelte'
   import ShipTabs from '../components/ShipTabs.svelte'
-  import SideMark from '../components/SideMark.svelte'
+  import TableTopBar from '../components/TableTopBar.svelte'
+  import TargetOutline from '../components/TargetOutline.svelte'
   import ZoomButtons from '../components/ZoomButtons.svelte'
-  import { SIDE_TONES, TEXT } from '../config'
+  import { DECISION_LOCKOUT_MS, SIDE_TONES, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
-  import { controlFor } from '../lib/decisions'
-  import { botLabel } from '../lib/format'
+  import { type TableTarget, controlFor, decisionShip, optionTarget } from '../lib/decisions'
+  import { botName } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import { type TablePlayer, type TableView, type Tone, pointsOf } from '../lib/table'
-  import type { Catalog, LobbySeat, Options, PendingDecision, SceneShip } from '../lib/types'
-  import { Button, ConnectionStatus } from '../lib/ui'
+  import type { TablePlayer, TableView, Tone } from '../lib/table'
+  import type { LobbySeat, Options, PendingDecision, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
-  import { type Speaker, eventSentence, optionShip, playerName, shipNumber, shipTitle, waitingLine } from '../lib/wording'
+  import { type Speaker, logSentence, owned, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, game, thinking, lastError, status } = $derived(connection)
 
-  // ---- what the scene does not say: labels for bots, and the cards' own numbers (hull, shields, command) ----
+  // ---- what the game's messages do not say: how the server labels its bots ----
   let options = $state<Options | null>(null)
-  let catalog = $state<Catalog | null>(null)
-  let catalogMissing = $state(false)
   void api.options().then((answer) => (options = answer), () => undefined) // a bot is then called by its id
-  void api.catalog().then((answer) => (catalog = answer), () => (catalogMissing = true))
 
   // ---- who is who ----
   const view = $derived($game)
@@ -61,7 +72,7 @@
   const you = $derived(view?.you ?? null)
   const seats = $derived($lobby?.seats ?? [])
   const seatName = (seat: LobbySeat | undefined, index: number) =>
-    !seat ? `Player ${index + 1}` : seat.bot === null ? seat.name || `Player ${index + 1}` : botLabel(seat.bot, options)
+    !seat ? `Player ${index + 1}` : seat.bot === null ? seat.name || `Player ${index + 1}` : botName(seat.bot, options)
   const toneOf = (seat: LobbySeat | undefined): Tone => (seat ? (SIDE_TONES[seat.faction] ?? 'plain') : 'plain')
   /** One entry per player of the game (the scene's count; the lobby's names). */
   const playerCount = $derived(Math.max(scene?.players.length ?? 0, seats.length))
@@ -70,7 +81,7 @@
       const name = seatName(seats[index], index)
       return index === you
         ? { name: 'You', tone: toneOf(seats[index]), edge: 'Your edge' }
-        : { name, tone: toneOf(seats[index]), edge: `${name}'s edge` }
+        : { name, tone: toneOf(seats[index]), edge: sentence(owned(name, 'edge')) }
     }),
   )
   const who = $derived<Speaker>({ you, names: players.map((player) => player.name) })
@@ -78,35 +89,51 @@
 
   // ---- the decision ----
   const pending = $derived(scene?.pending ?? null)
+  /** What the game waits for, when it is a decision. Anything else a server may one day wait on is simply waited for. */
   const decision = $derived<PendingDecision | null>(pending?.type === 'decision' ? pending : null)
   /** The reader's own decision, with its options: the only kind that gets controls. */
   const mine = $derived(decision !== null && decision.player === you && decision.options !== null ? decision : null)
   const Control = $derived(mine ? controlFor(mine.kind) : null)
+  /** Which control is up: each of the reader's decisions is a new one (the count of answers tells them apart). */
+  const controlKey = $derived(view && mine ? view.answered : null)
 
   const outbox = sender(() => connection)
   const connected = $derived($status === 'open')
-  const busy = $derived(!connected || outbox.pending)
+
+  // The lockout: a control takes no answer until it has been up for a moment.
+  /** The control (its key) that has been up long enough to be answered. */
+  let settled = $state<number | null>(null)
+  const settling = $derived(controlKey !== null && settled !== controlKey)
+  $effect(() => {
+    const key = controlKey
+    if (key === null) return
+    const timer = setTimeout(() => (settled = key), DECISION_LOCKOUT_MS)
+    return () => clearTimeout(timer)
+  })
+  const busy = $derived(!connected || outbox.pending || settling)
 
   /** Whether keyboard focus was on the decision when it was answered: it then goes to what follows. */
   let turnBox = $state<HTMLElement>()
   let follow = false
 
   function answer(option: number): void {
-    if (!view) return
+    if (!view || settling) return
     follow = turnBox?.contains(document.activeElement) ?? false
     outbox.send({ type: 'answer', option, answered: view.answered })
   }
   function course(clicks: number[], side: string | null): void {
-    if (!view) return
+    if (!view || settling) return
     follow = turnBox?.contains(document.activeElement) ?? false
     outbox.send({ type: 'course', clicks, side, answered: view.answered })
   }
 
-  /** A refusal arrives as a clause ("that decision has already been answered"): shown as a sentence. */
-  function asSentence(text: string): string {
-    const clause = text.trim()
-    return clause.charAt(0).toUpperCase() + clause.slice(1) + (/[.!?]$/.test(clause) ? '' : '.')
-  }
+  // A refusal is about the view it came to: the next view is the truth, and the old words go.
+  let answeredSeen: number | null = null
+  $effect(() => {
+    const now = view?.answered ?? null
+    if (answeredSeen !== null && now !== null && now !== answeredSeen) untrack(() => connection.clearError())
+    answeredSeen = now
+  })
 
   const turnLine = $derived.by(() => {
     if (!scene || !wording) return 'Waiting for the game server…'
@@ -125,7 +152,8 @@
   /** Who the game waits for, for the top row. */
   const turnOf = $derived.by(() => {
     if (!scene || scene.game_over || !decision) return null
-    return { player: decision.player, text: decision.player === you ? 'Your decision' : `${playerName(who, decision.player)}'s decision` }
+    const text = decision.player === you ? 'Your decision' : `Decision: ${playerName(who, decision.player)}`
+    return { player: decision.player, text }
   })
 
   // ---- ship by ship ----
@@ -134,26 +162,21 @@
     const all = scene?.ships ?? []
     return [...all.filter((ship) => ship.owner === you), ...all.filter((ship) => ship.owner !== you)]
   })
+  const shipBy = (uid: number | null | undefined) => (uid == null ? null : (scene?.ships.find((ship) => ship.uid === uid) ?? null))
   let picked = $state<number | null>(null)
   const chosen = $derived<SceneShip | null>(ships.find((ship) => ship.uid === picked) ?? ships[0] ?? null)
   const selected = $derived(chosen?.uid ?? null)
-  const cardOf = (ship: SceneShip) => catalog?.cards.find((card) => card.id === ship.card_id) ?? null
 
-  /** The ship a decision is about: the engine's `ship`, or the reader's own ship of an attack. */
-  function shipAbout(asked: PendingDecision): number | null {
-    if (asked.ship !== null) return asked.ship
-    for (const key of ['attacker', 'defender']) {
-      const uid = asked.context.find(([name]) => name === key)?.[1]
-      if (typeof uid === 'number' && scene?.ships.some((ship) => ship.uid === uid && ship.owner === you)) return uid
-    }
-    return null
-  }
-
-  // Each new decision of the reader's brings its ship to the front; the reader may then look elsewhere.
+  /** The ship the reader's pending decision is about (an attack's defender, the ship that acts), and what it is to it. */
+  const about = $derived(mine ? decisionShip(mine) : null)
+  // The ship a decision is about comes to the front when it is another one than last time; until
+  // then the reader looks where they like, and a new view does not take that away.
+  let aboutSeen: number | null = null
   $effect(() => {
-    void view?.answered
-    const about = mine ? shipAbout(mine) : null
-    if (about !== null) untrack(() => (picked = about))
+    const uid = about?.ship ?? null
+    if (uid === null || uid === aboutSeen) return
+    aboutSeen = uid
+    untrack(() => (picked = uid))
   })
 
   // What follows an answer gets the focus the answered control had.
@@ -164,14 +187,46 @@
     void tick().then(() => turnBox?.focus())
   })
 
+  // ---- what the decision points at ----
+  /** The ship (and hull zone) of the option under the pointer or in focus. */
+  let hinted = $state<TableTarget | null>(null)
+  // An option that is gone points at nothing.
+  $effect(() => {
+    void controlKey
+    untrack(() => (hinted = null))
+  })
+  const hintedShip = $derived(shipBy(hinted?.ship))
+  /** The ships the reader's options refer to: named on the table without being pointed at. */
+  const offered = $derived(
+    new Set(mine && scene ? (mine.options ?? []).flatMap((option) => optionTarget(mine, option, scene)?.ship ?? []) : []),
+  )
+  /** The hull zones of the attack being resolved, marked while no option points elsewhere. */
+  const attackMarks = $derived.by(() => {
+    const attack = scene?.attack
+    if (!attack) return []
+    return [
+      { ship: shipBy(attack.attacker), zone: attack.attacking_zone },
+      { ship: shipBy(attack.defender), zone: attack.defending_zone },
+    ].flatMap((mark) => (mark.ship && !mark.ship.destroyed ? [{ ship: mark.ship, zone: mark.zone }] : []))
+  })
+
+  /** The ship in the panel: the one an option points at while it does, otherwise the chosen one. */
+  const shown = $derived<SceneShip | null>(hintedShip ?? chosen)
+  /** Why the panel shows this ship, when it is not simply the reader's choice. */
+  const showing = $derived.by(() => {
+    if (!wording || !shown) return null
+    if (hintedShip && hintedShip.uid !== chosen?.uid) return `Preview of the option: ${shipOf(wording, shown.uid)}.`
+    if (about?.ship !== shown.uid) return null
+    if (about.role === 'defender') return `Showing the defender: ${shipOf(wording, shown.uid)}.`
+    if (about.role === 'target') return `Showing a possible target: ${shipOf(wording, shown.uid)}. Point at an option to see its ship.`
+    return null
+  })
+
   /** What the tabs say of the ships right now: which ones the pending decision lets the reader activate. */
   const notes = $derived.by(() => {
     const out: Record<number, string> = {}
     if (mine?.kind === 'activate_ship')
-      for (const option of mine.options ?? []) {
-        const uid = optionShip(option)
-        if (uid !== null) out[uid] = 'Can activate'
-      }
+      for (const option of mine.options ?? []) if (option.kind === 'ship') out[option.ship] = 'Can activate'
     return out
   })
 
@@ -184,6 +239,16 @@
     playArea?.showSpot([ship.pose[0], ship.pose[1]])
   }
 
+  // ---- the layout: one column in a narrow window, where the page itself scrolls ----
+  const narrow = typeof matchMedia === 'function' ? matchMedia(TABLE_ONE_COLUMN_QUERY) : null
+  let stacked = $state(narrow?.matches ?? false)
+  $effect(() => {
+    if (!narrow?.addEventListener) return
+    const changed = () => (stacked = narrow.matches)
+    narrow.addEventListener('change', changed)
+    return () => narrow.removeEventListener('change', changed)
+  })
+
   // ---- overlays ----
   let showZones = $state(true)
   let showArcs = $state(false)
@@ -191,39 +256,16 @@
   const onTable = $derived(
     (scene?.ships ?? []).filter((ship) => !ship.destroyed).map((ship) => (showZones ? ship : { ...ship, zones: [] })),
   )
-  const uid = $props.id()
-  const clipId = `table-clip-${uid}`
 
   // ---- the log ----
-  const logLines = $derived(scene && wording ? scene.events.map((event) => eventSentence(event, wording)) : [])
+  const logLines = $derived(view && wording ? (view.log ?? []).map((entry) => logSentence(entry, wording)) : [])
 
   const PANEL_ID = 'ship-panel'
   const tabId = (uid: number) => `ship-tab-${uid}`
 </script>
 
-<div class="game" style:--table-width={scene?.play_area.width} style:--table-depth={scene?.play_area.depth}>
-  <header class="top">
-    <div class="title">
-      <h1 class="label">Game table</h1>
-      <p class="round" data-round>Round <span class="number">{scene?.round ?? '–'}</span></p>
-    </div>
-    <PhaseTracker phase={scene?.phase ?? ''} over={scene?.game_over ?? false} />
-    <span class="gap"></span>
-    {#if turnOf}
-      <span class="whose"><SideMark player={turnOf.player} tone={players[turnOf.player]?.tone ?? 'plain'} />{turnOf.text}</span>
-    {/if}
-    {#if scene}
-      <span class="score">
-        <span class="muted">Score</span>
-        {#each scene.players as player, index (player.index)}
-          {#if index}<span class="muted" aria-hidden="true">–</span>{/if}
-          <span><span class="visually-hidden">{players[player.index]?.name}: </span><span class="number">{player.score}</span></span>
-        {/each}
-      </span>
-    {/if}
-    <ConnectionStatus {status} />
-    <Button size="small" variant="quiet" onclick={leave}>Leave game</Button>
-  </header>
+<div class={['game', { stacked }]} style:--table-width={scene?.play_area.width} style:--table-depth={scene?.play_area.depth}>
+  <div class="top"><TableTopBar {scene} {players} {turnOf} {status} {stacked} onleave={leave} /></div>
 
   <section class="board" aria-label="Table">
     {#if scene}
@@ -238,6 +280,7 @@
         {/if}
         <span class="gap"></span>
         <ZoomButtons bind:zoom />
+        {#if stacked}<p class="muted small hint" data-wheel-hint>{TEXT.wheelNeedsModifier}</p>{/if}
       </div>
       <PlayArea
         bind:this={playArea}
@@ -250,18 +293,19 @@
         zoomable
         bind:zoom
         zoomButtons={false}
+        wheel={stacked ? 'modifier' : 'plain'}
         {selected}
-        nameAlways={(ship) => !artFor({ id: ship.card_id })}
+        nameAlways={(ship) => !artFor({ id: ship.card_id }) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
         onship={(ship) => 'uid' in ship && select(ship.uid)}
       >
         {#snippet overlays(table: TableView)}
           {#if showArcs && chosen && !chosen.destroyed}
-            <clipPath id={clipId}><rect width={table.width} height={table.depth} /></clipPath>
-            <g class={['arcs', `tone-${players[chosen.owner]?.tone ?? 'plain'}`]} clip-path="url(#{clipId})">
-              {#each chosen.arcs as [zone, outline] (zone)}
-                <polygon data-arc={zone} points={pointsOf(outline)} />
-              {/each}
-            </g>
+            <ArcsOverlay ship={chosen} tone={players[chosen.owner]?.tone ?? 'plain'} {table} />
+          {/if}
+          {#if hinted}
+            {#if hintedShip && !hintedShip.destroyed}<TargetOutline ship={hintedShip} zone={hinted.zone} />{/if}
+          {:else}
+            {#each attackMarks as mark (mark.ship.uid)}<TargetOutline ship={mark.ship} zone={mark.zone} base={false} />{/each}
           {/if}
         {/snippet}
       </PlayArea>
@@ -286,14 +330,16 @@
     {/if}
 
     <div class="turn" bind:this={turnBox} tabindex="-1">
-      {#if $lastError}<p class="refusal" role="alert">{asSentence($lastError)}</p>{/if}
+      {#if $lastError}<p class="refusal" role="alert">{$lastError}</p>{/if}
       {#if outbox.notSent}<p class="refusal" role="alert">{TEXT.notSent}</p>{/if}
+      <!-- Read only, until Task 17's dice tray takes this place: what the attack's decisions are about. -->
+      {#if scene?.attack && wording}<AttackSummary attack={scene.attack} {wording} />{/if}
       {#if view && mine && Control}
-        <section class="card decision chamfer" aria-label="Your decision">
+        <section class="card decision chamfer" aria-label="Your decision" aria-busy={settling} data-settling={settling}>
           <span class="label yours">Your decision</span>
           <!-- Each decision starts its control afresh (a dial that was turned, a list that was scrolled). -->
           {#key view.answered}
-            <Control {view} decision={mine} {who} {catalog} {busy} {selected} {select} {answer} {course} />
+            <Control {view} decision={mine} {who} {busy} {selected} {select} highlight={(target) => (hinted = target)} {answer} {course} />
           {/key}
         </section>
       {:else}
@@ -302,19 +348,19 @@
       {/if}
     </div>
 
-    {#if scene && chosen}
+    {#if scene && shown}
       <div class="card chamfer">
         <ShipPanel
-          ship={chosen}
-          title={shipTitle(scene, chosen.uid)}
-          owner={players[chosen.owner] ?? { name: `Player ${chosen.owner + 1}`, tone: 'plain' }}
-          mine={chosen.owner === you}
-          card={cardOf(chosen)}
+          ship={shown}
+          title={shipTitle(scene, shown.uid)}
+          owner={players[shown.owner] ?? { name: `Player ${shown.owner + 1}`, tone: 'plain' }}
+          mine={shown.owner === you}
+          faction={seats[shown.owner]?.faction ?? ''}
+          {showing}
           id={PANEL_ID}
-          labelledby={tabId(chosen.uid)}
-          onfind={() => find(chosen)}
+          labelledby={tabId(shown.uid)}
+          onfind={() => find(shown)}
         />
-        {#if catalogMissing}<p class="muted small">{TEXT.catalogMissing}</p>{/if}
       </div>
     {/if}
   </aside>
@@ -343,40 +389,16 @@
 
   .top {
     grid-area: top;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
+    display: grid;
     min-width: 0;
-    border-bottom: var(--border-width) solid var(--color-line);
   }
 
-  .title {
-    white-space: nowrap;
-  }
-
-  .round {
-    font-family: var(--font-display);
-    font-size: var(--text-lg);
-    font-weight: var(--weight-display-strong);
-    line-height: var(--leading-tight);
+  .top > :global(*) {
+    min-width: 0;
   }
 
   .gap {
     flex: 1;
-  }
-
-  .whose,
-  .score {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-  }
-
-  .whose {
-    font-family: var(--font-display);
-    font-weight: var(--weight-display-strong);
   }
 
   .board {
@@ -433,27 +455,8 @@
     color: var(--color-text);
   }
 
-  /* A firing arc's edges, from the scene's own outlines, cut off at the table's edge. */
-  .arcs {
-    --tone: var(--color-accent);
-    fill: none;
-    stroke: var(--tone);
-    stroke-width: var(--table-line-width);
-    stroke-dasharray: var(--table-arc-dash);
-    stroke-opacity: var(--table-arc-opacity);
-    pointer-events: none;
-  }
-
-  .arcs.tone-empire {
-    --tone: var(--color-empire);
-  }
-
-  .arcs.tone-rebels {
-    --tone: var(--color-rebels);
-  }
-
-  .arcs polygon {
-    vector-effect: non-scaling-stroke;
+  .hint {
+    flex-basis: 100%;
   }
 
   .side {
@@ -519,35 +522,31 @@
     grid-area: log;
     position: relative;
     display: grid;
+    /* The log is as tall as its row and scrolls inside it, however many lines it holds. */
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
 
   /*
-   * A narrow window (a phone, a small tablet upright): one column, the page scrolls. (A media query
-   * cannot read a custom property, so its width is written here: two side columns' worth.)
+   * A narrow window (a phone, a small tablet upright): one column, the page scrolls. `stacked` is
+   * set from config.ts `TABLE_ONE_COLUMN_QUERY` (a media query here could not read a constant, and
+   * the script needs the same fact: where the page scrolls, the wheel is the page's).
    */
-  @media (max-width: 60rem) {
-    .game {
-      --play-area-max-height: calc(100dvh - var(--table-header));
-      grid-template: 'top' auto 'board' auto 'side' auto 'log' auto / minmax(0, 1fr);
-      height: auto;
-      padding: 0 var(--space-3) var(--space-4);
-    }
+  .game.stacked {
+    --play-area-max-height: calc(100dvh - var(--table-header));
+    grid-template: 'top' auto 'board' auto 'side' auto 'log' auto / minmax(0, 1fr);
+    height: auto;
+    padding: 0 var(--space-3) var(--space-4);
+  }
 
-    .top {
-      flex-wrap: wrap;
-      padding: var(--space-2) 0;
-    }
+  .stacked .side {
+    padding-left: 0;
+    border-left: 0;
+    overflow-y: visible;
+    contain: none;
+  }
 
-    .side {
-      padding-left: 0;
-      border-left: 0;
-      overflow-y: visible;
-      contain: none;
-    }
-
-    .log {
-      max-height: var(--table-min-height);
-    }
+  .stacked .log {
+    height: var(--table-min-height);
   }
 </style>

@@ -2,7 +2,7 @@
 import { vi } from 'vitest'
 
 import type { DecisionProps } from '../lib/decisions'
-import type { DecisionOption, GameView, PendingDecision } from '../lib/types'
+import type { DecisionOption, GameView, OptionFields, PendingDecision } from '../lib/types'
 import type { Speaker } from '../lib/wording'
 
 const NAMES = ['Ada', 'Grace']
@@ -13,11 +13,12 @@ export function speakerOf(you: number | null): Speaker {
 }
 
 /**
- * An option written by hand. The server also says what an option is about (`payload` and its fields); a test of
- * how options are listed and answered does not read that, so it is the kind with no fields.
+ * An option written by hand. The server also says what an option is about (`payload` and named fields:
+ * `OptionFields`); pass them as `fields` when the test is about what the option means. Without them it is the
+ * kind with no fields, which the page words by the engine's label.
  */
-export function option(index: number, label: string): DecisionOption {
-  return { index, label, payload: label, kind: 'value' }
+export function option(index: number, label: string, fields: OptionFields = { kind: 'value' }): DecisionOption {
+  return { index, label, payload: label, ...fields }
 }
 
 /** The view with another pending decision, to be read by the player who decides it. */
@@ -39,7 +40,7 @@ export function propsFor(view: GameView, over: Partial<DecisionProps> = {}): Dec
   const decision = view.scene.pending
   if (decision?.type !== 'decision') throw new Error('the view has no pending decision')
   return {
-    view, decision, who: speakerOf(view.you), catalog: null, busy: false, selected: null,
-    select: vi.fn(), answer: vi.fn(), course: vi.fn(), ...over,
+    view, decision, who: speakerOf(view.you), busy: false, selected: null,
+    select: vi.fn(), highlight: vi.fn(), answer: vi.fn(), course: vi.fn(), ...over,
   }
 }

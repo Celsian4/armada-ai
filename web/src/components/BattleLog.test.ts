@@ -46,4 +46,22 @@ describe('BattleLog', () => {
     await tick()
     expect(list.scrollTop).toBe(500)
   })
+
+  it('shows lines that repeat one after another as one line with a count, and still announces each as it comes', async () => {
+    const dial = "Grace's Nebulon-B Escort Frigate 1: a command dial set, face down."
+    const { rerender } = render(BattleLog, { lines: ['Round 1 began.', dial, dial] })
+    const items = () => within(screen.getByRole('log')).getAllByRole('listitem')
+    expect(items()).toHaveLength(2)
+    expect(items()[1].textContent!.replace(/\s+/g, ' ').trim()).toBe(`${dial} ×2(2 times)`)
+    expect(items()[1].querySelector('[data-count]')!.getAttribute('data-count')).toBe('2')
+    expect(items()[0].querySelector('[data-count]')).toBeNull()
+    await rerender({ lines: ['Round 1 began.', dial, dial, dial] })
+    await tick()
+    expect(items()).toHaveLength(2)
+    expect(items()[1].querySelector('[data-count]')!.getAttribute('data-count')).toBe('3')
+    expect(announced()).toBe(dial)
+    // The same words later, after something else, are a line of their own.
+    await rerender({ lines: ['Round 1 began.', dial, dial, dial, 'Ship phase.', dial] })
+    expect(items()).toHaveLength(4)
+  })
 })

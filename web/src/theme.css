@@ -128,7 +128,9 @@
   --table-line-width-strong: 3px; /* the outline of the chosen ship */
   --table-arc-opacity: 0.75; /* a firing arc's lines */
   --table-arc-dash: 10 6;
-  --color-table-select: #dce6f5; /* the chosen ship's outline: the text colour, unlike either side's */
+  --color-table-select: var(--color-text); /* the chosen ship's outline: the text colour, unlike either side's */
+  --color-table-target: var(--color-accent); /* a ship or hull zone an option or the attack points at: the interface's own colour */
+  --table-target-opacity: 0.3; /* the fill of a hull zone pointed at */
   --dial-size: 11rem; /* the command dial being set */
   --dial-size-stack: 2.75rem; /* one dial of a ship's stack */
   --dial-stack-overlap: -0.5rem; /* how far each dial of a stack lies under the one before it */

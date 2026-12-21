@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte'
 import { createRawSnippet } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { TABLE_KEYS, TABLE_ZOOM } from '../config'
+import { TABLE_KEYS, TABLE_WHEEL, TABLE_ZOOM } from '../config'
 
 import { gameCourse, gameDecision, setup as setupMessage } from '../lib/fixtures'
 import { baseAt, centreOf, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
@@ -343,6 +343,19 @@ describe('PlayArea', () => {
     expect(centreOf([middle])).toEqual(middle)
   })
 
+  it('writes a game ship\'s number beside its name, where a long name cut short cannot hide it', () => {
+    const { container } = render(PlayArea, { area: SCENE.play_area, ships: SCENE.ships, names: 'always' })
+    const labels = all(container, '[data-ship-label]')
+    SCENE.ships.forEach((ship, index) => {
+      expect(labels[index].textContent!.replace(/\s+/g, ' ').trim()).toBe(ship.title)
+      expect(labels[index].querySelector('.name')!.textContent).toBe(ship.name)
+      expect(labels[index].querySelector('[data-ship-number]')!.textContent!.trim()).toBe(ship.title.slice(ship.name.length).trim())
+    })
+    // A setup ship has no title: its name alone.
+    const setup = render(PlayArea, { area: SETUP.play_area, ships: SETUP.ships, names: 'always' })
+    expect(setup.container.querySelector('[data-ship-number]')).toBeNull()
+  })
+
   // ---- looking closer, and choosing a ship (the game table's use) ----
   const sheetOf = (container: Element) => container.querySelector<HTMLElement>('[data-sheet]')!
   const scaleOf = (container: Element) => Number(container.querySelector('[data-zoom]')!.getAttribute('data-zoom'))
@@ -385,11 +398,91 @@ describe('PlayArea', () => {
       root.dispatchEvent(wheel)
       await Promise.resolve()
       expect(wheel.defaultPrevented).toBe(true)
-      expect(scaleOf(container)).toBeCloseTo(TABLE_ZOOM.wheel)
+      expect(scaleOf(container)).toBeCloseTo(TABLE_WHEEL.perNotch)
       // What was under the pointer still is: the sheet's corner moved by (wheel - 1) of the pointer's offset.
       const sheet = sheetOf(container)
-      expect(parseFloat(sheet.style.left)).toBeCloseTo(-(TABLE_ZOOM.wheel - 1) * 25)
-      expect(parseFloat(sheet.style.top)).toBeCloseTo(-(TABLE_ZOOM.wheel - 1) * 75)
+      expect(parseFloat(sheet.style.left)).toBeCloseTo(-(TABLE_WHEEL.perNotch - 1) * 25)
+      expect(parseFloat(sheet.style.top)).toBeCloseTo(-(TABLE_WHEEL.perNotch - 1) * 75)
+    })
+
+    const turnWheel = (root: Element, init: WheelEventInit) => {
+      const wheel = new WheelEvent('wheel', { clientX: 440, clientY: 300, bubbles: true, cancelable: true, ...init })
+      root.dispatchEvent(wheel)
+      return wheel
+    }
+
+    it('zooms in proportion to the wheel\'s turn: a trackpad\'s small deltas zoom a little', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      expect(turnWheel(root, { deltaY: -4 }).defaultPrevented).toBe(true)
+      await Promise.resolve()
+      expect(scaleOf(container)).toBeCloseTo(TABLE_WHEEL.perNotch ** (4 / TABLE_WHEEL.notchPx))
+      expect(scaleOf(container)).toBeLessThan(1.01)
+    })
+
+    it('leaves the wheel to the page when the zoom cannot change that way', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      // The whole table is in sight: further out there is nothing, so the page scrolls.
+      expect(turnWheel(root, { deltaY: 100 }).defaultPrevented).toBe(false)
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.min)
+      for (let notch = 0; notch < 40; notch++) turnWheel(root, { deltaY: -100 })
+      await Promise.resolve()
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.max)
+      expect(turnWheel(root, { deltaY: -100 }).defaultPrevented).toBe(false)
+      expect(turnWheel(root, { deltaY: 100 }).defaultPrevented).toBe(true)
+    })
+
+    it('where the page scrolls (`wheel="modifier"`), the wheel is the page\'s unless Ctrl or Cmd is held', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true, wheel: 'modifier' })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      expect(turnWheel(root, { deltaY: -100 }).defaultPrevented).toBe(false)
+      await Promise.resolve()
+      expect(scaleOf(container)).toBe(TABLE_ZOOM.min)
+      expect(turnWheel(root, { deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true)
+      await Promise.resolve()
+      expect(scaleOf(container)).toBeCloseTo(TABLE_WHEEL.perNotch)
+      expect(turnWheel(root, { deltaY: -100, metaKey: true }).defaultPrevented).toBe(true)
+      // With the key held the browser never gets it (it would zoom the page), also at the end of the zoom.
+      for (let notch = 0; notch < 40; notch++) turnWheel(root, { deltaY: 100, ctrlKey: true })
+      expect(turnWheel(root, { deltaY: 100, ctrlKey: true }).defaultPrevented).toBe(true)
+    })
+
+    it('a drag that ends outside the table does not swallow the next click', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector('.play-area')!
+      boxed(root)
+      const zoomIn = screen.getByRole('button', { name: 'Zoom in' })
+      await fireEvent.click(zoomIn)
+      const far = TABLE_ZOOM.dragPx * 4
+      await fireEvent.pointerDown(root, { pointerId: 1, clientX: 400, clientY: 300 })
+      await fireEvent.pointerMove(root, { pointerId: 1, clientX: 400 - far, clientY: 300 })
+      // The pointer goes off the frame and is let go there: no click follows on the table.
+      await fireEvent.pointerLeave(root, { pointerId: 1, clientX: 0, clientY: 0 })
+      await new Promise((resolve) => setTimeout(resolve))
+      const before = scaleOf(container)
+      await fireEvent.click(zoomIn)
+      expect(scaleOf(container)).toBeCloseTo(before * TABLE_ZOOM.step)
+    })
+
+    it('holds the pointer once a drag has begun, so the drag ends properly wherever the pointer goes', async () => {
+      const { container } = render(PlayArea, { area: SCENE.play_area, zoomable: true })
+      const root = container.querySelector<HTMLElement>('.play-area')!
+      boxed(root)
+      const held = new Set<number>()
+      root.setPointerCapture = (id) => void held.add(id)
+      root.hasPointerCapture = (id) => held.has(id)
+      root.releasePointerCapture = (id) => void held.delete(id)
+      await fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+      await fireEvent.pointerDown(root, { pointerId: 7, clientX: 400, clientY: 300 })
+      expect(held.has(7)).toBe(false) // a press alone is still a click on whatever is under it
+      await fireEvent.pointerMove(root, { pointerId: 7, clientX: 400 - TABLE_ZOOM.dragPx * 4, clientY: 300 })
+      expect(held.has(7)).toBe(true)
+      await fireEvent.pointerUp(root, { pointerId: 7, clientX: -50, clientY: -50 })
+      expect(held.has(7)).toBe(false)
     })
 
     it('zooms and pans with the keys while the table has focus', async () => {

@@ -1,18 +1,20 @@
 <!--
-  The chosen ship, as the reader may know it: whose it is, speed, hull, shields by hull zone drawn
+  One ship, as the reader may know it: whose it is, speed, hull, shields by hull zone drawn
   around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
-  stack of set dials. Everything is the scene's; what the scene does not say (how much hull and
-  shield the ship started with) is the catalog's (`card`) and is simply left out without it.
-
+  stack of set dials. Everything is the scene's own ship, its card's numbers included (`hull`,
+  `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
   An opponent's ship shows its public state the same way; its dials are the server's `null`, so
   they are drawn face down and counted, never named.
+
+  `showing` is a line of the screen's about why this ship is in the panel when it is not the one
+  chosen in the tabs (the defender of an attack, the ship an option points at).
 -->
 <script lang="ts">
   import { commandLabel } from '../lib/commands'
-  import type { TablePlayer } from '../lib/table'
-  import type { CardInfo, SceneShip } from '../lib/types'
+  import { type TablePlayer, baseSize, poseOf } from '../lib/table'
+  import type { SceneShip } from '../lib/types'
   import { Button } from '../lib/ui'
-  import { plain, sentence } from '../lib/wording'
+  import { owned, plain, sentence } from '../lib/wording'
   import DialDisc from './DialDisc.svelte'
   import DialStack from './DialStack.svelte'
   import ShipSilhouette from './ShipSilhouette.svelte'
@@ -26,8 +28,10 @@
     owner: TablePlayer
     /** True for the reader's own ship. */
     mine: boolean
-    /** The ship's card, when the catalog is loaded. */
-    card: CardInfo | null
+    /** The side the owner flies (the lobby's seat), for the drawing's colour; '' when not known. */
+    faction?: string
+    /** Why this ship is shown, when it is not the one chosen in the tabs; said before everything else. */
+    showing?: string | null
     id: string
     /** The id of the tab this panel belongs to. */
     labelledby: string
@@ -35,7 +39,15 @@
     onfind?: () => void
   }
 
-  let { ship, title, owner, mine, card, id, labelledby, onfind }: Props = $props()
+  let { ship, title, owner, mine, faction = '', showing = null, id, labelledby, onfind }: Props = $props()
+
+  /** The ship as `ShipSilhouette` draws one: its card's drawing on a base of the size the scene's outline has. */
+  const drawn = $derived.by(() => {
+    const size = baseSize(ship.base, poseOf(ship).headingDeg)
+    return { id: ship.card_id, name: ship.name, kind: 'ship' as const, faction, base_mm: [size.width, size.length] as [number, number] }
+  })
+  /** Each hull zone's most shields, from the ship's card. */
+  const most = $derived(new Map(ship.max_shields ?? []))
 
   /** A ship has taken one damage card per point of hull it has lost. */
   const damage = $derived(ship.faceup.length + ship.facedown_count)
@@ -45,17 +57,18 @@
   const loose = $derived(ship.shields.filter(([zone]) => !PLACES.includes(zone)))
 </script>
 
-<div class="ship" role="tabpanel" {id} aria-labelledby={labelledby} tabindex="-1">
+<div class="ship" role="tabpanel" {id} aria-labelledby={labelledby} tabindex="-1" data-panel-ship={ship.uid}>
+  {#if showing}<p class="showing" data-showing>{showing}</p>{/if}
   <div class="head">
     <h2>{title}</h2>
     {#if onfind && !ship.destroyed}<Button size="small" variant="quiet" onclick={onfind}>Find on table</Button>{/if}
   </div>
   <p class="facts">
-    <span class="owner"><SideMark player={ship.owner} tone={owner.tone} />{mine ? 'Your ship' : `${owner.name}'s ship`}</span>
+    <span class="owner"><SideMark player={ship.owner} tone={owner.tone} />{mine ? 'Your ship' : sentence(owned(owner.name, 'ship'))}</span>
     {#if ship.destroyed}<strong class="destroyed">Destroyed</strong>{/if}
     <span><span class="muted">Speed</span> <span class="number">{ship.speed}</span></span>
-    {#if card}
-      <span><span class="muted">Hull</span> <span class="number">{Math.max(card.hull - damage, 0)} of {card.hull}</span></span>
+    {#if typeof ship.hull === 'number'}
+      <span><span class="muted">Hull</span> <span class="number">{Math.max(ship.hull - damage, 0)} of {ship.hull}</span></span>
     {:else}
       <span><span class="muted">Damage cards</span> <span class="number">{damage}</span></span>
     {/if}
@@ -68,12 +81,12 @@
         <div class="shield at-{zone}" data-shield={zone}>
           <span class="zone">{sentence(zone)}</span>
           <span class={['number', 'value', { down: value === 0 }]}>
-            {value}{#if card?.shields[zone] !== undefined}<span class="of"><span class="visually-hidden"> of </span><span aria-hidden="true">/</span>{card.shields[zone]}</span>{/if}
+            {value}{#if most.has(zone)}<span class="of"><span class="visually-hidden"> of </span><span aria-hidden="true">/</span>{most.get(zone)}</span>{/if}
           </span>
         </div>
       {/each}
       <div class="hull-art">
-        {#if card}<ShipSilhouette {card} size="row" />{:else}<span class="base" aria-hidden="true"></span>{/if}
+        <ShipSilhouette card={drawn} size="row" />
       </div>
     </div>
 
@@ -88,7 +101,7 @@
           <ul class="chips" aria-labelledby="{id}-tokens">
             {#each ship.tokens as [name, state], index (index)}
               <li class={['chip', { spent: state !== 'ready' }]}>
-                {sentence(plain(name))}{#if state !== 'ready'}<span class="state"> ({plain(state)})</span>{/if}
+                {sentence(plain(name))}{#if state !== 'ready'}<span class="state">{' '}({plain(state)})</span>{/if}
               </li>
             {/each}
           </ul>
@@ -145,6 +158,13 @@
   .ship {
     display: grid;
     gap: var(--space-2);
+  }
+
+  /* Why this ship is in the panel: said first, in the interface's own colour. */
+  .showing {
+    color: var(--color-accent);
+    font-family: var(--font-display);
+    font-size: var(--text-sm);
   }
 
   .head {
@@ -219,11 +239,6 @@
     display: grid;
   }
 
-  .base {
-    width: var(--space-6);
-    height: var(--space-7);
-    border: var(--border-width) solid var(--color-line-strong);
-  }
 
   .shield {
     display: grid;

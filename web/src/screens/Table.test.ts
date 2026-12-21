@@ -2,14 +2,14 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { GAME_PHASES, SEND_PENDING_MS, TABLE_ZOOM, TEXT } from '../config'
+import { DECISION_LOCKOUT_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
-  catalog as CATALOG, gameCourse, gameDecision, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden, gameOpponent, gameOver,
-  lobbyWithBot, options as OPTIONS,
+  gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
+  gameOpponent, gameOver, lobbyWithBot, options as OPTIONS,
 } from '../lib/fixtures'
-import { botLabel } from '../lib/format'
 import { connection, enter, leave } from '../lib/session'
-import type { GameView, Lobby as LobbyState, LobbySeat, PendingDecision } from '../lib/types'
+import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
+import { groupRepeats, logSentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Table from './Table.svelte'
@@ -28,23 +28,31 @@ function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {
   }
 }
 
-const tell = async (view: GameView) => {
+/** Let the lockout of a control that has just come up pass (config.ts `DECISION_LOCKOUT_MS`). */
+const settleControl = async () => {
+  await vi.advanceTimersByTimeAsync(DECISION_LOCKOUT_MS)
+  await settle()
+}
+/** The server sends a view. `ready: false` stops right there: the control that came up is still locked. */
+const tell = async (view: GameView, { ready = true } = {}) => {
   FakeSocket.last.receive({ type: 'game', view })
   await settle()
+  if (ready) await settleControl()
 }
 const refuse = async (message: string) => {
   FakeSocket.last.receive({ type: 'error', message })
   await settle()
 }
 
-async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0) } = {}) {
-  installFakeApi({ '/options': { status: 200, body: OPTIONS }, '/catalog': { status: 200, body: CATALOG } })
+let requests: { path: string }[] = []
+async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true } = {}) {
+  requests = installFakeApi({ '/options': { status: 200, body: OPTIONS } })
   enter(SEAT)
   const rendered = render(Table, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
   FakeSocket.last.receive({ type: 'lobby', lobby })
   await settle()
-  if (view) await tell(view)
+  if (view) await tell(view, { ready })
   return rendered
 }
 
@@ -56,11 +64,34 @@ const tab = (name: string | RegExp) => screen.getByRole('tab', { name })
 const shipPanel = () => screen.getByRole('tabpanel')
 const shipsOnTable = () => [...document.querySelectorAll<SVGGElement>('[data-ship]')]
 const pendingOf = (view: GameView) => view.scene.pending as PendingDecision
+const radio = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name })
+/** Choose a command on the dial and lock it in. */
+const lockIn = async (command = 'Navigate') => {
+  await fireEvent.click(radio(command))
+  await press('Lock in dial')
+}
+const next = (view: GameView, by = 1): GameView => ({ ...view, answered: view.answered + by })
+const labelOf = (uid: number, view: GameView) =>
+  [...document.querySelectorAll<HTMLElement>('[data-ship-label]')][view.scene.ships.filter((ship) => !ship.destroyed).findIndex((ship) => ship.uid === uid)]
+const panelShip = () => Number(shipPanel().getAttribute('data-panel-ship'))
+const selectedTab = () => screen.getAllByRole('tab').find((one) => one.getAttribute('aria-selected') === 'true')!
 
 /** A real view in which you (Grace, seat 1) are asked which ship to activate: ships 2 and 4 can, or pass. */
 const ACTIVATE = withDecision(gameCourse.view, {
   kind: 'activate_ship', prompt: 'activate a ship or pass',
-  options: [option(0, 'activate ship 2'), option(1, 'activate ship 4'), option(2, 'pass (spend a pass token)')],
+  // The labels say nothing true about the ships: only the fields are read.
+  options: [option(0, 'activate ship 9', { kind: 'ship', ship: 2 }), option(1, 'x', { kind: 'ship', ship: 4 }), option(2, 'pass (spend a pass token)', { kind: 'pass' })],
+})
+
+/** You (Grace) choose which of Ada's two ships to attack from your Nebulon-B 1's front. */
+const TARGET = withDecision(gameCourse.view, {
+  kind: 'attack_target', prompt: 'target for front', context: [['attacker', 2], ['attacking_zone', 'front']],
+  options: [option(0, 'ship 0', { kind: 'ship', ship: 0 }), option(1, 'ship 1', { kind: 'ship', ship: 1 })],
+})
+/** ...and then which hull zone of Ada's Victory 2 to hit. */
+const DEFENDING = withDecision(gameCourse.view, {
+  kind: 'defending_zone', prompt: 'defending hull zone of ship 1', context: [['attacker', 2], ['attacking_zone', 'front'], ['defender', 1]],
+  options: [option(0, 'front (long)', { kind: 'zone', zone: 'front' }), option(1, 'rear (medium)', { kind: 'zone', zone: 'rear' })],
 })
 
 beforeEach(installFakeSocket)
@@ -96,17 +127,35 @@ describe('whose decision it is', () => {
     expect(screen.queryByText(/Waiting for/)).toBeNull()
   })
 
-  it('says whose bot is thinking', async () => {
+  it('says whose bot is thinking, by a name that reads as one', async () => {
     const seats = lobbyWithBot.lobby.seats
     const bot = seats.findIndex((seat) => seat.is_bot)
     const you = seats.findIndex((seat) => seat.is_you)
+    const styled = seats.map((seat, index) => (index === bot ? { ...seat, bot: 'beginner@neutral' } : seat))
     const view: GameView = { ...gameOpponent.view, you, scene: { ...gameOpponent.view.scene, pending: { ...pendingOf(gameOpponent.view), player: bot } } }
-    await table(view, { lobby: { ...lobbyWithBot.lobby, stage: 'playing' } })
+    await table(view, { lobby: { ...lobbyWithBot.lobby, stage: 'playing', seats: styled } })
     expect(screen.queryByText(/is thinking/)).toBeNull()
     FakeSocket.last.receive({ type: 'thinking', player: bot })
     await settle()
-    expect(screen.getByText(`${botLabel(seats[bot].bot!, OPTIONS)} is thinking…`)).toBeTruthy()
+    expect(screen.getByText('Beginner bot (neutral) is thinking…')).toBeTruthy()
     expect(decisionArea()).toBeNull()
+    // A name that cannot take 's is not given one.
+    expect(document.body.textContent).not.toContain(")'s")
+    expect(document.body.textContent).toContain('Ships of Beginner bot (neutral)')
+    expect(document.body.textContent).toContain('Edge of Beginner bot (neutral)')
+  })
+
+  it('waits, without crashing, when the game waits on something this page does not know', async () => {
+    for (const pending of [{ type: 'chance', kind: 'roll_dice' }, { type: 'vote_of_tomorrow' }, {}]) {
+      const view: GameView = { ...gameDecision.view, scene: { ...gameDecision.view.scene, pending: pending as unknown as Pending } }
+      const { unmount } = await table(view)
+      expect(decisionArea()).toBeNull()
+      expect(within(document.querySelector<HTMLElement>('.turn')!).getByRole('status').textContent).toBe('The game is working out what happens next…')
+      expect(screen.getAllByRole('tab')).toHaveLength(view.scene.ships.length)
+      expect(shipsOnTable().length).toBeGreaterThan(0)
+      unmount()
+      leave()
+    }
   })
 
   it('renders a finished game without controls', async () => {
@@ -130,35 +179,122 @@ describe('whose decision it is', () => {
 describe('answering', () => {
   it('an answer carries the view\'s count of answers', async () => {
     await table({ ...gameDecision.view, answered: 41 })
-    await fireEvent.click(screen.getByRole('radio', { name: 'Concentrate fire' }))
-    await press('Lock in dial')
+    await lockIn('Concentrate fire')
     const option = pendingOf(gameDecision.view).options!.find((one) => one.label === 'concentrate_fire')!
     expect(sent()).toEqual([{ type: 'answer', option: option.index, answered: 41 }])
   })
 
-  it('a double click sends once; the next view makes the control ready again', async () => {
+  it('a double click sends once; the next view brings a dial with nothing chosen', async () => {
     await table(gameDecision.view)
+    await fireEvent.click(radio('Navigate'))
     const lock = button('Lock in dial')
     await fireEvent.click(lock)
     await fireEvent.click(lock)
     expect(sent()).toHaveLength(1)
     expect(button('Lock in dial').disabled).toBe(true)
-    await tell({ ...gameDecision.view, answered: 1 })
-    expect(button('Lock in dial').disabled).toBe(false)
+    await tell(next(gameDecision.view))
+    // The next ship's dial: nothing is chosen, so there is nothing a stray click could lock.
+    expect(screen.getAllByRole<HTMLInputElement>('radio').some((one) => one.checked)).toBe(false)
+    expect(button('Lock in dial').disabled).toBe(true)
     await press('Lock in dial')
+    expect(sent()).toHaveLength(1)
+    await lockIn('Repair')
     expect(sent().map((message) => message.answered)).toEqual([0, 1])
   })
 
-  it('shows a refusal and stays usable; the next view is the truth', async () => {
+  describe('the lockout of a control that has just come up', () => {
+    /** A decision answered with plain buttons, the same one twice running (as "Done" after "Done"). */
+    const TOKENS = withDecision(gameCourse.view, {
+      kind: 'spend_defense_token', prompt: 'spend a defense token',
+      options: [option(0, 'evade'), option(1, 'done', { kind: 'done' })],
+    })
+    const done = () => within(decisionArea()!).getByRole<HTMLButtonElement>('button', { name: 'Done' })
+
+    it('two clicks either side of a new view send one answer', async () => {
+      await table(TOKENS)
+      await fireEvent.click(done())
+      expect(sent()).toHaveLength(1)
+      // The server answers at once with the next decision, whose "Done" is where the last one was...
+      await tell(next(TOKENS), { ready: false })
+      expect(done().disabled).toBe(true)
+      expect(decisionArea()!.getAttribute('aria-busy')).toBe('true')
+      // ...and the second click of the double click lands on it.
+      await fireEvent.click(done())
+      expect(sent()).toHaveLength(1)
+
+      await vi.advanceTimersByTimeAsync(DECISION_LOCKOUT_MS - 1)
+      expect(done().disabled).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      await settle()
+      expect(done().disabled).toBe(false)
+      expect(decisionArea()!.getAttribute('aria-busy')).toBe('false')
+      await fireEvent.click(done())
+      expect(sent().map((message) => message.answered)).toEqual([TOKENS.answered, TOKENS.answered + 1])
+    })
+
+    it('holds for any way of pressing: an answer is not taken even from a control that forgot to disable itself', async () => {
+      await table(TOKENS, { ready: false })
+      const pressed = done()
+      pressed.disabled = false // as a control that ignores `busy` would be (a key held down reaches it too)
+      await fireEvent.click(pressed)
+      await fireEvent.keyDown(pressed, { key: 'Enter' })
+      await fireEvent.keyUp(pressed, { key: ' ' })
+      expect(sent()).toHaveLength(0)
+      await settleControl()
+      await fireEvent.click(done())
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('covers the course controls too', async () => {
+      await table(gameCourse.view, { ready: false })
+      const straight = button(/Straight ahead at speed/)
+      expect(straight.disabled).toBe(true)
+      straight.disabled = false
+      await fireEvent.click(straight)
+      expect(sent()).toHaveLength(0)
+    })
+
+    it('is a guard, not an animation: it applies with reduced motion as well', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === REDUCED_MOTION_QUERY }))
+      await table(TOKENS, { ready: false })
+      expect(done().disabled).toBe(true)
+      await fireEvent.click(done())
+      expect(sent()).toHaveLength(0)
+      await settleControl()
+      expect(done().disabled).toBe(false)
+    })
+
+    it('does not start again when a view repeats the same decision (the count of answers is the same)', async () => {
+      await table(TOKENS)
+      await tell({ ...TOKENS }, { ready: false })
+      expect(done().disabled).toBe(false)
+    })
+  })
+
+  it('shows a refusal in the server\'s own words and stays usable; the next view is the truth and the refusal goes', async () => {
     await table(gameDecision.view)
-    await press('Lock in dial')
-    await refuse('that decision has already been answered')
-    expect(screen.getByRole('alert').textContent).toContain('That decision has already been answered.')
+    await lockIn()
+    await refuse('That decision has already been answered.')
+    expect(screen.getByRole('alert').textContent).toBe('That decision has already been answered.')
     expect(button('Lock in dial').disabled).toBe(false)
-    await tell(gameOpponent.view)
+    // The same view again changes nothing: the refusal is about it.
+    await tell({ ...gameDecision.view })
+    expect(screen.getByRole('alert').textContent).toBe('That decision has already been answered.')
+    // A new view: what was refused is history.
+    await tell({ ...gameOpponent.view, answered: gameDecision.view.answered + 1 })
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(decisionArea()).toBeNull()
     expect(screen.getByText(/Waiting for/)).toBeTruthy()
     expect(sent()).toHaveLength(1)
+  })
+
+  it('a refusal does not outlive the decision it was about: nothing stale stands over a new decision of your own', async () => {
+    await table(gameDecision.view)
+    await lockIn()
+    await refuse('That decision has already been answered.')
+    await tell(next(gameDecision.view))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(decisionArea()).not.toBeNull()
   })
 
   it('moves keyboard focus to what follows an answer, and leaves it alone otherwise', async () => {
@@ -169,6 +305,7 @@ describe('answering', () => {
     await tell({ ...gameDecision.view, answered: 1 })
     expect(document.activeElement).toBe(tab(/Nebulon-B Escort Frigate 2/))
     // The answered control is gone with the next view: focus goes to what took its place.
+    await fireEvent.click(radio('Navigate'))
     button('Lock in dial').focus()
     await press('Lock in dial')
     await tell(gameOpponent.view)
@@ -178,7 +315,7 @@ describe('answering', () => {
 
   it('can ask again when no answer comes', async () => {
     await table(gameDecision.view)
-    await press('Lock in dial')
+    await lockIn()
     expect(button('Lock in dial').disabled).toBe(true)
     vi.advanceTimersByTime(SEND_PENDING_MS)
     await settle()
@@ -188,7 +325,7 @@ describe('answering', () => {
   it('a decision without a control of its own is answered through the list of options', async () => {
     const view = withDecision(gameCourse.view, {
       kind: 'spend_defense_token', prompt: 'spend a defense token',
-      options: [option(0, 'evade'), option(1, 'brace'), option(2, 'done')],
+      options: [option(0, 'evade'), option(1, 'brace'), option(2, 'done', { kind: 'done' })],
     })
     await table(view)
     await fireEvent.click(within(decisionArea()!).getByRole('button', { name: 'Brace' }))
@@ -215,12 +352,14 @@ describe('answering', () => {
 
   it('does not answer while not connected, and says so', async () => {
     await table(gameDecision.view, { open: false })
+    expect(screen.getByRole<HTMLFieldSetElement>('group', { name: 'Commands' }).disabled).toBe(true)
     expect(button('Lock in dial').disabled).toBe(true)
     expect(sent()).toHaveLength(0)
   })
 
   it('tells when a message could not be sent', async () => {
     await table(gameDecision.view)
+    await fireEvent.click(radio('Navigate'))
     FakeSocket.last.drop()
     await settle()
     expect(button('Lock in dial').disabled).toBe(true)
@@ -277,10 +416,13 @@ describe('ship by ship', () => {
     expect(panel.textContent).toContain(`Speed ${ship.speed}`)
   })
 
-  it('takes hull and shield limits from the catalog, not from itself', async () => {
-    await table(gameDecision.view)
-    const card = CATALOG.cards.find((one) => one.id === 'nebulon-b-escort-frigate')!
-    expect(shipPanel().textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${card.hull} of ${card.hull}`)
+  it('takes hull and shield limits from the scene\'s own ship, and asks the server for no catalog', async () => {
+    const ships = gameDecision.view.scene.ships.map((ship) => (ship.uid === 2 ? { ...ship, hull: 9, max_shields: ship.max_shields.map(([zone]) => [zone, 7] as [string, number]) } : ship))
+    await table({ ...gameDecision.view, scene: { ...gameDecision.view.scene, ships } })
+    const text = shipPanel().textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain('Hull 9 of 9')
+    expect(shipPanel().querySelector('[data-shield="front"]')!.textContent!.replace(/\s+/g, ' ')).toMatch(/3 ?of ?\/7/)
+    expect(requests.map((request) => request.path)).toEqual(['/options'])
   })
 
   it('draws the opponent\'s unrevealed dials face down, with no command named', async () => {
@@ -321,7 +463,7 @@ describe('ship by ship', () => {
     expect(tab(/Victory II-class Star Destroyer 1/).textContent).not.toContain('Can activate')
     await fireEvent.click(shipsOnTable()[view.scene.ships.findIndex((ship) => ship.uid === 3)])
     await fireEvent.click(within(decisionArea()!).getByRole('button', { name: 'Activate Nebulon-B Escort Frigate 2' }))
-    const option = pendingOf(view).options!.find((one) => one.label === 'activate ship 3')!
+    const option = pendingOf(view).options!.find((one) => one.kind === 'ship' && one.ship === 3)!
     expect(sent()).toEqual([{ type: 'answer', option: option.index, answered: view.answered }])
   })
 
@@ -340,10 +482,10 @@ describe('ship by ship', () => {
   it('shows damage cards and the hull that is left', async () => {
     await table(gameFaceup.view) // your Victory 1 holds one face-up damage card
     await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
-    const card = CATALOG.cards.find((one) => one.id === 'victory-ii-class-star-destroyer')!
+    const hull = gameFaceup.view.scene.ships.find((one) => one.uid === 0)!.hull
     const panel = shipPanel()
     expect(within(within(panel).getByRole('list', { name: 'Damage cards' })).getByText('Structural damage')).toBeTruthy()
-    expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${card.hull - 1} of ${card.hull}`)
+    expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${hull - 1} of ${hull}`)
     expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent).toContain('face-up damage card: structural damage')
   })
 
@@ -355,12 +497,22 @@ describe('ship by ship', () => {
 })
 
 describe('the round, the overlays and the log', () => {
-  it('marks the phase the server says, of the round the server says', async () => {
+  it('marks the phase the server says, of the round the server says, out of the rounds and phases the game has', async () => {
     await table(gameCourse.view)
     const tracker = screen.getByRole('list', { name: 'Phases of the round' })
-    const current = tracker.querySelector('[aria-current="step"]')!
-    expect(current.textContent).toContain(GAME_PHASES.find((phase) => phase.id === gameCourse.view.scene.phase)!.label)
-    expect(document.querySelector('[data-round]')!.textContent).toBe(`Round ${gameCourse.view.scene.round}`)
+    const rules = gameCourse.view.scene.rules
+    expect(within(tracker).getAllByRole('listitem').map((item) => item.getAttribute('data-phase'))).toEqual(rules.phases)
+    expect(tracker.querySelector('[aria-current="step"]')!.getAttribute('data-phase')).toBe(gameCourse.view.scene.phase)
+    expect(document.querySelector('[data-round]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(`Round ${gameCourse.view.scene.round} of ${rules.rounds}`)
+  })
+
+  it('has no list of phases or number of rounds of its own: another game\'s are shown as they come', async () => {
+    const scene = { ...gameCourse.view.scene, round: 3, phase: 'boarding', rules: { ...gameCourse.view.scene.rules, rounds: 9, phases: ['orders', 'boarding'] } }
+    await table({ ...gameCourse.view, scene })
+    const items = within(screen.getByRole('list', { name: 'Phases of the round' })).getAllByRole('listitem')
+    expect(items.map((item) => item.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['1 Orders', '2 Boarding'])
+    expect(items[1].getAttribute('aria-current')).toBe('step')
+    expect(document.querySelector('[data-round]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Round 3 of 9')
   })
 
   it('shows hull zone lines until switched off', async () => {
@@ -408,10 +560,236 @@ describe('the round, the overlays and the log', () => {
     expect(screen.queryByRole('button', { name: /maneuver|range/i })).toBeNull()
   })
 
-  it('lists the log so far in the order it happened', async () => {
+  it('lists the log the view carries (`view.log`), in the order it happened, repeats as one line', async () => {
+    const view = gameOver.view
+    await table(view)
+    const wording = { scene: view.scene, who: { you: view.you, names: ['You', 'Grace'] } }
+    const lines = groupRepeats(view.log.map((entry) => logSentence(entry, wording)))
+    const items = within(screen.getByRole('log', { name: 'Battle log' })).getAllByRole('listitem')
+    expect(view.log.length).toBeGreaterThan(view.scene.events.length) // not the engine's short event list
+    expect(lines.length).toBeLessThan(view.log.length) // some lines repeat
+    expect(items).toHaveLength(lines.length)
+    expect(items[0].textContent).toContain('Round 1 began.')
+    const counted = lines.findIndex((line) => line.count > 1)
+    expect(items[counted].querySelector('[data-count]')!.getAttribute('data-count')).toBe(String(lines[counted].count))
+    expect(items.at(-1)!.textContent).toContain(lines.at(-1)!.text)
+  })
+
+  it('shows a log line of a kind it does not know in neutral words', async () => {
+    const log = [...gameDecision.view.log, { kind: 'squadron_scrambled', round: 1, phase: 'command' } as unknown as GameView['log'][number]]
+    await table({ ...gameDecision.view, log })
+    expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent!.trim()).toBe('Squadron scrambled.')
+  })
+})
+
+describe('what a decision points at', () => {
+  const hover = (name: string | RegExp) => fireEvent.pointerEnter(within(decisionArea()!).getByRole('button', { name }))
+  const unhover = (name: string | RegExp) => fireEvent.pointerLeave(within(decisionArea()!).getByRole('button', { name }))
+  const outlined = () => [...document.querySelectorAll('[data-target-ship]')].map((one) => Number(one.getAttribute('data-target-ship')))
+  const zones = () => [...document.querySelectorAll('[data-target-zone]')].map((one) => `${one.getAttribute('data-of-ship')}:${one.getAttribute('data-target-zone')}`)
+  const showing = () => shipPanel().querySelector('[data-showing]')?.textContent ?? null
+
+  it('names every ship the options refer to on the table, with its number, without being pointed at', async () => {
+    await table(TARGET)
+    for (const uid of [0, 1]) {
+      const label = labelOf(uid, TARGET)
+      expect(label.classList.contains('named')).toBe(true)
+      expect(label.textContent!.replace(/\s+/g, ' ')).toContain(TARGET.scene.ships.find((ship) => ship.uid === uid)!.title)
+    }
+    expect(labelOf(4, TARGET).classList.contains('named')).toBe(false)
+  })
+
+  it('choosing a target starts with the first candidate in the panel, and says so', async () => {
+    await table(TARGET)
+    expect(panelShip()).toBe(0)
+    expect(showing()).toBe("Showing a possible target: Ada's Victory II-class Star Destroyer 1. Point at an option to see its ship.")
+    expect(selectedTab().textContent).toContain('Victory II-class Star Destroyer')
+  })
+
+  it('pointing at an option outlines its ship on the table and previews it in the panel', async () => {
+    await table(TARGET)
+    expect(outlined()).toEqual([])
+    await hover("Ada's Victory II-class Star Destroyer 2")
+    expect(outlined()).toEqual([1])
+    expect(panelShip()).toBe(1)
+    expect(showing()).toBe("Preview of the option: Ada's Victory II-class Star Destroyer 2.")
+    expect(within(shipPanel()).getByRole('heading').textContent).toContain('Victory II-class Star Destroyer 2')
+    // Looking is not choosing: the tabs still hold the ship that was chosen, and nothing was sent.
+    expect(selectedTab().id).toBe('ship-tab-0')
+    expect(sent()).toHaveLength(0)
+    await unhover("Ada's Victory II-class Star Destroyer 2")
+    expect(outlined()).toEqual([])
+    expect(panelShip()).toBe(0)
+  })
+
+  it('keyboard focus on an option does the same as the pointer', async () => {
+    await table(TARGET)
+    const second = within(decisionArea()!).getByRole('button', { name: "Ada's Victory II-class Star Destroyer 2" })
+    await fireEvent.focus(second)
+    expect(outlined()).toEqual([1])
+    expect(panelShip()).toBe(1)
+    await fireEvent.blur(second)
+    expect(outlined()).toEqual([])
+  })
+
+  it('choosing the defending hull zone shows the defender, and pointing at a zone marks it on that ship', async () => {
+    await table(DEFENDING)
+    expect(within(decisionArea()!).getByRole('heading').textContent).toBe("Choose the hull zone of Ada's Victory II-class Star Destroyer 2 to attack")
+    expect(panelShip()).toBe(1)
+    expect(showing()).toBe("Showing the defender: Ada's Victory II-class Star Destroyer 2.")
+    await hover('Rear hull zone, at medium range')
+    expect(outlined()).toEqual([1])
+    expect(zones()).toEqual(['1:rear'])
+    // The zone is marked from the scene's own outline, also with the hull zone lines switched off.
+    await press('Hull zones')
+    expect(zones()).toEqual(['1:rear'])
+    const outline = DEFENDING.scene.ships.find((ship) => ship.uid === 1)!.zones.find(([zone]) => zone === 'rear')![1]
+    expect(document.querySelector('[data-target-zone]')!.getAttribute('points')).toBe(outline.map(([x, y]) => `${x},${y}`).join(' '))
+  })
+
+  it('spending accuracy against the defender\'s tokens shows the defender (the real attack of the fixture)', async () => {
+    const view = gameAttack.view // you are Ada: your Victory 1 attacks Grace's Nebulon-B 2 from the left, at its rear
+    await table(view, { lobby: lobbyOf(0) })
+    expect(panelShip()).toBe(3)
+    expect(showing()).toBe("Showing the defender: Grace's Nebulon-B Escort Frigate 2.")
+    expect(within(shipPanel()).getByRole('list', { name: 'Defense tokens' })).toBeTruthy()
+    // With no option pointed at, the two hull zones of the attack are marked.
+    expect(zones().sort()).toEqual(['0:left', '3:rear'])
+    await hover('Lock the evade token')
+    expect(outlined()).toEqual([3])
+    expect(zones()).toEqual(['3:rear'])
+  })
+
+  it('summarises the attack being resolved above the options: who, where, the dice, the damage', async () => {
+    const view = gameAttack.view
+    const attack = view.scene.attack!
+    await table(view, { lobby: lobbyOf(0) })
+    const summary = screen.getByRole('region', { name: 'Attack being resolved' })
+    const text = summary.textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain('Your Victory II-class Star Destroyer 1, left hull zone attacks Grace\'s Nebulon-B Escort Frigate 2, rear hull zone')
+    expect(text).toContain('At medium range.')
+    const dice = within(within(summary).getByRole('list', { name: 'Attack dice' })).getAllByRole('listitem')
+    expect(dice.map((die) => die.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Red: hit + hit', 'Red: accuracy', 'Blue: crit'])
+    expect(dice.map((die) => die.querySelector('[data-color]')!.getAttribute('data-color'))).toEqual(attack.pool.map((die) => die.color))
+    expect(text).toContain(`Damage so far ${attack.pool_damage}`)
+    expect(within(summary).queryAllByRole('button')).toHaveLength(0)
+    // It stands above the options, in the same place.
+    const turn = document.querySelector('.turn')!
+    expect(summary.compareDocumentPosition(decisionArea()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(turn.contains(summary)).toBe(true)
+  })
+
+  it('the summary says which dice and tokens are spent or locked, and the final damage once the engine has totaled it', async () => {
+    await table(gameDefenseToken.view, { lobby: lobbyOf(1) }) // you are Grace, defending: one die spent, your evade locked
+    let text = screen.getByRole('region', { name: 'Attack being resolved' }).textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain('Red: accuracy (spent)')
+    expect(text).toContain('Defense tokens locked by accuracy: evade.')
+    expect(panelShip()).toBe(3) // your own ship: the defender
+    leave()
+    document.body.innerHTML = ''
+    await table(gameAttackDamage.view, { lobby: lobbyOf(0) })
+    text = screen.getByRole('region', { name: 'Attack being resolved' }).textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain(`Damage ${gameAttackDamage.view.scene.attack!.damage}`)
+    expect(text).not.toContain('Damage so far')
+    expect(text).toContain('Defense tokens spent: redirect, brace.')
+    expect(text).toContain('Critical effect: standard.')
+  })
+
+  it('shows no attack summary when no attack is being resolved', async () => {
+    await table(gameDecision.view)
+    expect(screen.queryByRole('region', { name: 'Attack being resolved' })).toBeNull()
+    expect(zones()).toEqual([])
+  })
+
+  it('a new view does not take the reader\'s chosen ship away unless the decision is about another ship', async () => {
+    await table(gameDecision.view) // the dial is for ship 2
+    expect(selectedTab().id).toBe('ship-tab-2')
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 2/))
+    expect(selectedTab().id).toBe('ship-tab-1')
+    // The same ship is asked about again (its next dial): the reader keeps looking where they were.
+    await tell(next(gameDecision.view))
+    expect(selectedTab().id).toBe('ship-tab-1')
+    // The opponent's turn in between changes nothing either.
+    await tell(next({ ...gameOpponent.view, you: gameDecision.view.you }, 2))
+    expect(selectedTab().id).toBe('ship-tab-1')
+    // A decision about another ship brings that ship up.
+    const other = withDecision(next(gameDecision.view, 3), { ...pendingOf(gameDecision.view), ship: 3, context: [['ship', 3]] })
+    await tell(other)
+    expect(selectedTab().id).toBe('ship-tab-3')
+  })
+
+  it('an option that is gone points at nothing', async () => {
+    await table(TARGET)
+    await hover("Ada's Victory II-class Star Destroyer 2")
+    await tell(next(gameDecision.view))
+    expect(outlined()).toEqual([])
+    expect(shipPanel().querySelector('[data-showing]')).toBeNull()
+  })
+
+  it('two options that name the same ship are two buttons, each answering with its own index', async () => {
+    const twice = withDecision(gameCourse.view, {
+      kind: 'activate_ship', prompt: 'activate a ship or pass',
+      options: [option(5, 'a', { kind: 'ship', ship: 2 }), option(8, 'a', { kind: 'ship', ship: 2 }), option(9, 'a', { kind: 'ship', ship: 4 })],
+    })
+    await table(twice)
+    const buttons = within(decisionArea()!).getAllByRole('button', { name: /Activate Nebulon-B Escort Frigate 1/ })
+    expect(buttons.map((one) => one.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+      'Activate Nebulon-B Escort Frigate 1 (option 1)', 'Activate Nebulon-B Escort Frigate 1 (option 2)',
+    ])
+    await fireEvent.click(buttons[1])
+    expect(sent()).toEqual([{ type: 'answer', option: 8, answered: twice.answered }])
+  })
+})
+
+describe('the way out and the narrow layout', () => {
+  it('"Leave game" asks first while the game is being played, in the page, with "Stay" in focus', async () => {
+    await table(gameDecision.view)
+    await press('Leave game')
+    expect(get(connection)).not.toBeNull()
+    const question = screen.getByRole('group', { name: 'Leave game' })
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Stay' }))
+    await fireEvent.click(within(question).getByRole('button', { name: 'Stay' }))
+    await settle()
+    expect(screen.queryByRole('group', { name: 'Leave game' })).toBeNull()
+    expect(document.activeElement).toBe(button('Leave game'))
+    expect(get(connection)).not.toBeNull()
+
+    await press('Leave game')
+    await fireEvent.click(within(screen.getByRole('group', { name: 'Leave game' })).getByRole('button', { name: 'Leave game' }))
+    expect(get(connection)).toBeNull()
+  })
+
+  it('leaves at once when the game is over: there is nothing to lose', async () => {
     await table(gameOver.view)
-    const log = screen.getByRole('log', { name: 'Battle log' })
-    expect(within(log).getAllByRole('listitem')).toHaveLength(gameOver.view.scene.events.length)
-    expect(within(log).getAllByRole('listitem').at(-1)!.textContent).toContain('Your Victory II-class Star Destroyer 1 revealed Navigate.')
+    await press('Leave game')
+    expect(get(connection)).toBeNull()
+  })
+
+  const wheelOn = (init: WheelEventInit) => {
+    const wheel = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true, ...init })
+    document.querySelector('.play-area')!.dispatchEvent(wheel)
+    return wheel.defaultPrevented
+  }
+  const scale = () => Number(document.querySelector('[data-zoom]')!.getAttribute('data-zoom'))
+
+  it('in the wide layout the wheel over the table zooms it, and there is no hint', async () => {
+    await table(gameDecision.view)
+    expect(document.querySelector('[data-wheel-hint]')).toBeNull()
+    expect(wheelOn({})).toBe(true)
+    await settle()
+    expect(scale()).toBeCloseTo(TABLE_WHEEL.perNotch)
+  })
+
+  it('in the one-column layout the page scrolls under the wheel; zooming takes Ctrl or Cmd, and a line says so', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TABLE_ONE_COLUMN_QUERY }))
+    await table(gameDecision.view)
+    expect(document.querySelector('.game')!.classList.contains('stacked')).toBe(true)
+    expect(document.querySelector('[data-wheel-hint]')!.textContent).toBe(TEXT.wheelNeedsModifier)
+    expect(wheelOn({})).toBe(false)
+    await settle()
+    expect(scale()).toBe(TABLE_ZOOM.min)
+    expect(wheelOn({ ctrlKey: true })).toBe(true)
+    await settle()
+    expect(scale()).toBeCloseTo(TABLE_WHEEL.perNotch)
   })
 })
