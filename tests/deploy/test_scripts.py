@@ -364,3 +364,44 @@ def test_systemd_accepts_the_service_file(tmp_path):
                                            render.values(site)), encoding="utf-8")
     done = subprocess.run(["systemd-analyze", "verify", str(unit)], capture_output=True, text=True)
     assert done.returncode == 0 and unit.name not in done.stderr, done.stderr
+
+
+# Folders whose code decides what a saved game's answers do when it is rebuilt by replaying them: a change in any
+# of them must bring the question about games in play.
+REPLAYED_BY = ("armada/rules", "armada/rulesets", "armada/engine", "armada/data", "armada/geometry",
+               "armada/scenarios")
+
+
+def test_the_rules_paths_cover_all_that_replays_a_saved_game():
+    assert set(REPLAYED_BY) <= set(render.example_site()["rules_paths"])
+
+
+@pytest.mark.parametrize(("changed", "differ"), [
+    ("armada/geometry/maneuver.py", True),  # where a maneuver is legal and where a ship ends up
+    ("armada/scenarios/scenario.py", True),  # how a saved game's scenario is read
+    ("docs/a-note.md", False),
+])
+def test_a_change_under_the_replayed_folders_asks_about_games_in_play(tmp_path, changed, differ):
+    """``rules_differ`` with the example site's ``rules_paths``, on a repository with two versions."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    (repo / "README").write_text("one\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "one")
+    old = git("rev-parse", "HEAD")
+    (repo / changed).parent.mkdir(parents=True, exist_ok=True)
+    (repo / changed).write_text("two\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "two")
+    new = git("rev-parse", "HEAD")
+    paths = " ".join(render.example_site()["rules_paths"])
+    function = _function("deploy.sh", "rules_differ")
+    script = f'git_repo() {{ git -C "{repo}" "$@"; }}\nrules_paths=({paths})\n{function}rules_differ "$1" "$2"\n'
+    done = subprocess.run(["bash", "-c", script, "rules_differ", old, new])
+    assert (done.returncode == 0) == differ

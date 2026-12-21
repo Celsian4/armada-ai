@@ -39,8 +39,10 @@ account_home = "/nonexistent"      # the login home of both users: a folder neit
                                     #   is usual for system accounts), so neither can leave itself an SSH key there
 
 # A deploy asks before going on when the new version changes any of these folders and games are in play: the
-# saved games are replayed by these rules, and a game the new rules cannot replay is ended.
-rules_paths = ["armada/rules", "armada/rulesets", "armada/engine", "armada/data"]
+# saved games are rebuilt by replaying their answers with this code (the rules, the engine, the game's data, the
+# geometry that decides whether a maneuver is legal and where a ship ends up, and the scenario a game was set up
+# on), and a game the new code cannot replay is ended.
+rules_paths = ["armada/rules", "armada/rulesets", "armada/engine", "armada/data", "armada/geometry", "armada/scenarios"]
 
 # How a version is built and checked before it goes live.
 python_extras = "web,test"          # the optional parts of the Python project a deploy installs (pyproject.toml)
