@@ -38,11 +38,12 @@
   import PlayArea from '../components/PlayArea.svelte'
   import ShipToken from '../components/ShipToken.svelte'
   import SideMark from '../components/SideMark.svelte'
-  import { SETUP_KEYS, SETUP_STEPS, SIDE_TONES, TEXT } from '../config'
+  import { SETUP_KEYS, SETUP_STEPS, SIDE_TONES, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
   import { botLabel, factionName, titled } from '../lib/format'
+  import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import {
@@ -266,10 +267,13 @@
   })
 
   const whole = (value: number) => Math.round(value)
+
+  // ---- the layout: one column in a window as narrow as the game table's one-column layout ----
+  const narrow = mediaQuery(TABLE_ONE_COLUMN_QUERY)
 </script>
 
 <div
-  class="setup"
+  class={['setup', { stacked: narrow.matches }]}
   style:--table-width={$setup?.play_area.width_mm}
   style:--table-depth={$setup?.play_area.depth_mm}
 >
@@ -543,17 +547,15 @@
   }
 
   /* Beside the table the side column is no taller than the window: it scrolls by itself, the page does not. */
-  @media (min-width: 60rem) {
-    .side {
-      max-height: max(var(--table-min-height), calc(100dvh - var(--setup-side-above)));
-      overflow-y: auto;
-      scrollbar-width: thin;
-      scrollbar-color: var(--color-line-strong) transparent;
-      /* Room for a focus ring at the column's own edge (a media query cannot read a custom property: the width is the game table's). */
-      --ring-room: calc(var(--focus-ring-width) + var(--focus-ring-offset));
-      padding: var(--ring-room);
-      margin: calc(-1 * var(--ring-room));
-    }
+  .setup:not(.stacked) .side {
+    max-height: max(var(--table-min-height), calc(100dvh - var(--setup-side-above)));
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+    /* Room for a focus ring at the column's own edge. */
+    --ring-room: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+    padding: var(--ring-room);
+    margin: calc(-1 * var(--ring-room));
   }
 
   .rows {
@@ -586,10 +588,14 @@
   }
 
   /* A finger needs more of a button than a mouse does: on a touch screen, and on any screen as narrow as a phone's. */
-  @media (pointer: coarse), (max-width: 60rem) {
+  @media (pointer: coarse) {
     .steering :global(.button.small) {
       --height: var(--control-height);
     }
+  }
+
+  .stacked .steering :global(.button.small) {
+    --height: var(--control-height);
   }
 
   /* The four arrows as on a keyboard: up over down, left and right beside them. */

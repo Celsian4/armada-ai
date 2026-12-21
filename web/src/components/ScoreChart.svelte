@@ -163,7 +163,7 @@
               {@render mark(one.look, x(active), y(one.points[active]))}
             {/if}
             <text class="end" x={x(one.points.length - 1) + CHART.endLabelOffset} y={ends[seat].y} dominant-baseline="middle" data-end>
-              <tspan class="end-value">{ends[seat].value}</tspan>{#if ends[seat].name}<tspan class="end-name" dx="0.4em">{ends[seat].name}</tspan>{/if}
+              <tspan class="end-value">{ends[seat].value}</tspan>{#if ends[seat].name}<tspan class="end-name" dx={CHART.endNameGap}>{ends[seat].name}</tspan>{/if}
             </text>
           </g>
         {/each}

@@ -161,6 +161,8 @@
   --die-line: 1; /* a die's edge, in its drawing's units */
   --die-icon-line: 1.2; /* the ring and cross of an accuracy icon */
   --die-unknown-dash: 2 2; /* the edge of a die of a colour the theme has no look for */
+  --die-unknown-hatch-angle: 135deg; /* the stripes across a pip of a colour the theme has no look for */
+  --die-unknown-hatch-gap: calc(4 * var(--border-width)); /* from one stripe to the next */
   --token-line: 1.5; /* a defense token's rim and icon, in its drawing's units */
   --token-size: 2.5rem; /* one defense token */
   --tab-min: 9rem; /* the narrowest a ship's tab gets */

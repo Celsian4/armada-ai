@@ -9,15 +9,10 @@
   The needle turns with the theme's duration, so with reduced motion it simply stands at the new
   speed. Slower and Faster are marked `aria-disabled` at the ends (they keep the focus).
 -->
-<script lang="ts" module>
-  /** Where speed 0 and the fastest speed sit on the gauge, in degrees clockwise from straight up. */
-  const SWEEP = { from: -135, to: 135 } as const
-  /** The gauge's drawing: radius of its face, of the ring of numbers, and the needle's length. */
-  const GAUGE = { face: 56, numbers: 40, needle: 28, hub: 7, box: 60 } as const
-</script>
-
 <script lang="ts">
   import { untrack } from 'svelte'
+
+  import { SPEED_GAUGE as GAUGE } from '../config'
 
   import type { DecisionProps } from '../lib/decisions'
   import type { DecisionOption } from '../lib/types'
@@ -48,7 +43,7 @@
   }
   const closed = (by: number) => place !== -1 && !speeds[place + by]
 
-  const angleOf = (speed: number) => SWEEP.from + ((SWEEP.to - SWEEP.from) * speed) / Math.max(1, fastest)
+  const angleOf = (speed: number) => GAUGE.sweep.from + ((GAUGE.sweep.to - GAUGE.sweep.from) * speed) / Math.max(1, fastest)
   const ticks = $derived(
     Array.from({ length: fastest + 1 }, (_, speed) => {
       const turn = (angleOf(speed) * Math.PI) / 180
@@ -84,7 +79,7 @@
           <text class={['number', { offered: tick.offered, chosen: tick.speed === needleSpeed }]} x={tick.x} y={tick.y}>{tick.speed}</text>
         {/each}
         <g class="needle" data-needle data-speed={needleSpeed} style:--needle-turn="{angleOf(needleSpeed)}deg">
-          <path d="M-3 0 L0 {-GAUGE.needle} L3 0 Z" />
+          <path d="M{-GAUGE.needleHalfWidth} 0 L0 {-GAUGE.needle} L{GAUGE.needleHalfWidth} 0 Z" />
         </g>
         <circle class="hub" r={GAUGE.hub} />
       </svg>

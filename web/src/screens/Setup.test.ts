@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SEND_PENDING_MS, SETUP_STEPS, TEXT } from '../config'
+import { SEND_PENDING_MS, SETUP_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
 import { lobbyWithBot, options as OPTIONS, setup as setupMessage } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
 import { HEADING_UP_DEG, centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
@@ -675,5 +675,27 @@ describe('Setup', () => {
     await setupScreen()
     await press('Leave game')
     expect(get(seat)).toBeNull()
+  })
+})
+
+describe('the layout', () => {
+  it('takes its one-column width from the config, as the game table does: no width is written in its style', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TABLE_ONE_COLUMN_QUERY }))
+    await setupScreen()
+    expect(document.querySelector('.setup')!.classList.contains('stacked')).toBe(true)
+  })
+
+  it('is two columns in a wide window', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    await setupScreen()
+    expect(document.querySelector('.setup')!.classList.contains('stacked')).toBe(false)
+  })
+})
+
+describe('the screens\' styles', () => {
+  it('write no width of their own into a media query (a media query cannot read the config or the theme)', () => {
+    const files = import.meta.glob('../**/*.{svelte,css}', { query: '?raw', import: 'default', eager: true })
+    const widths = Object.entries(files).filter(([, text]) => /@media[^{]*\d/.test(String(text)))
+    expect(widths.map(([name]) => name)).toEqual([])
   })
 })

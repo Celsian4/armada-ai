@@ -114,11 +114,12 @@ export const TABLE_ZOOM = { min: 1, max: 8, step: 1.5, pan: 0.2, dragPx: 5, find
  */
 export const TABLE_WHEEL = { perNotch: 1.15, notchPx: 100, linePx: 100 / 3, pagePx: 300, most: TABLE_ZOOM.step } as const
 /**
- * The game table's one-column layout: below this width the side column goes under the table and
- * the page itself scrolls. The same query is written out in screens/Table.svelte's style (a media
- * query cannot read a custom property or a script's constant; Table.test.ts checks that the two
- * agree). Where the page scrolls, the wheel over the table belongs to the page: zooming takes
- * Ctrl or Cmd with the wheel (or a pinch).
+ * The one-column layout of the game table and of setup: below this width the side column goes
+ * under the table and the page itself scrolls. A media query in a style cannot read a script's
+ * constant or a custom property, so this is the one place the width is written: the screens ask
+ * `matchMedia` (lib/media.svelte.ts) and set a `stacked` class their styles key on. Where the page
+ * scrolls, the wheel over the table belongs to the page: zooming takes Ctrl or Cmd with the wheel
+ * (or a pinch).
  */
 export const TABLE_ONE_COLUMN_QUERY = '(max-width: 60rem)'
 /**
@@ -161,7 +162,8 @@ export const TABLE_KEYS = {
  * the end labels are the numbers alone. `yTicks` is about how many grid lines the value axis gets.
  * `marker` is the size of a point's mark (and of a legend's), `markerRing` the gap around it in the
  * panel's colour. Two end labels closer than `endLabelGap` are moved apart. A player's name is
- * written at a line's end when it has at most `endNameChars` letters (the legend names both).
+ * written at a line's end when it has at most `endNameChars` letters (the legend names both), set
+ * `endNameGap` (an SVG length) after the number.
  */
 export const CHART = {
   height: 260,
@@ -175,7 +177,24 @@ export const CHART = {
   endLabelGap: 18,
   endLabelOffset: 12,
   endNameChars: 9,
+  endNameGap: '0.4em',
   tickGap: 8,
+} as const
+
+/**
+ * The speed dial's round gauge (components/SpeedDial.svelte), in its drawing's units: where speed 0
+ * and the fastest speed sit (`sweep`, degrees clockwise from straight up), the radius of its face,
+ * of the ring of numbers and of the hub, the needle's length and half its width at the hub, and
+ * half the drawing's size.
+ */
+export const SPEED_GAUGE = {
+  sweep: { from: -135, to: 135 },
+  face: 56,
+  numbers: 40,
+  needle: 28,
+  needleHalfWidth: 3,
+  hub: 7,
+  box: 60,
 } as const
 
 /**

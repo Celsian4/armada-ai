@@ -66,6 +66,7 @@
   import type { Connection } from '../lib/connection'
   import { type TableTarget, controlFor, decisionShip, optionAt, optionTarget } from '../lib/decisions'
   import { botName } from '../lib/format'
+  import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
@@ -294,14 +295,8 @@
   }
 
   // ---- the layout: one column in a narrow window, where the page itself scrolls ----
-  const narrow = typeof matchMedia === 'function' ? matchMedia(TABLE_ONE_COLUMN_QUERY) : null
-  let stacked = $state(narrow?.matches ?? false)
-  $effect(() => {
-    if (!narrow?.addEventListener) return
-    const changed = () => (stacked = narrow.matches)
-    narrow.addEventListener('change', changed)
-    return () => narrow.removeEventListener('change', changed)
-  })
+  const narrow = mediaQuery(TABLE_ONE_COLUMN_QUERY)
+  const stacked = $derived(narrow.matches)
 
   // ---- overlays ----
   let showZones = $state(true)

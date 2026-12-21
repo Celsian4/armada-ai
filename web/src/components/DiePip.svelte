@@ -41,9 +41,9 @@
   .unknown {
     border-style: dashed;
     background: repeating-linear-gradient(
-      135deg,
+      var(--die-unknown-hatch-angle),
       var(--color-line-strong) 0 var(--border-width),
-      transparent var(--border-width) calc(4 * var(--border-width))
+      transparent var(--border-width) var(--die-unknown-hatch-gap)
     );
   }
 </style>
