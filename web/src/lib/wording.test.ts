@@ -4,7 +4,7 @@ import { option } from '../testing/decisions'
 
 import * as fixtures from './fixtures'
 import {
-  gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup, gameHidden,
+  gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefendingZone, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup, gameHidden,
   gameOpponent, gameOver,
 } from './fixtures'
 import type { GameView, LogEntry, OptionFields, PendingDecision, SceneEvent } from './types'
@@ -109,10 +109,22 @@ describe('optionLabel', () => {
     for (const option of pending.options!) expect(optionLabel(pending, option, asGrace)).toMatch(/^(Straight ahead|Joint \d)/)
   })
 
-  it('words hull zones, with the range the engine\'s label adds', () => {
+  it('words hull zones, with the range the option\'s field gives, never read out of the label', () => {
     expect(label('attack_zone', 'attack from left', { kind: 'zone', zone: 'left' })).toBe('Attack from the left hull zone')
-    expect(label('defending_zone', 'right (long)', { kind: 'zone', zone: 'right' })).toBe('Right hull zone, at long range')
+    expect(label('defending_zone', 'right (long)', { kind: 'zone', zone: 'right', range: 'long' })).toBe('Right hull zone, at long range')
+    expect(label('defending_zone', 'right (long)', { kind: 'zone', zone: 'right' })).toBe('Right hull zone')
+    expect(label('defending_zone', 'right', { kind: 'zone', zone: 'right', range: 'close' })).toBe('Right hull zone, at close range')
     expect(label('block_choice', 'right', { kind: 'zone', zone: 'right' })).toBe('Right hull zone')
+  })
+
+  it('words the real defending-zone options with the range each has', () => {
+    const decision = gameDefendingZone.view.scene.pending as PendingDecision
+    expect(decision.kind).toBe('defending_zone')
+    for (const one of decision.options!) {
+      if (one.kind !== 'zone') throw new Error('a defending zone option that is not a zone')
+      expect(one.range).toMatch(/^(close|medium|long)$/)
+      expect(optionLabel(decision, one, asGrace)).toBe(`${sentence(one.zone)} hull zone, at ${one.range} range`)
+    }
   })
 
   it('words dice and defense tokens from the attack being resolved', () => {
@@ -157,7 +169,7 @@ describe('optionLabel', () => {
   })
 
   it('words every option of every real decision of the fixtures as a phrase with no identifier left in it', () => {
-    for (const message of [gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup]) {
+    for (const message of [gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefendingZone, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup]) {
       const pending = message.view.scene.pending as PendingDecision
       const wording: Wording = { scene: message.view.scene, who: { you: message.view.you, names: ['Ada', 'Grace'] } }
       const labels = optionLabels(pending, wording)
@@ -327,6 +339,21 @@ describe('logSentence (the battle log: view.log)', () => {
     expect(line({ kind: 'damage_totaled', attacker: 3, defender: 0, damage: 1, was: 3 })).toMatch(/deals 1 damage to .* \(3 before the defense tokens\)\.$/)
   })
 
+  it('words the end of an attack: the damage it did, and whether the defender was destroyed', () => {
+    const ended = { kind: 'attack_ended', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', damage: 3, destroyed: false }
+    expect(line(ended)).toBe(`${N2} finished its attack on your Victory II-class Star Destroyer 1: 3 damage.`)
+    expect(line({ ...ended, damage: 0 })).toBe(`${N2} finished its attack on your Victory II-class Star Destroyer 1: no damage.`)
+    expect(line({ ...ended, damage: 4, destroyed: true })).toBe(`${N2} finished its attack on your Victory II-class Star Destroyer 1: 4 damage, destroying it.`)
+    expect(line({ ...ended, damage: 'x' })).toBe('Attack ended.')
+  })
+
+  it('words a defense token that changed other than by being spent', () => {
+    const changed = { kind: 'defense_token_changed', ship: 0, token_index: 1, token_type: 'brace', state: 'ready', was: 'exhausted' }
+    expect(line(changed)).toBe(`${V1} readied its brace token.`)
+    expect(line({ ...changed, state: 'discarded', was: 'ready' })).toBe(`${V1}: its brace token is now discarded (was ready).`)
+    expect(line({ ...changed, token_type: 3 })).toBe('Defense token changed.')
+  })
+
   it('words shields, the hull and damage cards', () => {
     expect(line({ kind: 'shields_lost', ship: 0, zone: 'right', amount: 2, shields: 1, attack: true, redirected: true })).toBe(
       `${V1} lost 2 shields in the right hull zone (redirected): 1 left.`,
@@ -370,6 +397,8 @@ describe('logSentence (the battle log: view.log)', () => {
       }
     }
     expect(kinds.size).toBeGreaterThan(20)
+    expect(kinds).toContain('attack_ended')
+    expect(kinds).toContain('defense_token_changed')
   })
 
   it('falls back to a neutral line for a kind it does not know or a line that is not as expected, and never throws', () => {

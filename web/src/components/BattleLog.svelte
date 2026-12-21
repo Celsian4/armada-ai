@@ -1,7 +1,7 @@
 <!--
   The battle log: every line so far, oldest first, in a list that scrolls by itself and keeps the
-  newest line in sight. The server sends the whole log with each view, so the list is simply
-  redrawn; a screen reader is told only the lines that were not there before (a separate polite
+  newest line in sight. It is given the whole log each time (the connection joins the lines the
+  server sends onto the ones before, lib/connection.ts), so the list is simply redrawn; a screen reader is told only the lines that were not there before (a separate polite
   region: the list itself is silent, or a reconnect would read the whole battle again).
 
   Lines that follow each other and say the same (a command dial set face down, three times) are

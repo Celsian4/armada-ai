@@ -14,7 +14,8 @@
   stepped through by hand.
 
   Under the table: what the step was. The decision that was answered and the option chosen (in the
-  table's own wording), or the dice, and what the game logged at that step.
+  table's own wording), or the dice, and the battle log's lines of that step (`step.log`: the lines
+  the live table gave the reader for the same step, in the same words).
 
   The table is the game table's `PlayArea`, turned the reader's way, with its zoom; the ship the
   step's decision was about is outlined.
@@ -34,7 +35,7 @@
   import type { TablePlayer } from '../lib/table'
   import type { Replay, ReplayStep } from '../lib/types'
   import { Button } from '../lib/ui'
-  import { type Speaker, decisionTitle, eventSentence, optionLabel, plain, playerName, sentence } from '../lib/wording'
+  import { type Speaker, decisionTitle, logSentence, optionLabel, plain, playerName, sentence } from '../lib/wording'
 
   interface Props {
     /** The players as the table names them (the reader is "You"), by seat. */
@@ -171,7 +172,7 @@
       const name = sentence(playerName(who, asked.player))
       lines.push(`${name}: ${option ? joined(title, optionLabel(asked, option, wording)) : joined(title, 'answered')}`)
     } else if (asked?.type === 'chance') lines.push(CHANCE[asked.kind] ?? `${sentence(plain(asked.kind))}.`)
-    for (const event of step.scene.events) lines.push(eventSentence(event, { scene: step.scene, who }))
+    for (const entry of step.log ?? []) lines.push(logSentence(entry, { scene: step.scene, who }))
     if (step.scene.game_over) lines.push('The game is over.')
     return lines
   })

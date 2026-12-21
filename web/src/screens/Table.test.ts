@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed,
+  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
@@ -90,8 +90,12 @@ const TARGET = withDecision(gameCourse.view, {
 })
 /** ...and then which hull zone of Ada's Victory 2 to hit. */
 const DEFENDING = withDecision(gameCourse.view, {
-  kind: 'defending_zone', prompt: 'defending hull zone of ship 1', context: [['attacker', 2], ['attacking_zone', 'front'], ['defender', 1]],
-  options: [option(0, 'front (long)', { kind: 'zone', zone: 'front' }), option(1, 'rear (medium)', { kind: 'zone', zone: 'rear' })],
+  kind: 'defending_zone', prompt: 'defending hull zone of ship 1',
+  context: [['attacker', 2], ['attacking_zone', 'front'], ['defender', 1], ['ranges', [['front', 'long'], ['rear', 'medium']]]],
+  options: [
+    option(0, 'front (long)', { kind: 'zone', zone: 'front', range: 'long' }),
+    option(1, 'rear (medium)', { kind: 'zone', zone: 'rear', range: 'medium' }),
+  ],
 })
 
 beforeEach(installFakeSocket)
@@ -576,8 +580,8 @@ describe('the round, the overlays and the log', () => {
     expect(screen.queryByRole('button', { name: /maneuver|range/i })).toBeNull()
   })
 
-  it('lists the log the view carries (`view.log`), in the order it happened, repeats as one line', async () => {
-    const view = gameOver.view
+  it('lists the log the view carries (`view.log`, whole on a new connection), in the order it happened, repeats as one line', async () => {
+    const view = gameOverWhole.view
     await table(view)
     const wording = { scene: view.scene, who: { you: view.you, names: ['You', 'Grace'] } }
     const lines = groupRepeats(view.log.map((entry) => logSentence(entry, wording)))
@@ -589,6 +593,22 @@ describe('the round, the overlays and the log', () => {
     const counted = lines.findIndex((line) => line.count > 1)
     expect(items[counted].querySelector('[data-count]')!.getAttribute('data-count')).toBe(String(lines[counted].count))
     expect(items.at(-1)!.textContent).toContain(lines.at(-1)!.text)
+  })
+
+  it('keeps the log as the views bring it: later lines are added, a view from line 0 starts it again', async () => {
+    const whole = gameOverWhole.view.log
+    const ended = whole.findIndex((entry) => entry.kind === 'attack_ended')
+    expect(ended).toBeGreaterThan(0)
+    const piece = (from: number, to: number): GameView => ({ ...gameOverWhole.view, log: whole.slice(from, to), log_from: from })
+    const shown = () => within(screen.getByRole('log', { name: 'Battle log' })).getAllByRole('listitem').map((item) => item.textContent!)
+    await table(piece(0, ended))
+    const before = shown().length
+    expect(shown().join(' ')).not.toMatch(/finished its attack/)
+    await tell(piece(ended, ended + 1))
+    expect(shown()).toHaveLength(before + 1)
+    expect(shown().at(-1)).toMatch(/finished its attack on .*: (no damage|\d+ damage)/)
+    await tell(piece(0, 2))
+    expect(shown()).toHaveLength(groupRepeats(whole.slice(0, 2).map((entry) => entry.kind)).length)
   })
 
   it('shows a log line of a kind it does not know in neutral words', async () => {

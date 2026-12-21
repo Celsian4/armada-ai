@@ -11,7 +11,13 @@ import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fake
 import { type Connection, connect } from './connection'
 import * as fixtures from './fixtures'
 import { screenFor } from './screen'
-import type { Catalog, Options, ServerMessage } from './types'
+import type { Catalog, GameView, Options, ServerMessage } from './types'
+
+/**
+ * What the `game` store holds after a connection's only view: the view with its log as the whole log so far
+ * (`log_from` 0). Most examples come from a connection that was sent the lines before them earlier.
+ */
+const held = (message: { view: GameView }): GameView => ({ ...message.view, log_from: 0 })
 
 /** Every example of a server message with the store it belongs in and what that store then holds. */
 const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) => Readable<unknown>, held: unknown][] = [
@@ -24,21 +30,23 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['lobbyEndedByUpdate', fixtures.lobbyEndedByUpdate, (c) => c.lobby, fixtures.lobbyEndedByUpdate.lobby],
   ['setup', fixtures.setup, (c) => c.setup, fixtures.setup.setup],
   ['setupDone', fixtures.setupDone, (c) => c.setup, fixtures.setupDone.setup],
-  ['gameDecision', fixtures.gameDecision, (c) => c.game, fixtures.gameDecision.view],
-  ['gameFleetDecision', fixtures.gameFleetDecision, (c) => c.game, fixtures.gameFleetDecision.view],
-  ['gameDialRevealed', fixtures.gameDialRevealed, (c) => c.game, fixtures.gameDialRevealed.view],
-  ['gameFaceup', fixtures.gameFaceup, (c) => c.game, fixtures.gameFaceup.view],
-  ['gameHidden', fixtures.gameHidden, (c) => c.game, fixtures.gameHidden.view],
-  ['gameEffect', fixtures.gameEffect, (c) => c.game, fixtures.gameEffect.view],
-  ['gameAttack', fixtures.gameAttack, (c) => c.game, fixtures.gameAttack.view],
-  ['gameDefenseToken', fixtures.gameDefenseToken, (c) => c.game, fixtures.gameDefenseToken.view],
-  ['gameAttackDamage', fixtures.gameAttackDamage, (c) => c.game, fixtures.gameAttackDamage.view],
-  ['gameAttackTarget', fixtures.gameAttackTarget, (c) => c.game, fixtures.gameAttackTarget.view],
-  ['gameSpeed', fixtures.gameSpeed, (c) => c.game, fixtures.gameSpeed.view],
-  ['gameYaw', fixtures.gameYaw, (c) => c.game, fixtures.gameYaw.view],
-  ['gameCourse', fixtures.gameCourse, (c) => c.game, fixtures.gameCourse.view],
-  ['gameOpponent', fixtures.gameOpponent, (c) => c.game, fixtures.gameOpponent.view],
-  ['gameOver', fixtures.gameOver, (c) => c.game, fixtures.gameOver.view],
+  ['gameDecision', fixtures.gameDecision, (c) => c.game, held(fixtures.gameDecision)],
+  ['gameFleetDecision', fixtures.gameFleetDecision, (c) => c.game, held(fixtures.gameFleetDecision)],
+  ['gameDialRevealed', fixtures.gameDialRevealed, (c) => c.game, held(fixtures.gameDialRevealed)],
+  ['gameFaceup', fixtures.gameFaceup, (c) => c.game, held(fixtures.gameFaceup)],
+  ['gameHidden', fixtures.gameHidden, (c) => c.game, held(fixtures.gameHidden)],
+  ['gameEffect', fixtures.gameEffect, (c) => c.game, held(fixtures.gameEffect)],
+  ['gameAttack', fixtures.gameAttack, (c) => c.game, held(fixtures.gameAttack)],
+  ['gameDefenseToken', fixtures.gameDefenseToken, (c) => c.game, held(fixtures.gameDefenseToken)],
+  ['gameAttackDamage', fixtures.gameAttackDamage, (c) => c.game, held(fixtures.gameAttackDamage)],
+  ['gameAttackTarget', fixtures.gameAttackTarget, (c) => c.game, held(fixtures.gameAttackTarget)],
+  ['gameDefendingZone', fixtures.gameDefendingZone, (c) => c.game, held(fixtures.gameDefendingZone)],
+  ['gameSpeed', fixtures.gameSpeed, (c) => c.game, held(fixtures.gameSpeed)],
+  ['gameYaw', fixtures.gameYaw, (c) => c.game, held(fixtures.gameYaw)],
+  ['gameCourse', fixtures.gameCourse, (c) => c.game, held(fixtures.gameCourse)],
+  ['gameOpponent', fixtures.gameOpponent, (c) => c.game, held(fixtures.gameOpponent)],
+  ['gameOver', fixtures.gameOver, (c) => c.game, held(fixtures.gameOver)],
+  ['gameOverWhole', fixtures.gameOverWhole, (c) => c.game, held(fixtures.gameOverWhole)],
   ['previewLegal', fixtures.previewLegal, (c) => c.preview, fixtures.previewLegal.result],
   ['previewIllegal', fixtures.previewIllegal, (c) => c.preview, fixtures.previewIllegal.result],
   ['previewUndrawable', fixtures.previewUndrawable, (c) => c.preview, fixtures.previewUndrawable.result],

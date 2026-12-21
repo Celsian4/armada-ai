@@ -127,16 +127,8 @@ const COMMAND_USES: Record<string, string> = {
   not_now: 'Not now',
 }
 
-/**
- * What the engine's label says beyond the hull zone it names (`right (long)`: the range, which no
- * field carries yet), as words to put after the zone. The zone itself is the option's field.
- */
-function zoneExtra(zone: string, label: string): string {
-  if (!label.startsWith(zone)) return ''
-  const rest = label.slice(zone.length).trim()
-  const range = /^\((\w+)\)$/.exec(rest)
-  return range ? `, at ${range[1]} range` : rest ? ` ${plain(rest)}` : ''
-}
+/** The words after a hull zone for the range the option's field gives (a defending zone's); none without one. */
+const rangeWords = (range: string | undefined): string => (range ? `, at ${plain(range)} range` : '')
 
 /** A defense token of the ship being attacked, by its place among that ship's tokens. */
 function defenderToken(wording: Wording, index: number): string | null {
@@ -163,7 +155,7 @@ const OPTION_WORDING: { [K in DecisionOption['kind']]?: Worded<K> } = {
   zone: (option, decision) =>
     decision.kind === 'attack_zone'
       ? `Attack from the ${option.zone} hull zone`
-      : `${sentence(plain(option.zone))} hull zone${zoneExtra(option.zone, option.label)}`,
+      : `${sentence(plain(option.zone))} hull zone${rangeWords(option.range)}`,
   token: (option, decision, wording) => {
     const name = defenderToken(wording, option.token_index)
     if (name === null) return null
@@ -395,6 +387,10 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
     ),
   defense_token_spent: (entry, w) =>
     said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state)], (ship, token, state) => `${ship} spent ${article(token)} ${plain(token)} token (now ${plain(state)}).`),
+  defense_token_changed: (entry, w) =>
+    said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state), textOf(entry.was)], (ship, token, state, was) =>
+      state === 'ready' ? `${ship} readied its ${plain(token)} token.` : `${ship}: its ${plain(token)} token is now ${plain(state)} (was ${plain(was)}).`,
+    ),
   damage_totaled: (entry, w) =>
     said(
       [shipAt(w, entry.attacker), shipIn(w, entry.defender), num(entry.damage)],
@@ -417,6 +413,11 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
     said([shipAt(w, entry.ship), amountOf(entry.amount, 'damage card')], (ship, cards) =>
       `${ship} took ${cards}${typeof entry.zone === 'string' ? ` through the ${plain(entry.zone)} hull zone` : ''}.`,
     ),
+  attack_ended: (entry, w) =>
+    said([shipAt(w, entry.attacker), shipIn(w, entry.defender), num(entry.damage)], (attacker, defender) => {
+      const damage = entry.damage === 0 ? 'no damage' : `${entry.damage} damage`
+      return `${attacker} finished its attack on ${defender}: ${damage}${entry.destroyed === true ? ', destroying it' : ''}.`
+    }),
   damage_card_dealt: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was dealt ${damageCard(entry.face, entry.card)}.`),
   damage_card_discarded: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} discarded ${damageCard(entry.face, entry.card)}.`),
   ship_destroyed: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was destroyed.`),

@@ -218,11 +218,19 @@ export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
  * (an open alone is not enough: the server accepts a socket before it knows it can serve the seat).
  */
 export const RECONNECT_DELAYS_MS: readonly number[] = [500, 1000, 2000, 5000, 10000]
+/**
+ * The wait before connecting again after the server refused the connection for too many passcode attempts
+ * from this address (`WS_CLOSE.tooManyAttempts`). The server counts those attempts per minute, so trying
+ * sooner cannot work.
+ */
+export const RATE_LIMITED_RETRY_MS = 60000
 
 /** WebSocket close codes the server uses (constants in armada/web/app.py). */
 export const WS_CLOSE = {
   /** Unknown passcode or token, or the host removed the player: connecting again cannot work. */
   noSeat: 4401,
+  /** Too many passcode attempts from this address: connecting again works only after a while. */
+  tooManyAttempts: 4429,
   /** The browser fell too far behind; connecting again gets the current state. */
   tooSlow: 1013,
   /** A message larger than the server takes. */
@@ -251,6 +259,7 @@ export const TEXT = {
   badAnswer: 'The game server gave an answer this page does not understand. Try again.',
   seatGone: 'Your seat in that game is no longer there. Join again with the passcode.',
   messageTooBig: 'That message was too large for the server.',
+  tooManyAttempts: 'The game server has had too many passcode attempts from this address. This page will try again in a minute.',
   notSent: 'That was not sent: this page is not connected to the game server right now.',
   wheelNeedsModifier: 'Hold Ctrl (⌘ on a Mac) and scroll to zoom the table, or pinch it.',
   chooseCommand: 'Choose a command: turn the dial or pick one from the list.',

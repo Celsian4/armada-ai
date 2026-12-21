@@ -14,12 +14,20 @@
  * ended by an update or the host removed this player. When the lobby's stage changes, everything
  * of the old stage is dropped; the server sends the new stage's state right after.
  *
+ * The battle log. The server sends each connection only the log lines it has not had yet (`view.log`, from
+ * line `view.log_from` on); a new connection, and the first view of a new game, start from line 0. The
+ * connection joins them here, the one place the log is kept, and the `game` store's view holds the whole log
+ * (with `log_from` 0). The lines kept belong to the current socket only, so a reconnect starts afresh.
+ *
+ * Too many passcode attempts from this address (close code `WS_CLOSE.tooManyAttempts`): `lastError` says so,
+ * and the page connects again only after `RATE_LIMITED_RETRY_MS`. The sentence goes once the server speaks.
+ *
  * `status`: `connecting` (also while waiting to try again), `open`, or `closed` (for good: `close()`
  * was called or the server said this seat does not exist).
  */
 import { type Readable, get, writable } from 'svelte/store'
 
-import { RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
 import type {
   ClientMessage,
   ConnectionStatus,
@@ -96,10 +104,19 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   let socket: WebSocket | null = null
   let retry: ReturnType<typeof setTimeout> | null = null
   let failures = 0 // closes since the server last sent anything
+  let log: GameView['log'] = [] // the battle log this socket has been sent so far
   let done = false
 
   function dropStageState(): void {
     for (const store of [setup, game, summary, ended, thinking, preview, lastError]) store.set(null)
+    log = []
+  }
+
+  /** The view with the whole log: its lines joined onto the ones before `log_from` (all of them when it is 0). */
+  function withWholeLog(view: GameView): GameView {
+    const from = typeof view.log_from === 'number' ? view.log_from : 0
+    log = from === 0 ? view.log : [...log.slice(0, from), ...view.log]
+    return { ...view, log, log_from: 0 }
   }
 
   function receive(message: ServerMessage): void {
@@ -112,7 +129,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
         setup.set(message.setup)
         break
       case 'game':
-        game.set(message.view)
+        game.set(withWholeLog(message.view))
         // A bot that is still to move stays "thinking" (the server says so again after each view,
         // and clearing in between would make the notice flicker); anything else ends it.
         if (get(thinking) !== waitingOn(message.view)) thinking.set(null)
@@ -140,6 +157,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   function open(): void {
     const mine = new WebSocket(address)
     socket = mine
+    log = [] // a new socket is sent the whole log again
     // Events of a socket that is no longer the current one (closed by the page) are ignored.
     const current = () => socket === mine && !done
     mine.onopen = () => {
@@ -149,6 +167,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     mine.onmessage = (event: MessageEvent) => {
       if (!current()) return
       failures = 0 // the server spoke: this connection worked
+      if (get(lastError) === TEXT.tooManyAttempts) lastError.set(null)
       const message = parse(event.data)
       if (message) receive(message)
     }
@@ -162,8 +181,10 @@ export function connect(passcode: string, token: string, options: ConnectOptions
         return
       }
       if (event.code === WS_CLOSE.messageTooBig) lastError.set(TEXT.messageTooBig)
+      const limited = event.code === WS_CLOSE.tooManyAttempts
+      if (limited) lastError.set(TEXT.tooManyAttempts)
       status.set('connecting')
-      const delay = RECONNECT_DELAYS_MS[Math.min(failures, RECONNECT_DELAYS_MS.length - 1)]
+      const delay = limited ? RATE_LIMITED_RETRY_MS : RECONNECT_DELAYS_MS[Math.min(failures, RECONNECT_DELAYS_MS.length - 1)]
       failures += 1
       retry = setTimeout(() => {
         retry = null

@@ -85,6 +85,16 @@ describe('App', () => {
     expect(screen.getByRole('alert').textContent).toBe(TEXT.seatGone)
   })
 
+  it('says so when the server refuses for too many passcode attempts, and stays in the game to try again later', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    FakeSocket.last.drop(WS_CLOSE.tooManyAttempts)
+    await tick()
+    expect(heading()).toBe('Connecting to the game')
+    expect(screen.getByRole('alert').textContent).toBe(TEXT.tooManyAttempts)
+    expect(FakeSocket.instances).toHaveLength(1)
+  })
+
   it('the leave button goes back to the home screen', async () => {
     enter({ passcode: 'ABC234', token: 't' })
     render(App)

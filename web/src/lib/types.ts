@@ -297,7 +297,8 @@ export interface SceneShip extends ShipGeometry {
  */
 export type OptionFields =
   | { kind: 'ship'; ship: number }
-  | { kind: 'zone'; zone: string }
+  /** `range` (`close`, `medium`, `long`) only on the options of a `defending_zone` decision: how far that zone is. */
+  | { kind: 'zone'; zone: string; range?: string }
   | { kind: 'token'; token_index: number }
   /** A die of that color, not yet rolled (removed from an obstructed attack). */
   | { kind: 'die'; color: string }
@@ -473,6 +474,8 @@ export type LogEntry = LogStamp &
     | { kind: 'accuracy_spent'; attacker: number; defender: number; token_index: number; token_type: string }
     /** `state`: what the token is now (`exhausted`, `discarded`). */
     | { kind: 'defense_token_spent'; ship: number; token_index: number; token_type: string; state: string }
+    /** A defense token changed state other than by being spent in an attack (readied: `state` `ready`); `was` before. */
+    | { kind: 'defense_token_changed'; ship: number; token_index: number; token_type: string; state: string; was: string }
     /** `was`: the total before a defense token changed it. */
     | { kind: 'damage_totaled'; attacker: number; defender: number; damage: number; was?: number }
     /** `shields`: what the zone has left; `redirected`: an attack's damage sent to a zone other than the one attacked. */
@@ -491,6 +494,19 @@ export type LogEntry = LogStamp &
     | { kind: 'hull_damaged'; ship: number; amount: number; attack: boolean; zone?: string }
     /** `card`: the name of a face-up card; a face-down one has none. */
     | { kind: 'damage_card_dealt' | 'damage_card_discarded'; ship: number; face: 'faceup' | 'facedown'; card?: string }
+    /**
+     * Closes every `attack_declared`, after that attack's damage lines. `damage`: shields and damage cards the
+     * defender lost to it (0 when it did nothing or was cancelled); `destroyed`: the defender was destroyed.
+     */
+    | {
+        kind: 'attack_ended'
+        attacker: number
+        attacking_zone: string
+        defender: number
+        defending_zone: string
+        damage: number
+        destroyed: boolean
+      }
     | { kind: 'pass_token_spent'; player: PlayerIndex }
     | { kind: 'score_changed'; player: PlayerIndex; score: number; was: number }
     | { kind: 'deck_reshuffled'; deck: number }
@@ -550,8 +566,14 @@ export interface CourseLimits {
 /** One player's view of the game (`GameRoom.view`). */
 export interface GameView {
   scene: Scene
-  /** Everything that has happened, oldest first, as this player may know it. */
+  /**
+   * As the server sends it: the lines of the log from line `log_from` on that this connection has not been sent
+   * yet, oldest first, as this player may know it. The connection joins them (lib/connection.ts), so the
+   * `game` store's view holds the whole log, with `log_from` 0.
+   */
   log: LogEntry[]
+  /** Where `log` starts in the whole log: 0 (a new connection, a new game) means `log` is all of it. */
+  log_from: number
   /** The number of answers so far: send it back with an answer, so a stale one is told apart. */
   answered: number
   /** Who sits where: `human` or a bot's name, per player. */
@@ -699,6 +721,11 @@ export type ReplayAnswer = number | null
 export interface ReplayStep {
   scene: ReplayScene
   answer: ReplayAnswer
+  /**
+   * The log lines this step added, for the player who asked: the ones the live table gave them for the same
+   * step. The first step holds the opening lines; all the steps' lines together are that player's whole log.
+   */
+  log: LogEntry[]
 }
 
 /** A finished game, step by step: one step for its start and one after every answer. */

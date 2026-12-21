@@ -92,9 +92,11 @@ TYPES = {
     "game-defense-token": "ServerMessageOf<'game'>",  # mid-attack: you are the defender choosing a defense token
     "game-attack-damage": "ServerMessageOf<'game'>",  # mid-attack: the damage is totaled, a critical effect chosen
     "game-attack-target": "ServerMessageOf<'game'>",  # your own: which ship to attack from a hull zone
+    "game-defending-zone": "ServerMessageOf<'game'>",  # your own: which hull zone to attack; each has its range
     "game-speed": "ServerMessageOf<'game'>",  # your own: a navigate command changes the ship's speed
     "game-yaw": "ServerMessageOf<'game'>",  # your own: a navigate command adds a click at a joint of the tool
     "game-over": "ServerMessageOf<'game'>",
+    "game-over-whole": "ServerMessageOf<'game'>",  # the same seat connecting again: the whole log, from line 0
     "preview-legal": "ServerMessageOf<'preview'>",
     "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
     "preview-undrawable": "ServerMessageOf<'preview'>",  # not legal, and nothing to draw
@@ -400,6 +402,9 @@ async def _two_people(play: Play) -> tuple[str, str]:
         await hub.handle(passcode, held[player], {"type": "answer", "option": pick.randrange(len(pending["options"])),
                                                   "answered": mine["view"]["answered"]})
     made["game-over"] = host.last("game")
+    # A new connection is sent the whole log again (``log_from`` 0); the one before was sent it in pieces.
+    made["game-over-whole"] = (await play.connected(passcode, held[HOST_SEAT])).last("game")
+    assert made["game-over-whole"]["view"]["log_from"] == 0 and made["game-over"]["view"]["log_from"] > 0
     made["summary"] = host.last("summary")
     made["lobby-finished"] = host.last("lobby")
     assert "course" in made["game-course"]["view"] and "course" not in made["game-opponent"]["view"]
@@ -485,7 +490,8 @@ async def _face_up_card(play: Play) -> None:
 
 ATTACK_EXAMPLES = ("game-attack", "game-defense-token", "game-attack-damage")
 # Decisions of the same games, each the view of the player deciding, by the decision's kind.
-OWN_DECISIONS = {"attack_target": "game-attack-target", "change_speed": "game-speed", "add_yaw": "game-yaw"}
+OWN_DECISIONS = {"attack_target": "game-attack-target", "defending_zone": "game-defending-zone",
+                 "change_speed": "game-speed", "add_yaw": "game-yaw"}
 ATTACK_GAMES = 8  # games played, at most, until every example of an attack has come up
 
 

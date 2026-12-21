@@ -1,10 +1,10 @@
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
 import { connect } from './connection'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
-import { gameDecision, gameOver, lobbyOpen, previewIllegal, summary } from './fixtures'
+import { gameDecision, gameOver, gameOverWhole, lobbyOpen, previewIllegal, summary } from './fixtures'
 import type { GameView, Lobby, PendingDecision } from './types'
 
 // What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
@@ -235,3 +235,102 @@ describe('connect', () => {
     expect(FakeSocket.instances).toHaveLength(1)
   })
 })
+
+describe('the battle log', () => {
+  // The whole log of a real game (a connection's first view), cut into the pieces a connection is sent.
+  const whole = gameOverWhole.view.log
+  const piece = (from: number, to: number = whole.length): GameView => ({ ...gameOverWhole.view, log: whole.slice(from, to), log_from: from })
+  const logOf = (connection: ReturnType<typeof connect>) => get(connection.game)?.log
+
+  it('joins the lines of each view onto the log so far: the game store holds the whole log', () => {
+    expect(whole.length).toBeGreaterThan(30)
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 10) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 10))
+    FakeSocket.last.receive({ type: 'game', view: piece(10, 25) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 25))
+    FakeSocket.last.receive({ type: 'game', view: piece(25, 25) }) // a view that adds no line
+    FakeSocket.last.receive({ type: 'game', view: piece(25) })
+    expect(logOf(connection)).toEqual(whole)
+    expect(get(connection.game)?.log_from).toBe(0) // the store's log is all of it
+  })
+
+  it('lines from before the end of the log so far replace what follows them', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.receive({ type: 'game', view: piece(15, 30) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 30))
+  })
+
+  it('a view whose log starts at 0 replaces the log: a new connection, a new game', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 5) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 5))
+
+    FakeSocket.last.drop() // connecting again: the server sends the whole log again
+    vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 12) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 12))
+
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // a rematch
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 3) })
+    expect(logOf(connection)).toEqual(whole.slice(0, 3))
+  })
+
+  it('never joins lines of a connection onto those of the one before it', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.drop()
+    vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'game', view: piece(20, 30) }) // not what the server does; the old lines are not kept
+    expect(logOf(connection)).toEqual(whole.slice(20, 30))
+  })
+})
+
+describe('too many passcode attempts (close code 4429)', () => {
+  it('says so in a sentence and waits a long time before it connects again', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.drop(WS_CLOSE.tooManyAttempts)
+    expect(get(connection.lastError)).toBe(TEXT.tooManyAttempts)
+    expect(get(connection.status)).toBe('connecting')
+    expect(RATE_LIMITED_RETRY_MS).toBeGreaterThan(Math.max(...RECONNECT_DELAYS_MS))
+    vi.advanceTimersByTime(RATE_LIMITED_RETRY_MS - 1)
+    expect(FakeSocket.instances).toHaveLength(1) // not one attempt in between
+    vi.advanceTimersByTime(1)
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
+
+  it('keeps waiting that long while the server keeps refusing, and forgets the sentence once it answers', () => {
+    const connection = connect('ABC234', 't')
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      FakeSocket.last.drop(WS_CLOSE.tooManyAttempts)
+      vi.advanceTimersByTime(RATE_LIMITED_RETRY_MS - 1)
+      expect(FakeSocket.instances).toHaveLength(attempt)
+      vi.advanceTimersByTime(1)
+    }
+    FakeSocket.last.open()
+    expect(get(connection.lastError)).toBe(TEXT.tooManyAttempts)
+    FakeSocket.last.receive(lobbyOpen)
+    expect(get(connection.lastError)).toBeNull()
+  })
+
+  it('a refusal of the server that came after it stays', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.drop(WS_CLOSE.tooManyAttempts)
+    vi.advanceTimersByTime(RATE_LIMITED_RETRY_MS)
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'error', message: 'It is not your turn.' })
+    expect(get(connection.lastError)).toBe('It is not your turn.')
+  })
+})
+

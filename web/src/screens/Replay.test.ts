@@ -6,6 +6,7 @@ import { enter, leave } from '../lib/session'
 import type { TablePlayer } from '../lib/table'
 import type { Replay as ReplayAnswer } from '../lib/types'
 import { type ApiAnswer, FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
+import { logSentence } from '../lib/wording'
 import REPLAY from '../testing/replay'
 import Replay from './Replay.svelte'
 
@@ -80,8 +81,17 @@ describe('getting the replay', () => {
     expect(where()).toBe(at(0))
   })
 
+  it.each([
+    [404, 'There is no finished game with that passcode that you played in.'],
+    [429, 'Too many attempts from here; wait a minute and try again.'],
+  ])('shows the server\'s own sentence for a %i refusal', async (status, sentence) => {
+    await replay({ status, body: { error: sentence } })
+    expect(words(screen.getByRole('alert'))).toBe(sentence)
+    expect(button('Try again')).toBeTruthy()
+  })
+
   it('"Back to the summary" is there in every state', async () => {
-    const { onclose } = await replay({ status: 404, body: { error: 'There is no game with that passcode.' } })
+    const { onclose } = await replay({ status: 404, body: { error: 'There is no finished game with that passcode that you played in.' } })
     await fireEvent.click(button('Back to the summary'))
     expect(onclose).toHaveBeenCalledOnce()
   })
@@ -179,9 +189,10 @@ describe('stepping', () => {
 })
 
 describe('what a step was', () => {
-  it('starts with the game beginning', async () => {
+  it('starts with the game beginning, and the opening lines of the battle log', async () => {
     await replay()
-    expect(told()).toEqual(['The game begins.'])
+    expect(STEPS[0].log.map((entry) => entry.kind)).toEqual(['round_started', 'phase_started'])
+    expect(told()).toEqual(['The game begins.', 'Round 1 began.', 'Command phase.'])
   })
 
   it('names who answered what, in the table\'s wording, and what the game logged', async () => {
@@ -189,12 +200,37 @@ describe('what a step was', () => {
     await fireEvent.click(button('Next'))
     const asked = STEPS[0].scene.pending
     expect(asked?.type === 'decision' && asked.kind === 'set_dial' && asked.player === 0).toBe(true)
-    expect(STEPS[1].scene.events.map((event) => event.kind)).toEqual(['dial_set'])
+    expect(STEPS[1].log.map((entry) => entry.kind)).toEqual(['dial_set'])
     const [answer, logged] = told()
     expect(answer).toMatch(/^You: Set a command dial: (Navigate|Squadron|Concentrate fire|Repair)\.$/)
     // After the game nothing is hidden: the log names the command, not "face down".
     expect(logged).toMatch(/^Your Victory II-class Star Destroyer 1: (Navigate|Squadron|Concentrate fire|Repair) dial set\.$/)
     expect(answer.includes(logged.split(': ')[1].split(' dial')[0])).toBe(true)
+  })
+
+  it('shows each step\'s battle log lines, in the live table\'s words, after what was answered', async () => {
+    await replay()
+    for (const [index, step] of STEPS.entries()) {
+      const lines = step.log.map((entry) => logSentence(entry, { scene: step.scene, who: WHO }))
+      const shown = told()
+      const opening = 1 // the answer, or "The game begins."
+      expect(shown.slice(opening, opening + lines.length), `step ${index}`).toEqual(lines)
+      if (index < LAST) await fireEvent.click(button('Next'))
+    }
+  })
+
+  it('tells how an attack ended and a defense token readied', async () => {
+    const step = STEPS[1]
+    const log = [
+      { kind: 'attack_ended', round: 1, phase: 'ship', attacker: 2, attacking_zone: 'front', defender: 0, defending_zone: 'left', damage: 2, destroyed: false },
+      { kind: 'defense_token_changed', round: 1, phase: 'status', ship: 0, token_index: 0, token_type: 'brace', state: 'ready', was: 'exhausted' },
+    ] as ReplayAnswer['steps'][number]['log']
+    await replay({ status: 200, body: { ...REPLAY, steps: [STEPS[0], { ...step, log }] } })
+    await fireEvent.click(button('Next'))
+    expect(told().slice(1)).toEqual([
+      expect.stringMatching(/ finished its attack on your Victory II-class Star Destroyer 1: 2 damage\.$/),
+      'Your Victory II-class Star Destroyer 1 readied its brace token.',
+    ])
   })
 
   it('says when the game is over', async () => {
