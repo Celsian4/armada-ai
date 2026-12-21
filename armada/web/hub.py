@@ -39,8 +39,15 @@ into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token 
 The replay. ``replay`` (the HTTP side, like ``create`` and ``join``) answers a seated player of a finished game
 with the game's position after every answer, both sides' hidden information included: once a game is over nothing
 in it is hidden any more. It is refused for every other stage, so it can never show a game that is being played.
-The record is taken under the lobby's lock; the steps are built from it, and turned into JSON text, in the
-executor, outside the lock.
+The record is taken under the lobby's lock; the steps are built from it, turned into JSON text and compressed, in
+the executor, outside the lock. A finished game's replay is built once, for all its seats, and kept for
+``replay_cache_seconds`` (at most ``replay_cache_games`` games, the least recently asked for going first); asks
+that come while it is being built wait for that one build. A rematch drops it.
+
+Passcode guessing. Joining, asking for a replay and a socket refused for an unknown passcode or token all count
+against one limit per address (``join_attempts_per_minute``): ``RateLimited`` once it is reached, also for a socket
+(``connect``). ``replay`` says the same ``NotFound`` sentence for an unknown passcode and for a token with no seat in
+the game, so its answer does not tell which passcodes exist.
 
 Order and threads. One ``asyncio.Lock`` per lobby serialises everything that reads or changes it, ``connect``
 included. Bots think in the executor, never on the event loop; the lobby's lock is held across each bot answer,
@@ -59,12 +66,15 @@ handled before the last one is saved. A game is saved before its lobby is saved 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
+import gzip
 import itertools
 import json
 import logging
 import random
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
@@ -79,7 +89,7 @@ from armada.web import lobby as lobbies
 from armada.web import setup_stage
 from armada.web.config import WebConfig
 from armada.web.lobby import SEED_BITS, Lobby, LobbyError, Settings, Stage
-from armada.web.replay import replay_steps
+from armada.web.replay import replays
 from armada.web.room import SCENARIO_NAME, GameRoom, RoomError
 from armada.web.setup_stage import SetupState
 from armada.web.stats import summary
@@ -107,6 +117,7 @@ NOT_PLAYING = "No game is being played right now."
 NO_REMATCH_YET = "A rematch can start once this game is over."
 REPLAY_NOT_OVER = "The replay can be watched once the game is over."
 REPLAY_GONE = "This game can no longer be replayed: the game's rules have changed since it was played."
+REPLAY_NOT_FOUND = "There is no finished game with that passcode that you played in."  # unknown passcode or token
 
 _OPEN = (Stage.LOBBY, Stage.FLEETS)
 _WITH_GAME = (Stage.PLAYING, Stage.FINISHED)
@@ -196,9 +207,29 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     return kind, fields
 
 
-def _replay_text(record: GameRecord, scenario_text: str, seat: int) -> bytes:
-    """A replay as the JSON text the route answers with. Run in the executor: a long game's is megabytes."""
-    return json.dumps(replay_steps(record, scenario_text, seat), separators=(",", ":")).encode()
+def _replay_texts(record: GameRecord, scenario_text: str) -> tuple[bytes, ...]:
+    """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
+    executor: a long game's is megabytes before it is compressed."""
+    return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode())
+                 for made in replays(record, scenario_text))
+
+
+def _pass_on(target: asyncio.Future[Any], done: asyncio.Future[Any]) -> None:
+    """Give ``target`` the outcome of ``done`` (a build in the executor)."""
+    if target.done():
+        return
+    if done.cancelled():
+        target.cancel()
+    elif done.exception() is not None:
+        target.set_exception(done.exception())  # type: ignore[arg-type]
+    else:
+        target.set_result(done.result())
+
+
+def _retrieved(future: asyncio.Future[Any]) -> None:
+    """Mark a build's failure as seen even when no ask is left waiting for it (no warning at exit)."""
+    if not future.cancelled():
+        future.exception()
 
 
 # ---- one lobby in memory ----
@@ -207,6 +238,17 @@ def _replay_text(record: GameRecord, scenario_text: str, seat: int) -> bytes:
 class _Connection:
     seat: int
     send: Send
+    log_room: GameRoom | None = None  # the game whose log lines this connection has been sent, and how many
+    log_sent: int = 0
+
+
+@dataclass
+class _Replay:
+    """A finished game's replay, being built or built: each seat's compressed JSON text."""
+
+    room: GameRoom  # the game it is of (a rematch makes another)
+    made_at: float  # the hub's clock when it was asked for first
+    texts: asyncio.Future[tuple[bytes, ...]]
 
 
 @dataclass
@@ -238,6 +280,7 @@ class Hub:
         self._connection_ids = itertools.count(1)
         self._join_attempts: dict[str, deque[float]] = {}
         self._create_attempts: dict[str, deque[float]] = {}
+        self._replays: OrderedDict[str, _Replay] = OrderedDict()  # by passcode, least recently asked for first
         self._bot_tasks: set[asyncio.Task[None]] = set()
         self._started = False
         self._stopping = False  # after ``shutdown()``: no bot turn starts
@@ -346,67 +389,132 @@ class Hub:
 
     # ---- the replay of a finished game ----
 
-    async def replay(self, passcode: str, token: str) -> bytes:
+    async def replay(self, passcode: str, token: str, client_addr: str | None = None) -> bytes:
         """The finished game of ``passcode``, step by step, for the seated player holding ``token``: the JSON
-        text (UTF-8) of ``armada.web.replay.replay_steps``, both sides' hidden information included.
+        text (UTF-8) of ``armada.web.replay.replay_steps``, gzip-compressed, both sides' hidden information
+        included.
 
-        ``NotFound`` for an unknown passcode or token, before anything else is said. ``HubError`` while the game
-        is not finished (so never for a game being played: nothing of it is read) and for a finished game that
-        can no longer be replayed. The steps are built in the executor from the record as it stood under the
-        lock; a rematch started meanwhile does not disturb them.
+        One attempt against ``client_addr``'s limit (``RateLimited``; no limit without an address). ``NotFound``
+        with the one sentence ``REPLAY_NOT_FOUND`` for an unknown passcode or token, before anything else is said.
+        ``HubError`` while the game is not finished (so never for a game being played: nothing of it is read) and
+        for a finished game that can no longer be replayed. The replay is built in the executor from the record as
+        it stood under the lock, once for all seats, and kept (see the module docstring); a rematch started
+        meanwhile does not disturb a build.
         """
-        entry = self._entry(passcode)
-        self._seat(entry, token)
+        if client_addr is not None:
+            self._count_attempt(self._join_attempts, client_addr, self._cfg.join_attempts_per_minute,
+                                TOO_MANY_ATTEMPTS)
+        try:
+            entry = self._entry(passcode)
+            self._seat(entry, token)
+        except NotFound:
+            raise NotFound(REPLAY_NOT_FOUND) from None
         async with entry.lock:
-            seat = self._seat(entry, token)
+            try:
+                seat = self._seat(entry, token)
+            except NotFound:
+                raise NotFound(REPLAY_NOT_FOUND) from None
             room = entry.room
             if entry.lobby.stage is not Stage.FINISHED or (room is not None and not room.over):
                 raise HubError(REPLAY_NOT_OVER)
             if room is None:
                 raise HubError(REPLAY_GONE)
-            record, scenario_text = room.record(), room.scenario_text
+            built, start = self._replay_of(entry.lobby.passcode, room)
+            record, scenario_text = (room.record(), room.scenario_text) if start else (None, "")
+        if start:  # outside the lock: the build reads only the record and the scenario text
+            try:
+                building = asyncio.get_running_loop().run_in_executor(
+                    self._executor, _replay_texts, record, scenario_text)
+            except Exception as refused:  # the executor is shut down: whoever waits is told
+                built.texts.set_exception(refused)
+            else:
+                building.add_done_callback(functools.partial(_pass_on, built.texts))
         try:
-            return await asyncio.get_running_loop().run_in_executor(
-                self._executor, _replay_text, record, scenario_text, seat)
+            return (await asyncio.shield(built.texts))[seat]
         except ValueError:  # the record no longer fits the rules as they are now
+            self._forget_replay(entry.lobby.passcode, built)
             log.exception("game %s: its replay could not be built", entry.lobby.passcode)
             raise HubError(REPLAY_GONE) from None
+        except Exception:
+            self._forget_replay(entry.lobby.passcode, built)
+            raise
 
-    def _count_attempt(self, counted: dict[str, deque[float]], client_addr: str, limit: int, refusal: str) -> None:
-        """Count one attempt from ``client_addr`` among those ``counted`` (of one kind: joining, or making a
-        game); ``RateLimited`` with ``refusal`` when it has made ``limit`` in the last minute."""
+    def _replay_of(self, passcode: str, room: GameRoom) -> tuple[_Replay, bool]:
+        """The kept replay of ``room``, and whether its build is still to be started (by the caller, once the lock
+        is released): a new one is kept at once, so that asks meanwhile wait for the same build. Drops replays
+        kept too long, and the least recently asked for beyond the number kept."""
+        now = self._clock()
+        for code, kept in list(self._replays.items()):
+            if now - kept.made_at >= self._cfg.replay_cache_seconds:
+                del self._replays[code]
+        kept = self._replays.get(passcode)
+        start = kept is None or kept.room is not room
+        if start:
+            texts: asyncio.Future[tuple[bytes, ...]] = asyncio.get_running_loop().create_future()
+            texts.add_done_callback(_retrieved)
+            kept = self._replays[passcode] = _Replay(room, now, texts)
+        assert kept is not None
+        self._replays.move_to_end(passcode)
+        while len(self._replays) > self._cfg.replay_cache_games:
+            self._replays.popitem(last=False)
+        return kept, start
+
+    def _forget_replay(self, passcode: str, built: _Replay) -> None:
+        """Drop a replay whose build failed, so that the next ask tries again."""
+        if self._replays.get(passcode) is built:
+            del self._replays[passcode]
+
+    def _count_attempt(self, counted: dict[str, deque[float]], client_addr: str, limit: int, refusal: str,
+                       *, check_only: bool = False) -> None:
+        """Count one attempt from ``client_addr`` among those ``counted`` (of one kind: trying a passcode, or
+        making a game); ``RateLimited`` with ``refusal`` when it has made ``limit`` in the last minute. With
+        ``check_only`` the limit is checked and nothing is counted."""
         now = self._clock()
         for addr, times in list(counted.items()):  # forget attempts older than a minute
             while times and now - times[0] >= SECONDS_PER_MINUTE:
                 times.popleft()
             if not times:
                 del counted[addr]
-        attempts = counted.setdefault(client_addr, deque())
+        attempts = counted.get(client_addr, deque())
         if len(attempts) >= limit:
             raise RateLimited(refusal)
-        attempts.append(now)
+        if not check_only:
+            attempts.append(now)
+            counted[client_addr] = attempts
 
     # ---- connections ----
 
-    async def connect(self, passcode: str, token: str, send: Send) -> int:
+    async def connect(self, passcode: str, token: str, send: Send, client_addr: str | None = None) -> int:
         """Register a connection of the player holding ``token`` and send it the player's current state (the
         pending decision included). Returns the connection's id, for ``disconnect`` and ``handle``.
-        ``NotFound`` for an unknown passcode or token. If the state cannot be built or the bot cannot be started,
-        that fault is raised and the connection is not registered: nothing is sent to it, then or later.
+        ``NotFound`` for an unknown passcode or token, which counts as an attempt against ``client_addr``'s limit
+        of passcode attempts; ``RateLimited`` when that limit is reached, before anything is looked up (no limit
+        without an address). If the state cannot be built or the bot cannot be started, that fault is raised and
+        the connection is not registered: nothing is sent to it, then or later.
 
         A game found over here is finished (see ``_finish_if_over``): the players already connected are then
         sent the new state, or, when only the summary of a finished game was missing, that summary."""
-        entry = self._entry(passcode)
-        self._seat(entry, token)
+        limit = self._cfg.join_attempts_per_minute
+        if client_addr is not None:
+            self._count_attempt(self._join_attempts, client_addr, limit, TOO_MANY_ATTEMPTS, check_only=True)
+        try:
+            entry = self._entry(passcode)
+            self._seat(entry, token)
+        except NotFound:
+            if client_addr is not None:
+                with contextlib.suppress(RateLimited):  # the socket is refused as not found all the same
+                    self._count_attempt(self._join_attempts, client_addr, limit, TOO_MANY_ATTEMPTS)
+            raise
         async with entry.lock:
             seat = self._seat(entry, token)
+            held = _Connection(seat, send)
             stage, had_summary = entry.lobby.stage, entry.summary is not None
             try:
                 try:
                     self._finish_if_over(entry)  # left over by a failed save: tried again for whoever comes back
                 except Exception:
                     log.exception("game %s: its end could not be saved", entry.lobby.passcode)
-                messages = self._state(entry, seat, with_lobby=True)  # before registering: it may raise
+                messages = self._state(entry, seat, with_lobby=True, held=held)  # before registering: it may raise
             finally:  # before registering as well: when this fails, nothing is sent to the connection later
                 self._wake_bot(entry)
             room = entry.room
@@ -417,7 +525,7 @@ class Hub:
             elif entry.summary is not None and not had_summary:  # a finished game's summary, missing until now
                 await self._send_all(entry, {"type": "summary", "summary": entry.summary})
             connection = next(self._connection_ids)
-            entry.connections[connection] = _Connection(seat, send)
+            entry.connections[connection] = held
             await self._send(entry, connection, messages)
         return connection
 
@@ -520,6 +628,7 @@ class Hub:
         lobby.seed = self._rng.getrandbits(SEED_BITS)
         lobby.stage = Stage.FLEETS
         entry.setup = entry.room = entry.summary = None
+        self._replays.pop(lobby.passcode, None)
 
     # ---- parts ----
 
@@ -631,8 +740,11 @@ class Hub:
 
     # ---- sending ----
 
-    def _state(self, entry: _Entry, seat: int, with_lobby: bool) -> list[dict[str, Any]]:
-        """The messages that show ``seat`` where the lobby stands (see the module docstring)."""
+    def _state(self, entry: _Entry, seat: int, with_lobby: bool,
+               held: _Connection | None = None) -> list[dict[str, Any]]:
+        """The messages that show ``seat`` where the lobby stands (see the module docstring). Sent to ``held``, a
+        ``game`` message holds only the log lines that connection has not been sent yet (``log_from`` says where
+        they start), and the connection is marked as having been sent them; without it, the whole log."""
         lobby = entry.lobby
         stage = lobby.stage
         out: list[dict[str, Any]] = []
@@ -641,8 +753,13 @@ class Hub:
         if stage is Stage.SETUP and entry.setup is not None:
             out.append({"type": "setup", "setup": entry.setup.to_json()})
         elif stage in _WITH_GAME:
-            if entry.room is not None:  # a finished game that can no longer be replayed has only its summary
-                out.append({"type": "game", "view": entry.room.view(seat)})
+            room = entry.room
+            if room is not None:  # a finished game that can no longer be replayed has only its summary
+                start = held.log_sent if held is not None and held.log_room is room else 0
+                view = room.view(seat, log_from=start)
+                if held is not None:
+                    held.log_room, held.log_sent = room, view["log_from"] + len(view["log"])
+                out.append({"type": "game", "view": view})
             if stage is Stage.FINISHED and entry.summary is not None:
                 out.append({"type": "summary", "summary": entry.summary})
         elif stage is Stage.ENDED_BY_UPDATE:
@@ -654,7 +771,7 @@ class Hub:
         its place (and the fault is logged); the other connections still get theirs."""
         for connection, held in list(entry.connections.items()):
             try:
-                messages = self._state(entry, held.seat, with_lobby=stage_changed)
+                messages = self._state(entry, held.seat, with_lobby=stage_changed, held=held)
             except Exception:
                 log.exception("game %s: the state of seat %s could not be built", entry.lobby.passcode, held.seat)
                 messages = [{"type": "error", "message": SERVER_FAULT}]

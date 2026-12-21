@@ -24,8 +24,13 @@ passcode_length = 6
 passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
 name_max_chars = 24                 # display names are trimmed to this
 fleet_max_cards = 40                # a longer fleet list is refused outright
-join_attempts_per_minute = 10       # per address; guards passcode guessing
+join_attempts_per_minute = 10       # per address: joining, asking for a replay, and sockets refused for an unknown
+                                    # passcode or seat all count; guards passcode guessing
 create_attempts_per_minute = 6      # new lobbies per address; guards the data dir against being filled
+
+# Replays of finished games: each is built once (for all its seats, compressed) and kept in memory a while.
+replay_cache_games = 8              # replays kept at once; the one asked for least recently goes first
+replay_cache_seconds = 900          # how long a replay is kept after it was first asked for
 
 # Bots think on their own threads, never on the server's event loop.
 bot_workers = 2

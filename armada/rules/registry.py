@@ -79,6 +79,12 @@ class ChoiceSpec:
     needs: frozenset[str]
 
 
+# The tags of the tagged option payloads ``(tag, *values)`` the flow modules offer, by what the values are: a
+# ship's uid; a hull zone; an index into the defender's defense tokens; a die color; a joint of the maneuver tool
+# (from 0); a course (the clicks of each joint, and the tool's side).
+SHIP_OPTION, ZONE_OPTION, TOKEN_OPTION, DIE_OPTION = "ship", "zone", "token", "die"
+JOINT_OPTION, COURSE_OPTION = "joint", "course"
+
 # A need met by a ``ship`` or a ``defender`` binding: the ship that blocks, conditions and quantities about
 # "the ship" read (the ``ship`` binding if bound, else ``defender``).
 SUBJECT = "subject"

@@ -40,11 +40,10 @@ from typing import Any
 
 from armada.engine.events import Event
 from armada.engine.game import Game
-from armada.engine.records import GameRecord
+from armada.engine.records import GameRecord, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, AttackState, RollPool
-from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.damage import SHIP_DESTROYED
 from armada.rules.flow.round import FIRST_ROUND
@@ -95,10 +94,7 @@ def moves(record: GameRecord, scenario: Scenario) -> tuple[Game, list[Move]]:
 
     ValueError when the ruleset has changed since the record was made or an answer does not fit the game.
     """
-    compiled = load_ruleset(record.ruleset_ref or record.ruleset_id)
-    if compiled.raw.content_hash != record.ruleset_hash:
-        raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
-                         f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
+    compiled = record_ruleset(record)
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     out: list[Move] = []
     before = _snapshot(game)

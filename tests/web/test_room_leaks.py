@@ -32,7 +32,7 @@ from armada.rules.compiler import load_ruleset
 from armada.rules.flow.command_phase import DIAL_SET
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import load_scenario, scenario_to_toml
-from armada.view.log import changes
+from armada.view.log import attack_damage, changes
 from armada.web.room import GameRoom
 
 RS = "amg-1.6.0"
@@ -96,7 +96,8 @@ def never_shown(g: Game) -> set[str]:
 
 
 # What the views show beyond the position: each must come up in the games played, or its check checked nothing.
-TABLE = ("attack", "dice", "payloads", "log_attack", "log_dials", "log_facedown", "log_steps", "log_sensitive")
+TABLE = ("attack", "dice", "payloads", "log_attack", "log_attack_ended", "log_dials", "log_facedown", "log_steps",
+         "log_sensitive")
 
 
 def check_log(room: GameRoom, player: int, log: list[dict], seen: dict[str, int]) -> None:
@@ -113,16 +114,19 @@ def check_log(room: GameRoom, player: int, log: list[dict], seen: dict[str, int]
             assert set(e) == {"kind", "round", "phase", "ship", "face"}
             seen["log_facedown"] += 1
         seen["log_attack"] += e["kind"] == "dice_rolled"
+        seen["log_attack_ended"] += e["kind"] == "attack_ended"
 
 
 def check_step_between(before: Game, after: Game, rng: random.Random, seen: dict[str, int],
                        logs: list[list[dict]]) -> None:
     """The lines the log gains in the step from ``before`` to ``after`` are the same with everything hidden
-    replaced, before and after: the log is made of nothing its reader may not know. ``logs`` gathers them."""
+    replaced, before and after: the log is made of nothing its reader may not know. ``logs`` gathers them (the
+    damage of the attack in progress is worked out from them, as the room's log does)."""
     for player in PLAYERS:
-        told = changes(after.ctx, observe(before, player), observe(after, player))
+        suffered = attack_damage(logs[player])
+        told = changes(after.ctx, observe(before, player), observe(after, player), suffered)
         other = changes(after.ctx, observe(perturbed(before, player, rng), player),
-                        observe(perturbed(after, player, rng), player))
+                        observe(perturbed(after, player, rng), player), suffered)
         assert told == other
         logs[player] += told
         seen["log_steps"] += bool(told)

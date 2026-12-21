@@ -719,24 +719,6 @@ const fixture: ServerMessageOf<'game'> = {
       "attack": null
     },
     "log": [
-      {"kind": "round_started", "round": 1, "phase": "command"},
-      {"kind": "phase_started", "round": 1, "phase": "command"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "navigate"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "navigate"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "concentrate_fire"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "repair"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "concentrate_fire"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "squadron"},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 2},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 3},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4},
-      {"kind": "dial_set", "round": 1, "phase": "command", "ship": 4},
-      {"kind": "phase_started", "round": 1, "phase": "ship"},
-      {"kind": "ship_activated", "round": 1, "phase": "ship", "ship": 0},
-      {"kind": "dial_revealed", "round": 1, "phase": "ship", "ship": 0, "command": "navigate"},
-      {"kind": "command_token_gained", "round": 1, "phase": "ship", "ship": 0, "command": "navigate"},
       {
         "kind": "ship_moved",
         "round": 1,
@@ -756,6 +738,7 @@ const fixture: ServerMessageOf<'game'> = {
         "card": "structural_damage"
       }
     ],
+    "log_from": 18,
     "answered": 17,
     "seats": ["human", "human"],
     "you": 0

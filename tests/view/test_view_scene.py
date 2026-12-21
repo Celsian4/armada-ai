@@ -189,7 +189,9 @@ def test_pool_damage_is_what_the_engine_totals():
 
 def test_options_carry_the_engines_payload():
     from armada.engine.records import _encode
-    from armada.view.options import FIELDS_BY_KIND, option_fields
+    from armada.rules.conditions import RANGE_BANDS
+    from armada.rules.flow.attack import DEFENDING_ZONE
+    from armada.view.options import FIELDS_BY_KIND, OPTIONAL_FIELDS, option_fields
 
     kinds: dict[str, set[str]] = {}
     for s, p in _games():
@@ -208,7 +210,13 @@ def test_options_carry_the_engines_payload():
                 assert o["label"] == option.label and o["payload"] == _encode(option.payload)
                 fields = {k: v for k, v in o.items() if k not in ("index", "label", "payload")}
                 assert fields == option_fields(ctx, p, option.payload)
-                assert set(fields) == {"kind", *FIELDS_BY_KIND[fields["kind"]]}, (p.kind, option)
+                required = {"kind", *FIELDS_BY_KIND[fields["kind"]]}
+                assert required <= set(fields) <= required | set(OPTIONAL_FIELDS.get(fields["kind"], ())), option
+                # a defending hull zone says its attack range, as the option's label does; no other zone has one
+                assert ("range" in fields) == (p.kind == DEFENDING_ZONE), (p.kind, option)
+                if p.kind == DEFENDING_ZONE:
+                    assert option.label == f"{fields['zone']} ({fields['range']})"
+                    assert fields["range"] in RANGE_BANDS
                 kinds.setdefault(p.kind, set()).add(fields["kind"])
                 if "ship" in fields:
                     assert fields["ship"] in uids

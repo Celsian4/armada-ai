@@ -668,7 +668,8 @@ const fixture: Replay = {
         },
         "attack": null
       },
-      "answer": null
+      "answer": null,
+      "log": [{"kind": "round_started", "round": 1, "phase": "command"}, {"kind": "phase_started", "round": 1, "phase": "command"}]
     },
     {
       "scene": {
@@ -1331,7 +1332,8 @@ const fixture: Replay = {
         },
         "attack": null
       },
-      "answer": 3
+      "answer": 3,
+      "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "repair"}]
     },
     {
       "scene": {
@@ -1994,7 +1996,22 @@ const fixture: Replay = {
         },
         "attack": null
       },
-      "answer": 6
+      "answer": 6,
+      "log": [
+        {
+          "kind": "ship_moved",
+          "round": 1,
+          "phase": "ship",
+          "ship": 2,
+          "speed": 2,
+          "from": [865.2797316641363, 860.9869573495339, -1.317103328280353],
+          "to": [888.6960007786698, 726.8572675303222, -0.9244042465816289]
+        },
+        {"kind": "ship_destroyed", "round": 1, "phase": "ship", "ship": 2},
+        {"kind": "score_changed", "round": 1, "phase": "ship", "player": 0, "score": 57, "was": 0},
+        {"kind": "round_started", "round": 2, "phase": "command"},
+        {"kind": "phase_started", "round": 2, "phase": "command"}
+      ]
     },
     {
       "scene": {
@@ -2677,7 +2694,16 @@ const fixture: Replay = {
           "redirects": []
         }
       },
-      "answer": null
+      "answer": null,
+      "log": [
+        {
+          "kind": "dice_rolled",
+          "round": 3,
+          "phase": "ship",
+          "attacker": 4,
+          "pool": [{"color": "red", "face": "accuracy"}, {"color": "blue", "face": "accuracy"}]
+        }
+      ]
     },
     {
       "scene": {
@@ -3338,7 +3364,22 @@ const fixture: Replay = {
         },
         "attack": null
       },
-      "answer": 8
+      "answer": 8,
+      "log": [
+        {
+          "kind": "ship_moved",
+          "round": 3,
+          "phase": "ship",
+          "ship": 4,
+          "speed": 3,
+          "from": [607.2532191866432, 490.105072416292, -2.2217214510252026],
+          "to": [570.8978618026508, 442.37365729498856, -2.2217214510252026]
+        },
+        {"kind": "hull_damaged", "round": 3, "phase": "ship", "ship": 1, "amount": 1, "attack": false},
+        {"kind": "hull_damaged", "round": 3, "phase": "ship", "ship": 4, "amount": 1, "attack": false},
+        {"kind": "damage_card_dealt", "round": 3, "phase": "ship", "ship": 4, "face": "facedown"},
+        {"kind": "damage_card_dealt", "round": 3, "phase": "ship", "ship": 1, "face": "facedown"}
+      ]
     },
     {
       "scene": {
@@ -3986,7 +4027,20 @@ const fixture: Replay = {
         },
         "attack": null
       },
-      "answer": 6
+      "answer": 6,
+      "log": [
+        {
+          "kind": "ship_moved",
+          "round": 5,
+          "phase": "ship",
+          "ship": 3,
+          "speed": 2,
+          "from": [104.20143682284993, 287.54958569345564, -2.1350166252167053],
+          "to": [22.33499935202537, 178.75169156825785, -1.7423175435179812]
+        },
+        {"kind": "ship_destroyed", "round": 5, "phase": "ship", "ship": 3},
+        {"kind": "score_changed", "round": 5, "phase": "ship", "player": 0, "score": 171, "was": 114}
+      ]
     }
   ]
 }

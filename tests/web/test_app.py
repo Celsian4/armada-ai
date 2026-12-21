@@ -26,7 +26,7 @@ from armada.seats.registry import HUMAN, STYLE_SEP, seat_names, seat_styles
 from armada.web import __main__ as entry_point
 from armada.web.__main__ import HIDDEN, HideTokens, log_config
 from armada.web.app import (BUILD_COMMAND, INDEX_FILE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG, WS_NO_SEAT,
-                            WS_SERVER_FAULT, WS_TOO_SLOW, make_app)
+                            WS_SERVER_FAULT, WS_TOO_MANY_ATTEMPTS, WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
 from armada.web.fleets import catalog, fleet_rules
 from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
@@ -288,6 +288,17 @@ def test_join_limit_counts_the_forwarded_address_only_behind_a_trusted_proxy(cfg
         assert client.post("/api/join", json={"passcode": "", "name": "Sam"}).status_code == 404  # no header: the peer
 
 
+def test_sockets_that_guess_count_against_the_passcode_limit(cfg, tmp_path):
+    with serve(cfg, tmp_path) as client:
+        seat = create(client, cfg)
+        for _ in range(cfg.join_attempts_per_minute):
+            assert closed_with(client, f"/ws?passcode={seat['passcode']}&token=not-the-token") == WS_NO_SEAT
+        assert WS_TOO_MANY_ATTEMPTS == 4429
+        assert closed_with(client, ws_url(seat)) == WS_TOO_MANY_ATTEMPTS  # even the right one, from here, now
+        response = client.post("/api/join", json={"passcode": seat["passcode"], "name": "Sam"})
+        assert response.status_code == 429 and response.json() == {"error": TOO_MANY_ATTEMPTS}
+
+
 def test_bad_token_closed_4401(cfg, tmp_path):
     with serve(cfg, tmp_path) as client:
         seat = create(client, cfg)
@@ -319,10 +330,10 @@ def test_a_fault_while_connecting_closes_the_socket_and_the_game_goes_on(cfg, tm
     real_connect = Hub.connect
     faults = [RuntimeError("the state could not be built")]
 
-    async def connect_once_broken(self, passcode, token, send):
+    async def connect_once_broken(self, passcode, token, send, client_addr=None):
         if faults:
             raise faults.pop()
-        return await real_connect(self, passcode, token, send)
+        return await real_connect(self, passcode, token, send, client_addr)
 
     monkeypatch.setattr(Hub, "connect", connect_once_broken)
     with serve(cfg, tmp_path) as client:

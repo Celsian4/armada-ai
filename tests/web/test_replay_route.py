@@ -15,6 +15,7 @@ and otherwise compared, by structure, with what the server answers now.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import gzip
 import json
 import os
@@ -34,12 +35,13 @@ from armada.view.scene import ALL, game_scene
 from armada.web import hub as hub_module
 from armada.web.app import make_app
 from armada.web.config import load_web_config
-from armada.web.hub import NO_SEAT, NO_SUCH_GAME, REPLAY_GONE, REPLAY_NOT_OVER, Hub, HubError, NotFound
+from armada.web.hub import (REPLAY_GONE, REPLAY_NOT_FOUND, REPLAY_NOT_OVER, TOO_MANY_ATTEMPTS, Hub, HubError,
+                             NotFound)
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
 from armada.web.replay import replay_steps
 from armada.web.store import RECORD_FILE, Store
 from tests.web.sentences import is_sentence
-from tests.web.test_hub import connected, new_hub, options, person_and_bot, person_plays, two_people_playing
+from tests.web.test_hub import Clock, connected, new_hub, options, person_and_bot, person_plays, two_people_playing
 
 EXAMPLE_FILE = Path(__file__).resolve().parents[2] / "web" / "src" / "testing" / "replay.ts"
 WRITE_ENV = "ARMADA_WRITE_FIXTURES"  # set (to anything) to write the example instead of checking it
@@ -125,7 +127,7 @@ def test_replay_refused_while_playing(cfg, playing):
 def test_replay_scene_count_equals_answers_plus_one(finished, answer):
     assert finished.record.result is not None and finished.record.answers
     assert len(answer["steps"]) == len(finished.record.answers) + 1
-    assert all(set(step) == {"scene", "answer"} for step in answer["steps"])
+    assert all(set(step) == {"scene", "answer", "log"} for step in answer["steps"])
     assert answer["you"] == HOST_SEAT and answer["seats"] == list(finished.record.seats)
     first, last = answer["steps"][0]["scene"], answer["steps"][-1]["scene"]
     assert not first["game_over"] and first["pending"] is not None
@@ -140,15 +142,28 @@ def test_replay_refused_for_unknown_passcode(cfg, finished):
         other = next(code for code in (letter * cfg.passcode_length for letter in alphabet)
                      if code != finished.passcode)
         response = ask(client, other, finished.token)
-        assert response.status_code == 404 and response.json() == {"error": NO_SUCH_GAME}
+        assert response.status_code == 404 and response.json() == {"error": REPLAY_NOT_FOUND}
+        assert is_sentence(REPLAY_NOT_FOUND)
 
 
 def test_replay_refused_for_a_token_without_a_seat(cfg, finished, playing, tmp_path):
+    """The same answer as for a passcode that does not exist: the route does not tell which passcodes do."""
     with serve(cfg, finished) as client:
         for token in ("", "not-a-token", playing.token, finished.token + "x", None, 7, ["x"]):
             response = ask(client, finished.passcode, token)
-            assert response.status_code == 404 and response.json() == {"error": NO_SEAT}, token
+            assert response.status_code == 404 and response.json() == {"error": REPLAY_NOT_FOUND}, token
             assert "steps" not in response.text
+
+
+def test_replay_counts_against_the_passcode_limit(cfg, finished):
+    """Asking for replays is limited like joining (it would otherwise tell passcodes apart at any speed)."""
+    with serve(cfg, finished) as client:
+        for _ in range(cfg.join_attempts_per_minute):
+            assert ask(client, finished.passcode, "not-a-token").status_code == 404
+        response = ask(client, finished.passcode, finished.token)
+        assert response.status_code == 429 and response.json() == {"error": TOO_MANY_ATTEMPTS}
+        joined = client.post("/api/join", json={"passcode": finished.passcode, "name": "Sam"})
+        assert joined.status_code == 429
 
 
 def test_replay_of_a_game_being_played_tells_nothing_of_the_opponent(cfg, tmp_path):
@@ -188,6 +203,9 @@ def test_replay_needs_a_passcode_and_a_token_in_the_body(cfg, finished):
             response = client.post(ROUTE, json=body)
             assert response.status_code == 400 and is_sentence(response.json()["error"]), body
         assert client.post(ROUTE, content=b"not json").status_code == 400
+        assert client.post(ROUTE, json=[finished.passcode, finished.token]).status_code == 400  # not an object
+        too_big = {"passcode": finished.passcode, "token": "x" * cfg.max_message_bytes}  # read with a limit
+        assert client.post(ROUTE, json=too_big).status_code == 413
         # The seat's secret is never part of an address (addresses are logged): asking by address is refused.
         response = client.get(ROUTE, params={"passcode": finished.passcode, "token": finished.token})
         assert response.status_code == 405 and response.headers["allow"] == "POST"
@@ -202,7 +220,6 @@ def test_replay_is_compressed_for_a_browser_that_takes_it(cfg, finished, answer)
     assert packed.headers["content-type"] == plain.headers["content-type"] == "application/json"
     assert packed.json() == plain.json() == answer
     assert int(packed.headers["content-length"]) < int(plain.headers["content-length"])
-    assert gzip.decompress(gzip.compress(plain.content)) == plain.content  # what the route does, both ways
 
 
 # ---- what a replay holds ----
@@ -223,7 +240,13 @@ def test_replay_steps_are_the_records_answers(finished):
     and its events are the ones that answer logged."""
     made = replay_steps(finished.record, finished.scenario_text, GUEST_SEAT)
     assert made["you"] == GUEST_SEAT
-    room_game = hub_module.GameRoom.from_record(finished.record, finished.scenario_text).game
+    room = hub_module.GameRoom.from_record(finished.record, finished.scenario_text)
+    room_game = room.game
+    # the battle log: each seat's steps tell the very lines that seat's live table told, step for step
+    for seat in (HOST_SEAT, GUEST_SEAT):
+        steps = replay_steps(finished.record, finished.scenario_text, seat)["steps"]
+        assert [line for step in steps for line in step["log"]] == room.view(seat)["log"]
+        assert steps[0]["log"] and any(step["log"] for step in steps[1:])
     assert [e for step in made["steps"] for e in step["scene"]["events"]] == game_scene(room_game, ALL, table=True)["events"]
     whole = game_scene(room_game, ALL, table=True)
     assert {**made["steps"][-1]["scene"], "events": None} == {**whole, "events": None}
@@ -255,19 +278,102 @@ def test_replay_is_built_off_the_event_loop_and_outside_the_lock(cfg, finished, 
             hub = Hub(cfg, Store(finished.folder / "data"), pool)
             await hub.start()
             entry = hub._entries[finished.passcode]
-            real = hub_module.replay_steps
+            real = hub_module.replays
 
-            def watched(*args: Any) -> dict[str, Any]:
+            def watched(*args: Any) -> list[dict[str, Any]]:
                 seen["thread"] = threading.current_thread().name
                 seen["locked"] = entry.lock.locked()
                 return real(*args)
 
-            monkeypatch.setattr(hub_module, "replay_steps", watched)
+            monkeypatch.setattr(hub_module, "replays", watched)
             body = await hub.replay(finished.passcode, finished.token)
-            assert isinstance(body, bytes) and len(json.loads(body)["steps"]) == len(finished.record.answers) + 1
+            assert isinstance(body, bytes)
+            assert len(json.loads(gzip.decompress(body))["steps"]) == len(finished.record.answers) + 1
 
     asyncio.run(go())
     assert seen["thread"].startswith("replay-test") and seen["locked"] is False
+
+
+def counted_builds(monkeypatch) -> list[str]:
+    """Each build of a replay, from now on, as the passcode-free note "built" (the builder is the hub's)."""
+    builds: list[str] = []
+    real = hub_module.replays
+
+    def counted(*args: Any) -> list[dict[str, Any]]:
+        builds.append("built")
+        return real(*args)
+
+    monkeypatch.setattr(hub_module, "replays", counted)
+    return builds
+
+
+def test_a_replay_is_built_once_for_every_seat_and_ask_and_kept_a_while(cfg, finished, monkeypatch):
+    builds = counted_builds(monkeypatch)
+    room = hub_module.GameRoom.from_record(finished.record, finished.scenario_text)
+
+    async def go() -> None:
+        clock = Clock()
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(cfg, Store(finished.folder / "data"), pool, clock=clock)
+            await hub.start()
+            asks = [hub.replay(finished.passcode, finished.token) for _ in range(3)]
+            texts = await asyncio.gather(*asks)  # at the same time: they wait for the one build
+            assert builds == ["built"] and len(set(texts)) == 1
+            made = json.loads(gzip.decompress(texts[0]))
+            assert made["you"] == HOST_SEAT
+            assert [line for step in made["steps"] for line in step["log"]] == room.view(HOST_SEAT)["log"]
+            clock.now += cfg.replay_cache_seconds - 1
+            assert await hub.replay(finished.passcode, finished.token) == texts[0]
+            assert builds == ["built"]
+            clock.now += 1  # kept for replay_cache_seconds after it was first asked for, then built again
+            assert await hub.replay(finished.passcode, finished.token) == texts[0]
+            assert builds == ["built", "built"]
+
+    asyncio.run(go())
+
+
+def test_only_so_many_replays_are_kept(cfg, tmp_path, monkeypatch):
+    small = dataclasses.replace(cfg, replay_cache_games=1)
+    builds = counted_builds(monkeypatch)
+
+    async def go() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(small, Store(tmp_path / "data"), pool, rng=random.Random(ANSWERS_BEFORE_ASKING))
+            await hub.start()
+            games = []
+            for _ in range(2):  # two finished games on one server
+                passcode, token, _ = await person_and_bot(hub, cfg)
+                await person_plays(hub, passcode, token)
+                games.append((passcode, token))
+            for passcode, token in (games[0], games[0], games[1], games[0]):
+                await hub.replay(passcode, token)
+            assert len(builds) == 3 and list(hub._replays) == [games[0][0]]
+
+    asyncio.run(go())
+
+
+def test_a_replay_that_failed_to_build_is_tried_again(cfg, finished, monkeypatch, caplog):
+    real = hub_module.replays
+    faults = [ValueError("the rules changed")]
+
+    def once_broken(*args: Any) -> list[dict[str, Any]]:
+        if faults:
+            raise faults.pop()
+        return real(*args)
+
+    monkeypatch.setattr(hub_module, "replays", once_broken)
+
+    async def go() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(cfg, Store(finished.folder / "data"), pool)
+            await hub.start()
+            with pytest.raises(HubError, match=REPLAY_GONE):
+                await hub.replay(finished.passcode, finished.token)
+            assert finished.passcode not in hub._replays
+            assert json.loads(gzip.decompress(await hub.replay(finished.passcode, finished.token)))["steps"]
+
+    asyncio.run(go())
+    assert finished.token not in caplog.text
 
 
 def test_replay_of_a_game_that_can_no_longer_be_replayed_says_so(cfg, tmp_path):
@@ -286,9 +392,11 @@ def test_replay_is_gone_after_a_rematch(cfg, tmp_path):
             hub = Hub(cfg, Store(tmp_path / "data"), pool)
             await hub.start()
             client = await connected(hub, played.passcode, played.token)
-            assert json.loads(await hub.replay(played.passcode, played.token))["steps"]
+            assert json.loads(gzip.decompress(await hub.replay(played.passcode, played.token)))["steps"]
+            assert played.passcode in hub._replays
             await hub.handle(played.passcode, played.token, {"type": "rematch"})
             assert client.last("lobby")["lobby"]["stage"] == Stage.FLEETS
+            assert played.passcode not in hub._replays  # the kept replay went with the game
             with pytest.raises(HubError) as refused:
                 await hub.replay(played.passcode, played.token)
             assert str(refused.value) == REPLAY_NOT_OVER

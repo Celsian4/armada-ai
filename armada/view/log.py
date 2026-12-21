@@ -9,9 +9,17 @@ nothing its reader could not have seen on the table, and it is the same whenever
 again (a room loaded from its record tells the same log).
 
 One step is one answer or one chance outcome. What several rules change within a step is told together, in
-this order: the attack (declared, dice, accuracy, defense tokens, the damage total); ships (activated, commands
-and command tokens, speed, moves, shields, damage cards discarded); the damage dealt and the engine's own events
-of the step; pass tokens and scores; then the round and the phase that began. Lines carry the round and phase
+this order: the attack (declared, dice, accuracy, defense tokens, the damage total); defense tokens that changed
+otherwise (readied, or spent in the step that ended an attack); ships (activated, commands and command tokens,
+speed, moves, shields, damage cards discarded); the damage dealt and the engine's own events of the step; the end
+of an attack with what it did; pass tokens and scores; then the round and the phase that began.
+
+The step that ends an attack (the engine drops the attack once its damage is suffered) is told from what is on
+the table after it: a token of the defender that went from ready to exhausted or exhausted to discarded in that
+step was spent in it (``defense_token_spent``), and ``attack_ended`` closes every attack with the damage its
+defender suffered from it, shields and damage cards together. That damage may be suffered over more than one
+step (a deal can wait for a reshuffle of the deck), so ``changes`` is given the damage told so far for the attack
+in progress, and ``attack_damage`` works out the new figure from a step's lines. Lines carry the round and phase
 the step began in, except ``round_started`` and ``phase_started``, which carry the new ones. Phases a step
 passes through without a decision (the squadron and status phases of a round) get no line; the phase the game
 ends in (``over``) gets none either.
@@ -22,6 +30,7 @@ A line is ``{"kind", "round", "phase", ...}`` with the fields ``ENTRY_FIELDS`` l
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any
@@ -33,10 +42,13 @@ from armada.engine.observation import Observation, ShipView, observe
 from armada.engine.records import _encode
 from armada.engine.steps import Decision
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, FACEDOWN, FACEUP, AttackState
+from armada.rules.flow.attack import SPENT
 from armada.rules.flow.activation import DIAL_REVEALED, DISCARD_COMMAND_TOKEN, EndActivation
 from armada.rules.flow.command_phase import DIAL_SET
 from armada.rules.flow.damage import SHIP_DESTROYED
 from armada.rules.flow.end import OVER
+
+log = logging.getLogger(__name__)
 
 # The engine's events as lines: the names of an event's data, in order. A redacted event has fewer items, so
 # what its reader may not see (the command of the opponent's dial, a face-down card's name) is simply not there.
@@ -71,6 +83,10 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "shields_moved": (("ship", "from_zone", "to_zone", "amount"), ()),
     "hull_damaged": (("ship", "amount", "attack"), ("zone",)),  # amount: damage cards; zone: of an attack
     "damage_card_discarded": (("ship", "face"), ("card",)),  # repaired; card: the name of a face-up one
+    "defense_token_changed": (("ship", "token_index", "token_type", "state", "was"), ()),  # not spent: readied, ...
+    # every attack ends with one: damage is what its defender suffered from it (shields and damage cards);
+    # destroyed: the defender is destroyed
+    "attack_ended": (("attacker", "attacking_zone", "defender", "defending_zone", "damage", "destroyed"), ()),
     "pass_token_spent": (("player",), ()),
     "score_changed": (("player", "score", "was"), ()),
     DIAL_SET: (("ship",), ("command",)),
@@ -85,37 +101,80 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 class PublicLog:
     """The log of a game for each of its players, kept by whoever applies the game's steps.
 
-    Make it once the game is at its first ask, and call ``advance`` after every answer and chance outcome.
+    Make it once the game is at its first ask, and call ``advance`` after every answer and chance outcome. Each
+    step costs the same however long the game has run: only that step's two observations are compared, and
+    ``entries`` hands out the lines from a given index on.
+
+    A fault while telling a step is logged (the game's position only, nothing a player holds) and the step's
+    lines for that player are left out: the log goes on from the next step, and the game is not held up by it.
     """
 
     def __init__(self, game: Game) -> None:
         self._ctx = game.ctx
         self._last = [observe(game, p.index) for p in game.state.players]
         self._entries = [changes(self._ctx, None, obs) for obs in self._last]
+        self._suffered = [0 for _ in self._last]  # damage told so far for the attack in progress, per player
 
-    def advance(self, game: Game) -> None:
-        """Note what the step just taken changed, for each player from that player's own observations."""
+    def advance(self, game: Game) -> list[list[dict[str, Any]]]:
+        """Note what the step just taken changed, for each player from that player's own observations. Returns
+        each player's new lines."""
+        added: list[list[dict[str, Any]]] = []
         for player, before in enumerate(self._last):
-            after = observe(game, player)
-            self._entries[player].extend(changes(self._ctx, before, after))
-            self._last[player] = after
+            lines: list[dict[str, Any]] = []
+            try:
+                after = observe(game, player)
+                self._last[player] = after
+                lines = changes(self._ctx, before, after, self._suffered[player])
+                self._suffered[player] = attack_damage(lines, self._suffered[player])
+            except Exception:
+                log.exception("the battle log could not tell a step for player %s (round %s, phase %s)",
+                              player, game.state.round, game.state.phase)
+                lines = []
+            self._entries[player].extend(lines)
+            added.append(lines)
+        return added
 
-    def entries(self, player: int) -> list[dict[str, Any]]:
-        """The whole log as ``player`` may read it, oldest first."""
-        return list(self._entries[player])
+    def entries(self, player: int, start: int = 0) -> list[dict[str, Any]]:
+        """The log as ``player`` may read it, oldest first, from line ``start`` on (all of it by default)."""
+        return self._entries[player][start:]
+
+    def length(self, player: int) -> int:
+        """How many lines ``player``'s log has."""
+        return len(self._entries[player])
 
 
-def changes(ctx: EngineContext, before: Observation | None, after: Observation) -> list[dict[str, Any]]:
+def changes(ctx: EngineContext, before: Observation | None, after: Observation,
+            suffered: int = 0) -> list[dict[str, Any]]:
     """The lines of one step, from what one player saw before it and sees after it; the opening lines of a game
-    when there is no ``before``."""
+    when there is no ``before``. ``suffered`` is the damage told so far for the attack in progress before the
+    step (see ``attack_damage``)."""
     if before is None:
         return [_stamped(after, line) for line in _begun(None, after)]
-    lines = [*_attack_lines(before, after), *_ship_lines(before, after)]
+    ended = _ended_attack(before, after)
+    lines = [*_attack_lines(before, after), *_defense_token_lines(before, after, ended), *_ship_lines(before, after)]
     new_events = after.events[len(before.events):]
     lines += _hull_lines(new_events, _attack_of(after) or _attack_of(before))
     lines += [_event_line(e) for e in new_events]
+    if ended is not None:
+        defender = next(v for v in after.ships if v.uid == ended.defender)
+        lines.append({"kind": "attack_ended", "attacker": ended.attacker, "attacking_zone": ended.attacking_zone,
+                      "defender": ended.defender, "defending_zone": ended.defending_zone,
+                      "damage": attack_damage(lines, suffered), "destroyed": defender.destroyed})
     lines += _player_lines(before, after)
     return [_stamped(before, line) for line in lines] + [_stamped(after, line) for line in _begun(before, after)]
+
+
+def attack_damage(lines: Iterable[dict[str, Any]], suffered: int = 0) -> int:
+    """The damage told for the attack in progress after ``lines`` (one step's), when ``suffered`` had been told
+    before them: an attack's shields lost and damage cards add to it, a new attack and the end of one start it
+    again from 0."""
+    for line in lines:
+        kind = line["kind"]
+        if kind in ("attack_declared", "attack_ended"):
+            suffered = 0
+        elif kind in ("shields_lost", "hull_damaged") and line["attack"]:
+            suffered += line["amount"]
+    return suffered
 
 
 # ---- parts ----
@@ -135,6 +194,17 @@ def _begun(before: Observation | None, after: Observation) -> list[dict[str, Any
 
 def _attack_of(obs: Observation) -> AttackState | None:
     return dict(obs.bindings).get(ATTACK)  # type: ignore[return-value]
+
+
+def _ended_attack(before: Observation, after: Observation) -> AttackState | None:
+    """The attack the step ended, as it last stood: the one before the step when it is gone after it (or another
+    has begun), or the one still bound when the game ended in the middle of it."""
+    was, now = _attack_of(before), _attack_of(after)
+    if now is not None and after.phase == OVER:
+        return now
+    if was is not None and (now is None or not _same_attack(was, now)):
+        return was
+    return None
 
 
 def _same_attack(a: AttackState, b: AttackState) -> bool:
@@ -175,6 +245,32 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
     if a.damage is not None and a.damage != old_damage:
         out.append({"kind": "damage_totaled", "attacker": a.attacker, "defender": a.defender, "damage": a.damage,
                     **({} if old_damage is None else {"was": old_damage})})
+    return out
+
+
+def _defense_token_lines(before: Observation, after: Observation,
+                         ended: AttackState | None) -> list[dict[str, Any]]:
+    """Defense tokens whose state changed in the step and that ``_attack_lines`` has not told as spent. In the
+    step that ended an attack (``ended``), a token of its defender that went the way spending takes it was spent
+    then; any other change is ``defense_token_changed``."""
+    told: set[tuple[int, int]] = set()
+    now, was = _attack_of(after), _attack_of(before)
+    if now is not None:
+        start = len(was.spent_tokens) if was is not None and _same_attack(was, now) else 0
+        told = {(now.defender, i) for i in now.spent_tokens[start:]}
+    out: list[dict[str, Any]] = []
+    for old_ship, ship in zip(before.ships, after.ships):
+        if ship.destroyed:
+            continue
+        for i, ((kind, old), (_, state)) in enumerate(zip(old_ship.tokens, ship.tokens)):
+            if old == state or (ship.uid, i) in told:
+                continue
+            if ended is not None and ended.defender == ship.uid and SPENT.get(old) == state:
+                out.append({"kind": "defense_token_spent", "ship": ship.uid, "token_index": i, "token_type": kind,
+                            "state": state})
+            else:
+                out.append({"kind": "defense_token_changed", "ship": ship.uid, "token_index": i,
+                            "token_type": kind, "state": state, "was": old})
     return out
 
 

@@ -135,3 +135,101 @@ def test_changes_is_a_function_of_two_observations():
     assert [e["kind"] for e in opening] == ["round_started", "phase_started"]
     assert all((e["round"], e["phase"]) == (first.round, first.phase) for e in opening)
     assert changes(s.ctx, first, first) == []
+
+
+def played_steps(seed: int):
+    """A whole game between random bots, step by step: (session, log, steps), each step
+    ``(attack before, attack after, defender's damage so far, the lines player 0 got for it)``."""
+    s = Session.new(RS, SCEN, seed, ("random", "random"), load_display_config())
+    s.game.current()
+    log = PublicLog(s.game)
+    steps = []
+
+    def taken(uid: int) -> int:  # shields lost and damage cards, as the table shows them
+        ship = s.game.state.ships[uid]
+        card = s.ctx.cards[ship.card_id]
+        return sum(card.shields.values()) - sum(ship.shields.values()) + len(ship.faceup) + len(ship.facedown)
+
+    while s.game.current() is not None:
+        was = s.game.state.bindings.get(ATTACK)
+        if not s.advance():
+            break
+        lines = log.advance(s.game)[0]
+        now = s.game.state.bindings.get(ATTACK)
+        steps.append((was, now, {ship.uid: taken(ship.uid) for ship in s.game.state.ships}, lines))
+    return s, log, steps
+
+
+def test_every_attack_ends_in_the_log_with_the_damage_it_did():
+    destroyed = damaged = 0
+    for seed in SEEDS:
+        s, log, steps = played_steps(seed)
+        for player in PLAYERS:
+            kinds = [e["kind"] for e in log.entries(player) if e["kind"] in ("attack_declared", "attack_ended")]
+            assert kinds and kinds == ["attack_declared", "attack_ended"] * (len(kinds) // 2), seed
+        at_declared = 0  # the defender's damage when the attack in progress was declared
+        for i, (was, now, taken, lines) in enumerate(steps):
+            if now is not None and was is None:
+                at_declared = steps[i - 1][2][now.defender]
+            if was is None or now is not None:
+                continue
+            # the step that ended an attack: it is told in that step's own lines
+            ended = [e for e in lines if e["kind"] == "attack_ended"]
+            assert len(ended) == 1, lines
+            e = ended[0]
+            assert (e["attacker"], e["attacking_zone"], e["defender"], e["defending_zone"]) == (
+                was.attacker, was.attacking_zone, was.defender, was.defending_zone)
+            assert e["destroyed"] == s.game.state.ships[was.defender].destroyed or not e["destroyed"]
+            if e["destroyed"]:  # its cards have left the table: the damage is at least what it had left
+                destroyed += 1
+                assert e["damage"] > 0
+            else:
+                assert e["damage"] == taken[was.defender] - at_declared
+                damaged += e["damage"] > 0
+            # what else the step did to the defender is told in it too, before the attack ends
+            told = [x for x in lines if x["kind"] in ("shields_lost", "hull_damaged", "defense_token_spent")]
+            assert all(x["ship"] == was.defender and lines.index(x) < lines.index(e) for x in told)
+    assert damaged and destroyed  # both came up in these games
+
+
+def test_every_change_of_a_defense_token_is_told():
+    readied = 0
+    for seed in SEEDS:
+        s, log, _ = played_steps(seed)
+        for player in PLAYERS:
+            last: dict[tuple[int, int], str] = {}
+            for e in log.entries(player):
+                if e["kind"] in ("defense_token_spent", "defense_token_changed"):
+                    last[e["ship"], e["token_index"]] = e["state"]
+                    readied += e["kind"] == "defense_token_changed" and e["state"] == "ready"
+            for ship in s.game.state.ships:
+                if ship.destroyed:
+                    continue
+                for i, (_, state) in enumerate(ship.tokens):
+                    assert last.get((ship.uid, i), "ready") == state, (seed, ship.uid, i)
+    assert readied
+
+
+def test_a_fault_while_telling_a_step_leaves_the_log_going(monkeypatch, caplog):
+    import armada.view.log as log_module
+
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    s.game.current()
+    log = PublicLog(s.game)
+    opening = log.entries(0)
+    real = log_module.changes
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a fault")
+
+    monkeypatch.setattr(log_module, "changes", broken)
+    s.advance()
+    with caplog.at_level("ERROR", logger=log_module.__name__):
+        added = log.advance(s.game)
+    assert added == [[], []] and log.entries(0) == opening
+    assert caplog.records and "a fault" in caplog.text
+    monkeypatch.setattr(log_module, "changes", real)
+    while not log.length(0) > len(opening):
+        s.advance()
+        log.advance(s.game)
+    assert log.entries(0, len(opening)) == log.entries(0)[len(opening):]

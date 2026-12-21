@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_samplers re-exported)
-    ATTACK, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, set_attack,
+    ATTACK, FACEDOWN, FACEUP, AttackState, Bindings, DealCards, RollDie, attack_state, dice_samplers, set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
 from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
@@ -198,8 +198,8 @@ def _max_shields(ctx: EngineContext, ship: ShipState) -> Mapping[str, int]:
 
 
 def _card_options(ship: ShipState) -> tuple[Option, ...]:
-    return (tuple(Option(("faceup", i, c), c) for i, c in enumerate(ship.faceup))
-            + tuple(Option(("facedown", i), "face-down card") for i in range(len(ship.facedown))))
+    return (tuple(Option((FACEUP, i, c), c) for i, c in enumerate(ship.faceup))
+            + tuple(Option((FACEDOWN, i), "face-down card") for i in range(len(ship.facedown))))
 
 
 def _zones(zones: tuple[str, ...]) -> tuple[Option, ...]:
@@ -219,26 +219,29 @@ def _colors_in_pool(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option
 
 # What ``choose`` can choose (``registry.CHOICES``): (g, ctx, env) -> options in canonical order, with the
 # context names each reads, so the compiler can check a choose where it is written.
-registry.choice("attack_die", frozenset({"pool"}))(_attack_dice)
-registry.choice("color_in_pool", frozenset({"pool"}))(_colors_in_pool)
+# The names a ``choose`` is written with, which are also the prompt of the decision it asks.
+ATTACK_DIE, COLOR_IN_POOL, DAMAGE_CARD, JOINT = "attack_die", "color_in_pool", "damage_card", "joint"
+HULL_ZONE, ADJACENT_HULL_ZONE = "hull_zone", "adjacent_hull_zone"
+registry.choice(ATTACK_DIE, frozenset({"pool"}))(_attack_dice)
+registry.choice(COLOR_IN_POOL, frozenset({"pool"}))(_colors_in_pool)
 
 
-@registry.choice("hull_zone")
+@registry.choice(HULL_ZONE)
 def _hull_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     return _zones(ctx.ruleset.rules.hull_zones)
 
 
-@registry.choice("adjacent_hull_zone", frozenset({"defending_zone"}))
+@registry.choice(ADJACENT_HULL_ZONE, frozenset({"defending_zone"}))
 def _adjacent_zones(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     return _zones(_adjacent(ctx.ruleset.rules.hull_zones, env["defending_zone"]))
 
 
-@registry.choice("damage_card", frozenset({registry.SUBJECT}))
+@registry.choice(DAMAGE_CARD, frozenset({registry.SUBJECT}))
 def _damage_cards(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     return _card_options(_subject(g, env))
 
 
-@registry.choice("joint", frozenset({registry.SUBJECT}))
+@registry.choice(JOINT, frozenset({registry.SUBJECT}))
 def _joints(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option, ...]:
     return tuple(Option(i, f"joint {i + 1}") for i in range(_subject(g, env).speed))
 

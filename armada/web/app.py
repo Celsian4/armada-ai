@@ -9,19 +9,23 @@ Routes::
     POST /api/join       {passcode, name} -> {passcode, token}
     POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
                          players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
-                         the body, never in the address, which proxies log
+                         the body, never in the address, which proxies log. It counts against the address's
+                         limit of passcode attempts, like joining
     WS   /ws?passcode=&token=    the hub's messages as JSON text (see ``armada.web.hub``)
     GET  anything else   a file of the built front end, or its ``index.html`` for the page's own addresses
 
 A refused request is answered with ``{"error": sentence}``: 400 for a request the hub refuses or that is not a
 JSON object (also a replay asked for before the game is over), 404 for an unknown passcode, a token with no seat
-in that game or an unknown ``/api`` address, 405 (with ``Allow``) for an ``/api`` address asked
-the wrong way, 413 for a body over ``max_message_bytes``, 429 for too many attempts to join a game or to make one.
+in that game or an unknown ``/api`` address (a replay says the same sentence for an unknown passcode and for a
+token with no seat), 405 (with ``Allow``) for an ``/api`` address asked the wrong way, 413 for a body over
+``max_message_bytes``, 429 for too many attempts to join a game, ask for a replay or make one.
 
 The socket. Its ``Origin`` is checked before it is accepted: it must be ``public_origin`` when that is set,
 otherwise an address of this machine (or absent: a program, not a browser). A socket for an unknown passcode or
-token is accepted and then closed with ``WS_NO_SEAT``, so the page can tell that from a lost connection; one
-whose state the server fails to build is closed with ``WS_SERVER_FAULT``. The hub
+token is accepted and then closed with ``WS_NO_SEAT``, so the page can tell that from a lost connection, and
+counts against the address's limit of passcode attempts; from an address over that limit a socket is accepted
+and closed with ``WS_TOO_MANY_ATTEMPTS`` before anything is looked up. One whose state the server fails to build
+is closed with ``WS_SERVER_FAULT``. The hub
 sends while it holds the lobby's lock, so sending never waits for a browser: each connection has a queue of
 ``ws_send_queue`` messages and a task that writes them out. A browser that falls a whole queue behind is closed
 with ``WS_TOO_SLOW``; when it connects again it gets the current state. Text that is not JSON goes to the hub
@@ -80,6 +84,7 @@ BOT_THREAD_PREFIX = "armada-bot"
 
 # WebSocket close codes. 4401 is the website's own (the private range): no such game, or no seat in it.
 WS_NO_SEAT = 4401
+WS_TOO_MANY_ATTEMPTS = 4429  # the website's own as well: too many passcode attempts from this address
 WS_WRONG_ORIGIN = status.WS_1008_POLICY_VIOLATION
 WS_MESSAGE_TOO_BIG = status.WS_1009_MESSAGE_TOO_BIG
 WS_SERVER_FAULT = status.WS_1011_INTERNAL_ERROR
@@ -337,16 +342,18 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         return JSONResponse(seat)
 
     async def replay(request: Request) -> Response:
-        """A finished game step by step. The hub builds the answer's text off the event loop; it is megabytes
-        of numbers, so it is compressed (off the loop as well) for a browser that takes that."""
+        """A finished game step by step. The hub builds the answer's text off the event loop, compressed (it is
+        megabytes of numbers); for a browser that does not take gzip it is unpacked, off the loop as well."""
         body = await _json_object(request, cfg)
         if not {PASSCODE_PARAM, TOKEN_PARAM} <= set(body):
             raise _Refused(status.HTTP_400_BAD_REQUEST, PASSCODE_AND_TOKEN)
-        text = await request.app.state.hub.replay(body[PASSCODE_PARAM], body[TOKEN_PARAM])
+        text = await request.app.state.hub.replay(body[PASSCODE_PARAM], body[TOKEN_PARAM],
+                                                  _client_address(request, cfg))
         headers = {"Vary": "Accept-Encoding", "Cache-Control": "no-store"}
         if _takes_gzip(request):
-            text = await anyio.to_thread.run_sync(gzip.compress, text)
             headers["Content-Encoding"] = GZIP
+        else:
+            text = await anyio.to_thread.run_sync(gzip.decompress, text)
         return Response(text, media_type="application/json", headers=headers)
 
     async def page(request: Request) -> Response:
@@ -381,9 +388,12 @@ def make_app(cfg: WebConfig, store_root: Path | None = None, static_dir: Path | 
         await websocket.accept()
         outbox = _Outbox(cfg.ws_send_queue)
         try:
-            connection = await hub.connect(passcode, token, outbox.send)
+            connection = await hub.connect(passcode, token, outbox.send, _client_address(websocket, cfg))
         except NotFound:
             await _close(websocket, WS_NO_SEAT)
+            return
+        except RateLimited:
+            await _close(websocket, WS_TOO_MANY_ATTEMPTS)
             return
         except Exception:  # the state could not be built; the hub has kept nothing of this connection
             log.exception("game %s: a player's socket could not be connected", passcode)

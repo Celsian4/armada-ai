@@ -18,26 +18,34 @@ from typing import Any
 from armada.engine.game import EngineContext
 from armada.engine.records import _encode
 from armada.engine.steps import Decision
-from armada.rules.blocks import BLOCK_CHOICE, CHANGE_SPEED, REDIRECT_AMOUNT, SPEND_POINTS
+from armada.rules.attack import FACEDOWN, FACEUP
+from armada.rules.blocks import (
+    ADJACENT_HULL_ZONE, ATTACK_DIE, BLOCK_CHOICE, CHANGE_SPEED, CHOOSE_NONE, COLOR_IN_POOL, HULL_ZONE, JOINT,
+    REDIRECT_AMOUNT, SPEND_POINTS,
+)
 from armada.rules.flow.activation import DIAL_OR_TOKEN, DISCARD_COMMAND_TOKEN, USE_COMMAND
-from armada.rules.flow.attack import CRITICAL_EFFECT
+from armada.rules.flow.attack import CRITICAL_EFFECT, DEFENDING_ZONE, NO_MORE, RANGES
 from armada.rules.flow.command_phase import SET_DIAL
-from armada.rules.windows import USE_EFFECT
+from armada.rules.flow.maneuver import NO_YAW, OBSTACLE
+from armada.rules.flow.ship_phase import PASS
+from armada.rules.registry import COURSE_OPTION, DIE_OPTION, JOINT_OPTION, SHIP_OPTION, TOKEN_OPTION, ZONE_OPTION
+from armada.rules.windows import DONE, USE_EFFECT
 
 VALUE = "value"  # the kind of a payload with no meaning known here
+RANGE = "range"  # the attack range of a defending hull zone offered, beside its ``zone``
 
-# The fields of a tagged payload ``(tag, *values)``, by its tag: the kind is the tag.
+# The fields of a tagged payload ``(tag, *values)``, by its tag: the kind is the tag. The tags are the engine's.
 _TAGGED: dict[str, tuple[str, ...]] = {
-    "ship": ("ship",),  # a ship's uid
-    "zone": ("zone",),  # a hull zone
-    "token": ("token_index",),  # an index into the defender's ``tokens``
-    "die": ("color",),  # a die of that color, not yet rolled (removed from an obstructed attack)
-    "joint": ("joint",),  # a joint of the maneuver tool, counted from 0
-    "course": ("clicks", "side"),  # the clicks of each joint (positive turns left) and the tool's side
-    "obstacle": ("obstacle",),  # an index into the scene's ``obstacles``
-    "faceup": ("card_index", "card"),  # the ship's face-up damage card at that index, and its name
-    "facedown": ("card_index",),  # the ship's face-down damage card at that index
-    "pass": (), "none": (), "done": (),
+    SHIP_OPTION: ("ship",),  # a ship's uid
+    ZONE_OPTION: ("zone",),  # a hull zone
+    TOKEN_OPTION: ("token_index",),  # an index into the defender's ``tokens``
+    DIE_OPTION: ("color",),  # a die of that color, not yet rolled (removed from an obstructed attack)
+    JOINT_OPTION: ("joint",),  # a joint of the maneuver tool, counted from 0
+    COURSE_OPTION: ("clicks", "side"),  # the clicks of each joint (positive turns left) and the tool's side
+    OBSTACLE: ("obstacle",),  # an index into the scene's ``obstacles``
+    FACEUP: ("card_index", "card"),  # the ship's face-up damage card at that index, and its name
+    FACEDOWN: ("card_index",),  # the ship's face-down damage card at that index
+    **{declining[0]: () for declining in (PASS, NO_MORE, NO_YAW, CHOOSE_NONE, DONE)},  # "pass", "none", "done"
 }
 # The one field of a bare payload, by the kind of the decision that offers it: the kind is the field's name.
 _BARE: dict[str, str] = {
@@ -48,10 +56,10 @@ _BARE: dict[str, str] = {
 }
 # A bare payload of a ``block_choice``, by what is chosen (the decision's prompt): (kind, field).
 _CHOSEN: dict[str, tuple[str, str]] = {
-    "attack_die": ("pool_die", "die_index"),  # an index into the attack's ``pool``
-    "color_in_pool": ("color", "color"),
-    "hull_zone": ("zone", "zone"), "adjacent_hull_zone": ("zone", "zone"),
-    "joint": ("joint", "joint"),
+    ATTACK_DIE: ("pool_die", "die_index"),  # an index into the attack's ``pool``
+    COLOR_IN_POOL: ("color", "color"),
+    HULL_ZONE: ("zone", "zone"), ADJACENT_HULL_ZONE: ("zone", "zone"),
+    JOINT: ("joint", "joint"),
 }
 ITEM, ENTRY = "item", "entry"
 # Every kind ``option_fields`` gives, with the fields that come with it.
@@ -61,6 +69,8 @@ FIELDS_BY_KIND: dict[str, tuple[str, ...]] = {
     ENTRY: ("entry", "key"),  # a rules entry offered at a moment: its id and the object it belongs to
     VALUE: (),
 }
+# The fields a kind has only where they apply: ``range`` for the hull zones of a ``defending_zone`` decision.
+OPTIONAL_FIELDS: dict[str, tuple[str, ...]] = {ZONE_OPTION: (RANGE,)}
 
 
 def option_fields(ctx: EngineContext, decision: Decision, payload: Hashable) -> dict[str, Any]:
@@ -84,7 +94,12 @@ def _tuple_fields(decision: Decision, payload: tuple) -> dict[str, Any] | None:
     names = _TAGGED.get(tag)
     if names is None or len(names) != len(values):
         return None
-    return {"kind": tag, **{name: list(v) if isinstance(v, tuple) else v for name, v in zip(names, values)}}
+    out = {"kind": tag, **{name: list(v) if isinstance(v, tuple) else v for name, v in zip(names, values)}}
+    if decision.kind == DEFENDING_ZONE and tag == ZONE_OPTION:
+        ranges = dict(dict(decision.context).get(RANGES, ()))  # type: ignore[arg-type]
+        if values[0] in ranges:
+            out[RANGE] = ranges[values[0]]
+    return out
 
 
 def _bare_fields(ctx: EngineContext, decision: Decision, payload: Hashable) -> dict[str, Any] | None:
@@ -97,7 +112,7 @@ def _bare_fields(ctx: EngineContext, decision: Decision, payload: Hashable) -> d
     if chosen is not None:
         return {"kind": chosen[0], chosen[1]: payload}
     if payload in ctx.ruleset.rules.hull_zones:  # the shield blocks offer hull zones under prompts of their own
-        return {"kind": "zone", "zone": payload}
+        return {"kind": ZONE_OPTION, "zone": payload}
     return None
 
 

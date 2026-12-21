@@ -85,11 +85,27 @@ def test_view_shape():
     for player in (0, 1):
         v = r.view(player)
         assert v["scene"] == game_scene(r.game, player, table=True)
-        assert set(v) == {"scene", "log", "answered", "seats", "you"}
+        assert set(v) == {"scene", "log", "log_from", "answered", "seats", "you"}
+        assert v["log_from"] == 0 and v["log"]
         assert v["answered"] == len(r.game.state.history)
         assert v["seats"] == [HUMAN, BOT] and v["you"] == player
         assert "thinking" not in v
         json.dumps(v)
+
+
+def test_view_sends_the_log_from_a_line_on():
+    r = room((BOT, BOT))
+    whole = r.view(0)["log"]
+    while len(r.view(0)["log"]) == len(whole):
+        r.bot_move()
+    longer = r.view(0)["log"]
+    for start in (0, 1, len(whole), len(longer)):
+        v = r.view(0, log_from=start)
+        assert v["log_from"] == start and v["log"] == longer[start:]
+        assert {**v, "log": None, "log_from": None} == {**r.view(0), "log": None, "log_from": None}
+    for wrong in (len(longer) + 1, -1, None, True, "1", 1.5):  # not a line of this log: all of it
+        v = r.view(0, log_from=wrong)
+        assert v["log_from"] == 0 and v["log"] == longer
 
 
 @pytest.mark.parametrize("player", [2, -1, None, True, "0", 1.0])

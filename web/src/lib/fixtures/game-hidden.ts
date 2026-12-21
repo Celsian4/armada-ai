@@ -668,6 +668,7 @@ const fixture: ServerMessageOf<'game'> = {
       {"kind": "round_started", "round": 1, "phase": "command"},
       {"kind": "phase_started", "round": 1, "phase": "command"}
     ],
+    "log_from": 0,
     "answered": 0,
     "seats": ["human", "human"],
     "you": 0

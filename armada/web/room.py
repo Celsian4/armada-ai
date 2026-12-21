@@ -37,10 +37,10 @@ from collections.abc import Hashable, Sequence
 from typing import Any
 
 from armada.engine.game import Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
-from armada.rules.compiler import CompiledRuleset, load_ruleset
+from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
@@ -105,10 +105,7 @@ class GameRoom:
         ``scenario_text`` is the scenario kept beside the record. ValueError when the ruleset has changed since
         the record was made, when the record has no seats or when its answers do not fit the game.
         """
-        compiled = load_ruleset(record.ruleset_ref or record.ruleset_id)
-        if compiled.raw.content_hash != record.ruleset_hash:
-            raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
-                             f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
+        compiled = record_ruleset(record)
         if record.seats is None:
             raise ValueError("the record does not say who played")
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
@@ -158,18 +155,22 @@ class GameRoom:
         """The number of answers so far; it names the pending decision."""
         return len(self._game.state.history)
 
-    def view(self, player: int) -> dict[str, Any]:
+    def view(self, player: int, log_from: int = 0) -> dict[str, Any]:
         """What ``player`` may see, as plain JSON: nothing in it is hidden from them.
 
         ``scene`` is ``game_scene`` for the player with everything the game table reads (``table``), the last
-        course answered as its trace; ``log`` is what has happened, as the player may know it, oldest first;
-        ``course`` (the limits of the maneuver tool) is there only while the pending course decision is this
-        player's.
+        course answered as its trace; ``log`` is what has happened, as the player may know it, oldest first, from
+        line ``log_from`` of the whole log on, and ``log_from`` says which line that is: the lines a reader has
+        not had yet, so that a view costs the same late in a game as early. A ``log_from`` that is not a line of
+        this game's log (it is past its end) gives the whole log, from 0. ``course`` (the limits of the maneuver
+        tool) is there only while the pending course decision is this player's.
         """
         self._check_player(player)
+        if not _is_int(log_from) or not 0 <= log_from <= self._log.length(player):
+            log_from = 0
         out: dict[str, Any] = {
             "scene": game_scene(self._game, player, self._last_course, table=True),
-            "log": self._log.entries(player),
+            "log": self._log.entries(player, log_from), "log_from": log_from,
             "answered": self.answered, "seats": list(self._seats), "you": player,
         }
         if self._course_pending_for(player):

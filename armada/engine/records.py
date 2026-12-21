@@ -12,7 +12,7 @@ hashable, so a list never occurs in one); the round trip is exact.
 from __future__ import annotations
 
 import json
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from typing import Any
 from armada import __version__
 from armada.engine.game import Game
 from armada.engine.setup import new_game
-from armada.engine.steps import Chance
+from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
 from armada.scenarios.scenario import Scenario, load_scenario
@@ -84,6 +84,40 @@ def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed:
                       compiled.raw.ref or None, None if seats is None else tuple(seats))
 
 
+def record_ruleset(record: GameRecord, ruleset: CompiledRuleset | str | Path | None = None) -> CompiledRuleset:
+    """The ruleset ``record`` was played under: loaded from the record's ref (its id for older records) unless
+    ``ruleset`` (compiled, an id or a folder) is given. ValueError when its hash is not the record's: the rules
+    have changed since the record was made, so its answers may no longer fit."""
+    if isinstance(ruleset, CompiledRuleset):
+        compiled = ruleset
+    else:
+        compiled = load_ruleset(ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id)
+    if compiled.raw.content_hash != record.ruleset_hash:
+        raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
+                         f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
+    return compiled
+
+
+def apply_answers(game: Game, answers: Sequence[Hashable], *,
+                  partial: bool = False) -> Iterator[tuple[Decision | Chance, Hashable]]:
+    """Feed a record's ``answers`` to ``game`` one at a time, each as the decision's answer or the chance's
+    outcome; after each is applied, yield what was asked and the answer. ValueError when the game is over with
+    answers left, or (unless ``partial``) when the answers end before the game does. The one loop every replay of
+    a record goes through."""
+    for i, answer in enumerate(answers):
+        pending = game.current()
+        if pending is None:
+            raise ValueError(f"the game is over with {len(answers) - i} answers left in the record")
+        if isinstance(pending, Chance):
+            game.resolve_chance(answer)
+        else:
+            game.apply(answer)  # refuses an answer that was not offered with ValueError
+        yield pending, answer
+    game.current()  # runs the game on to its next question (or its end) after the last answer
+    if not partial and not game.is_over():
+        raise ValueError("the record ends before the game does")
+
+
 def replay(record: GameRecord, scenario: Scenario | None = None,
            ruleset: CompiledRuleset | str | Path | None = None, *, partial: bool = False) -> Game:
     """The finished game of ``record``, or with ``partial`` the game as far as the record goes.
@@ -93,31 +127,12 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
     The ruleset is loaded from the record's ref (its id for older records) unless ``ruleset`` (compiled, an id
     or a folder) is given, such as for a ruleset folder that has moved; either way its hash must match.
     """
-    if isinstance(ruleset, CompiledRuleset):
-        compiled = ruleset
-    else:
-        compiled = load_ruleset(ruleset if ruleset is not None else record.ruleset_ref or record.ruleset_id)
-    if compiled.raw.content_hash != record.ruleset_hash:
-        raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
-                         f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
+    compiled = record_ruleset(record, ruleset)
     if scenario is None:
         if record.scenario == INLINE_SCENARIO:
             raise ValueError("the record is of an inline scenario: pass it to replay")
         scenario = load_scenario(record.scenario)
     game = new_game(compiled, scenario, record.seed, auto_single=False)
-    answers = iter(record.answers)
-    while (pending := game.current()) is not None:
-        try:
-            answer = next(answers)
-        except StopIteration:
-            if partial:
-                return game
-            raise ValueError("the record ends before the game does") from None
-        if isinstance(pending, Chance):
-            game.resolve_chance(answer)
-        else:
-            game.apply(answer)
-    leftover = sum(1 for _ in answers)
-    if leftover:
-        raise ValueError(f"the game is over with {leftover} answers left in the record")
+    for _ in apply_answers(game, record.answers, partial=partial):
+        pass
     return game

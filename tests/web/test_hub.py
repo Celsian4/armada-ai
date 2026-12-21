@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import random
 import threading
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
@@ -72,11 +73,21 @@ class Client:
     told: list[str] = []  # every ``error`` and ``ended`` text any client was sent in the test that is running
 
     def __init__(self) -> None:
-        self.messages: list[dict] = []
+        self.messages: list[dict] = []  # as the page holds them: a ``game`` view with the whole log so far
+        self.sent: list[dict] = []  # as they came: a ``game`` view with the log lines that were new
         self.connection: int | None = None
+        self.log: list[dict] = []
 
     async def send(self, message: dict) -> None:
-        self.messages.append(json.loads(json.dumps(message)))
+        message = json.loads(json.dumps(message))
+        self.sent.append(message)
+        if message["type"] == "game":  # the page keeps the log: a view brings the lines it has not had
+            view = message["view"]
+            start = view["log_from"]
+            assert start in (0, len(self.log)), (start, len(self.log))  # never a gap, never a line twice
+            self.log = self.log[:start] + view["log"]
+            message = {**message, "view": {**view, "log": list(self.log), "log_from": 0}}
+        self.messages.append(message)
         if message["type"] in ("error", "ended"):
             Client.told.append(message["message"])
 
@@ -88,6 +99,7 @@ class Client:
 
     def clear(self) -> None:
         self.messages.clear()
+        self.sent.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -265,6 +277,39 @@ def test_join_rate_limited(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
+def test_passcode_attempts_are_one_limit_for_joining_replays_and_sockets(cfg, tmp_path, pool):
+    """Guessing a passcode by asking for a replay or opening a socket counts like joining: one limit per address.
+    A socket that finds its seat does not count; once the limit is reached, every socket from there is refused."""
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        made = await hub.create(settings(cfg), "Carter")
+        passcode, token = made["passcode"], made["token"]
+        wrong = "".join(reversed(passcode))
+        attempts = cfg.join_attempts_per_minute
+        assert attempts >= 3
+        for _ in range(attempts):  # a socket that finds its seat is no attempt
+            await hub.connect(passcode, token, Client().send, "guesser")
+        with pytest.raises(NotFound):
+            await hub.join(wrong, "Sam", "guesser")
+        with pytest.raises(NotFound):
+            await hub.replay(wrong, token, "guesser")
+        for _ in range(attempts - 3):
+            with pytest.raises(NotFound):
+                await hub.connect(wrong, token, Client().send, "guesser")
+        with pytest.raises(NotFound):  # the last attempt: refused as not found, and counted
+            await hub.connect(passcode, "not-a-token", Client().send, "guesser")
+        for refused in (hub.join(passcode, "Sam", "guesser"), hub.replay(passcode, token, "guesser"),
+                        hub.connect(passcode, token, Client().send, "guesser")):
+            with pytest.raises(RateLimited, match=TOO_MANY_ATTEMPTS):
+                await refused
+        await hub.connect(passcode, token, Client().send, "someone else")  # limits are per address
+        clock.now += SECONDS_PER_MINUTE
+        await hub.connect(passcode, token, Client().send, "guesser")
+
+    asyncio.run(go())
+
+
 def test_create_rate_limited(cfg, tmp_path, pool):
     async def go():
         clock = Clock()
@@ -404,6 +449,67 @@ def test_messages_are_per_player(cfg, tmp_path, pool):
             for seat, client in enumerate(clients):
                 assert client.messages[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(seat)))}
             assert clients[0].last("game") != clients[1].last("game")
+
+    asyncio.run(go())
+
+
+def test_a_game_message_brings_only_the_log_lines_not_yet_sent(cfg, tmp_path, pool):
+    """Each ``game`` message after a connection's first holds only the lines that connection has not had: the
+    message does not grow with the game. A new connection, and the first view of a new game, start from 0."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await person_plays(hub, passcode, token)
+        room = hub.room(passcode)
+        whole = room.view(HOST_SEAT)["log"]
+        games = [m["view"] for m in client.sent if m["type"] == "game"]
+        assert games[0]["log_from"] == 0
+        sent = 0
+        for view in games:
+            assert view["log_from"] == sent  # the page's ``Client`` holds the rest of this to account
+            sent += len(view["log"])
+        assert sent == len(whole) and client.last("game")["view"]["log"] == whole
+        assert max(len(view["log"]) for view in games[1:]) < len(whole) // 2
+        late = await connected(hub, passcode, token)
+        assert late.sent[-1]["type"] in ("game", "summary")
+        first = next(m["view"] for m in late.sent if m["type"] == "game")
+        assert first["log_from"] == 0 and first["log"] == whole
+        # a rematch's game is another log: its first view starts again from 0
+        await hub.handle(passcode, token, {"type": "rematch"})
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        assert hub.room(passcode) is not room
+        assert client.sent[-1]["type"] == "game" and client.sent[-1]["view"]["log_from"] == 0
+
+    asyncio.run(go())
+
+
+def test_a_fault_in_the_battle_log_does_not_stop_the_game_message(cfg, tmp_path, pool, monkeypatch, caplog):
+    """The log is told after the step is applied: a fault there is logged on the server (no seat's secret in it)
+    and the players get the game with the log as far as it could be told."""
+    import armada.view.log as log_module
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_playing(hub, cfg)
+        room = hub.room(passcode)
+        told = [client.last("game")["view"]["log"] for client in clients]
+        answered = room.answered
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("the log broke")
+
+        monkeypatch.setattr(log_module, "changes", broken)
+        decider = room.waiting_on
+        with caplog.at_level(logging.ERROR, logger=log_module.__name__):
+            await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": answered})
+        for client, lines in zip(clients, told):
+            assert client.messages[-1]["type"] == "game", client.messages[-1]
+            view = client.messages[-1]["view"]
+            assert view["answered"] > answered and view["log"] == lines
+        assert "the log broke" in caplog.text
+        assert not [token for token in tokens if token in caplog.text]
 
     asyncio.run(go())
 
@@ -707,10 +813,10 @@ def test_nothing_touches_the_room_while_a_bot_thinks(cfg, tmp_path, monkeypatch)
         bot_move(room)
         thinking.clear()
 
-    def watched_view(room: GameRoom, player: int) -> dict:
+    def watched_view(room: GameRoom, player: int, **kw) -> dict:
         if thinking.is_set():
             seen_while_thinking.append("view")
-        return view(room, player)
+        return view(room, player, **kw)
 
     async def go(pool):
         hub = new_hub(cfg, tmp_path, pool)
@@ -1164,7 +1270,7 @@ def test_connection_whose_state_cannot_be_built_is_not_registered(cfg, tmp_path,
         room = hub.room(passcode)
         view = GameRoom.view
 
-        def broken(room: GameRoom, player: int) -> dict:
+        def broken(room: GameRoom, player: int, **kw) -> dict:
             raise RuntimeError("the view broke")
 
         monkeypatch.setattr(GameRoom, "view", broken)
@@ -1187,10 +1293,10 @@ def test_one_seats_failing_view_does_not_stop_the_others(cfg, tmp_path, pool, mo
         room = hub.room(passcode)
         view = GameRoom.view
         for broken_seat in PLAYERS:  # whichever is sent to first
-            def broken(room: GameRoom, player: int) -> dict:
+            def broken(room: GameRoom, player: int, **kw) -> dict:
                 if player == broken_seat:
                     raise RuntimeError("the view broke")
-                return view(room, player)
+                return view(room, player, **kw)
 
             monkeypatch.setattr(GameRoom, "view", broken)
             for client in clients:

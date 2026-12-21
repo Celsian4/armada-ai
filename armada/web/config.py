@@ -32,8 +32,10 @@ class WebConfig:
     passcode_alphabet: str
     name_max_chars: int
     fleet_max_cards: int  # a longer fleet list is refused outright
-    join_attempts_per_minute: int  # per visitor's address
+    join_attempts_per_minute: int  # passcode attempts per visitor's address: joins, replays, refused sockets
     create_attempts_per_minute: int  # lobbies one address may make
+    replay_cache_games: int  # finished games whose replay is kept built
+    replay_cache_seconds: int  # how long a built replay is kept
     bot_workers: int
     points_presets: tuple[int, ...]
     points_min: int
@@ -52,7 +54,8 @@ class WebConfig:
 
 
 _WHOLE_NUMBERS = ("port", "finished_games_kept", "passcode_length", "name_max_chars", "fleet_max_cards",
-                  "join_attempts_per_minute", "create_attempts_per_minute", "bot_workers", "points_min", "points_max",
+                  "join_attempts_per_minute", "create_attempts_per_minute", "replay_cache_games",
+                  "replay_cache_seconds", "bot_workers", "points_min", "points_max",
                   "custom_area_min_in", "custom_area_max_in",
                   "max_message_bytes", "ws_send_queue", "default_points")
 _NAMES = ("host", "data_dir", "default_ruleset", "default_play_area", "default_bot")  # text that may not be empty
