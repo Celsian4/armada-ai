@@ -10,7 +10,12 @@
 # (logger "http.log.error", written when the website does not answer, e.g. during a restart) are switched off
 # too: each of them names the whole address, token included. The website keeps its own log, with tokens
 # struck out: journalctl -u {service_name}
+#
+# Caddy's admin API is off ("admin off"): it would take a new configuration from any program on this machine,
+# with no password, and could be told to send the site's traffic, seat tokens and all, somewhere else. Without
+# it "systemctl reload caddy" fails: after changing this file, "systemctl restart caddy" (install.sh does).
 {
+	admin off
 	log {
 		exclude http.log.error
 	}

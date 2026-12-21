@@ -115,8 +115,12 @@ SHIMS = {
         """),
     "runuser": textwrap.dedent("""\
         #!/bin/bash
+        given=("$@")
         while [ "$1" != "--" ]; do shift; done
         shift
+        if [ "$1" = kill ]; then  # the deploy's kill(-1) as the build user: as root it would end everything
+            exec {runuser} "${{given[@]}}"
+        fi
         base={base}
         if [[ "$*" == *"-m pytest"* ]]; then
             if [ -d "$base/game-during-build" ]; then
@@ -233,7 +237,8 @@ class Server:
         for name, text in shims.items():
             shim = self.bin / name
             shim.write_text(text.format(id=shutil.which("id"), install=shutil.which("install"), base=self.base,
-                                        lingering=LINGERING) if name in SHIMS else text, encoding="utf-8")
+                                        runuser=shutil.which("runuser"), lingering=LINGERING)
+                            if name in SHIMS else text, encoding="utf-8")
             shim.chmod(0o755)
         if self.real_users:  # as install.sh makes them
             shutil.chown(self.build_home, self.users.build, self.users.build)
@@ -517,7 +522,13 @@ PROBE = textwrap.dedent('''\
     def test_deploy_probe_what_the_build_can_reach():
         import json, os
         from pathlib import Path
+        import socket
         seen = {{"uid": os.getuid(), "init": Path("/proc/1/comm").read_text().strip(), "commands": []}}
+        try:  # a service on this machine's loopback, as the live site, Caddy or sshd are
+            socket.create_connection(("127.0.0.1", {host_port}), timeout=2).close()
+            seen["host_service"] = "reached"
+        except OSError:
+            seen["host_service"] = "unreachable"
         for name, folder in (("data", {data!r}), ("config", {config!r})):
             try:
                 os.listdir(folder)
@@ -554,7 +565,9 @@ def test_a_real_build_user_cannot_reach_the_site_and_nothing_of_it_outlives_the_
     probe = server.base / "probe"
     probe.mkdir()
     probe.chmod(0o777)  # where the build user's probe and process report
+    host_service = socket.create_server(("127.0.0.1", 0))
     server.commit(QUICK_TESTS, PROBE.format(data=str(server.data), config=str(server.config),
+                                            host_port=host_service.getsockname()[1],
                                             out=str(probe / "seen.json")), append=True)
     outside = subprocess.Popen(["setpriv", f"--reuid={users.build}", f"--regid={users.build}", "--init-groups",
                                 "bash", "-c", OUTSIDE_SCRIPT, OUTSIDE, str(server.install / "releases"), str(probe)],
@@ -572,6 +585,7 @@ def test_a_real_build_user_cannot_reach_the_site_and_nothing_of_it_outlives_the_
         assert seen["data"] == "refused" and seen["config"] == "refused"
         assert seen["init"] != Path("/proc/1/comm").read_text().strip()
         assert not any(OUTSIDE in command for command in seen["commands"])
+        assert seen["host_service"] == "unreachable"  # the tests run with no network but their own loopback
         assert (server.build_home / ".npm").is_dir() and (server.build_home / ".cache" / "pip").is_dir()
         assert server.build_home.stat().st_uid == users.uid(users.build)
 
@@ -589,5 +603,6 @@ def test_a_real_build_user_cannot_reach_the_site_and_nothing_of_it_outlives_the_
         assert Path(f"/proc/{int((server.base / 'server.pid').read_text())}").stat().st_uid == users.uid(users.service)
         assert [p.name for p in (server.install / "releases").iterdir() if p.name.startswith(".")] == []
     finally:
+        host_service.close()
         outside.kill()
         outside.wait()

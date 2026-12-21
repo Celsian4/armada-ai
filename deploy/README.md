@@ -186,6 +186,7 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
 | Saved lobbies and games (back this up) | `/var/lib/armada-web` |
 | The code: one folder per version, `current` is the live one | `/opt/armada-web` |
 | The build's caches (pip, npm; safe to delete) | `/opt/armada-web/build-home` |
+| What keeps both users off SSH (written by the install script) | `/etc/ssh/sshd_config.d/armada-web.conf` |
 | Caddy's settings (written by the install script) | `/etc/caddy/Caddyfile` |
 | The service (written by the install script) | `/etc/systemd/system/armada-web.service` |
 
@@ -196,12 +197,23 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
 - `deploy.sh` downloads and asks, then hands over to the new version's own copy of itself to build, test,
   switch, check and tidy, so a fix to deploying arrives with the deploy that carries it.
 - Two users, made by `install.sh` (names in the site file): `service_user` runs the website, `build_user`
-  builds and tests new versions. Neither can log in. The build (pip, npm, the tests) runs code from the
+  builds and tests new versions. Neither can log in: no password, a `nologin` shell, a login home neither can
+  write (`account_home`, by default `/nonexistent`, so neither can leave itself an SSH key in `~/.ssh`; a
+  nologin shell does not stop `ssh -N` with port forwarding), and both named in `DenyUsers` in a file of
+  sshd's drop-in folder (`sshd_dropin`, written only when `sshd_config` reads that folder, as on Debian 11+
+  and Ubuntu 22.04+, checked with `sshd -t` before sshd reloads; otherwise the line to add is shown). An
+  account already there under either name is taken only if it is a system account (uid up to `SYS_UID_MAX` of
+  `/etc/login.defs`, else the site file's `system_uid_max`) with a `nologin` or `false` shell. An older setup's
+  users are moved to `account_home` (`usermod`, after stopping the website and ending the user's processes,
+  an SSH session opened earlier included; the deploy at the end of `install.sh` starts the website again). The build (pip, npm, the tests) runs code from the
   internet, so it must not be able to reach the live site: as another user it cannot trace or signal the
   website's process (not even where `kernel.yama.ptrace_scope` is 0, as on Debian), cannot open the data
   folder (the website's alone, 0700) or the settings folder, and owns no file of the website's. The website's
-  user never owns or writes a release. The build needs nothing of the website's: its own home
-  (`build-home`, for pip's and npm's caches), the release folder it builds and the programs everyone may run.
+  user never owns or writes a release. The build needs nothing of the website's: a folder of its own
+  (`build-home`, for pip's and npm's caches, given as `HOME` to its commands only), the release folder it
+  builds and the programs everyone may run. The tests (and the settings check after them) also run in a
+  network namespace of their own with only their own loopback up (`unshare --net`), so code of the build's
+  reaches no service of this machine's; pip and npm need the network, so their steps keep it.
   The build user may not use cron (`install.sh` adds it to `cron_deny`) or at (added to `at_deny` when that
   file is there; with neither `at.allow` nor `at.deny` only root may use at, and making `at.deny` would open
   it to every other user, so nothing is written then; run `install.sh` again after installing `at`). If an
@@ -214,7 +226,8 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   own processes in `/proc`, and when it ends every process it started ends with it.
 - Taking the release back after the build, in this order: it is moved (one rename) into a fresh folder of
   root's, mode 0700, inside the releases folder, so from then on no process can reach it by its path; every
-  process of the build user is killed (`pkill -KILL`, by real and effective user, until `ps` shows none: one
+  process of the build user is killed (`kill -KILL -1` run as that user, which reaches all of them at once so
+  none can fork away, then `pkill -KILL` by real and effective user, until `ps` shows none: one
   started outside the deploy, or one holding a file of the release open, would otherwise outlive the checks);
   then a release with a hard link is refused (one to a file outside could be another user's, which the chown
   would take; `find` cannot tell that from two names inside the release, and a build makes none); then owner
@@ -234,7 +247,13 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   whose target has other rules. The automatic return after a failed health check asks nothing.
 - The website runs as its own user with no login, may write only the data folder, and listens on this machine
   only; Caddy is the one door from outside. Caddy keeps no request log, because the address of the game's
-  live connection carries the player's seat token (see the comment in `Caddyfile.in`).
+  live connection carries the player's seat token (see the comment in `Caddyfile.in`). Caddy's admin API is
+  off (`admin off`): it listens on this machine with no password, and any program there (a build's included)
+  could give Caddy a new configuration and send the site's traffic, tokens and all, elsewhere. (A unix socket
+  only root could reach would do too, but its folder and mode would have to be kept right outside Caddy's own
+  package; nothing here needs the API.) So `systemctl reload caddy` (which
+  goes through that API) does not work: after a change to the Caddy file, `systemctl restart caddy`, as
+  `install.sh` does (open games reconnect).
 - Tests: `pytest tests/deploy`. The full run of `deploy.sh` against a pretend server (builds real releases,
   needs the network, about two minutes): `ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py`.
   It runs as root and makes two throw-away users with `useradd`. The script has no test switch: the long

@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import os
 import re
+import grp
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -87,8 +89,10 @@ def test_build_steps_end_with_their_processes_and_read_nothing_root_trusts_from_
     outlives it, and it sees only its own processes in /proc); the packaged web.toml is read from root's
     repository, not from the folder the build could change."""
     text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
-    runuser = [line for line in text.splitlines() if "runuser " in line and not line.lstrip().startswith("#")]
-    assert runuser and all("unshare --pid --fork --kill-child --mount-proc -- runuser" in line
+    stop = _function("deploy.sh", "stop_build_processes")  # the one runuser that must see every process
+    runuser = [line for line in text.splitlines() if "runuser " in line and not line.lstrip().startswith("#")
+               and line not in stop]
+    assert runuser and all(re.search(r"unshare (--net )?--pid --fork --kill-child --mount-proc -- .*runuser -u", line)
                            for line in runuser), runuser
     assert 'git_repo show "$new:$packaged_web_config"' in text
     assert '"$release/$packaged_web_config"' not in text
@@ -115,6 +119,35 @@ def test_the_release_is_taken_back_out_of_reach_with_no_build_process_left():
     assert steps == sorted(steps), function
     stop = _function("deploy.sh", "stop_build_processes")
     assert 'pkill -KILL -u "$build_user"' in stop and 'pkill -KILL -U "$build_user"' in stop and "ps " in stop
+    # kill(-1) as the build user reaches all its processes at once, so none can fork away from the kill.
+    assert stop.index('runuser -u "$build_user" -- kill -KILL -1') < stop.index("pkill -KILL")
+
+
+def test_the_tests_of_a_build_have_no_network():
+    """The website's tests (and the settings check after them) run code of the build's in a network namespace
+    of their own: only their own loopback is up, so they cannot reach any service of this machine's."""
+    offline = _function("deploy.sh", "as_offline")
+    assert "unshare --net --pid --fork --kill-child --mount-proc" in offline and "ip link set lo up" in offline
+    build = _function("deploy.sh", "build_and_switch")
+    tests = [line for line in build.splitlines() if "-m pytest" in line or "ARMADA_WEB_DATA" in line]
+    assert len(tests) == 2 and all(line.lstrip().startswith("offline_in_release ") for line in tests), tests
+    assert not re.search(r"offline_in_release .*(pip|npm)", build)  # these download
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("ip") is None, reason="makes a network namespace: needs root")
+def test_offline_commands_reach_only_their_own_loopback():
+    with socket.socket() as host_service:  # a service of this machine's, on its loopback
+        host_service.bind(("127.0.0.1", 0))
+        host_service.listen()
+        port = host_service.getsockname()[1]
+        probe = ("import socket, sys\n"
+                 "own = socket.create_server(('127.0.0.1', 0)); socket.create_connection(own.getsockname())\n"
+                 "try:\n    socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=2)\n"
+                 "except OSError:\n    print('refused')\n")
+        script = f'{_function("deploy.sh", "as_user")}{_function("deploy.sh", "as_offline")}' \
+                 f'as_offline nobody python3 -I -c "$1" "$2"\n'
+        done = subprocess.run(["bash", "-c", script, "as_offline", probe, str(port)], capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout == "refused\n", done.stdout + done.stderr
 
 
 def test_a_build_that_stops_early_is_cleaned_up():
@@ -153,6 +186,8 @@ def test_without_setfacl_a_release_with_an_acl_is_refused(tmp_path):
     ("cron", None, "daemon\n", None, "daemon\nbuilder\n"),
     ("cron", None, "daemon\nbuilder\n", None, "daemon\nbuilder\n"),  # run again: nothing changes
     ("at", "carter\nbuilder\n", "daemon\n", "carter\n", "daemon\n"),  # an allow list wins: taken off it
+    ("cron", None, "daemon", None, "daemon\nbuilder\n"),  # a last line without its line break keeps its name
+    ("cron", "carter\n", "daemon\n", "carter\n", "daemon\n"),  # allowed list without the user: nothing changes
 ])
 def test_the_build_user_may_not_leave_jobs_behind(tmp_path, kind, allow, deny, allow_after, deny_after):
     deny_file, allow_file = tmp_path / f"{kind}.deny", tmp_path / f"{kind}.allow"
@@ -167,9 +202,62 @@ def test_the_build_user_may_not_leave_jobs_behind(tmp_path, kind, allow, deny, a
         assert (path.read_text(encoding="utf-8") if path.exists() else None) == text, path.name
 
 
+@pytest.mark.skipif(os.geteuid() != 0, reason="gives the allow list to another owner: needs root")
+def test_taking_the_build_user_off_an_allow_list_keeps_its_owner_and_mode(tmp_path):
+    allow = tmp_path / "cron.allow"
+    allow.write_text("carter\nbuilder\n", encoding="utf-8")
+    os.chown(allow, 0, grp.getgrnam("nogroup" if _has_group("nogroup") else "nobody").gr_gid)
+    allow.chmod(0o640)
+    before = allow.stat()
+    script = f'{_function("install.sh", "deny_jobs")}deny_jobs builder "$1" true\n'
+    done = subprocess.run(["bash", "-c", script, "deny_jobs", str(tmp_path / "cron.deny")], capture_output=True,
+                          text=True)
+    assert done.returncode == 0, done.stderr
+    after = allow.stat()
+    assert allow.read_text(encoding="utf-8") == "carter\n"
+    assert (after.st_uid, after.st_gid, after.st_mode) == (before.st_uid, before.st_gid, before.st_mode)
+
+
+def _has_group(name: str) -> bool:
+    try:
+        grp.getgrnam(name)
+    except KeyError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(("uid", "shell", "login_defs", "taken"), [
+    (995, "/usr/sbin/nologin", None, True),  # a system account (SYS_UID_MAX not said: the usual limit)
+    (995, "/bin/false", "SYS_UID_MAX 999\n", True),
+    (1000, "/usr/sbin/nologin", None, False),  # somebody's own account
+    (995, "/bin/bash", None, False),  # one that can log in
+    (995, "/usr/sbin/nologin", "SYS_UID_MAX\t900\n", False),  # above this system's limit
+    (0, "/usr/sbin/nologin", None, False),  # root by another name
+])
+def test_an_account_already_there_is_taken_only_if_it_is_a_system_account(tmp_path, uid, shell, login_defs, taken):
+    defs = tmp_path / "login.defs"
+    if login_defs is not None:
+        defs.write_text(login_defs, encoding="utf-8")
+    stubs = f'id() {{ echo {uid}; }}\ngetent() {{ echo "builder:x:{uid}:{uid}::/nonexistent:{shell}"; }}\n'
+    script = (f'fail() {{ echo "$*" >&2; exit 1; }}\nlogin_defs="$1"\nsystem_uid_max=999\n{stubs}'
+              f'{_function("install.sh", "check_system_account")}check_system_account builder\n')
+    done = subprocess.run(["bash", "-c", script, "check", str(defs)], capture_output=True, text=True)
+    assert (done.returncode == 0) == taken, done.stderr
+    if not taken:
+        assert "builder" in done.stderr
+
+
 def test_install_makes_a_build_user_apart_from_the_website_user():
     text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
-    assert re.search(r'useradd .*"\$build_user"', text) and re.search(r'useradd .*"\$service_user"', text)
+    # One loop makes both; neither account's home is a folder it can write (no ~/.ssh/authorized_keys of its
+    # own), and older setups are moved over. The build's caches are its HOME only while it builds.
+    assert text.count('for user in "$service_user" "$build_user"; do') == 2
+    useradd = [line for line in text.splitlines() if line.lstrip().startswith("useradd ")]
+    assert len(useradd) == 1 and '--home-dir "$account_home" --no-create-home' in useradd[0]
+    assert useradd[0].rstrip().endswith('"$user"')
+    assert 'usermod --home "$account_home" "$user"' in text
+    assert re.search(r'check_system_account "\$user"\n\s+say "User \$user is already there', text)
+    assert 'deny_ssh "$build_user" "$service_user"' in text
     assert 'install -d -m 0700 -o "$build_user" -g "$build_user" "$build_home"' in text
     assert 'deny_jobs "$build_user" "$cron_deny" true' in text
     assert 'deny_jobs "$build_user" "$at_deny" false' in text
@@ -185,6 +273,70 @@ def test_an_unknown_version_counts_as_a_change_of_the_rules(old, new, differ):
     script = f'git_repo() {{ return 0; }}\nrules_paths=(armada/rules)\n{function}rules_differ "$1" "$2"\n'
     done = subprocess.run(["bash", "-c", script, "rules_differ", old, new])
     assert (done.returncode == 0) == differ
+
+
+def test_caddy_is_restarted_not_reloaded():
+    """Caddy's admin API is off (Caddyfile.in), and "systemctl reload caddy" needs it."""
+    text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert "systemctl restart caddy" in text and "reload caddy" not in text
+
+
+SSHD_CONFIG = """Include {dropins}/*.conf
+HostKey {key}
+PidFile none
+UsePAM yes
+"""
+
+
+def _sshd_setup(tmp_path: Path, include: bool) -> tuple[Path, Path]:
+    dropins = tmp_path / "sshd_config.d"
+    dropins.mkdir()
+    key = tmp_path / "host_key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    config = tmp_path / "sshd_config"
+    text = SSHD_CONFIG.format(dropins=dropins, key=key)
+    config.write_text(text if include else text.split("\n", 1)[1], encoding="utf-8")
+    return config, dropins / "armada-web.conf"
+
+
+def _deny_ssh(config: Path, dropin: Path, tmp_path: Path) -> subprocess.CompletedProcess:
+    log = tmp_path / "systemctl.log"
+    script = (f'say() {{ printf "%s\\n" "$*"; }}\nfail() {{ echo "$*" >&2; exit 1; }}\n'
+              f'systemctl() {{ echo "$*" >>{log}; }}\n'
+              f'sshd_config="$1"\nsshd_dropin="$2"\nsshd_service=ssh\n'
+              f'{_function("install.sh", "deny_ssh")}deny_ssh builder website\n')
+    return subprocess.run(["bash", "-c", script, "deny_ssh", str(config), str(dropin)], capture_output=True,
+                          text=True)
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("sshd") is None or not Path("/run/sshd").is_dir(),
+                    reason="checks a real sshd configuration: needs root and an SSH server")
+def test_neither_account_may_log_in_over_ssh(tmp_path):
+    config, dropin = _sshd_setup(tmp_path, include=True)
+    done = _deny_ssh(config, dropin, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    effective = subprocess.run(["sshd", "-T", "-f", str(config)], capture_output=True, text=True).stdout
+    assert {"denyusers builder", "denyusers website"} <= set(effective.splitlines())
+    assert (tmp_path / "systemctl.log").read_text(encoding="utf-8") == "try-reload-or-restart ssh\n"
+    assert _deny_ssh(config, dropin, tmp_path).returncode == 0  # again: nothing to change, no second reload
+    assert (tmp_path / "systemctl.log").read_text(encoding="utf-8") == "try-reload-or-restart ssh\n"
+    assert [path.name for path in dropin.parent.iterdir()] == [dropin.name]
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("sshd") is None or not Path("/run/sshd").is_dir(),
+                    reason="checks a real sshd configuration: needs root and an SSH server")
+def test_an_sshd_that_does_not_read_the_dropin_folder_is_left_alone(tmp_path):
+    config, dropin = _sshd_setup(tmp_path, include=False)
+    before = config.read_text(encoding="utf-8")
+    done = _deny_ssh(config, dropin, tmp_path)
+    assert done.returncode == 0 and "DenyUsers builder website" in done.stdout, done.stdout + done.stderr
+    assert not dropin.exists() and config.read_text(encoding="utf-8") == before
+    assert not (tmp_path / "systemctl.log").exists()
+
+
+def test_without_an_ssh_server_nothing_is_written(tmp_path):
+    done = _deny_ssh(tmp_path / "no-sshd_config", tmp_path / "armada-web.conf", tmp_path)
+    assert done.returncode == 0 and not (tmp_path / "armada-web.conf").exists(), done.stderr
 
 
 def test_site_file_is_not_committed():

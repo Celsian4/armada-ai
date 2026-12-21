@@ -36,11 +36,12 @@ WEB_TABLE = "web"  # the site file's table of website settings
 REQUIRED = ("subdomain", "repo_url", "branch")  # a site file must say these itself
 NOT_THE_EXAMPLES = ("subdomain", "repo_url")  # and these must differ from the example's
 PATH_KEYS = ("install_dir", "data_dir", "config_dir", "deploy_command", "caddyfile", "systemd_dir", "keyring_dir",
-             "apt_sources_dir", "cron_deny", "at_deny")
+             "apt_sources_dir", "cron_deny", "at_deny", "account_home", "login_defs", "sshd_config", "sshd_dropin")
 DENY_KEYS = ("cron_deny", "at_deny")  # each beside its .allow file (install.sh reads both)
 DENY_SUFFIX = ".deny"
+DROPIN_SUFFIX = ".conf"  # sshd's own settings read only the files of its drop-in folder named so
 OWN_FOLDERS = ("install_dir", "data_dir", "config_dir")  # each a folder of its own, none inside another
-NAME_KEYS = ("service_user", "build_user", "service_name")
+NAME_KEYS = ("service_user", "build_user", "service_name", "sshd_service")
 SUPERUSER = "root"
 VERSION_KEYS = ("python_min", "node_min")
 HOME_ROOTS = ("/home", "/root", "/run/user")  # the service is shut out of these (ProtectHome in the unit)
@@ -133,6 +134,13 @@ def _check(site: dict[str, Any]) -> None:
     for key in DENY_KEYS:
         if not site[key].endswith(DENY_SUFFIX):
             raise ValueError(f"{key} must be a file whose name ends in {DENY_SUFFIX}, got {site[key]!r}")
+    if not site["sshd_dropin"].endswith(DROPIN_SUFFIX):
+        raise ValueError(f"sshd_dropin must be a file whose name ends in {DROPIN_SUFFIX}, got {site['sshd_dropin']!r}")
+    home = PurePosixPath(site["account_home"])
+    for key in OWN_FOLDERS:
+        if home.is_relative_to(PurePosixPath(site[key])):
+            raise ValueError(f"account_home must not be in {key} ({site[key]}): the users must not be able to "
+                             f"write their home, got {site['account_home']!r}")
     for key in VERSION_KEYS:
         if not _VERSION.fullmatch(site[key]):
             raise ValueError(f"{key} must be a version number like 3.12, got {site[key]!r}")

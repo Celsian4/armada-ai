@@ -12,7 +12,8 @@
 #   2. installs the system packages, stops if another web server uses the public ports, then installs
 #      Node.js (from NodeSource, when the server's is missing or too old to build the pages);
 #   3. makes the website's user and its folders (the data folder is for that user alone), and a separate
-#      user that builds new versions, with no login and no cron or at jobs;
+#      user that builds new versions; neither has a home it can write or may log in over SSH, and the build
+#      user may have no cron or at jobs;
 #   4. makes a deploy key (it never leaves this server), shows its public half and where to add it in GitHub
 #      as a read-only key, and waits until GitHub accepts it;
 #   5. downloads the repository;
@@ -66,10 +67,17 @@ service_user="$(cfg service_user)"
 build_user="$(cfg build_user)"
 cron_deny="$(cfg cron_deny)"
 at_deny="$(cfg at_deny)"
+account_home="$(cfg account_home)"
+login_defs="$(cfg login_defs)"
+system_uid_max="$(cfg system_uid_max)"
+sshd_config="$(cfg sshd_config)"
+sshd_dropin="$(cfg sshd_dropin)"
+sshd_service="$(cfg sshd_service)"
 service_name="$(cfg service_name)"
 install_dir="$(cfg install_dir)"
 releases_dir="$(cfg releases_dir)"
 build_home="$(cfg build_home)"
+build_stop_seconds="$(cfg build_stop_seconds)"
 data_dir="$(cfg data_dir)"
 config_dir="$(cfg config_dir)"
 site_file="$(cfg site_file)"
@@ -95,14 +103,70 @@ deny_jobs() {
     if [ -f "$allow" ]; then
         if grep -qxF "$user" "$allow"; then
             grep -vxF "$user" "$allow" >"$allow.new" || true
+            chown --reference="$allow" "$allow.new"
             chmod --reference="$allow" "$allow.new"
             mv "$allow.new" "$allow"
         fi
     elif [ -f "$deny" ] || $open_without_lists; then
         if ! { [ -f "$deny" ] && grep -qxF "$user" "$deny"; }; then
+            # A last line without its line break would otherwise run into the name added after it.
+            if [ -s "$deny" ] && [ -n "$(tail -c 1 "$deny")" ]; then
+                printf '\n' >>"$deny"
+            fi
             printf '%s\n' "$user" >>"$deny"
         fi
     fi
+}
+
+# Take an account that is already there under one of our names only if it is a system account that cannot log
+# in (an earlier install.sh made it so); anything else is somebody's own account, which must not become ours.
+check_system_account() {
+    local user="$1" uid shell limit
+    uid="$(id -u "$user")"
+    shell="$(getent passwd "$user" | cut -d: -f7)"
+    limit="$(awk '$1 == "SYS_UID_MAX" { print $2 }' "$login_defs" 2>/dev/null | tail -n 1)"
+    [[ "$limit" =~ ^[0-9]+$ ]] || limit="$system_uid_max"
+    if [ "$uid" -eq 0 ] || [ "$uid" -gt "$limit" ] || [[ "${shell##*/}" != nologin && "${shell##*/}" != false ]]; then
+        fail "there is already an account called $user (uid $uid, shell $shell) that is not a system account without a login. Choose other names in the site file (service_user, build_user), or remove that account, and run this again."
+    fi
+}
+
+# Keep the given users from logging in over SSH (DenyUsers in a file of sshd's drop-in folder), when this
+# server has an SSH server that reads that folder; anything else is left as it is, with a note. A change is
+# checked with "sshd -t" before sshd reloads, and taken back if sshd does not accept it.
+deny_ssh() {
+    local wanted
+    wanted="DenyUsers $*"
+    if ! command -v sshd >/dev/null || [ ! -f "$sshd_config" ]; then
+        say "No SSH server here, so no SSH settings to change."
+        return 0
+    fi
+    if ! awk -v folder="$(dirname "$sshd_dropin")/" 'tolower($1) == "include" {
+            for (i = 2; i <= NF; i++) if (index($i, folder) == 1) found = 1 }
+            END { exit !found }' "$sshd_config"; then
+        say "Note: $sshd_config does not read $(dirname "$sshd_dropin"), so it was not changed. Add this line to it"
+        say "yourself, then reload the SSH server (systemctl reload $sshd_service):  $wanted"
+        return 0
+    fi
+    if ! sshd -t -f "$sshd_config" >/dev/null 2>&1; then
+        say "Note: the SSH server's settings do not pass \"sshd -t\" as they are, so they were not changed. Once"
+        say "they do, run this again, or add this line to $sshd_dropin yourself:  $wanted"
+        return 0
+    fi
+    if [ -f "$sshd_dropin" ] && [ "$(cat "$sshd_dropin")" = "$wanted" ]; then
+        return 0
+    fi
+    [ ! -f "$sshd_dropin" ] || cp -p "$sshd_dropin" "$sshd_dropin.before"
+    printf '%s\n' "$wanted" >"$sshd_dropin.new"
+    chmod 0644 "$sshd_dropin.new"
+    mv "$sshd_dropin.new" "$sshd_dropin"
+    if ! sshd -t -f "$sshd_config"; then
+        if [ -f "$sshd_dropin.before" ]; then mv "$sshd_dropin.before" "$sshd_dropin"; else rm -f "$sshd_dropin"; fi
+        fail "the SSH server does not accept $wanted (its words are above); its settings are as they were"
+    fi
+    rm -f "$sshd_dropin.before"
+    systemctl try-reload-or-restart "$sshd_service" \
+        || say "Note: the SSH service $sshd_service could not be reloaded; reload it yourself for $sshd_dropin to count."
 }
 
 # True when version $1 is at least version $2 (numbers with dots).
@@ -152,23 +216,49 @@ fi
 # ---- 3. the website's user and folders ----
 
 step "Making the website's user, the build user and their folders"
-if id -u "$service_user" >/dev/null 2>&1; then
-    say "User $service_user is already there."
-else
-    useradd --system --user-group --home-dir "$data_dir" --no-create-home --shell /usr/sbin/nologin "$service_user"
-    say "Made user $service_user for the website (no password, cannot log in)."
-fi
+# Both users' login home is a folder they cannot write (by default one that does not exist), so neither can
+# leave itself a way in there (an SSH key in ~/.ssh). The build gets a folder for its caches only as the HOME
+# of its commands (deploy.sh), never as its home.
+home_part="$account_home"
+while [ -n "$home_part" ]; do
+    if [ -e "$home_part" ] && { [ "$(stat -L -c %u "$home_part")" != 0 ] || [ -n "$(find -L "$home_part" -maxdepth 0 -perm /022)" ]; }; then
+        fail "account_home ($account_home) must be a folder only root may write, and so must every folder above it: $home_part is not"
+    fi
+    home_part="${home_part%/*}"
+done
 # New versions are built and tested as a user of their own: it cannot trace or signal the running website
 # (another user), cannot open the data folder, and has no files of the website's to read.
-if id -u "$build_user" >/dev/null 2>&1; then
-    say "User $build_user is already there."
-else
-    useradd --system --user-group --home-dir "$build_home" --no-create-home --shell /usr/sbin/nologin "$build_user"
-    say "Made user $build_user for building new versions (no password, cannot log in)."
-fi
+for user in "$service_user" "$build_user"; do
+    if id -u "$user" >/dev/null 2>&1; then
+        check_system_account "$user"
+        say "User $user is already there."
+    else
+        useradd --system --user-group --home-dir "$account_home" --no-create-home --shell /usr/sbin/nologin "$user"
+        say "Made user $user (no password, cannot log in)."
+    fi
+done
 deny_jobs "$build_user" "$cron_deny" true
 deny_jobs "$build_user" "$at_deny" false
 say "User $build_user may not use cron or at ($cron_deny, $at_deny)."
+deny_ssh "$build_user" "$service_user"
+# An older setup gave the users homes they could write (the data folder, the build's caches): move them to
+# account_home. usermod refuses while a user has processes, and one could be an SSH session opened with a key
+# left there, so the website is stopped (the deploy at the end starts it again) and every process of the user
+# is ended first.
+for user in "$service_user" "$build_user"; do
+    if [ "$(getent passwd "$user" | cut -d: -f6)" != "$account_home" ]; then
+        if [ "$user" = "$service_user" ]; then
+            systemctl stop "$service_name" 2>/dev/null || true
+        fi
+        deadline=$((SECONDS + build_stop_seconds))
+        until usermod --home "$account_home" "$user" 2>/dev/null; do
+            [ "$SECONDS" -lt "$deadline" ] || fail "could not move user $user to $account_home: it still has processes after $build_stop_seconds seconds (ps -u $user)"
+            pkill -KILL -U "$user" || true
+            pkill -KILL -u "$user" || true
+        done
+        say "User $user now has $account_home as its home (a folder it cannot write)."
+    fi
+done
 install -d -m 0755 "$install_dir" "$releases_dir"
 # The build's home holds only the caches of pip and npm; one another user had (an older setup) is started afresh.
 if [ -d "$build_home" ] && [ "$(stat -c %U "$build_home")" != "$build_user" ]; then
@@ -292,7 +382,8 @@ fi
 install -m 0644 "$rendered/Caddyfile" "$caddyfile"
 install -m 0644 "$rendered/Caddyfile" "$ours"
 systemctl enable --quiet --now caddy
-systemctl reload caddy
+# A restart, not a reload: the reload goes through Caddy's admin API, which the Caddy file switches off.
+systemctl restart caddy
 say "Caddy: $caddyfile (serves https://$subdomain and gets its certificate by itself)."
 
 install -m 0755 "$rendered/deploy-command" "$deploy_command"

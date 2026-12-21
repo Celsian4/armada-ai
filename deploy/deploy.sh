@@ -30,7 +30,8 @@
 #   - steps 3 to 7 run from a copy of deploy/ in a private folder of root's (mktemp), taken from the freshly
 #     unpacked release before the build starts, never from the release folder itself;
 #   - every command run as another user runs in a PID namespace of its own with its own /proc, so it sees no
-#     other process, and when the command ends every process it started ends with it;
+#     other process, and when the command ends every process it started ends with it; the tests (and the
+#     settings check) also in a network namespace of their own, so they reach no service of this machine's;
 #   - to take the release back, root first moves it into a folder only root can open (so no process that is
 #     not yet dead can find it by name), kills whatever the build user still has running, and only then gives
 #     it to root: owner and group root, no ACLs, nobody but root may write it, no setuid/setgid bits; a check
@@ -169,9 +170,22 @@ as_user() {
     unshare --pid --fork --kill-child --mount-proc -- runuser -u "$user" -- "$@"
 }
 
-# Building and testing run as the build user (never root, never the website's user), with its own home for
-# the caches of pip and npm. Counting games runs as the website's user: it reads the data folder.
+# The same, also in a network namespace of its own with only its own loopback up: the command can reach no
+# service of this machine's (the live site, Caddy, sshd) and nothing outside it. Root brings that loopback
+# up inside the namespace, then becomes the user.
+as_offline() {
+    local user="$1"
+    shift
+    # shellcheck disable=SC2016  # expanded by that sh, from its own arguments
+    unshare --net --pid --fork --kill-child --mount-proc -- sh -c 'ip link set lo up && exec runuser -u "$0" -- "$@"' \
+        "$user" "$@"
+}
+
+# Building and testing run as the build user (never root, never the website's user), with a folder of its own
+# as HOME for the caches of pip and npm (its login home is one it cannot write). Counting games runs as the
+# website's user: it reads the data folder.
 as_build() { as_user "$build_user" env HOME="$build_home" "$@"; }
+as_build_offline() { as_offline "$build_user" env HOME="$build_home" "$@"; }
 as_service() { as_user "$service_user" "$@"; }
 
 # The release folders, oldest first (a dot-folder is a release being taken back, never a release).
@@ -305,6 +319,8 @@ warn_if_changed() {
 # ---- steps 3 to 7: build a release folder and make it live (run from root's private copy of its deploy/) ----
 
 in_release() { (cd "$building" && as_build "$@"); }
+# For what needs no download: the tests, and the check of the settings (code of the build's, both).
+offline_in_release() { (cd "$building" && as_build_offline "$@"); }
 
 # Prints the first path under a folder that has an ACL (kept in these extended attributes); nothing if none has.
 has_acl='
@@ -342,13 +358,17 @@ make_root_only() {
 # Kill every process of the build user (by real and by effective user) until none is left: one started
 # outside a deploy's namespaces, or one that got out some other way, could still hold a file of the release
 # open, or a folder of it as its working folder. Zombies hold nothing and are not counted. (ps rather than
-# pgrep: pgrep counts zombies, and takes -U and -u together as both, not either.)
+# pgrep: pgrep counts zombies, and takes -U and -u together as both, not either.) First a kill(-1) as the build
+# user, outside any namespace: the kernel signals every process of that user at once, so none can fork a
+# child that a kill going through a list would miss; then pkill, for processes whose real and effective
+# users differ.
 stop_build_processes() {
     local deadline=$((SECONDS + build_stop_seconds)) left
     # shellcheck disable=SC2009
     while left="$(ps -o stat= -U "$build_user" -u "$build_user" | grep -cv '^Z' || true)"; [ "$left" != "0" ]; do
         [ "$SECONDS" -lt "$deadline" ] \
             || fail "$left processes of $build_user were still running after $build_stop_seconds seconds"
+        runuser -u "$build_user" -- kill -KILL -1 2>/dev/null || true
         pkill -KILL -U "$build_user" || true
         pkill -KILL -u "$build_user" || true
     done
@@ -385,7 +405,7 @@ build_and_switch() {
     [ -f "$release/$built_page" ] || fail "the pages were not built: $built_page is missing"
 
     say "Running the website's tests ..."
-    in_release .venv/bin/python -m pytest "${test_paths[@]}" -q -p no:cacheprovider
+    offline_in_release .venv/bin/python -m pytest "${test_paths[@]}" -q -p no:cacheprovider
 
     # The build is over: the release goes back to root, so the running website can read its code, not change
     # it. What root runs or trusts later is then written afresh (see the top of this file).
@@ -399,7 +419,7 @@ build_and_switch() {
     # back here, which also proves the rulesets and data files are found from this folder.
     git_repo show "$new:$packaged_web_config" >"$tools/packaged-web.toml"
     python3 "$here/render.py" --site "$site" web-config "$tools/packaged-web.toml" "$release/$release_web_config"
-    in_release env -u ARMADA_WEB_DATA .venv/bin/python -W ignore -c \
+    offline_in_release env -u ARMADA_WEB_DATA .venv/bin/python -W ignore -c \
         'import sys; from pathlib import Path; from armada.web.config import load_web_config; load_web_config(Path(sys.argv[1]))' \
         "$release/$release_web_config"
 

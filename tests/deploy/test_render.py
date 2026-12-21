@@ -94,6 +94,9 @@ def test_values_left_as_in_the_example_are_refused(tmp_path, example):
     ('build_user = "armada-web"', "build_user"),  # the website's own user: the build could reach the live site
     ('build_user = "root"', "build_user"),
     ('at_deny = "/etc/at.allow"', "at_deny"),
+    ('sshd_dropin = "/etc/ssh/sshd_config.d/armada-web"', "sshd_dropin"),  # sshd includes only *.conf there
+    ('account_home = "/var/lib/armada-web"', "account_home"),  # the data folder: the website could write it
+    ('account_home = "/opt/armada-web/build-home"', "account_home"),  # inside install_dir: the build's caches
 ])
 def test_senseless_site_values_are_refused(tmp_path, line, named):
     key = line.split(" =")[0]
@@ -147,6 +150,14 @@ def test_caddyfile_has_no_access_log(site):
     assert "exclude http.log.error" in directives  # Caddy's error lines name the whole address too
 
 
+def test_caddys_admin_api_is_closed(site):
+    """Caddy's admin API takes a new configuration from anyone on this machine (a build's process included)
+    and could send the site's traffic, seat tokens and all, elsewhere: it is switched off."""
+    text = render.render_template((DEPLOY / "Caddyfile.in").read_text(encoding="utf-8"), render.values(site))
+    directives = [line.split("#")[0].strip() for line in text.splitlines()]
+    assert "admin off" in directives[:directives.index(f"{SUBDOMAIN} {{")]
+
+
 @pytest.mark.skipif(shutil.which("caddy") is None, reason="caddy is not installed")
 def test_caddy_accepts_the_caddyfile(site, tmp_path):
     import json
@@ -158,6 +169,7 @@ def test_caddy_accepts_the_caddyfile(site, tmp_path):
     assert done.returncode == 0, done.stderr
     config = json.loads(done.stdout)
     assert config["logging"]["logs"]["default"]["exclude"] == ["http.log.error"]
+    assert config["admin"]["disabled"] is True
     servers = config["apps"]["http"]["servers"]
     assert all("logs" not in server for server in servers.values())  # no access log
     (server,) = servers.values()

@@ -35,6 +35,8 @@ stop_timeout_seconds = 15           # how long systemd waits for the website to 
 service_umask = "0077"              # files the website makes are its user's alone (saved games hold seat tokens)
 deploy_command = "/usr/local/bin/armada-deploy"  # the one command that deploys; made by install.sh
 build_stop_seconds = 10            # how long a deploy waits for processes the build left running to be killed
+account_home = "/nonexistent"      # the login home of both users: a folder neither can write (none at all, as
+                                    #   is usual for system accounts), so neither can leave itself an SSH key there
 
 # A deploy asks before going on when the new version changes any of these folders and games are in play: the
 # saved games are replayed by these rules, and a game the new rules cannot replay is ended.
@@ -66,6 +68,11 @@ keyring_dir = "/etc/apt/keyrings"   # where the signing keys of the two package 
 apt_sources_dir = "/etc/apt/sources.list.d"  # where the two package sources are listed
 cron_deny = "/etc/cron.deny"       # install.sh adds the build user here (and to at_deny) so it cannot leave jobs behind
 at_deny = "/etc/at.deny"           #   that run outside a deploy; the matching .allow file, if there is one, wins
+login_defs = "/etc/login.defs"     # where SYS_UID_MAX is: a user already there with one of the names above is taken
+system_uid_max = 999                #   only if it is a system account with no login; this limit when that file says none
+sshd_config = "/etc/ssh/sshd_config"  # the SSH server's settings; when they read the folder of sshd_dropin, install.sh
+sshd_dropin = "/etc/ssh/sshd_config.d/armada-web.conf"  # writes this file there, so neither user may log in
+sshd_service = "ssh"                #   over SSH, and reloads this service (nothing is changed without an SSH server)
 
 # ---- Website settings ----
 # Any setting of armada/web/web.toml can be changed here, for example:
