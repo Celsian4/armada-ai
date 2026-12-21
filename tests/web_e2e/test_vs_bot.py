@@ -10,10 +10,10 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("playwright")
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from armada.web.config import load_web_config  # noqa: E402
-from tests.web_e2e import flows  # noqa: E402
+from armada.web.config import load_web_config
+from tests.web_e2e import flows
 
 pytestmark = pytest.mark.e2e
 
@@ -29,7 +29,7 @@ def test_vs_bot_to_summary(site, new_seat, reload):
     flows.create_game(me, site, cfg, NAME)
     flows.add_bot(me, cfg, BOT)
     flows.build_fleet(me, 0)
-    expect(flows.deploy_heading(me)).to_be_visible()
+    expect(flows.deploy_heading(me)).to_be_visible(timeout=flows.STEP_MS)
     flows.place_rest_automatically(me)
     flows.wait_for_table(me)
     humans = {me.me: me}
@@ -46,12 +46,12 @@ def test_vs_bot_to_summary(site, new_seat, reload):
         assert me.view["scene"]["round"] >= RELOAD_ROUND
 
     flows.play(me, humans, lambda: me.summary is not None)
-    expect(flows.summary_heading(me)).to_be_visible()
+    expect(flows.summary_heading(me)).to_be_visible(timeout=flows.STEP_MS)
     final = me.summary
     assert final["finished"]
     assert final["scores"] == [p["score"] for p in me.view["scene"]["players"]]
     scores = me.page.get_by_label("Final score")
-    expect(scores).to_contain_text(NAME)
+    expect(scores).to_contain_text(NAME, timeout=flows.STEP_MS)
     for score in final["scores"]:
-        expect(scores).to_contain_text(str(score))
+        expect(scores).to_contain_text(str(score), timeout=flows.STEP_MS)
     assert not me.leaks, me.leaks

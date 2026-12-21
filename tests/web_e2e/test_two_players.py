@@ -12,10 +12,10 @@ import re
 import pytest
 
 pytest.importorskip("playwright")
-from playwright.sync_api import expect  # noqa: E402
+from playwright.sync_api import expect
 
-from armada.web.config import load_web_config  # noqa: E402
-from tests.web_e2e import flows  # noqa: E402
+from armada.web.config import load_web_config
+from tests.web_e2e import flows
 
 pytestmark = pytest.mark.e2e
 
@@ -34,7 +34,7 @@ def test_two_players_reach_round_two(site, new_seat):
     flows.build_fleet(guest, 1)
 
     for seat in (host, guest):
-        expect(flows.deploy_heading(seat)).to_be_visible()
+        expect(flows.deploy_heading(seat)).to_be_visible(timeout=flows.STEP_MS)
     flows.place_one_by_hand(flows.first_to_place([host, guest]))
     for seat in (host, guest):
         flows.place_rest_automatically(seat)
@@ -57,7 +57,7 @@ def test_two_players_reach_round_two(site, new_seat):
 
     assert {host.me, guest.me} == {0, 1}
     for seat in (host, guest):
-        expect(seat.page.get_by_text(re.compile(rf"^Round {TARGET_ROUND} of"))).to_be_visible()
+        expect(seat.page.get_by_text(re.compile(rf"^Round {TARGET_ROUND} of"))).to_be_visible(timeout=flows.STEP_MS)
         assert seat.view["scene"]["round"] == TARGET_ROUND and seat.view["scene"]["phase"] == COMMAND_PHASE
     assert host.view["answered"] == guest.view["answered"]
     assert host.view["scene"]["players"] == guest.view["scene"]["players"]  # the same scores

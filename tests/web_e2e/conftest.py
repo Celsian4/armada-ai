@@ -3,10 +3,11 @@
 Opt in with ``pytest -m e2e tests/web_e2e``; the default run leaves these out. Skipped without Python Playwright
 (not a project dependency; ``pip install playwright``). Set ``ARMADA_CHROMIUM`` to a Chromium binary when the
 bundled browser is not where Playwright looks for it. The front end is built once (``npm run build`` in ``web/``)
-when ``armada/web/static/index.html`` is missing.
+when ``armada/web/static/index.html`` is missing; nothing is built and no server starts when the tests skip.
 
-The server runs in its own process on a free port with a fresh data dir; each test gets new browser contexts
-(each its own localStorage, so its own seats): ``new_seat`` makes one (``flows.Seat``).
+The server runs in its own process on a free port with a fresh data dir (the engine's placeholder-measurement
+warnings are filtered there, nothing else); a traceback in its output fails the run. Each test gets new browser
+contexts (each its own localStorage, so its own seats): ``new_seat`` makes one (``flows.Seat``).
 """
 
 from __future__ import annotations
@@ -31,26 +32,40 @@ BUILT_PAGE = REPO / "armada" / "web" / "static" / "index.html"
 SERVER_START_S = 60  # how long the server may take to say where it listens
 SERVER_STOP_S = 10
 _LISTENING = re.compile(r"Uvicorn running on (http://\S+)")
+_TRACEBACK = "Traceback"
+# The server, run with only the engine's known placeholder-measurement warnings filtered (they repeat per game).
+_SERVER = ("import runpy, warnings\n"
+           "from armada.data.config import UnconfirmedMeasurementWarning\n"
+           "warnings.filterwarnings('ignore', category=UnconfirmedMeasurementWarning)\n"
+           "runpy.run_module('armada.web', run_name='__main__', alter_sys=True)\n")
+
+
+def _npm(npm: str, *args: str) -> None:
+    done = subprocess.run([npm, *args], cwd=WEB, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        pytest.fail(f"`npm {' '.join(args)}` in {WEB} failed ({done.returncode}), so the front end could not be "
+                    f"built:\n{done.stdout}{done.stderr}", pytrace=False)
 
 
 @pytest.fixture(scope="session")
-def built_page() -> Path:
-    """The built front end, built now if it is missing."""
+def built_page(browser: Any) -> Path:
+    """The built front end, built now if it is missing. Asks for the browser first, so a run that skips for want
+    of Playwright or Chromium builds nothing."""
     if not BUILT_PAGE.exists():
         npm = shutil.which("npm")
         if npm is None:
             pytest.skip("the front end is not built and npm is not available")
         if not (WEB / "node_modules").exists():
-            subprocess.run([npm, "ci"], cwd=WEB, check=True)
-        subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
+            _npm(npm, "ci")
+        _npm(npm, "run", "build")
     return BUILT_PAGE
 
 
 @pytest.fixture(scope="session")
 def site(built_page: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """The address of a live server (its own process, any free port, an empty data dir)."""
-    env = {**os.environ, DATA_DIR_ENV: str(tmp_path_factory.mktemp("web_data")), "PYTHONWARNINGS": "ignore"}
-    proc = subprocess.Popen([sys.executable, "-m", "armada.web", "--port", "0"], cwd=REPO, env=env,
+    env = {**os.environ, DATA_DIR_ENV: str(tmp_path_factory.mktemp("web_data"))}
+    proc = subprocess.Popen([sys.executable, "-c", _SERVER, "--port", "0"], cwd=REPO, env=env,
                             stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
     assert proc.stderr is not None
     lines: list[str] = []
@@ -66,7 +81,8 @@ def site(built_page: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator
                 found.set()
         found.set()  # the server ended before it listened
 
-    threading.Thread(target=drain, daemon=True).start()
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     if not found.wait(SERVER_START_S) or not address:
         proc.kill()
         pytest.fail("the server did not start:\n" + "".join(lines))
@@ -76,6 +92,9 @@ def site(built_page: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator
         proc.wait(SERVER_STOP_S)
     except subprocess.TimeoutExpired:
         proc.kill()
+    reader.join(SERVER_STOP_S)
+    output = "".join(lines)
+    assert _TRACEBACK not in output, "the server logged a traceback:\n" + output
 
 
 @pytest.fixture(scope="session")
@@ -97,7 +116,8 @@ def new_seat(browser: Any) -> Iterator[Callable[[], Any]]:
     contexts: list[Any] = []
     seats: list[Any] = []
 
-    from tests.web_e2e.flows import Seat  # needs Playwright, which the browser fixture has found
+    # flows needs Playwright, which the browser fixture has found
+    from tests.web_e2e.flows import Seat
 
     def make() -> Seat:
         context = browser.new_context()
