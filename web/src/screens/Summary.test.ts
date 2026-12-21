@@ -375,6 +375,19 @@ describe('what next', () => {
     expect(sent()).toEqual([]) // the replay is this screen's own view: the server's stage is not touched
   })
 
+  it('the replay is asked for once: watching again shows the one already fetched', async () => {
+    const { requests } = await summary()
+    for (let time = 0; time < 2; time++) {
+      await fireEvent.click(button('Watch the replay'))
+      await settle()
+      await settle()
+      expect(words(document.querySelector('[data-step]'))).toContain(`Step 1 of ${REPLAY.steps.length}`)
+      await fireEvent.click(button('Back to the summary'))
+      await settle()
+    }
+    expect(requests.filter((request) => request.path === '/replay')).toHaveLength(1)
+  })
+
   it('leave goes home', async () => {
     await summary()
     await fireEvent.click(button('Leave game'))

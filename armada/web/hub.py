@@ -37,16 +37,16 @@ into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token 
 ``create`` or ``join``). Their text is a sentence for the player.
 
 The replay. ``replay`` (the HTTP side, like ``create`` and ``join``) answers a seated player of a finished game
-with the game's position after every answer, both sides' hidden information included: once a game is over nothing
-in it is hidden any more. It is refused for every other stage, so it can never show a game that is being played.
+with the game's position after every answer, as that player saw it and with both sides' hidden information
+(``armada.web.replay``): once a game is over nothing in it is hidden any more. It is refused for every other stage, so it can never show a game that is being played.
 The record is taken under the lobby's lock; the steps are built from it, turned into JSON text and compressed, in
 the executor, outside the lock. A finished game's replay is built once, for all its seats, and kept for
 ``replay_cache_seconds`` (at most ``replay_cache_games`` games, the least recently asked for going first); asks
 that come while it is being built wait for that one build. A rematch drops it.
 
-Passcode guessing. Joining, asking for a replay and a socket refused for an unknown passcode or token all count
-against one limit per address (``join_attempts_per_minute``): ``RateLimited`` once it is reached, also for a socket
-(``connect``). ``replay`` says the same ``NotFound`` sentence for an unknown passcode and for a token with no seat in
+Passcode guessing. Joining, a replay asked for with an unknown passcode or token and a socket refused for one
+all count against one limit per address (``join_attempts_per_minute``): ``RateLimited`` once it is reached, also
+for a socket (``connect``) and a replay. Watching one's own replay again does not count. ``replay`` says the same ``NotFound`` sentence for an unknown passcode and for a token with no seat in
 the game, so its answer does not tell which passcodes exist.
 
 Order and threads. One ``asyncio.Lock`` per lobby serialises everything that reads or changes it, ``connect``
@@ -392,36 +392,51 @@ class Hub:
 
     async def replay(self, passcode: str, token: str, client_addr: str | None = None) -> bytes:
         """The finished game of ``passcode``, step by step, for the seated player holding ``token``: the JSON
-        text (UTF-8) of ``armada.web.replay.replay_steps``, gzip-compressed, both sides' hidden information
-        included.
+        text (UTF-8) of ``armada.web.replay.replay_steps``, gzip-compressed: the player's own view of each step
+        and the true one.
 
-        One attempt against ``client_addr``'s limit (``RateLimited``; no limit without an address). ``NotFound``
-        with the one sentence ``REPLAY_NOT_FOUND`` for an unknown passcode or token, before anything else is said.
+        ``RateLimited`` when ``client_addr`` has reached its limit of passcode attempts (no limit without an
+        address). ``NotFound`` with the one sentence ``REPLAY_NOT_FOUND`` for an unknown passcode or token, before
+        anything else is said; that counts as one attempt.
         ``HubError`` while the game is not finished (so never for a game being played: nothing of it is read) and
         for a finished game that can no longer be replayed. The replay is built in the executor from the record as
         it stood under the lock, once for all seats, and kept (see the module docstring); a rematch started
-        meanwhile does not disturb a build.
+        meanwhile does not disturb a build. A build that fails (or whose record cannot be taken) is not kept: every
+        ask waiting for it is told, and the next ask builds again.
         """
+        limit = self._cfg.join_attempts_per_minute
         if client_addr is not None:
-            self._count_attempt(self._join_attempts, client_addr, self._cfg.join_attempts_per_minute,
-                                TOO_MANY_ATTEMPTS)
+            self._count_attempt(self._join_attempts, client_addr, limit, TOO_MANY_ATTEMPTS, check_only=True)
+
+        def not_found() -> NotFound:
+            if client_addr is not None:  # only a failed lookup is an attempt at guessing
+                with contextlib.suppress(RateLimited):  # refused as not found all the same
+                    self._count_attempt(self._join_attempts, client_addr, limit, TOO_MANY_ATTEMPTS)
+            return NotFound(REPLAY_NOT_FOUND)
+
         try:
             entry = self._entry(passcode)
             self._seat(entry, token)
         except NotFound:
-            raise NotFound(REPLAY_NOT_FOUND) from None
+            raise not_found() from None
         async with entry.lock:
             try:
                 seat = self._seat(entry, token)
             except NotFound:
-                raise NotFound(REPLAY_NOT_FOUND) from None
+                raise not_found() from None
             room = entry.room
             if entry.lobby.stage is not Stage.FINISHED or (room is not None and not room.over):
                 raise HubError(REPLAY_NOT_OVER)
             if room is None:
                 raise HubError(REPLAY_GONE)
             built, start = self._replay_of(entry.lobby.passcode, room)
-            record, scenario_text = (room.record(), room.scenario_text) if start else (None, "")
+            record, scenario_text = None, ""
+            if start:
+                try:
+                    record, scenario_text = room.record(), room.scenario_text
+                except Exception as failed:  # whoever waits for this build is told, below
+                    built.texts.set_exception(failed)
+                    start = False
         if start:  # outside the lock: the build reads only the record and the scenario text
             try:
                 building = asyncio.get_running_loop().run_in_executor(
@@ -454,6 +469,8 @@ class Hub:
             texts: asyncio.Future[tuple[bytes, ...]] = asyncio.get_running_loop().create_future()
             texts.add_done_callback(_retrieved)
             kept = self._replays[passcode] = _Replay(room, now, texts)
+            # a failure is never kept, also when no ask is left waiting for it (their browsers went away)
+            texts.add_done_callback(functools.partial(self._forget_failed_replay, passcode, kept))
         assert kept is not None
         self._replays.move_to_end(passcode)
         while len(self._replays) > self._cfg.replay_cache_games:
@@ -464,6 +481,11 @@ class Hub:
         """Drop a replay whose build failed, so that the next ask tries again."""
         if self._replays.get(passcode) is built:
             del self._replays[passcode]
+
+    def _forget_failed_replay(self, passcode: str, built: _Replay, texts: asyncio.Future[Any]) -> None:
+        """``_forget_replay`` once ``built``'s build has failed or was cancelled."""
+        if texts.cancelled() or texts.exception() is not None:
+            self._forget_replay(passcode, built)
 
     def _count_attempt(self, counted: dict[str, deque[float]], client_addr: str, limit: int, refusal: str,
                        *, check_only: bool = False) -> None:

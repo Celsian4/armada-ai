@@ -183,7 +183,8 @@ describe('stepping', () => {
       expect(where()).toBe(at(index))
       expect(mark.getAttribute('aria-current')).toBe('step')
       expect(marks.filter((one) => one.hasAttribute('aria-current'))).toHaveLength(1)
-      expect(mark.parentElement!.style.left).toBe(`${(100 * index) / LAST}%`)
+      expect(mark.parentElement!.style.left).toMatch(/%$/)
+      expect(parseFloat(mark.parentElement!.style.left)).toBeCloseTo((100 * index) / LAST)
     }
   })
 })
@@ -247,6 +248,48 @@ describe('what a step was', () => {
     const asked = STEPS[0].scene.pending
     expect(asked?.type === 'decision' && asked.ship !== null).toBe(true)
     expect(document.querySelectorAll('[data-selected]')).toHaveLength(1)
+  })
+})
+
+describe('whose side it is seen from', () => {
+  const toggle = () => screen.getByRole<HTMLInputElement>('checkbox', { name: TEXT.replayShowHidden })
+  const hidden = () => [...document.querySelectorAll('[data-hidden] li')].map(words)
+  /** The first step reached by the other player's answer to a decision hidden from the reader. */
+  const afterTheirs = STEPS.findIndex((_, index) => {
+    const asked = index > 0 ? STEPS[index - 1].scene.pending : null
+    return asked?.type === 'decision' && asked.player !== WHO.you && asked.options === null
+  })
+
+  it('is the reader\'s own side at first: what the other player kept hidden then stays hidden', async () => {
+    expect(afterTheirs).toBeGreaterThan(0)
+    await replay()
+    expect(toggle().checked).toBe(false)
+    await fireEvent.input(slider(), { target: { value: String(afterTheirs) } })
+    expect(told()[0]).toBe('Grace: Set a command dial: answered.')
+    expect(document.querySelector('[data-hidden]')).toBeNull()
+  })
+
+  it('shows both sides\' hidden information when asked, at every step until it is turned off', async () => {
+    await replay()
+    await fireEvent.click(toggle())
+    expect(toggle().checked).toBe(true)
+    await fireEvent.input(slider(), { target: { value: String(afterTheirs) } })
+    expect(told()[0]).toMatch(/^Grace: Set a command dial: (Navigate|Squadron|Concentrate fire|Repair)\.$/)
+    const theirs = STEPS[afterTheirs].open.ships.filter((ship) => ship.owner !== WHO.you && ship.dials.length > 0)
+    expect(theirs.length).toBeGreaterThan(0)
+    expect(hidden().some((line) => /^Grace's .+: dials (Navigate|Squadron|Concentrate fire|Repair)/.test(line))).toBe(true)
+    await key('End')
+    const cards = STEPS[LAST].open.ships.flatMap((ship) => ship.facedown)
+    expect(cards.length).toBeGreaterThan(0)
+    expect(hidden().some((line) => line.includes('face-down damage'))).toBe(true)
+    await fireEvent.click(toggle())
+    expect(document.querySelector('[data-hidden]')).toBeNull()
+  })
+
+  it('the toggle is a control of its own: its space key is not "Play"', async () => {
+    await replay()
+    await key(' ', toggle())
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
   })
 })
 
@@ -323,23 +366,22 @@ describe('playing by itself', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('with reduced motion there is no "Play": stepping only, and a line says so', async () => {
+  it('with reduced motion "Play" is still offered: stepping by a timer is not an animation', async () => {
     reducedMotion(true)
     await replay()
-    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull()
-    expect(screen.queryByRole('combobox', { name: 'Speed' })).toBeNull()
-    expect(screen.getByText(TEXT.replayNoAutoPlay)).toBeTruthy()
-    for (const toggle of SETTINGS.keys.toggle) await key(toggle)
-    await vi.advanceTimersByTimeAsync(speedMs(SETTINGS.defaultSpeed) * 3)
-    expect(where()).toBe(at(0))
-    await fireEvent.click(button('Next'))
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Speed' }).value).toBe(SETTINGS.defaultSpeed)
+    await fireEvent.click(button('Play'))
+    await vi.advanceTimersByTimeAsync(speedMs(SETTINGS.defaultSpeed))
     expect(where()).toBe(at(1))
+    await fireEvent.click(button('Pause'))
+    const letter = SETTINGS.keys.toggle.find((one) => one !== ' ')!
+    await key(letter)
+    expect(button('Pause')).toBeTruthy()
   })
 
   it('without reduced motion "Play" is offered', async () => {
     reducedMotion(false)
     await replay()
     expect(button('Play')).toBeTruthy()
-    expect(screen.queryByText(TEXT.replayNoAutoPlay)).toBeNull()
   })
 })

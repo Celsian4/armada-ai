@@ -703,8 +703,9 @@ export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
 // ---- the replay of a finished game (`POST /api/replay`: armada/web/replay.py) ----
 
-/** A ship as a replay shows it: nothing is hidden after the game, so `dials` is never null. */
-export interface ReplayShip extends SceneShip {
+/** A ship of a replay's `open` scene: nothing is hidden after the game, so `dials` is never null. */
+export interface ReplayShip extends Omit<SceneShip, 'dials'> {
+  dials: string[]
   /** The names of its face-down damage cards. */
   facedown: string[]
 }
@@ -716,24 +717,34 @@ export interface PendingChance {
 }
 
 /**
- * The true position at one step of a replay. Unlike a live scene's, its `events` are only the ones
- * this step's answer logged (the log is not sent again with every step).
+ * The position at one step of a replay as the player who asked saw it then: the other side's dials
+ * and face-down cards hidden, as on their live table, and a decision of theirs that was hidden
+ * without its options. Unlike a live scene's, its `events` are only the ones this step's answer
+ * logged (the log is not sent again with every step).
  */
-export interface ReplayScene extends Omit<Scene, 'ships' | 'pending'> {
-  ships: ReplayShip[]
+export interface ReplayScene extends Omit<Scene, 'pending'> {
   pending: PendingDecision | PendingChance | null
+}
+
+/** The true position at one step of a replay: both sides' dials and face-down cards. */
+export interface OpenReplayScene extends Omit<ReplayScene, 'ships'> {
+  ships: ReplayShip[]
 }
 
 /**
  * What was answered to reach a step of a replay: the `index` of the option chosen among the
- * `pending.options` of the step before. Null for the first step and after a chance step. (Both are
+ * `pending.options` of the step before (its `open` scene's; its `scene`'s too, unless the decision
+ * was hidden from the reader). Null for the first step and after a chance step. (Both are
  * in the example tests/web/test_replay_route.py makes, `testing/replay.ts`; the examples of
  * tests/web/test_fixtures.py are of the live messages.)
  */
 export type ReplayAnswer = number | null
 
 export interface ReplayStep {
+  /** The step from the reader's side: what the replay shows first. */
   scene: ReplayScene
+  /** The same step with nothing hidden, shown when the reader asks (the game is over). */
+  open: OpenReplayScene
   answer: ReplayAnswer
   /**
    * The log lines this step added, for the player who asked: the ones the live table gave them for the same

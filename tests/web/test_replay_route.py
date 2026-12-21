@@ -36,7 +36,7 @@ from armada.web import hub as hub_module
 from armada.web.app import make_app
 from armada.web.config import load_web_config
 from armada.web.hub import (REPLAY_GONE, REPLAY_NOT_FOUND, REPLAY_NOT_OVER, TOO_MANY_ATTEMPTS, Hub, HubError,
-                             NotFound)
+                             NotFound, RateLimited)
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
 from armada.web.replay import replay_steps
 from armada.web.store import RECORD_FILE, Store
@@ -52,6 +52,7 @@ BODY_START = "import type { Replay } from '../lib/types'\n\nconst fixture: Repla
 BODY_END = "\n\nexport default fixture\n"
 LINE_CHARS = 150  # a list or object that fits on a line of the example is written on one
 ROUTE = "/api/replay"
+REPLAY_WAIT_SECONDS = 30  # an ask that takes longer than this is taken to wait for ever
 
 
 @pytest.fixture(scope="module")
@@ -127,13 +128,14 @@ def test_replay_refused_while_playing(cfg, playing):
 def test_replay_scene_count_equals_answers_plus_one(finished, answer):
     assert finished.record.result is not None and finished.record.answers
     assert len(answer["steps"]) == len(finished.record.answers) + 1
-    assert all(set(step) == {"scene", "answer", "log"} for step in answer["steps"])
+    assert all(set(step) == {"scene", "open", "answer", "log"} for step in answer["steps"])
     assert answer["you"] == HOST_SEAT and answer["seats"] == list(finished.record.seats)
-    first, last = answer["steps"][0]["scene"], answer["steps"][-1]["scene"]
-    assert not first["game_over"] and first["pending"] is not None
     result = finished.record.result
-    assert last["game_over"] and last["pending"] is None
-    assert last["result"] == {"scores": list(result.scores), "winner": result.winner, "margin": result.margin}
+    for view in ("scene", "open"):
+        first, last = answer["steps"][0][view], answer["steps"][-1][view]
+        assert not first["game_over"] and first["pending"] is not None
+        assert last["game_over"] and last["pending"] is None
+        assert last["result"] == {"scores": list(result.scores), "winner": result.winner, "margin": result.margin}
 
 
 def test_replay_refused_for_unknown_passcode(cfg, finished):
@@ -202,7 +204,7 @@ def test_replay_needs_a_passcode_and_a_token_in_the_body(cfg, finished):
         for body in ({}, {"passcode": finished.passcode}, {"token": finished.token}):
             response = client.post(ROUTE, json=body)
             assert response.status_code == 400 and is_sentence(response.json()["error"]), body
-        assert client.post(ROUTE, content=b"not json").status_code == 400
+        assert client.post(ROUTE, content=b"not json", headers={"content-type": "application/json"}).status_code == 400
         assert client.post(ROUTE, json=[finished.passcode, finished.token]).status_code == 400  # not an object
         too_big = {"passcode": finished.passcode, "token": "x" * cfg.max_message_bytes}  # read with a limit
         assert client.post(ROUTE, json=too_big).status_code == 413
@@ -224,9 +226,32 @@ def test_replay_is_compressed_for_a_browser_that_takes_it(cfg, finished, answer)
 
 # ---- what a replay holds ----
 
-def test_replay_shows_both_sides_of_the_finished_game(answer):
-    """After the game nothing is hidden: every step is the true position."""
+def test_replay_is_seen_from_the_askers_side(answer):
+    """Each step's ``scene`` is the position as the asker saw it then: the other side's dials and face-down cards
+    stay hidden, their own are shown."""
+    you = answer["you"]
     scenes = [step["scene"] for step in answer["steps"]]
+    theirs = [ship for scene in scenes for ship in scene["ships"] if ship["owner"] != you]
+    mine = [ship for scene in scenes for ship in scene["ships"] if ship["owner"] == you]
+    assert theirs and all(ship["dials"] is None and "facedown" not in ship for ship in theirs)
+    assert any(ship["dials"] for ship in mine) and all("facedown" not in ship for ship in mine)
+    assert any(step["scene"] != step["open"] for step in answer["steps"])
+
+
+def test_replay_scene_is_what_the_live_table_showed(finished):
+    """The asker's side of the last step is their live table's scene of the finished game (but for the course
+    trace, which a replay does not draw, and the events, which a step holds only of its own)."""
+    room = hub_module.GameRoom.from_record(finished.record, finished.scenario_text)
+    for seat in (HOST_SEAT, GUEST_SEAT):
+        made = replay_steps(finished.record, finished.scenario_text, seat)
+        live = room.view(seat)["scene"]
+        assert {**made["steps"][-1]["scene"], "events": None, "trace": None} == {**live, "events": None, "trace": None}
+        assert [e for step in made["steps"] for e in step["scene"]["events"]] == live["events"]
+
+
+def test_replay_shows_both_sides_of_the_finished_game_when_asked(answer):
+    """After the game nothing is hidden: every step's ``open`` is the true position."""
+    scenes = [step["open"] for step in answer["steps"]]
     assert all(ship["dials"] is not None and "facedown" in ship for scene in scenes for ship in scene["ships"])
     owners = {ship["owner"] for ship in scenes[0]["ships"]}
     for owner in owners:  # each side's dials are in it at some step
@@ -247,13 +272,13 @@ def test_replay_steps_are_the_records_answers(finished):
         steps = replay_steps(finished.record, finished.scenario_text, seat)["steps"]
         assert [line for step in steps for line in step["log"]] == room.view(seat)["log"]
         assert steps[0]["log"] and any(step["log"] for step in steps[1:])
-    assert [e for step in made["steps"] for e in step["scene"]["events"]] == game_scene(room_game, ALL, table=True)["events"]
+    assert [e for step in made["steps"] for e in step["open"]["events"]] == game_scene(room_game, ALL, table=True)["events"]
     whole = game_scene(room_game, ALL, table=True)
-    assert {**made["steps"][-1]["scene"], "events": None} == {**whole, "events": None}
+    assert {**made["steps"][-1]["open"], "events": None} == {**whole, "events": None}
     assert made["steps"][0]["answer"] is None
     chosen = 0
     for before, step in zip(made["steps"], made["steps"][1:]):
-        pending = before["scene"]["pending"]
+        pending = before["open"]["pending"]
         if pending["type"] == "chance":
             assert step["answer"] is None
         else:
@@ -409,8 +434,11 @@ def test_replay_is_gone_after_a_rematch(cfg, tmp_path):
 def _example(answer: dict[str, Any]) -> dict[str, Any]:
     """A few steps of the replay that between them show what a step can be: the first, one reached by a
     decision, one reached by a chance outcome, the first that logged something, the first with a ship destroyed,
-    a face-down damage card, and the last. In the order of the game."""
+    a face-down damage card, the first where the other side has a dial the asker cannot see, the first reached by
+    the other side's answer to a decision hidden from the asker (with the step before it), and the last. In the
+    order of the game."""
     steps = answer["steps"]
+    you = answer["you"]
 
     def first(wanted) -> int:
         return next((i for i, step in enumerate(steps) if wanted(i, step)), 0)
@@ -418,12 +446,18 @@ def _example(answer: dict[str, Any]) -> dict[str, Any]:
     keep = {
         0, len(steps) - 1,
         first(lambda i, step: step["answer"] is not None),
-        first(lambda i, step: i and steps[i - 1]["scene"]["pending"]["type"] == "chance"),
-        first(lambda i, step: i and step["scene"]["events"]),
-        first(lambda i, step: any(ship["destroyed"] for ship in step["scene"]["ships"])),
-        first(lambda i, step: any(ship["facedown"] for ship in step["scene"]["ships"])),
-        first(lambda i, step: step["scene"]["round"] > steps[0]["scene"]["round"]),
+        first(lambda i, step: i and steps[i - 1]["open"]["pending"]["type"] == "chance"),
+        first(lambda i, step: i and step["open"]["events"]),
+        first(lambda i, step: any(ship["destroyed"] for ship in step["open"]["ships"])),
+        first(lambda i, step: any(ship["facedown"] for ship in step["open"]["ships"])),
+        first(lambda i, step: any(ship["dials"] for ship in step["open"]["ships"] if ship["owner"] != you)),
+        first(lambda i, step: step["open"]["round"] > steps[0]["open"]["round"]),
     }
+    hidden_from_you = first(lambda i, step: i and steps[i - 1]["scene"]["pending"]["type"] == "decision"
+                            and steps[i - 1]["scene"]["pending"]["player"] != you
+                            and steps[i - 1]["scene"]["pending"]["options"] is None)
+    assert hidden_from_you
+    keep |= {hidden_from_you - 1, hidden_from_you}
     return {**answer, "steps": [steps[i] for i in sorted(keep)]}
 
 
@@ -488,3 +522,79 @@ def test_the_pages_example_is_what_the_server_answers(answer):
     assert _shape(old) == _shape(example), (
         f"the server's replay no longer has the structure of {EXAMPLE_FILE.name}: make it again with "
         f"{WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_replay_route.py, then npm --prefix web run check")
+
+
+# ---- faults while a replay is asked for ----
+
+def test_a_record_that_cannot_be_taken_fails_the_ask_and_leaves_nothing_waiting(cfg, finished, monkeypatch):
+    """Taking the record under the lock fails: the asks that came meanwhile are told, nothing is kept, and the next
+    ask builds the replay as usual (no ask waits for a build that was never started)."""
+    async def go() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(cfg, Store(finished.folder / "data"), pool)
+            await hub.start()
+            room = hub.room(finished.passcode)
+            real = room.record
+            monkeypatch.setattr(room, "record", lambda: (_ for _ in ()).throw(OSError("the disk went away")))
+            asks = [hub.replay(finished.passcode, finished.token) for _ in range(2)]
+            told = await asyncio.wait_for(asyncio.gather(*asks, return_exceptions=True), REPLAY_WAIT_SECONDS)
+            assert all(isinstance(one, OSError) for one in told)
+            assert finished.passcode not in hub._replays
+            monkeypatch.setattr(room, "record", real)
+            body = await asyncio.wait_for(hub.replay(finished.passcode, finished.token), REPLAY_WAIT_SECONDS)
+            assert json.loads(gzip.decompress(body))["steps"]
+
+    asyncio.run(go())
+
+
+def test_a_build_that_fails_after_its_askers_left_is_not_kept(cfg, finished, monkeypatch):
+    """Every ask is cancelled (the browsers went away) while the build runs, and then it fails: the failure is not
+    kept for the next ask, which builds again."""
+    started, release = threading.Event(), threading.Event()
+    real = hub_module.replays
+    faults = [ValueError("the rules changed")]
+
+    def slow_then_broken(*args: Any) -> list[dict[str, Any]]:
+        if faults:
+            started.set()
+            release.wait()
+            raise faults.pop()
+        return real(*args)
+
+    monkeypatch.setattr(hub_module, "replays", slow_then_broken)
+
+    async def go() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(cfg, Store(finished.folder / "data"), pool)
+            await hub.start()
+            asks = [asyncio.create_task(hub.replay(finished.passcode, finished.token)) for _ in range(2)]
+            await asyncio.get_running_loop().run_in_executor(None, started.wait)
+            for ask_ in asks:
+                ask_.cancel()
+            await asyncio.gather(*asks, return_exceptions=True)
+            release.set()
+            await asyncio.get_running_loop().run_in_executor(pool, lambda: None)  # the build has ended by now
+            await asyncio.sleep(0)  # and what it ended with has been passed on
+            assert finished.passcode not in hub._replays  # the failure is not kept
+            body = await asyncio.wait_for(hub.replay(finished.passcode, finished.token), REPLAY_WAIT_SECONDS)
+            assert json.loads(gzip.decompress(body))["steps"]
+
+    asyncio.run(go())
+
+
+def test_only_failed_replay_asks_count_against_the_passcode_limit(cfg, finished):
+    """A player who watches their replay again and again is not taken for a guesser; asks for a passcode or seat
+    that does not exist still count, like joining."""
+    async def go() -> None:
+        with ThreadPoolExecutor(1) as pool:
+            hub = Hub(cfg, Store(finished.folder / "data"), pool)
+            await hub.start()
+            for _ in range(cfg.join_attempts_per_minute + 1):
+                assert await hub.replay(finished.passcode, finished.token, "watcher")
+            for _ in range(cfg.join_attempts_per_minute):
+                with pytest.raises(NotFound):
+                    await hub.replay(finished.passcode, "not-a-token", "watcher")
+            with pytest.raises(RateLimited):
+                await hub.replay(finished.passcode, finished.token, "watcher")
+
+    asyncio.run(go())

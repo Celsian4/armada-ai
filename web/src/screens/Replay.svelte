@@ -3,15 +3,21 @@
   timeline to step along it.
 
   The steps come from the server in one answer (`POST /api/replay`: one step for the start of the
-  game and one after each answer, both sides' hidden information included, since the game is over).
-  Until they arrive the screen says it is loading; a refusal is shown in the server's own sentence,
-  with a way to ask again.
+  game and one after each answer). Until they arrive the screen says it is loading; a refusal is
+  shown in the server's own sentence, with a way to ask again. The answer is kept by the summary
+  (`replay`, bindable), so watching again does not ask again.
+
+  Whose side. Each step comes as the reader saw it then (`scene`: the other side's dials, face-down
+  cards and hidden decisions stay hidden) and as it truly was (`open`). The reader's side is shown
+  first; "Show both sides' hidden information" switches to the true one, with a list of every
+  ship's set dials and face-down damage cards under the table.
 
   Moving along: "Previous" and "Next", a slider over all steps, a button per round that goes to the
   round's first step, and "Play", which steps by itself at the chosen speed until "Pause" or the
   end. With focus anywhere in the replay, the keys of `REPLAY.keys` do the same (the slider and the
-  buttons keep their own keys). A device that asks for less motion gets no "Play": the replay is
-  stepped through by hand.
+  buttons keep their own keys). "Play" is offered also to a device that asks for less motion:
+  stepping on a timer moves nothing on the screen, and the site's motion rules already drop the
+  transitions.
 
   Under the table: what the step was. The decision that was answered and the option chosen (in the
   table's own wording), or the dice, and the battle log's lines of that step (`step.log`: the lines
@@ -27,15 +33,26 @@
   import PhaseTracker from '../components/PhaseTracker.svelte'
   import PlayArea from '../components/PlayArea.svelte'
   import SideMark from '../components/SideMark.svelte'
-  import { REDUCED_MOTION_QUERY, REPLAY, TEXT } from '../config'
+  import { REPLAY, TEXT } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
+  import { commandLabel } from '../lib/commands'
   import { sentenceOf } from '../lib/format'
   import { seat } from '../lib/session'
   import type { TablePlayer } from '../lib/table'
-  import type { Replay, ReplayStep } from '../lib/types'
+  import type { OpenReplayScene, Replay, ReplayScene } from '../lib/types'
   import { Button } from '../lib/ui'
-  import { type Speaker, decisionTitle, logSentence, optionLabel, plain, playerName, sentence } from '../lib/wording'
+  import {
+    type Speaker,
+    decisionTitle,
+    logSentence,
+    optionLabel,
+    ownedBy,
+    plain,
+    playerName,
+    sentence,
+    shipTitle,
+  } from '../lib/wording'
 
   interface Props {
     /** The players as the table names them (the reader is "You"), by seat. */
@@ -43,14 +60,18 @@
     who: Speaker
     /** Back to the summary. */
     onclose: () => void
+    /**
+     * The server's answer once it has come (bindable): given, it is shown without asking again. The
+     * summary keeps it for as long as it is shown, so watching again does not fetch it again.
+     */
+    replay?: Replay | null
   }
 
-  let { players, who, onclose }: Props = $props()
+  let { players, who, onclose, replay = $bindable(null) }: Props = $props()
   const uid = $props.id()
 
   // ---- the steps ----
-  /** The server's answer, as it came: megabytes of positions that never change, so not made reactive in depth. */
-  let replay = $state.raw<Replay | null>(null)
+  // `replay` is the server's answer, as it came: megabytes of positions that never change (the summary keeps it raw).
   let problem = $state<string | null>(null)
 
   function load(): void {
@@ -65,13 +86,17 @@
       (error: unknown) => (problem = sentenceOf(error)),
     )
   }
-  load()
+  if (!replay) load()
 
+  /** Both sides' hidden information is shown: each step's `open` scene in place of the reader's own. */
+  let open = $state(false)
   const steps = $derived(replay?.steps ?? [])
   const last = $derived(Math.max(0, steps.length - 1))
   let index = $state(0)
-  const step = $derived<ReplayStep | null>(steps[index] ?? null)
-  const scene = $derived(step?.scene ?? null)
+  /** A step as it is shown: the reader's side, or the true one. */
+  const shown = (at: number): ReplayScene | null => (steps[at] ? (open ? steps[at].open : steps[at].scene) : null)
+  const step = $derived(steps[index] ?? null)
+  const scene = $derived(shown(index))
   /** The first step of each round, for the round buttons under the slider. */
   const rounds = $derived(
     steps.reduce<{ round: number; index: number }[]>((found, one, at) => {
@@ -85,7 +110,6 @@
   }
 
   // ---- playing by itself ----
-  const still = typeof matchMedia === 'function' && matchMedia(REDUCED_MOTION_QUERY).matches
   let speed = $state<string>(REPLAY.defaultSpeed)
   let playing = $state(false)
   let timer: ReturnType<typeof setInterval> | null = null
@@ -97,7 +121,7 @@
   }
 
   function play(): void {
-    if (still || steps.length < 2) return
+    if (steps.length < 2) return
     pause()
     if (index >= last) index = 0 // from the end, it starts over
     playing = true
@@ -143,7 +167,7 @@
   // ---- what the step was ----
   /** The ship the answered decision was about: outlined on the table. */
   const about = $derived.by(() => {
-    const asked = index > 0 ? steps[index - 1]?.scene.pending : null
+    const asked = index > 0 ? shown(index - 1)?.pending : null
     return asked?.type === 'decision' ? asked.ship : null
   })
 
@@ -160,9 +184,9 @@
   }
 
   const told = $derived.by((): string[] => {
-    if (!step) return []
+    if (!step || !scene) return []
     const lines: string[] = []
-    const before = index > 0 ? steps[index - 1].scene : null
+    const before = index > 0 ? shown(index - 1) : null
     const asked = before?.pending ?? null
     if (!before) lines.push('The game begins.')
     else if (asked?.type === 'decision') {
@@ -172,9 +196,22 @@
       const name = sentence(playerName(who, asked.player))
       lines.push(`${name}: ${option ? joined(title, optionLabel(asked, option, wording)) : joined(title, 'answered')}`)
     } else if (asked?.type === 'chance') lines.push(CHANCE[asked.kind] ?? `${sentence(plain(asked.kind))}.`)
-    for (const entry of step.log ?? []) lines.push(logSentence(entry, { scene: step.scene, who }))
-    if (step.scene.game_over) lines.push('The game is over.')
+    for (const entry of step.log ?? []) lines.push(logSentence(entry, { scene, who }))
+    if (scene.game_over) lines.push('The game is over.')
     return lines
+  })
+
+  /** With both sides shown: each ship's set dials and face-down damage cards, which the table does not draw. */
+  const secrets = $derived.by((): string[] => {
+    const truth: OpenReplayScene | null = open && step ? step.open : null
+    if (!truth) return []
+    return truth.ships.flatMap((ship) => {
+      const parts = [
+        ...(ship.dials.length ? [`dials ${ship.dials.map(commandLabel).join(', ')}`] : []),
+        ...(ship.facedown.length ? [`face-down damage ${ship.facedown.map(plain).join(', ')}`] : []),
+      ]
+      return parts.length ? [`${sentence(ownedBy(who, ship.owner, shipTitle(truth, ship.uid)))}: ${parts.join('; ')}.`] : []
+    })
   })
 
   const onTable = $derived((scene?.ships ?? []).filter((ship) => !ship.destroyed))
@@ -231,21 +268,20 @@
     <section class="timeline" aria-label="Timeline">
       <div class="controls">
         <Button size="small" disabled={index <= 0} onclick={() => byHand(index - 1)}>Previous</Button>
-        {#if !still}
-          <Button size="small" variant="primary" data-play onclick={playing ? pause : play}>{playing ? 'Pause' : 'Play'}</Button>
-        {/if}
+        <Button size="small" variant="primary" data-play onclick={playing ? pause : play}>{playing ? 'Pause' : 'Play'}</Button>
         <Button size="small" disabled={index >= last} onclick={() => byHand(index + 1)}>Next</Button>
         <span class="where" data-step>Step <span class="number">{index + 1}</span> of <span class="number">{steps.length}</span></span>
-        {#if !still}
-          <label class="speed">
-            <span class="label">Speed</span>
-            <select value={speed} onchange={(event) => setSpeed(event.currentTarget.value)}>
-              {#each REPLAY.speeds as one (one.name)}<option value={one.name}>{one.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
+        <label class="hidden-toggle">
+          <input type="checkbox" bind:checked={open} />
+          <span>{TEXT.replayShowHidden}</span>
+        </label>
+        <label class="speed">
+          <span class="label">Speed</span>
+          <select value={speed} onchange={(event) => setSpeed(event.currentTarget.value)}>
+            {#each REPLAY.speeds as one (one.name)}<option value={one.name}>{one.name}</option>{/each}
+          </select>
+        </label>
       </div>
-      {#if still}<p class="muted small">{TEXT.replayNoAutoPlay}</p>{/if}
 
       <div class="track">
         <label class="visually-hidden" for="{uid}-slider">Step of the replay</label>
@@ -280,6 +316,15 @@
       <div class="told" aria-live={playing ? 'off' : 'polite'} data-told>
         {#each told as line, at (at)}<p>{line}</p>{/each}
       </div>
+      {#if open}
+        <section class="secrets" aria-label="Hidden information at this step" data-hidden>
+          {#if secrets.length}
+            <ul>{#each secrets as line, at (at)}<li>{line}</li>{/each}</ul>
+          {:else}
+            <p class="muted small">{TEXT.replayNothingHidden}</p>
+          {/if}
+        </section>
+      {/if}
     </section>
   {/if}
 </div>
@@ -360,6 +405,22 @@
   .where {
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+
+  .hidden-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    accent-color: var(--color-accent);
+  }
+
+  .secrets ul {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding-left: var(--space-4);
+    font-size: var(--text-sm);
   }
 
   .speed {

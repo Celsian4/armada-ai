@@ -11,7 +11,8 @@
   then not offered, and a line says why.
 
   The replay is a view of this screen (`Replay.svelte`), not a stage of the game: "Watch the
-  replay" swaps the summary for it, and "Back to the summary" swaps back.
+  replay" swaps the summary for it, and "Back to the summary" swaps back. It is fetched the first
+  time and kept while this screen is shown.
 -->
 <script lang="ts">
   import { tick } from 'svelte'
@@ -27,7 +28,7 @@
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { TablePlayer, Tone } from '../lib/table'
-  import type { LobbySeat, Options, UnitDamage } from '../lib/types'
+  import type { LobbySeat, Options, Replay as ReplayAnswer, UnitDamage } from '../lib/types'
   import { Button, ConnectionStatus, focusHeading } from '../lib/ui'
   import { type Speaker, possessive, sentence, shipTitle } from '../lib/wording'
   import Replay from './Replay.svelte'
@@ -150,6 +151,8 @@
   const outbox = sender(() => connection)
   const connected = $derived($status === 'open')
   let watching = $state(false)
+  /** The replay once fetched, kept for as long as this screen is shown: watching again does not ask again. */
+  let replay = $state.raw<ReplayAnswer | null>(null)
   let root = $state<HTMLElement>()
 
   async function watch(on: boolean): Promise<void> {
@@ -163,7 +166,7 @@
 
 <div class={['after', { watching }]} bind:this={root}>
   {#if watching && scene}
-    <Replay {players} {who} onclose={() => watch(false)} />
+    <Replay {players} {who} bind:replay onclose={() => watch(false)} />
   {:else}
     <header class="top">
       <div class="result">

@@ -277,7 +277,8 @@ export const TEXT = {
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",
   rematch: 'A rematch takes both players back to fleet building, with the same fleets to start from.',
-  replayNoAutoPlay: 'Your device asks for less motion, so the replay does not play by itself: step through it.',
+  replayShowHidden: "Show both sides' hidden information",
+  replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {
     connecting: 'Connecting',
     open: 'Connected',
