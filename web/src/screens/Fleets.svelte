@@ -6,25 +6,31 @@
   The server holds the fleet and decides what is legal. Every change is sent whole as `fleet`
   at once; what is wrong with the fleet (`problems`) and whether "ready" was taken are the
   server's. This page keeps its own copy only so that a second click before the server's answer
-  to the first is not lost: once the server holds what was last sent (or refuses it, or the
-  connection opens anew), the page shows the server's fleet again.
+  to the first is not lost: once the server has answered every change that was sent (or refuses
+  one, or does not answer in time, or the connection opens anew), the page shows the server's
+  fleet again.
+
+  The main heading and focus on arriving here are App's; this screen moves focus only when one of
+  its own controls is replaced (the question about switching side, a ship's card on a phone).
 -->
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
 
   import ShipCard from '../components/ShipCard.svelte'
   import PointsBar from '../components/PointsBar.svelte'
   import RemovePlayer from '../components/RemovePlayer.svelte'
   import ShipSilhouette from '../components/ShipSilhouette.svelte'
-  import { SIDE_TONES, TEXT } from '../config'
+  import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
   import { botLabel, factionName, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import type { CardInfo, Catalog, ClientMessage, LobbySeat, Options } from '../lib/types'
-  import { Button, ConnectionStatus, Panel } from '../lib/ui'
+  import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
+  import { Button, ConnectionStatus, Panel, focusFirst } from '../lib/ui'
 
   let { connection }: { connection: Connection } = $props()
+  const id = $props.id()
   const { lobby, lastError, status } = $derived(connection)
 
   // ---- what the server offers (the cards, the sides, the names of rules and bots) ----
@@ -57,9 +63,25 @@
   // ---- my side and fleet: the server's, except between sending a change and its answer ----
   let side = $state('')
   let fleet = $state<string[]>([])
-  /** The fleet message the server has not answered yet (as text, to compare), or null. */
-  let awaited = $state<string | null>(null)
+  /**
+   * The fleet messages the server has not answered yet, oldest first (as text, to compare). The
+   * server answers each in turn with the whole fleet it then holds, so the answer to the oldest
+   * is the first message that holds exactly it; a message in between (the opponent did something)
+   * still holds the fleet from before, and is not an answer. Only when none is left is the
+   * server's fleet shown again.
+   */
+  let unanswered = $state<string[]>([])
+  const checking = $derived(unanswered.length > 0)
+  /** Gives up waiting when the last change sent gets no answer in time. */
+  let patience: ReturnType<typeof setTimeout> | null = null
   const asText = (faction: string, cards: readonly string[]) => JSON.stringify([faction, cards])
+
+  function stopWaiting(): void {
+    if (patience !== null) clearTimeout(patience)
+    patience = null
+    unanswered = []
+  }
+  onDestroy(stopWaiting)
 
   $effect(() => {
     if (!me) return
@@ -67,42 +89,75 @@
     const refused = $lastError !== null
     const connected = $status === 'open'
     untrack(() => {
-      if (awaited !== null && !refused && connected && asText(held.side, held.fleet) !== awaited) return // an older answer
-      awaited = null
+      if (refused || !connected) stopWaiting()
+      else if (unanswered[0] === asText(held.side, held.fleet)) unanswered = unanswered.slice(1)
+      if (unanswered.length) return // an older answer, or news of the opponent
+      stopWaiting()
       side = held.side
       fleet = [...held.fleet]
     })
   })
 
   // ---- sending ----
-  let notSent = $state(false)
   const connected = $derived($status === 'open')
+  /** For the messages that must not go twice ("ready", removing the other player): one at a time. */
+  const outbox = sender(() => connection)
+  /** A change of fleet could not be sent. (Changes do not wait for each other, so not through `outbox`.) */
+  let changeNotSent = $state(false)
+  const notSent = $derived(changeNotSent || outbox.notSent)
 
-  function send(message: ClientMessage): boolean {
-    connection.clearError()
-    notSent = !connection.send(message)
-    return !notSent
-  }
+  $effect(() => {
+    if (connected) changeNotSent = false
+  })
 
   function change(faction: string, cards: string[]): void {
-    if (!send({ type: 'fleet', faction, cards })) return
-    awaited = asText(faction, cards)
+    connection.clearError()
+    changeNotSent = !connection.send({ type: 'fleet', faction, cards })
+    if (changeNotSent) return
+    unanswered = [...unanswered, asText(faction, cards)]
+    if (patience !== null) clearTimeout(patience)
+    patience = setTimeout(() => {
+      stopWaiting()
+      if (!me) return
+      side = me.faction
+      fleet = [...(me.fleet ?? [])]
+    }, SEND_PENDING_MS)
     side = faction
     fleet = cards
   }
 
   // ---- choosing a side (the other side's cards cannot stay, so the fleet starts again) ----
   let switchingTo = $state<string | null>(null)
+  let sides = $state<HTMLElement | null>(null)
+  let question = $state<HTMLElement | null>(null)
 
-  function pickSide(faction: string): void {
+  /** Focus to a side's button; to the group of sides when the button cannot take it (not connected). */
+  async function focusSide(faction: string): Promise<void> {
+    await tick()
+    const holder = [...(sides?.querySelectorAll<HTMLElement>('[data-side]') ?? [])].find((el) => el.dataset.side === faction)
+    const control = holder?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    ;(control ?? sides)?.focus()
+  }
+
+  /** Close the question about switching; the control that had focus goes with it, so focus goes back to the side. */
+  function closeQuestion(): void {
+    const asked = switchingTo
+    switchingTo = null
+    if (asked !== null) void focusSide(asked)
+  }
+
+  async function pickSide(faction: string): Promise<void> {
     if (faction === side) switchingTo = null
-    else if (fleet.length) switchingTo = faction
-    else change(faction, [])
+    else if (fleet.length) {
+      switchingTo = faction
+      await tick()
+      focusFirst(question)
+    } else change(faction, [])
   }
 
   function switchSide(): void {
     if (switchingTo !== null) change(switchingTo, [])
-    switchingTo = null
+    closeQuestion()
   }
 
   // ---- the catalog and the fleet ----
@@ -130,16 +185,36 @@
   )
   // While a change is on its way the server's total is of the older fleet: count the page's copy.
   const points = $derived(
-    awaited === null && me ? me.points : fleet.reduce((sum, id) => sum + (cardsById.get(id)?.points ?? 0), 0),
+    !checking && me ? me.points : fleet.reduce((sum, id) => sum + (cardsById.get(id)?.points ?? 0), 0),
   )
 
   // ---- the ship whose card is open ----
   let picked = $state('')
   const open = $derived(shown.find((card) => card.id === picked) ?? shown[0] ?? null)
+  let build = $state<HTMLElement | null>(null)
+  let detail = $state<HTMLElement | null>(null)
+
+  /**
+   * Open a ship's card. Where the card is drawn below the list (one column: a phone) it may be
+   * off the screen, so it is brought into view and focus goes to its heading; beside the list it
+   * is already in sight and focus stays on the ship.
+   */
+  async function pick(card: CardInfo): Promise<void> {
+    picked = card.id
+    await tick()
+    if (!build || !detail || detail.getBoundingClientRect().top <= build.getBoundingClientRect().top) return
+    const heading = detail.querySelector<HTMLElement>('h2')
+    if (!heading) return
+    heading.tabIndex = -1
+    heading.focus({ preventScroll: true })
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    detail.scrollIntoView?.({ behavior: calm ? 'auto' : 'smooth', block: 'start' })
+  }
 
   // ---- ready ----
-  const problems = $derived(side && $lobby ? $lobby.problems : [])
-  const canBeReady = $derived(connected && side !== '' && fleet.length > 0 && problems.length === 0 && awaited === null)
+  // While a change is on its way the server's problems are those of the older fleet: not shown.
+  const problems = $derived(side && $lobby && !checking ? $lobby.problems : [])
+  const canBeReady = $derived(connected && side !== '' && fleet.length > 0 && problems.length === 0 && !checking)
   const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
 </script>
 
@@ -160,12 +235,12 @@
 
   {#if $lobby && me}
     <div class="columns">
-      <section class="build" aria-label="Your fleet and the ships you can add">
+      <section class="build" aria-label="Your fleet and the ships you can add" bind:this={build}>
         {#if rules}
-          <div class="sides" role="group" aria-label="Your side">
+          <div class="sides" role="group" aria-label="Your side" tabindex="-1" bind:this={sides}>
             <span class="muted" aria-hidden="true">Your side</span>
             {#each rules.factions as faction (faction)}
-              <span class={['side', `tone-${SIDE_TONES[faction] ?? 'plain'}`, { chosen: faction === side }]}>
+              <span class={['side', { chosen: faction === side }]} data-side={faction} style:--side-colour={sideColour(faction)}>
                 <Button
                   variant={faction === side ? 'primary' : 'secondary'}
                   aria-pressed={faction === side}
@@ -179,11 +254,11 @@
           </div>
 
           {#if switchingTo !== null}
-            <div class="confirm" role="group" aria-label="Switch side">
-              <p>Switching to the {sideName(switchingTo)} empties your fleet: its ships cannot fight for the other side.</p>
+            <div class="confirm" role="group" aria-label="Switch side" aria-describedby="{id}-switch" tabindex="-1" bind:this={question}>
+              <p id="{id}-switch">Switching to the {sideName(switchingTo)} empties your fleet: its ships cannot fight for the other side.</p>
               <div class="actions">
                 <Button variant="primary" disabled={!connected} onclick={switchSide}>Switch to the {sideName(switchingTo)}</Button>
-                <Button onclick={() => (switchingTo = null)}>Keep my fleet</Button>
+                <Button onclick={closeQuestion}>Keep my fleet</Button>
               </div>
             </div>
           {/if}
@@ -202,7 +277,7 @@
           <ul class="catalog" aria-label="Ships of the {sideName(side)}">
             {#each shown as card (card.id)}
               <li class={['row', { open: card.id === open?.id }]}>
-                <button class="pick" type="button" aria-pressed={card.id === open?.id} onclick={() => (picked = card.id)}>
+                <button class="pick" type="button" aria-pressed={card.id === open?.id} onclick={() => pick(card)}>
                   <ShipSilhouette {card} />
                   <span class="about">
                     <span class="name">{card.name}</span>
@@ -211,7 +286,7 @@
                   </span>
                 </button>
                 <div class="count">
-                  <span class="number held" aria-label="{countOf(card.id)} in your fleet">{countOf(card.id)}</span>
+                  <span class="number held">{countOf(card.id)}{' '}<span class="visually-hidden">in your fleet</span></span>
                   <Button size="small" disabled={!connected || countOf(card.id) === 0} onclick={() => removeOne(card)}>
                     <span>Remove <span class="visually-hidden">one {card.name}</span></span>
                   </Button>
@@ -239,7 +314,7 @@
         </Panel>
       </section>
 
-      <div class="detail">
+      <div class="detail" bind:this={detail}>
         {#if open}
           <ShipCard card={open} side={sideName(open.faction)} />
         {/if}
@@ -261,7 +336,7 @@
                 </p>
                 <p class="muted small">Their ships stay hidden until both fleets are ready.</p>
                 {#if $lobby.is_host}
-                  <div><RemovePlayer seat={otherIndex} name={seatName(other)} disabled={!connected} {send} /></div>
+                  <div><RemovePlayer seat={otherIndex} name={seatName(other)} disabled={!connected || outbox.pending} send={outbox.send} /></div>
                 {/if}
               {:else}
                 <p class="muted">Waiting for a player to take the other seat.</p>
@@ -271,11 +346,13 @@
         {/if}
 
         <div class="ready">
-          {#if problems.length && fleet.length}
+          {#if checking && side && $lobby.problems.length}
+            <p class="muted">Checking your fleet with the game server…</p>
+          {:else if problems.length && fleet.length}
             <div class="problems">
-              <p id="problems-caption">Before you can be ready:</p>
+              <p>Before you can be ready:</p>
               <ul aria-label="What is wrong with your fleet">
-                {#each problems as problem (problem)}<li>{problem}</li>{/each}
+                {#each problems as problem, index (index)}<li>{problem}</li>{/each}
               </ul>
             </div>
           {/if}
@@ -287,14 +364,20 @@
 
           {#if me.ready}
             <p role="status">You are ready. The game moves on to deployment when {other?.taken ? seatName(other) : 'your opponent'} is ready too.</p>
-            <Button disabled={!connected} onclick={() => send({ type: 'ready', ready: false })}>Not ready</Button>
-          {:else}
-            <Button variant="primary" disabled={!canBeReady} onclick={() => send({ type: 'ready', ready: true })}>Ready</Button>
-            {#if !side}
-              <p class="muted small">Choose a side and add at least one ship first.</p>
-            {:else if !fleet.length}
-              <p class="muted small">Add at least one ship first.</p>
-            {/if}
+          {/if}
+          <!-- One button for both ways, never taken out of the page: keyboard focus stays on it when the server answers. -->
+          <Button
+            variant={me.ready ? 'secondary' : 'primary'}
+            aria-pressed={me.ready}
+            disabled={me.ready ? !connected : !canBeReady}
+            onclick={() => outbox.send({ type: 'ready', ready: !me.ready })}
+          >
+            {me.ready ? 'Not ready' : 'Ready'}
+          </Button>
+          {#if !me.ready && !side}
+            <p class="muted small">Choose a side and add at least one ship first.</p>
+          {:else if !me.ready && !fleet.length}
+            <p class="muted small">Add at least one ship first.</p>
           {/if}
         </div>
 
@@ -355,15 +438,10 @@
     gap: var(--space-3);
   }
 
-  /* The chosen side's button takes the side's colour; its name is on it either way. */
-  .side.chosen.tone-empire :global(.button) {
-    --edge: var(--color-empire);
-    --fill: var(--color-empire);
-  }
-
-  .side.chosen.tone-rebels :global(.button) {
-    --edge: var(--color-rebels);
-    --fill: var(--color-rebels);
+  /* The chosen side's button takes the side's colour (`sideColour`); its name is on it either way. */
+  .side.chosen :global(.button) {
+    --edge: var(--side-colour);
+    --fill: var(--side-colour);
   }
 
   .confirm {

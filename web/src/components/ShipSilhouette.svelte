@@ -7,7 +7,7 @@
   The drawing is decoration: whoever uses it names the ship in text beside it.
 -->
 <script lang="ts">
-  import { SIDE_TONES } from '../config'
+  import { sideColour } from '../config'
   import { ART_BOX, artFor } from '../lib/art'
   import type { CardInfo } from '../lib/types'
 
@@ -29,10 +29,9 @@
       ? `scale(${width / 2 / ART_BOX.squadron.radius})`
       : `scale(${width / 2 / ART_BOX.ship.halfWidth} ${length / 2 / ART_BOX.ship.halfLength})`,
   )
-  const tone = $derived(SIDE_TONES[card.faction] ?? 'plain')
 </script>
 
-<span class="silhouette {size} tone-{tone}" style:--base-width={width} style:--base-length={length}>
+<span class="silhouette {size}" style:--tone={sideColour(card.faction)} style:--base-width={width} style:--base-length={length}>
   <svg viewBox="{-width / 2} {-length / 2} {width} {length}" aria-hidden="true" focusable="false">
     {#if round}
       <circle class="base" r={width / 2} />
@@ -42,7 +41,7 @@
     {#if art}
       <g transform={fit}>
         <path class="hull" d={art.hull} />
-        {#each art.raised as deck (deck)}<path class="deck" d={deck} />{/each}
+        {#each art.raised as deck, index (index)}<path class="deck" d={deck} />{/each}
         <path class="recess" d={art.recess} />
         <path class="lines" d={art.lines} />
         <path class="glow" d={art.glow} />
@@ -54,7 +53,6 @@
 
 <style>
   .silhouette {
-    --tone: var(--color-accent);
     --mm: var(--ship-mm-row);
     position: relative;
     display: inline-block;
@@ -67,14 +65,6 @@
     --mm: var(--ship-mm-card);
   }
 
-  .tone-empire {
-    --tone: var(--color-empire);
-  }
-
-  .tone-rebels {
-    --tone: var(--color-rebels);
-  }
-
   svg {
     display: block;
     width: 100%;
@@ -82,6 +72,7 @@
     overflow: visible;
   }
 
+  /* --tone is the side's colour (`sideColour`), set on the element. */
   .base {
     fill: var(--color-ground);
     stroke: var(--tone);

@@ -22,8 +22,13 @@
   }
 
   let { card, side = card.faction }: Props = $props()
+  const id = $props.id()
 
+  /** The hull zones the diagram has a place for, around the base. Any other goes in a row below. */
+  const PLACED = ['front', 'left', 'right', 'rear']
   const zones = $derived(Object.keys(card.shields))
+  const placed = $derived(zones.filter((zone) => PLACED.includes(zone)))
+  const others = $derived(zones.filter((zone) => !PLACED.includes(zone)))
   const speeds = $derived(Object.keys(card.speed_chart).sort((a, b) => Number(a) - Number(b)))
   const joints = $derived(Math.max(0, ...speeds.map((speed) => card.speed_chart[speed].length)))
   const stats = $derived([
@@ -31,9 +36,20 @@
     { name: 'Command', value: card.command },
     { name: 'Squadron', value: card.squadron },
     { name: 'Engineering', value: card.engineering },
+    // The catalog has no "top speed": it is the largest speed the navigation chart has a row for.
     { name: 'Top speed', value: speeds.at(-1) ?? '' },
   ])
 </script>
+
+{#snippet hullZone(zone: string)}
+  <div class="zone zone-{zone}" role="group" aria-label="{titled(zone)} hull zone">
+    <span class="where muted">{titled(zone)}</span>
+    <span class="shield"><span class="hex"><span class="visually-hidden">Shields</span> <b class="number">{card.shields[zone]}</b></span></span>
+    <span class="battery">
+      <span class="visually-hidden">Battery:</span> <Dice counts={card.battery[zone] ?? []} colors={card.dice_colors} />
+    </span>
+  </div>
+{/snippet}
 
 <Panel tone={SIDE_TONES[card.faction] ?? 'plain'} as="article">
   <div class="card">
@@ -45,15 +61,12 @@
     <div class="facts">
       <div class="diagram">
         <div class="base"><ShipSilhouette {card} size="card" /></div>
-        {#each zones as zone (zone)}
-          <div class="zone zone-{zone}" role="group" aria-label="{titled(zone)} hull zone">
-            <span class="where muted">{titled(zone)}</span>
-            <span class="shield"><span class="hex"><span class="visually-hidden">Shields</span> <b class="number">{card.shields[zone]}</b></span></span>
-            <span class="battery">
-              <span class="visually-hidden">Battery:</span> <Dice counts={card.battery[zone] ?? []} colors={card.dice_colors} />
-            </span>
+        {#each placed as zone (zone)}{@render hullZone(zone)}{/each}
+        {#if others.length}
+          <div class="others">
+            {#each others as zone (zone)}{@render hullZone(zone)}{/each}
           </div>
-        {/each}
+        {/if}
       </div>
 
       <dl class="stats">
@@ -71,7 +84,7 @@
     </div>
 
     <ul class="legend muted" aria-label="Dice">
-      {#each card.dice_colors as color (color)}
+      {#each card.dice_colors as color, index (index)}
         <li><DiePip {color} /> {titled(color)} die</li>
       {/each}
       <li class="key"><span class="hex small" aria-hidden="true"></span> Shields of a hull zone</li>
@@ -79,8 +92,8 @@
 
     <div class="more">
       <section>
-        <h3 class="caption muted" id="tokens-caption">Defense tokens</h3>
-        <ul class="tokens" aria-labelledby="tokens-caption">
+        <h3 class="caption muted" id="{id}-tokens">Defense tokens</h3>
+        <ul class="tokens" aria-labelledby="{id}-tokens">
           {#each card.defense_tokens as token, index (index)}
             <li>{titled(token)}</li>
           {/each}
@@ -88,8 +101,8 @@
       </section>
 
       <section>
-        <h3 class="caption muted" id="chart-caption">Navigation chart</h3>
-        <table class="chart number" aria-labelledby="chart-caption" aria-describedby="chart-note">
+        <h3 class="caption muted" id="{id}-chart">Navigation chart</h3>
+        <table class="chart number" aria-labelledby="{id}-chart" aria-describedby="{id}-chart-note">
           <thead>
             <tr>
               <td></td>
@@ -107,7 +120,7 @@
             {/each}
           </tbody>
         </table>
-        <p class="note muted" id="chart-note">The most clicks each joint of the maneuver tool may turn at that speed.</p>
+        <p class="note muted" id="{id}-chart-note">The most clicks each joint of the maneuver tool may turn at that speed.</p>
       </section>
     </div>
   </div>
@@ -125,7 +138,10 @@
     overflow-wrap: anywhere;
   }
 
-  /* The base in the middle, a hull zone on each of its four sides. */
+  /*
+   * The base in the middle, a hull zone on each of its four sides; a zone with any other name
+   * (none in today's catalog) in a fifth row below.
+   */
   .diagram {
     display: grid;
     grid-template-areas:
@@ -161,6 +177,15 @@
   .zone-rear {
     grid-area: rear;
     justify-self: center;
+  }
+
+  .others {
+    grid-row: 4;
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-3) var(--space-4);
   }
 
   .zone-left {

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { artFor } from '../lib/art'
 import { catalog } from '../lib/fixtures'
 import type { CardInfo } from '../lib/types'
+import Dice from './Dice.svelte'
+import DiePip from './DiePip.svelte'
 import PointsBar from './PointsBar.svelte'
 import ShipCard from './ShipCard.svelte'
 import ShipSilhouette from './ShipSilhouette.svelte'
@@ -88,9 +90,72 @@ describe('ShipCard', () => {
     const legend = within(screen.getByRole('list', { name: 'Dice' }))
     for (const colour of VICTORY.dice_colors) expect(legend.getByText(new RegExp(`^${colour} die$`, 'i'))).toBeTruthy()
   })
+
+  it('two cards on one page do not share an id', () => {
+    render(ShipCard, { card: VICTORY })
+    render(ShipCard, { card: CORVETTE })
+    render(ShipCard, { card: CORVETTE })
+    const ids = [...document.querySelectorAll('[id]')].map((element) => element.id)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const list of screen.getAllByRole('list', { name: 'Defense tokens' })) expect(list).toBeTruthy()
+    for (const table of screen.getAllByRole('table', { name: 'Navigation chart' })) {
+      const note = document.getElementById(table.getAttribute('aria-describedby')!)
+      expect(note?.textContent).toMatch(/clicks/)
+    }
+  })
+
+  it('a hull zone the page has no place for goes in a row of its own below the others', () => {
+    const odd: CardInfo = {
+      ...VICTORY,
+      shields: { ...VICTORY.shields, dorsal: 2, keel: 1 },
+      battery: { ...VICTORY.battery, dorsal: [1, 0, 0], keel: [0, 1, 0] },
+    }
+    const { container } = render(ShipCard, { card: odd })
+    const others = container.querySelector<HTMLElement>('.others')!
+    expect(within(others).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual([
+      'Dorsal hull zone',
+      'Keel hull zone',
+    ])
+    expect(others.contains(screen.getByRole('group', { name: 'Front hull zone' }))).toBe(false)
+    expect(squash(zone('Dorsal').getByText(/Shields/).parentElement!.textContent)).toBe('Shields 2')
+  })
+
+  it('has no row of other zones for a card with the four usual ones', () => {
+    const { container } = render(ShipCard, { card: VICTORY })
+    expect(container.querySelector('.others')).toBeNull()
+  })
+})
+
+describe('Dice', () => {
+  it('shows two groups whose colours have the same name', () => {
+    const { container } = render(Dice, { counts: [1, 2], colors: ['red', 'red'] })
+    expect(container.querySelectorAll('[data-die]').length).toBe(2)
+  })
+
+  it('marks a colour the page does not know and still names it', () => {
+    const { container } = render(Dice, { counts: [2, 1], colors: ['purple', 'black'] })
+    expect(screen.getByText('2 purple')).toBeTruthy()
+    expect(container.querySelectorAll('.pip.unknown').length).toBe(2)
+    expect(container.querySelectorAll('.pip:not(.unknown)').length).toBe(1)
+  })
+
+  it.each(['red', 'blue', 'black'])('knows the %s die', (color) => {
+    const { container } = render(DiePip, { color })
+    expect(container.querySelector('.pip.unknown')).toBeNull()
+    expect(container.querySelector(`.pip[data-color="${color}"]`)).toBeTruthy()
+  })
 })
 
 describe('ShipSilhouette', () => {
+  it('takes its colour from its side, and the interface\'s colour for a side the page does not know', () => {
+    const tone = (shown: CardInfo) =>
+      render(ShipSilhouette, { card: shown }).container.querySelector<HTMLElement>('.silhouette')!.style.getPropertyValue('--tone')
+    expect(tone(VICTORY)).toBe('var(--color-empire)')
+    expect(tone(CORVETTE)).toBe('var(--color-rebels)')
+    expect(tone({ ...CORVETTE, faction: 'Hutt Cartel' })).toBe('var(--color-accent)')
+  })
+
   it('draws the ship on a base of the catalog\'s size', () => {
     const { container } = render(ShipSilhouette, { card: VICTORY })
     const drawn = container.querySelector<HTMLElement>('.silhouette')!

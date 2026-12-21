@@ -30,7 +30,8 @@
   /* ---- colour: the game's own (always with a name or a number beside them, never colour alone) ---- */
   --color-die-red: #d9483b; /* the three attack dice, drawn as pips; their count and colour are also in words */
   --color-die-blue: #3d7dd8;
-  --color-die-black: #1c1c1c; /* drawn with a --color-line-strong edge so it shows on a panel */
+  --color-die-black: #05070b; /* darker than every surface; it is its pale edge that shows it (below) */
+  --color-die-black-edge: #c9d1e0; /* the black die's edge: a dark tile with a pale rim reads as black on a panel */
   --color-engine-glow: #cfeeff; /* a ship drawing's exhausts */
 
   /* ---- type ---- */

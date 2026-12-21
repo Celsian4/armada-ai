@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { SEND_PENDING_MS } from '../config'
 import { catalog as CATALOG, lobbyFleets, options as OPTIONS } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
 import type { CardInfo, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
@@ -143,6 +144,62 @@ describe('Fleets', () => {
     expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`])
   })
 
+  it('an answer to an older change is told from news of the opponent by the order of what was sent', async () => {
+    const withOpponent = (fleet: CardInfo[], ships: number) =>
+      lobbyOf([mine(EMPIRE, fleet), person('Grace', false, { faction: REBELS, ships, points: CORVETTE.points * ships })])
+    const one = [`1 × ${DESTROYER.name} ${DESTROYER.points} points`]
+    await fleets(withOpponent([DESTROYER], 0))
+    await add(DESTROYER)
+    await remove(DESTROYER)
+    expect(sent().map((message) => message.cards.length)).toEqual([2, 1])
+    expect(fleetList()).toEqual(one)
+
+    await say(withOpponent([DESTROYER], 1)) // the opponent added a ship: the server has not seen either change yet
+    expect(fleetList()).toEqual(one)
+    expect(button('Ready').disabled).toBe(true)
+    await say(withOpponent([DESTROYER, DESTROYER], 1)) // the answer to the first change
+    expect(fleetList()).toEqual(one)
+    expect(screen.getByText(`${LIMIT - DESTROYER.points} points left`)).toBeTruthy()
+    expect(button('Ready').disabled).toBe(true)
+    await say(withOpponent([DESTROYER], 1)) // the answer to the second
+    expect(fleetList()).toEqual(one)
+    expect(button('Ready').disabled).toBe(false)
+  })
+
+  it('goes back to the server\'s fleet when no answer comes', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER])))
+    await add(DESTROYER)
+    expect(fleetList()).toEqual([`2 × ${DESTROYER.name} ${DESTROYER.points * 2} points`])
+    vi.advanceTimersByTime(SEND_PENDING_MS)
+    await settle()
+    expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`])
+    expect(button('Ready').disabled).toBe(false)
+  })
+
+  it('does not show the older fleet\'s problems while a change is being checked', async () => {
+    const problems = ['The fleet costs 999 points; the limit is 1.']
+    const wrong = () => screen.queryByRole('list', { name: 'What is wrong with your fleet' })
+    await fleets(asHost(mine(EMPIRE, [DESTROYER, DESTROYER, DESTROYER]), { problems }))
+    expect(wrong()).toBeTruthy()
+    expect(screen.queryByText(/Checking your fleet/)).toBeNull()
+
+    await remove(DESTROYER)
+    expect(wrong()).toBeNull()
+    expect(document.body.textContent).not.toContain(problems[0])
+    expect(screen.getByText(/Checking your fleet/)).toBeTruthy()
+    expect(button('Ready').disabled).toBe(true)
+
+    await say(asHost(mine(EMPIRE, [DESTROYER, DESTROYER]), { problems }))
+    expect(within(wrong()!).getAllByRole('listitem').length).toBe(1)
+    expect(screen.queryByText(/Checking your fleet/)).toBeNull()
+  })
+
+  it('lists two problems that read the same', async () => {
+    const problems = ['Too many of one ship.', 'Too many of one ship.']
+    await fleets(asHost(mine(EMPIRE, [DESTROYER]), { problems }))
+    expect(within(screen.getByRole('list', { name: 'What is wrong with your fleet' })).getAllByRole('listitem').length).toBe(2)
+  })
+
   it('shows the fleet the server holds (after a reload)', async () => {
     await fleets(asHost(mine(REBELS, [CORVETTE, CORVETTE])))
     expect(fleetList()).toEqual([`2 × ${CORVETTE.name} ${CORVETTE.points * 2} points`])
@@ -192,6 +249,31 @@ describe('Fleets', () => {
     expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
   })
 
+  it('ready and not ready are one button, so keyboard focus stays on it', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER])))
+    const ready = button('Ready')
+    expect(ready.getAttribute('aria-pressed')).toBe('false')
+    ready.focus()
+    await fireEvent.click(ready)
+    await say(asHost(mine(EMPIRE, [DESTROYER], { ready: true })))
+    expect(button('Not ready')).toBe(ready)
+    expect(ready.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(ready)
+
+    await fireEvent.click(ready)
+    await say(asHost(mine(EMPIRE, [DESTROYER])))
+    expect(button('Ready')).toBe(ready)
+    expect(ready.getAttribute('aria-pressed')).toBe('false')
+    expect(document.activeElement).toBe(ready)
+  })
+
+  it('a second press of ready before the answer sends nothing more', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER])))
+    await press('Ready')
+    await press('Ready')
+    expect(sent()).toEqual([{ type: 'ready', ready: true }])
+  })
+
   it('switching side with an empty fleet sends the new side at once', async () => {
     await fleets(asHost(mine(EMPIRE, [])))
     await press(REBELS)
@@ -214,6 +296,40 @@ describe('Fleets', () => {
     expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [] }])
     expect(fleetList()).toEqual([])
     expect(screen.queryByText(/empties your fleet/)).toBeNull()
+  })
+
+  it('the question about switching side takes keyboard focus and gives it back to the side', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER])))
+    button(REBELS).focus()
+    await press(REBELS)
+    await settle()
+    const question = screen.getByRole('group', { name: 'Switch side' })
+    expect(question.contains(document.activeElement)).toBe(true)
+    expect(question.getAttribute('aria-describedby')).toBe(screen.getByText(/empties your fleet/).id)
+
+    await press('Keep my fleet')
+    await settle()
+    expect(document.activeElement).toBe(button(REBELS))
+
+    await press(REBELS)
+    await settle()
+    await press(`Switch to the ${REBELS}`)
+    await settle()
+    expect(document.activeElement).toBe(button(REBELS))
+    await say(asHost(mine(REBELS, [])))
+    expect(document.activeElement).toBe(button(REBELS))
+  })
+
+  it('focus is not lost when the question closes while not connected', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER])))
+    await press(REBELS)
+    await settle()
+    FakeSocket.last.drop()
+    await settle()
+    await press('Keep my fleet')
+    await settle()
+    expect(button(REBELS).disabled).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Your side' }))
   })
 
   it('the opponent line shows progress only, never card names', async () => {
@@ -241,6 +357,11 @@ describe('Fleets', () => {
     await fleets(asHost(mine(EMPIRE, [])))
     await press('Remove Grace')
     expect(sent()).toEqual([{ type: 'remove_player', seat: 1 }])
+    expect(button('Remove Grace').disabled).toBe(true) // until the server answers
+    await press('Remove Grace')
+    expect(sent()).toEqual([{ type: 'remove_player', seat: 1 }])
+    await say(asHost(mine(EMPIRE, [])))
+    expect(button('Remove Grace').disabled).toBe(false)
 
     leave()
     removeFakeSocket()
@@ -267,6 +388,71 @@ describe('Fleets', () => {
     expect(button(`Add ${DESTROYER.name} to fleet`).disabled).toBe(true)
     expect(button(REBELS).disabled).toBe(true)
     expect(sent()).toEqual([])
+  })
+
+  it('says how many of a ship are in the fleet in words a screen reader is given', async () => {
+    await fleets(asHost(mine(EMPIRE, [DESTROYER, DESTROYER])))
+    const count = screen.getByText(/in your fleet/).closest('.held')!
+    expect(count.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 in your fleet')
+    expect(document.querySelector('span[aria-label]')).toBeNull()
+  })
+
+  it('has one main heading, no main region of its own, and leaves focus on a new screen to the app', async () => {
+    await fleets(asHost(mine(EMPIRE, [])))
+    expect(document.querySelectorAll('h1').length).toBe(1)
+    expect(document.querySelector('main')).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+    expect(document.getElementById('problems-caption')).toBeNull()
+  })
+
+  describe('picking a ship', () => {
+    const scrolled: ScrollIntoViewOptions[] = []
+    /** The card is drawn below the list (a phone) when `below`, beside it otherwise. */
+    function layout(below: boolean, reducedMotion = false): void {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return { top: this.classList.contains('detail') && below ? 900 : 0 } as DOMRect
+      })
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: reducedMotion && query.includes('prefers-reduced-motion') }))
+    }
+    beforeEach(() => {
+      scrolled.length = 0
+      Element.prototype.scrollIntoView = function (options?: boolean | ScrollIntoViewOptions) {
+        scrolled.push(options as ScrollIntoViewOptions)
+      }
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    })
+
+    it('on a phone brings its card into view and puts focus on the card\'s heading', async () => {
+      await fleets(asHost(mine(REBELS, [])))
+      layout(true)
+      const second = of(REBELS)[1]
+      await press(new RegExp(`^${second.name}`))
+      await settle()
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: second.name }))
+      expect(scrolled).toEqual([{ behavior: 'smooth', block: 'start' }])
+    })
+
+    it('does not glide there for a player who asked for less motion', async () => {
+      await fleets(asHost(mine(REBELS, [])))
+      layout(true, true)
+      await press(new RegExp(`^${of(REBELS)[1].name}`))
+      await settle()
+      expect(scrolled).toEqual([{ behavior: 'auto', block: 'start' }])
+    })
+
+    it('leaves focus on the ship when the card is beside the list', async () => {
+      await fleets(asHost(mine(REBELS, [])))
+      layout(false)
+      const pick = button(new RegExp(`^${of(REBELS)[1].name}`))
+      pick.focus()
+      await fireEvent.click(pick)
+      await settle()
+      expect(document.activeElement).toBe(pick)
+      expect(scrolled).toEqual([])
+    })
   })
 
   it('leave goes home', async () => {

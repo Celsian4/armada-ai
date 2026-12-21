@@ -222,15 +222,8 @@ const HULL_OF_CARD: [prefix: string, hull: string][] = [
   ['x-wing', 'x-wing'],
 ]
 
-/** Every hull that has art, for a sheet of all of them. */
-export const HULLS: readonly string[] = Object.keys(ART)
-
-export function artOfHull(hull: string): ShipArt | null {
-  return ART[hull] ?? null
-}
-
 /** The drawing for a card, or null when nobody has drawn its hull yet. */
 export function artFor(card: { id: string }): ShipArt | null {
   const hull = HULL_OF_CARD.find(([prefix]) => card.id.startsWith(prefix))?.[1]
-  return hull ? artOfHull(hull) : null
+  return (hull && ART[hull]) || null
 }

@@ -20,7 +20,7 @@
 </script>
 
 <span class="dice">
-  {#each groups as group (group.color)}
+  {#each groups as group, index (index)}
     <span class="group" data-die={group.color}>
       <span class="pips" aria-hidden="true">
         {#each { length: group.count } as _}<DiePip color={group.color} />{/each}

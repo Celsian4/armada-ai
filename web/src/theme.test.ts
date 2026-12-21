@@ -65,6 +65,17 @@ describe('theme', () => {
     for (const surface of SURFACES) expect(contrast('--color-line-strong', surface)).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
   })
 
+  it('each die shows on every surface: red and blue by their fill, black by its pale edge', () => {
+    for (const surface of SURFACES) {
+      for (const die of ['--color-die-red', '--color-die-blue', '--color-die-black-edge']) {
+        expect(contrast(die, surface), `${die} on ${surface}`).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+      }
+      // The black die's fill is darker than whatever it lies on.
+      expect(luminance(token('--color-die-black'))).toBeLessThan(luminance(token(surface)))
+    }
+    expect(contrast('--color-die-black-edge', '--color-die-black')).toBeGreaterThanOrEqual(MIN_EDGE_CONTRAST)
+  })
+
   it('reduced motion zeroes every duration token', () => {
     const durations = Object.values(MOTION_TOKENS).filter((name) => name.includes('duration'))
     expect(durations.length).toBeGreaterThan(0)

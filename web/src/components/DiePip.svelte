@@ -1,12 +1,16 @@
 <!--
   One die as a small square in its colour. Decoration only: the count and the colour's name are
-  always written beside it. A colour the theme does not know is drawn as an empty square.
+  always written beside it. Red and blue are filled with their colour; black is a dark tile with a
+  pale edge (a dark fill alone would not show on a dark panel). A colour the theme has no look for
+  (`DIE_COLOURS`) is a dashed, striped square, so it cannot be taken for one of the three.
 -->
 <script lang="ts">
+  import { DIE_COLOURS } from '../config'
+
   let { color }: { color: string } = $props()
 </script>
 
-<span class="pip" data-color={color}></span>
+<span class={['pip', { unknown: !DIE_COLOURS.includes(color) }]} data-color={color}></span>
 
 <style>
   .pip {
@@ -30,6 +34,16 @@
   }
 
   .pip[data-color='black'] {
+    border-color: var(--color-die-black-edge);
     background: var(--color-die-black);
+  }
+
+  .unknown {
+    border-style: dashed;
+    background: repeating-linear-gradient(
+      135deg,
+      var(--color-line-strong) 0 var(--border-width),
+      transparent var(--border-width) calc(4 * var(--border-width))
+    );
   }
 </style>

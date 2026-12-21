@@ -62,6 +62,17 @@ export const SIDE_TONES: Readonly<Record<string, 'empire' | 'rebels'>> = {
   'Rebel Alliance': 'rebels',
 }
 
+/** The theme colour of each tone a side can have; `plain` (a side this page does not know) is the interface's own. */
+const TONE_COLOURS = { empire: '--color-empire', rebels: '--color-rebels', plain: '--color-accent' } as const
+
+/** A side's colour as a CSS value, for drawing in it (a ship's hull, the chosen side's button). */
+export function sideColour(faction: string): string {
+  return `var(${TONE_COLOURS[SIDE_TONES[faction] ?? 'plain']})`
+}
+
+/** The dice colours the theme has a look for (`DiePip`); any other is drawn striped, beside its name. */
+export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
+
 /** Unit conversion, for naming a play area as players do ("3 × 3 ft"). */
 export const INCHES_PER_FOOT = 12
 
