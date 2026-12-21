@@ -21,7 +21,7 @@ from armada.engine.steps import Decision
 from armada.rules.attack import FACEDOWN, FACEUP
 from armada.rules.blocks import (
     ADJACENT_HULL_ZONE, ATTACK_DIE, BLOCK_CHOICE, CHANGE_SPEED, CHOOSE_NONE, COLOR_IN_POOL, HULL_ZONE, JOINT,
-    REDIRECT_AMOUNT, SPEND_POINTS,
+    LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL, SPEND_POINTS,
 )
 from armada.rules.flow.activation import DIAL_OR_TOKEN, DISCARD_COMMAND_TOKEN, USE_COMMAND
 from armada.rules.flow.attack import CRITICAL_EFFECT, DEFENDING_ZONE, NO_MORE, RANGES
@@ -58,8 +58,9 @@ _BARE: dict[str, str] = {
 _CHOSEN: dict[str, tuple[str, str]] = {
     ATTACK_DIE: ("pool_die", "die_index"),  # an index into the attack's ``pool``
     COLOR_IN_POOL: ("color", "color"),
-    HULL_ZONE: ("zone", "zone"), ADJACENT_HULL_ZONE: ("zone", "zone"),
+    HULL_ZONE: ("zone", "zone"), ADJACENT_HULL_ZONE: ("zone", "zone"), LOSE_MOST_SHIELDED_ZONE: ("zone", "zone"),
     JOINT: ("joint", "joint"),
+    REMOVE_DIE_TO_ROLL: (DIE_OPTION, "color"),  # a color of the dice still to roll: one die of it is removed
 }
 ITEM, ENTRY = "item", "entry"
 # Every kind ``option_fields`` gives, with the fields that come with it.

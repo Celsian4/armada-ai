@@ -210,6 +210,15 @@ export function optionLabels(decision: Pick<PendingDecision, 'kind' | 'options'>
 const about = (decision: PendingDecision, key: string): unknown => decision.context.find(([name]) => name === key)?.[1]
 
 /**
+ * The headings of the `block_choice` prompts that are not the name of what is chosen (`hull_zone`) but of
+ * the rule asking (a damage card's): what the player chooses, said in full.
+ */
+const BLOCK_CHOICE_TITLES: Record<string, string> = {
+  remove_die_to_roll: 'Choose a die to remove before the roll',
+  lose_most_shielded_zone: 'Choose the hull zone that loses all its shields',
+}
+
+/**
  * Per decision kind, its heading when the engine's `prompt` is not one: several prompts are only a
  * command's or an effect's identifier, and some name a ship by its id (`defending hull zone of
  * ship 0`), which the `context` says properly. Null: the context is not as expected; the prompt is shown.
@@ -230,7 +239,10 @@ const TITLES: Record<string, (decision: PendingDecision, wording: Wording) => st
     const defender = about(decision, 'defender')
     return typeof defender === 'number' ? `Choose the hull zone of ${shipOf(wording, defender)} to attack` : 'Choose the defending hull zone'
   },
-  block_choice: (decision) => `Choose ${article(decision.prompt)} ${plain(decision.prompt)}`,
+  block_choice: (decision) =>
+    Object.hasOwn(BLOCK_CHOICE_TITLES, decision.prompt)
+      ? BLOCK_CHOICE_TITLES[decision.prompt]
+      : `Choose ${article(decision.prompt)} ${plain(decision.prompt)}`,
   use_effect: (decision) => `Resolve next: ${plain(decision.prompt).replace(': ', ' ')}`,
 }
 
@@ -246,8 +258,8 @@ const SHIP_KEYS = new Set(['ship', 'attacker', 'defender'])
 const SILENT_KEYS = new Set(['owner', 'pool'])
 
 /**
- * What the decision is about, as "name: value" pairs from the engine's `context`: ships by name,
- * everything else in the engine's own words. Values that are not a word or a number are left out.
+ * What the decision is about, as "name: value" pairs from the engine's `context`: ships, obstacles and
+ * damage cards by name, everything else in the engine's own words. Values that are not a word or a number are left out.
  */
 export function decisionContext(decision: PendingDecision, wording: Wording): { name: string; value: string }[] {
   const lines = []
@@ -258,6 +270,11 @@ export function decisionContext(decision: PendingDecision, wording: Wording): { 
     if (SHIP_KEYS.has(key) && typeof value === 'number') lines.push({ name, value: sentence(shipOf(wording, value)) })
     else if (key === 'obstacle' && typeof value === 'number')
       lines.push({ name, value: sentence(plain(wording.scene.obstacles[value]?.kind ?? String(value))) })
+    else if (key === 'card' && typeof value === 'number') {
+      // a damage card that asks something: its index in the face-up cards of the context's `ship`
+      const card = wording.scene.ships.find((ship) => ship.uid === about(decision, 'ship'))?.faceup[value]
+      lines.push({ name, value: card === undefined ? String(value) : sentence(plain(card)) })
+    }
     else lines.push({ name, value: plain(String(value)) })
   }
   return lines

@@ -199,6 +199,12 @@ describe('what a decision asks', () => {
     expect(decisionTitle(decision('block_choice', 'attack_die'), asGrace)).toBe('Choose an attack die')
   })
 
+  it('says in full what the choices of damage cards ask, which are named after the card\'s rule', () => {
+    expect(decisionTitle(decision('block_choice', 'remove_die_to_roll'), asGrace)).toBe('Choose a die to remove before the roll')
+    expect(label('block_choice', 'blue', { kind: 'die', color: 'blue' })).toBe('Blue die')
+    expect(decisionTitle(decision('block_choice', 'lose_most_shielded_zone'), asGrace)).toBe('Choose the hull zone that loses all its shields')
+  })
+
   it('names the ships of an attack from the context, not from the prompt', () => {
     const context: [string, unknown][] = [['attacker', 2], ['attacking_zone', 'left'], ['defender', 0]]
     expect(decisionTitle(decision('defending_zone', 'defending hull zone of ship 0', context), asGrace)).toBe(

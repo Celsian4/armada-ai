@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, RECONNECT_DELAYS_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone,
+  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import { centreOf, tableView, toSvg } from '../lib/table'
 import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
-import { groupRepeats, logSentence } from '../lib/wording'
+import { groupRepeats, logSentence, plain, sentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Table from './Table.svelte'
@@ -569,13 +569,30 @@ describe('ship by ship', () => {
   })
 
   it('shows damage cards and the hull that is left', async () => {
-    await table(gameFaceup.view) // your Victory 1 holds one face-up damage card
+    await table(gameFaceup.view) // your Victory 1 holds a face-up damage card, and face-down ones
     await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
-    const hull = gameFaceup.view.scene.ships.find((one) => one.uid === 0)!.hull
+    const ship = gameFaceup.view.scene.ships.find((one) => one.uid === 0)!
+    const card = ship.faceup.at(-1)!
     const panel = shipPanel()
-    expect(within(within(panel).getByRole('list', { name: 'Damage cards' })).getByText('Structural damage')).toBeTruthy()
-    expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${hull - 1} of ${hull}`)
-    expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent).toContain('face-up damage card: structural damage')
+    expect(within(within(panel).getByRole('list', { name: 'Damage cards' })).getByText(sentence(plain(card)))).toBeTruthy()
+    expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${ship.hull - (ship.faceup.length + ship.facedown_count)} of ${ship.hull}`)
+    expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent).toContain(`face-up damage card: ${plain(card)}`)
+  })
+
+  it('asks the choice a face-up damage card leaves to you in words of its own, with every option it offers', async () => {
+    const view = gameDamageChoice.view // the real server's: a damage card dealt to your ship asks you to choose
+    const decision = pendingOf(view)
+    const ship = view.scene.ships.find((one) => one.uid === decision.ship)!
+    const card = decision.context.find(([key]) => key === 'card')![1] as number
+    await table(view)
+    const area = decisionArea()!
+    const heading = { lose_most_shielded_zone: 'Choose the hull zone that loses all its shields', remove_die_to_roll: 'Choose a die to remove before the roll' }
+    expect(within(area).getByRole('heading').textContent).toBe(heading[decision.prompt as keyof typeof heading])
+    expect(within(area).getByRole('list', { name: 'About this decision' }).textContent).toContain(`Card: ${sentence(plain(ship.faceup[card]))}`)
+    const words = decision.options!.map((one) => (one.kind === 'zone' ? `${sentence(one.zone)} hull zone` : one.kind === 'die' ? `${sentence(one.color)} die` : one.label))
+    for (const name of words) expect(within(area).getByRole('button', { name })).toBeTruthy()
+    await fireEvent.click(within(area).getByRole('button', { name: words.at(-1) }))
+    expect(sent()).toEqual([{ type: 'answer', option: decision.options!.at(-1)!.index, answered: view.answered }])
   })
 
   it('offers what is not a ship (a pass) as well', async () => {

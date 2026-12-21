@@ -238,7 +238,9 @@ def test_options_carry_the_engines_payload():
 
 def test_option_fields_of_every_payload_the_engine_offers():
     """One of each payload the engine's steps and blocks build, by the decision that offers it."""
-    from armada.rules.blocks import BLOCK_CHOICE, CHANGE_SPEED, REDIRECT_AMOUNT, SPEND_POINTS
+    from armada.rules.blocks import (
+        BLOCK_CHOICE, CHANGE_SPEED, LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL, SPEND_POINTS,
+    )
     from armada.rules.flow.activation import DIAL_OR_TOKEN, DISCARD_COMMAND_TOKEN, USE_COMMAND
     from armada.rules.flow.attack import CRITICAL_EFFECT, REMOVE_OBSTRUCTED_DIE
     from armada.rules.flow.maneuver import ADD_YAW, COURSE, OBSTACLE_ORDER
@@ -274,6 +276,8 @@ def test_option_fields_of_every_payload_the_engine_offers():
     assert fields(BLOCK_CHOICE, 1, "joint") == {"kind": "joint", "joint": 1}
     assert fields(BLOCK_CHOICE, zone, "adjacent_hull_zone") == {"kind": "zone", "zone": zone}
     assert fields(BLOCK_CHOICE, zone, "move_shield from") == {"kind": "zone", "zone": zone}  # a hull zone by its name
+    assert fields(BLOCK_CHOICE, zone, LOSE_MOST_SHIELDED_ZONE) == {"kind": "zone", "zone": zone}
+    assert fields(BLOCK_CHOICE, color, REMOVE_DIE_TO_ROLL) == {"kind": "die", "color": color}  # a die still to roll
     assert fields(BLOCK_CHOICE, ("faceup", 0, "structural_damage"), "damage_card") == {
         "kind": "faceup", "card_index": 0, "card": "structural_damage"}
     assert fields(BLOCK_CHOICE, ("facedown", 1), "damage_card") == {"kind": "facedown", "card_index": 1}

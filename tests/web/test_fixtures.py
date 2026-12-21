@@ -46,7 +46,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from armada.rules.blocks import REDIRECT_AMOUNT
+from armada.rules.blocks import BLOCK_CHOICE, LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL
 from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDARD
 from armada.rules.windows import DONE, USE_EFFECT
 from armada.web.app import make_app
@@ -95,6 +95,7 @@ TYPES = {
     "game-defending-zone": "ServerMessageOf<'game'>",  # your own: which hull zone to attack; each has its range
     "game-speed": "ServerMessageOf<'game'>",  # your own: a navigate command changes the ship's speed
     "game-yaw": "ServerMessageOf<'game'>",  # your own: a navigate command adds a click at a joint of the tool
+    "game-damage-choice": "ServerMessageOf<'game'>",  # your own: a choice a face-up damage card asks of you
     "game-over": "ServerMessageOf<'game'>",
     "game-over-whole": "ServerMessageOf<'game'>",  # the same seat connecting again: the whole log, from line 0
     "preview-legal": "ServerMessageOf<'preview'>",
@@ -543,6 +544,34 @@ async def _attacks(play: Play) -> None:
     raise AssertionError(f"no game showed {[name for name in wanted if name not in made]}")
 
 
+# The choices damage cards ask (``block_choice`` prompts of their own), any of which makes ``game-damage-choice``.
+DAMAGE_CHOICES = (REMOVE_DIE_TO_ROLL, LOSE_MOST_SHIELDED_ZONE)
+# They are rare (a few games in a hundred), so these games have a hub of their own, with a seed (of the hub and of
+# the answers) whose first game has one: the first of the seeds after ``SEED`` that does, tried in turn.
+DAMAGE_CHOICE_SEED = SEED + 23
+DAMAGE_CHOICE_GAMES = 4  # games played, at most, until a damage card asks for a choice
+
+
+async def _damage_choice(play: Play) -> None:
+    """Games played as ``_attacks`` plays them until a face-up damage card asks its ship's owner to choose
+    (which die to leave out of the roll, or which of the tied hull zones loses its shields): their view then.
+    ``play.hub`` is a hub of its own, seeded with ``DAMAGE_CHOICE_SEED``."""
+    hub = play.hub
+    pick = random.Random(DAMAGE_CHOICE_SEED)
+    for _ in range(DAMAGE_CHOICE_GAMES):
+        passcode, held, browsers = await _two_people_ready(play)
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while not room.over:
+            decision, player = room.game.current(), room.waiting_on
+            if decision.kind == BLOCK_CHOICE and decision.prompt in DAMAGE_CHOICES:
+                play.made["game-damage-choice"] = browsers[player].last("game")
+                return
+            await hub.handle(passcode, held[player], {"type": "answer", "option": _keen(decision, pick),
+                                                      "answered": room.answered})
+    raise AssertionError(f"no game had a damage card that asks for one of {DAMAGE_CHOICES}")
+
+
 async def _game_that_cannot_start(play: Play) -> None:
     """The last ship goes down, but the game cannot be saved (the disk is full, say): the players are told
     something went wrong and are sent the table again, with every ship on it and nobody to place."""
@@ -607,6 +636,11 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             await _face_up_card(play)
             await _game_that_cannot_start(play)
             await _attacks(play)  # the last games played, so the examples made before keep their values
+            await play.hub.shutdown()
+
+            play.hub = Hub(cfg, Store(folder / "hub-damage"), executor, rng=random.Random(DAMAGE_CHOICE_SEED))
+            await play.hub.start()
+            await _damage_choice(play)
             await play.hub.shutdown()
 
             for passcode, _ in (finished, playing):

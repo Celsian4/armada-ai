@@ -239,6 +239,8 @@ def _colors_in_pool(g: GameState, ctx: EngineContext, env: dict) -> tuple[Option
 # The names a ``choose`` is written with, which are also the prompt of the decision it asks.
 ATTACK_DIE, COLOR_IN_POOL, DAMAGE_CARD, JOINT = "attack_die", "color_in_pool", "damage_card", "joint"
 HULL_ZONE, ADJACENT_HULL_ZONE = "hull_zone", "adjacent_hull_zone"
+# What the damage cards' own choices ask (the prompts of their ``block_choice`` decisions).
+REMOVE_DIE_TO_ROLL, LOSE_MOST_SHIELDED_ZONE = "remove_die_to_roll", "lose_most_shielded_zone"
 registry.choice(ATTACK_DIE, frozenset({"pool"}))(_attack_dice)
 registry.choice(COLOR_IN_POOL, frozenset({"pool"}))(_colors_in_pool)
 
@@ -469,7 +471,7 @@ class AddDice(BlockImpl):
         return Outcome(steps=tuple(RollDie(color) for _ in range(args.get("count"))))
 
 
-@block("remove_die_to_roll", {}, frozenset({"pool"}))
+@block(REMOVE_DIE_TO_ROLL, {}, frozenset({"pool"}))
 class RemoveDieToRoll(BlockImpl):
     """Before the roll, the attacker removes one die of a color of their choice from the dice to roll."""
 
@@ -478,7 +480,7 @@ class RemoveDieToRoll(BlockImpl):
         if not a.to_roll:
             return None
         options = tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in a.to_roll)
-        return Decision(_ship(g, a.attacker).owner, BLOCK_CHOICE, "remove_die_to_roll", options, context=r.bindings)
+        return Decision(_ship(g, a.attacker).owner, BLOCK_CHOICE, REMOVE_DIE_TO_ROLL, options, context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
         set_attack(g, remove_die_to_roll(attack_state(g), payload))
@@ -725,7 +727,7 @@ class LoseShields(BlockImpl):
         return Outcome()
 
 
-@block("lose_most_shielded_zone", {}, frozenset({registry.SUBJECT}))
+@block(LOSE_MOST_SHIELDED_ZONE, {}, frozenset({registry.SUBJECT}))
 class LoseMostShieldedZone(BlockImpl):
     """The zone with the most shields loses them all; the ship's owner picks among tied zones. With no shields
     left anywhere nothing happens."""
@@ -739,7 +741,7 @@ class LoseMostShieldedZone(BlockImpl):
         zones = self._most(g, ctx, s)
         if len(zones) < 2:
             return None
-        return Decision(s.owner, BLOCK_CHOICE, "lose_most_shielded_zone", _zones(zones), context=r.bindings)
+        return Decision(s.owner, BLOCK_CHOICE, LOSE_MOST_SHIELDED_ZONE, _zones(zones), context=r.bindings)
 
     def do(self, r, g, ctx, args, env):
         s = _subject(g, env)

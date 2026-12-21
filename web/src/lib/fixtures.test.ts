@@ -42,6 +42,7 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['gameAttackTarget', fixtures.gameAttackTarget, (c) => c.game, held(fixtures.gameAttackTarget)],
   ['gameDefendingZone', fixtures.gameDefendingZone, (c) => c.game, held(fixtures.gameDefendingZone)],
   ['gameSpeed', fixtures.gameSpeed, (c) => c.game, held(fixtures.gameSpeed)],
+  ['gameDamageChoice', fixtures.gameDamageChoice, (c) => c.game, held(fixtures.gameDamageChoice)],
   ['gameYaw', fixtures.gameYaw, (c) => c.game, held(fixtures.gameYaw)],
   ['gameCourse', fixtures.gameCourse, (c) => c.game, held(fixtures.gameCourse)],
   ['gameOpponent', fixtures.gameOpponent, (c) => c.game, held(fixtures.gameOpponent)],
