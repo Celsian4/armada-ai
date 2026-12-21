@@ -61,10 +61,27 @@ describe('App', () => {
     render(App)
     FakeSocket.last.open()
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') })
+    await settle()
     FakeSocket.last.receive({ type: 'ended', message: 'The host removed you from this game.' })
-    await tick()
-    expect(heading()).toBe('Game ended')
+    await settle()
+    expect(heading()).toBe('Removed from the game')
     expect(screen.getByText('The host removed you from this game.')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  })
+
+  it('a game ended by an update offers a rematch, which takes both players back to fleet building', async () => {
+    enter({ passcode: 'ABC234', token: 't' })
+    render(App)
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('ended_by_update') })
+    FakeSocket.last.receive({ type: 'ended', message: 'This game was ended by an update to the game. You can start a new one with a rematch.' })
+    await settle()
+    expect(heading()).toBe('Game ended')
+    screen.getByRole('button', { name: 'Rematch' }).click()
+    expect(FakeSocket.last.sent.map((text) => JSON.parse(text))).toEqual([{ type: 'rematch' }])
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // the server's answer
+    await settle()
+    expect(heading()).toBe('Build your fleet')
   })
 
   it('shows a refusal from the server', async () => {

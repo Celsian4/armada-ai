@@ -1599,3 +1599,32 @@ def test_finished_games_deleted_from_the_disk_are_dropped_by_the_hub_too(cfg, tm
         await connected(hub, *games[1])
 
     asyncio.run(go())
+
+
+def test_rematch_from_a_game_ended_by_an_update(cfg, tmp_path, pool):
+    """The sentence the players are shown offers a rematch: it takes them back to fleet building, saved, with the
+    same seats and fleets, and whoever connects from then on is no longer told the game was ended."""
+    async def plays():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, _ = await two_people_playing(hub, cfg)
+        return passcode, tokens
+
+    passcode, tokens = asyncio.run(plays())
+    (tmp_path / "data" / passcode / RECORD_FILE).write_text("not a record")
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        host = await connected(hub, passcode, tokens[0])
+        assert "rematch" in host.last("ended")["message"]
+        await hub.handle(passcode, tokens[0], {"type": "rematch"})
+        lobby = host.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS and [s["ready"] for s in lobby["seats"]] == [False, False]
+        assert lobby["seats"][HOST_SEAT]["fleet"] and all(seat["ships"] for seat in lobby["seats"])
+        guest = await connected(hub, passcode, tokens[1])
+        assert [m["type"] for m in guest.messages] == ["lobby"]
+
+    asyncio.run(restarted())
+    saved = Store(tmp_path / "data").load_all()[0][0]
+    assert saved.lobby.stage is Stage.FLEETS and saved.room is None
+    assert not (tmp_path / "data" / passcode / RECORD_FILE).exists()
