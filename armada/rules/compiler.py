@@ -6,7 +6,8 @@ its moment's context or was bound earlier by ``save_as``. Errors are ``RulesetEr
 file, the entry (``"kind.name"``) and the field path (``steps[0].zone``, ``then[0].menu[2].do``).
 
 Control blocks ``choose``, ``if`` and ``at`` are compiled here rather than registered as blocks:
-their shapes are not one-key calls, and they change which names are in scope. Templates hold
+their shapes are not one-key calls, and they change which names are in scope (``group``, a nested
+list, compiles as an ordinary block with a steps parameter). Templates hold
 ``BlockCall``s and frozen tables (``Table``) so they are immutable and hashable; ``thaw`` turns a
 frozen condition or value back into the plain shape the evaluators in ``conditions`` take.
 """
@@ -18,12 +19,14 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from armada.rules.conditions import check_condition, check_param
+from armada.rules.checks import STATS, YAW_JOINTS
+from armada.rules.conditions import RANGE_BANDS, ROUNDINGS, check_condition, check_param
 from armada.rules.registry import (
-    ALL, BLOCKS, CHOICES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, ParamType, in_attack, unmet,
+    ALL, BLOCKS, CHOICES, DERIVED_ROLES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack,
+    unmet,
 )
 from armada.rulesets.data import (
-    DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
+    ICON_NAMES, DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
 )
 from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
 
@@ -81,7 +84,7 @@ class BlockCall:
 class EntryTemplate:
     id: str
     kind: str
-    when: str | None
+    when: str | tuple[str, ...] | None  # a moment, or several (``when = [...]``) where the same rule applies
     condition: object | None
     optional: bool
     cost: tuple
@@ -92,7 +95,12 @@ class EntryTemplate:
     limit: str | None
     python: str | None  # always None: python entries are not supported yet (compile_entry rejects them)
     summary: str | None
-    standing: object | None
+    standing: tuple | None  # the standing rules, as frozen tables
+
+    @property
+    def moments(self) -> tuple[str, ...]:
+        """The moments the entry runs at."""
+        return () if self.when is None else (self.when,) if isinstance(self.when, str) else self.when
 
 
 @dataclass(frozen=True)
@@ -112,7 +120,7 @@ class CompiledRuleset:
 class _Checker:
     """Checks one entry; every error names its file, entry and field."""
 
-    def __init__(self, file: str | None, entry: str, when: str | None = None):
+    def __init__(self, file: str | None, entry: str, when: tuple[str, ...] = ()):
         self.file, self.entry, self.when = file, entry, when
 
     def err(self, message: str, field: str | None) -> RulesetError:
@@ -229,8 +237,9 @@ class _Checker:
         missing = unmet(what.needs, context | bound)
         if missing:
             raise self.err(f"choose {what.name!r} needs {missing}, not available here", f"{f}.choose")
-        if not isinstance(call["who"], str) or call["who"] not in context | bound:
-            raise self.err(f"who {call['who']!r} is not bound here (bound: {sorted(context | bound)})", f"{f}.who")
+        who, names = call["who"], context | bound  # a derived role (opponent) needs the name it comes from
+        if not isinstance(who, str) or (who not in names and DERIVED_ROLES.get(who) not in names):
+            raise self.err(f"who {who!r} is not bound here (bound: {sorted(names)})", f"{f}.who")
         if "exclude" in call and (not isinstance(call["exclude"], str) or call["exclude"] not in context | bound):
             raise self.err(f"exclude {call['exclude']!r} is not bound here (bound: {sorted(context | bound)})",
                            f"{f}.exclude")
@@ -253,9 +262,9 @@ class _Checker:
             raise self.err(f"unknown moment {call['at']!r}", f"{f}.at")
         if not in_attack(later.name):
             raise self.err(f"'at' defers within an attack; {later.name!r} is not an attack moment", f"{f}.at")
-        if self.when is None or not in_attack(self.when):
-            raise self.err(f"'at' defers within an attack; the entry's moment {self.when!r} is not an attack moment",
-                           f"{f}.at")
+        if not self.when or not all(in_attack(m) for m in self.when):
+            raise self.err(f"'at' defers within an attack; the entry's moments {list(self.when)} are not all attack "
+                           "moments", f"{f}.at")
         clash = sorted(later.context & bound)
         if clash:
             raise self.err(f"save_as names {clash} clash with moment {later.name!r}", f"{f}.at")
@@ -270,6 +279,80 @@ def _optional_str(c: _Checker, body: dict, key: str) -> str | None:
     return value
 
 
+def _when(c: _Checker, body: dict) -> str | tuple[str, ...] | None:
+    """``when``: a moment, or a non-empty list of distinct moments (a tuple); each must be registered."""
+    when = body.get("when")
+    if when is None:
+        return None
+    names = when if isinstance(when, list) else [when]
+    if not names or not all(isinstance(m, str) for m in names) or len(set(names)) != len(names):
+        raise c.err(f"when must be a moment or a non-empty list of distinct moments, got {when!r}", "when")
+    for m in names:
+        if m not in MOMENTS:
+            raise c.err(f"unknown moment {m!r}", "when")
+    return tuple(names) if isinstance(when, list) else when
+
+
+def _standing(c: _Checker, spec: Any) -> tuple[Table, ...]:
+    """Check ``standing``: one rule table or a non-empty list of them; each says ``cannot`` (a registered standing
+    rule, with exactly its parameters) or ``modify`` (a card stat halved or added to, or a yaw joint added to)."""
+    rules = spec if isinstance(spec, list) else [spec]
+    if not rules or not all(isinstance(r, dict) for r in rules):
+        raise c.err(f"standing must be a table or a non-empty list of tables, got {spec!r}", "standing")
+    for i, rule in enumerate(rules):
+        f = f"standing[{i}]" if isinstance(spec, list) else "standing"
+        heads = [k for k in ("cannot", "modify") if k in rule]
+        if len(heads) != 1:
+            raise c.err("a standing rule has exactly one of 'cannot' or 'modify'", f)
+        if heads == ["cannot"]:
+            _cannot(c, rule, f)
+        else:
+            c.keys(rule, f, {"modify"})
+            _modify(c, rule["modify"], f"{f}.modify")
+    return tuple(freeze(r) for r in rules)
+
+
+def _cannot(c: _Checker, rule: dict, f: str) -> None:
+    name = rule["cannot"]
+    if not isinstance(name, str) or name not in STANDING:
+        raise c.err(f"unknown standing rule {name!r}; rules are {sorted(STANDING)}", f"{f}.cannot")
+    c.keys(rule, f, {"cannot", *STANDING[name]})
+    for key in STANDING[name]:
+        if key not in _STANDING_PARAMS:
+            raise c.err(f"standing rule {name!r} has parameter {key!r}, which the compiler cannot check", f"{f}.{key}")
+        expected, ok = _STANDING_PARAMS[key]
+        if not ok(rule[key]):
+            raise c.err(f"{key} must be {expected}, got {rule[key]!r}", f"{f}.{key}")
+
+
+# Standing rule parameter name -> (what it must be, its check). Values come from their sources: the range bands
+# conditions use and the icon names dice faces count.
+_STANDING_PARAMS: dict[str, tuple[str, Any]] = {
+    "max": ("an integer", lambda v: isinstance(v, int) and not isinstance(v, bool)),
+    "range": (f"a range band, one of {list(RANGE_BANDS)}", lambda v: isinstance(v, str) and v in RANGE_BANDS),
+    "icon": (f"a die icon, one of {list(ICON_NAMES)}", lambda v: isinstance(v, str) and v in ICON_NAMES),
+}
+
+
+def _modify(c: _Checker, m: Any, f: str) -> None:
+    if not isinstance(m, dict):
+        raise c.err(f"modify must be a table, got {m!r}", f)
+    if "yaw" in m:
+        c.keys(m, f, {"yaw", "add"})
+        if m["yaw"] not in YAW_JOINTS:
+            raise c.err(f"unknown yaw joint {m['yaw']!r}; joints are {list(YAW_JOINTS)}", f"{f}.yaw")
+    else:
+        if len({"half", "add"} & set(m)) != 1:
+            raise c.err("modify of a stat has exactly one of 'half' or 'add'", f)
+        c.keys(m, f, {"stat", *({"half", "add"} & set(m))})
+        if m["stat"] not in STATS:
+            raise c.err(f"unknown card stat {m['stat']!r}; stats are {list(STATS)}", f"{f}.stat")
+        if "half" in m and m["half"] not in ROUNDINGS:
+            raise c.err(f"half rounds {list(ROUNDINGS)}, got {m['half']!r}", f"{f}.half")
+    if "add" in m:
+        c.static(check_param, ParamType.INT, m["add"], f"{f}.add")
+
+
 def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTemplate:
     c = _Checker(file, f"{kind}.{name}")
     if kind not in ENTRY_KINDS:
@@ -282,23 +365,20 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
             raise c.err(f"unknown key {key!r} for a {kind} entry", key)
     if "python" in body:  # the escape hatch (spec 12.1) is a later task
         raise c.err("python entries are not supported yet", "python")
-    when = _optional_str(c, body, "when")
-    c.when = when
+    when = _when(c, body)
+    c.when = () if when is None else (when,) if isinstance(when, str) else when
     if when is None and "standing" not in body:
         raise c.err("an entry needs 'when' (or 'standing')", "when")
-    if when is not None and when not in MOMENTS:
-        raise c.err(f"unknown moment {when!r}", "when")
     optional = body.get("optional", OPTIONAL_DEFAULT.get(kind, False))
     if not isinstance(optional, bool):
         raise c.err(f"optional must be true or false, got {optional!r}", "optional")
     limit, summary = (_optional_str(c, body, k) for k in ("limit", "summary"))
     if limit is not None and limit not in LIMITS:
         raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
-    standing = body.get("standing")
-    if standing is not None and not isinstance(standing, dict):
-        raise c.err(f"standing must be a table, got {standing!r}", "standing")
+    standing = _standing(c, body["standing"]) if "standing" in body else None
 
-    context = MOMENTS[when].context if when else frozenset()
+    # Names every one of the entry's moments binds.
+    context = frozenset.intersection(*(MOMENTS[m].context for m in c.when)) if c.when else frozenset()
     condition = c.condition(body["if"], "if", context) if "if" in body else None
     cost, bound = c.steps(body.get("cost", []), "cost", context, frozenset())
     steps = c.steps(body.get("steps", []), "steps", context, bound)[0]  # names chosen while paying carry on
@@ -306,7 +386,7 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     return EntryTemplate(
         id=c.entry, kind=kind, when=when, condition=condition, optional=optional, cost=cost, steps=steps,
         dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=None,
-        summary=summary, standing=freeze(standing),
+        summary=summary, standing=standing,
     )
 
 
@@ -339,12 +419,12 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
-def load_ruleset(ref: Any, **kw: Any) -> CompiledRuleset:
+def load_ruleset(ref: Any, *, features: Mapping[str, bool] | None = None, **kw: Any) -> CompiledRuleset:
     """Load ``ref`` (see ``load_raw_ruleset``) and compile it, reusing an earlier compile of the same content."""
-    raw = load_raw_ruleset(ref, **kw)
+    raw = load_raw_ruleset(ref, features=features, **kw)
     names = tuple(tuple(sorted(reg)) for _, reg in sorted(ALL.items()))
     key = (raw.id, raw.ref, raw.chain, raw.content_hash, raw.flow, raw.python_dirs, tuple(raw.sources.items()),
-           names)
+           raw.features, names)
     if key not in _CACHE:
         _CACHE[key] = compile_ruleset(raw)
     return _CACHE[key]

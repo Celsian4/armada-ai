@@ -41,7 +41,7 @@ def check(benchmark, name, per=1):
 def _searched_positions(skip: tuple[str, ...]):
     """(game, player, decision) at every EVERY-th decision a beginner whose ``habit_only`` is ``skip`` would search,
     in three habit-vs-habit games."""
-    ruleset, habits, positions = load_ruleset(RS), load_habits(), []
+    ruleset, habits, positions = load_ruleset(RS, features={"damage_effects": False}), load_habits(), []
     for seed in SEEDS:
         game, rng, n = new_game(ruleset, load_scenario("core_learn"), seed), random.Random(seed), 0
         while (p := game.current()) is not None:

@@ -12,12 +12,19 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Callable, Hashable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from armada.data.cards import BATTERY_COLORS
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.rules.attack import ATTACK, AttackState
-from armada.rules.blocks import CHOOSE_NONE
+from armada.rules.blocks import (
+    CHOOSE_NONE,
+    COMM_NOISE_DIAL,
+    COMM_NOISE_SPEED,
+    CREW_PANIC_DAMAGE,
+    CREW_PANIC_DISCARD,
+)
 from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_MORE, STANDARD
 from armada.rules.flow.maneuver import NO_YAW, Move, ShipOverlap
@@ -268,6 +275,80 @@ def _choose_damage_card(game: Game, decision: Decision) -> Hashable:
     return next((o.payload for o in decision.options if o.payload[0] == "faceup"), _first(decision))
 
 
+def _card_ship(game: Game, decision: Decision) -> ShipState:
+    """The ship a damage card is about (the card's ``ship`` binding, else ``defender``); not necessarily the chooser's."""
+    ctx = _context(decision)
+    return ship_by_uid(game, ctx["ship"] if "ship" in ctx else ctx["defender"])
+
+
+def _offered(decision: Decision, wanted: Hashable) -> Hashable:
+    """``wanted`` if it is on offer, else the first option."""
+    return wanted if any(o.payload == wanted for o in decision.options) else _first(decision)
+
+
+def _choose_comm_noise(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Slow the ship when it is at its top speed (it cannot go faster anyway); else spoil its next command."""
+    ship = _card_ship(game, decision)
+    at_top = ship.speed >= max(game.ctx.cards[ship.card_id].speed_chart)
+    return _offered(decision, COMM_NOISE_SPEED if at_top else COMM_NOISE_DIAL)
+
+
+def _choose_command(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """The new top dial: a command the ship has no use for now (the first such in canonical order)."""
+    useful = _useful_commands(game, _card_ship(game, decision), cfg)
+    return next((o.payload for o in decision.options if o.payload not in useful), _first(decision))
+
+
+def _choose_shielded_zone(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Shield Failure: take the zone with the most shields (a zone is offered only while it has some)."""
+    zones = [o for o in decision.options if o.payload != CHOOSE_NONE]
+    if not zones:
+        return _first(decision)
+    return _zone_by_shields(game, replace(decision, options=tuple(zones)), _card_ship(game, decision), most=True)
+
+
+def _choose_crew_panic(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Suffer the damage while shields soak it (some zone holds the threshold or more); else keep the ship's shields
+    and lose the dial."""
+    shields = _card_ship(game, decision).shields.values()
+    holds = any(n >= cfg.crew_panic_discard_when_shields_below for n in shields)
+    return _offered(decision, CREW_PANIC_DAMAGE if holds else CREW_PANIC_DISCARD)
+
+
+def _choose_own_token(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Injured Crew: discard the token type listed first (least valued); unlisted types last, the first of equals."""
+    ship = _card_ship(game, decision)
+    order = cfg.injured_crew_token_order
+
+    def rank(o):
+        name = ship.tokens[o.payload][0]
+        return order.index(name) if name in order else len(order)
+
+    return min(decision.options, key=rank).payload
+
+
+def _choose_tied_zone(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Projector Misaligned: of the tied zones, the one listed first in ``projector_tie_zone_order``."""
+    order = cfg.projector_tie_zone_order
+    return min(decision.options, key=lambda o: order.index(o.payload) if o.payload in order else len(order)).payload
+
+
+def _choose_die_to_roll(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
+    """Damaged Munitions: remove the die color that would have added the least damage."""
+    return min(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload)).payload
+
+
+# Rules that read the habit thresholds too (block rules that do not are in BLOCK_RULES).
+CONFIGURED_BLOCK_RULES: dict[str, Callable[[Game, Decision, HabitConfig], Hashable]] = {
+    "comm_noise": _choose_comm_noise,
+    "command": _choose_command,
+    "shielded_hull_zone": _choose_shielded_zone,
+    "crew_panic": _choose_crew_panic,
+    "own_defense_token": _choose_own_token,
+    "lose_most_shielded_zone": _choose_tied_zone,
+    "remove_die_to_roll": _choose_die_to_roll,
+}
+
 BLOCK_RULES: dict[str, Callable[[Game, Decision], Hashable]] = {
     "color_in_pool": _choose_color,
     "attack_die": _choose_die,
@@ -282,6 +363,8 @@ BLOCK_RULES: dict[str, Callable[[Game, Decision], Hashable]] = {
 
 
 def block_choice(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    if (configured := CONFIGURED_BLOCK_RULES.get(decision.prompt)) is not None:
+        return configured(game, decision, cfg)
     rule = BLOCK_RULES.get(decision.prompt)
     return rule(game, decision) if rule else _first(decision)
 

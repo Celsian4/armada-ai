@@ -8,6 +8,7 @@ import pytest
 
 from armada.bots.habits import (
     RULES,
+    _useful_commands,
     expected_damage,
     habit_choice,
     nearest_enemy_distance,
@@ -17,7 +18,7 @@ from armada.data.cards import BATTERY_COLORS
 from armada.engine.steps import Chance, Decision, Option
 from armada.geometry.ranges import distance_band_of
 from armada.rules.attack import ATTACK
-from armada.rules.blocks import CHOOSE_NONE
+from armada.rules.blocks import BLOCK_CHOICE, CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_CRITICAL, STANDARD
 from armada.rules.flow.ship_phase import PASS
@@ -474,3 +475,91 @@ def test_course_lookahead_rejects_a_top_step_that_is_not_the_move(game_at):
     g.clone = clone_with_other_top_step
     with pytest.raises(RuntimeError, match="Move"):
         _course_score(g, uid, d.options[0].payload, CFG)
+
+
+# ---- damage card choices (built decisions: a ship of a live game, the card's choice asked of the right player) ----
+
+def card_choice(game_at, prompt, options, player=None):
+    """A ``prompt`` block choice about the first ship of a live game; returns (game, ship, decision)."""
+    g, d = game_at("set_dial", 0)
+    ship = ship_of(g, d)
+    return g, ship, Decision(ship.owner if player is None else player, BLOCK_CHOICE, prompt,
+                             tuple(Option(p, str(p)) for p in options), context=(("ship", ship.uid),))
+
+
+def test_comm_noise_reduces_speed_at_top_speed_else_changes_dial(game_at):
+    g, ship, d = card_choice(game_at, "comm_noise", ("speed", "dial"))
+    top = max(g.ctx.cards[ship.card_id].speed_chart)
+    ship.speed = top
+    assert ask(g, d) == "speed"
+    ship.speed = top - 1
+    assert ask(g, d) == "dial"
+    one = replace(d, options=d.options[:1])  # only what is on offer can be answered
+    assert ask(g, one) == "speed"
+
+
+def test_command_is_one_the_ship_has_no_use_for(game_at):
+    g, ship, d = card_choice(game_at, "command", ("navigate", "squadron", "repair", "concentrate_fire"))
+    assert set(o.payload for o in d.options) <= set(g.ctx.ruleset.rules.commands)
+    useful = _useful_commands(g, ship, CFG)
+    assert ask(g, d) not in useful
+    ship.shields = {z: 0 for z in ship.shields}  # shields low: repair is useful too
+    assert ask(g, d) not in _useful_commands(g, ship, CFG)
+    assert ask(g, replace(d, options=tuple(Option(c, c) for c in useful))) in useful  # nothing else on offer
+
+
+def test_shield_failure_takes_the_zones_with_most_shields(game_at):
+    g, ship, d = card_choice(game_at, "shielded_hull_zone", ())
+    zones = list(ship.shields)
+    ship.shields = {z: i + 1 for i, z in enumerate(zones)}
+    d = replace(d, options=tuple(Option(z, z) for z in zones) + (Option(CHOOSE_NONE, "none"),))
+    assert ask(g, d) == zones[-1]
+    d2 = replace(d, options=tuple(o for o in d.options if o.payload != zones[-1]))
+    assert ask(g, d2) == zones[-2]
+    assert ask(g, replace(d, options=d.options[-1:])) == CHOOSE_NONE
+
+
+def test_crew_panic_takes_damage_while_shields_hold(game_at):
+    g, ship, d = card_choice(game_at, "crew_panic", ("damage", "discard_dial"))
+    zone = next(iter(ship.shields))
+    ship.shields = {z: 0 for z in ship.shields}
+    ship.shields[zone] = CFG.crew_panic_discard_when_shields_below
+    assert ask(g, d) == "damage"
+    ship.shields[zone] = CFG.crew_panic_discard_when_shields_below - 1
+    assert ask(g, d) == "discard_dial"
+
+
+def test_injured_crew_discards_the_least_valued_token_held(game_at):
+    g, ship, d = card_choice(game_at, "own_defense_token", ())
+    order = CFG.injured_crew_token_order
+    ship.tokens = [(order[-1], "ready"), (order[1], "ready"), (order[0], "exhausted")]
+    d = replace(d, options=tuple(Option(i, str(i)) for i in range(3)))
+    assert ask(g, d) == 2  # order[0] is discarded before order[1] and order[-1]
+    ship.tokens = [(order[-1], "ready"), (order[-1], "ready")]
+    assert ask(g, replace(d, options=d.options[:2])) == 0  # the first of equal tokens
+
+
+def test_projector_tie_zone_follows_the_order(game_at):
+    g, ship, d = card_choice(game_at, "lose_most_shielded_zone", ())
+    order = CFG.projector_tie_zone_order
+    zones = [z for z in order if z in ship.shields]
+    assert set(zones) == set(ship.shields)
+    d = replace(d, options=tuple(Option(z, z) for z in reversed(order)))
+    assert ask(g, d) == order[0]
+    assert ask(g, replace(d, options=tuple(o for o in d.options if o.payload != order[0]))) == order[1]
+
+
+def test_remove_die_to_roll_drops_the_weakest_color(game_at):
+    g, d = game_at("set_dial", 0)
+    colors = tuple(g.ctx.ruleset.dice.dice)
+    d = Decision(d.player, BLOCK_CHOICE, "remove_die_to_roll", tuple(Option(c, c) for c in colors))
+    mean = {c: expected_damage(g.ctx, tuple(int(c == k) for k in BATTERY_COLORS)) for c in colors}
+    assert mean[ask(g, d)] == min(mean.values())
+
+
+def test_damage_card_habits_are_named_in_the_ruleset(ruleset):
+    zones = set(ruleset.rules.hull_zones)
+    assert set(CFG.projector_tie_zone_order) == zones
+    assert CFG.crew_panic_discard_when_shields_below > 0
+    tokens = {k.removeprefix("defense_token.") for k in ruleset.entries if k.startswith("defense_token.")}
+    assert set(CFG.injured_crew_token_order) <= tokens

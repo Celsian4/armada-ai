@@ -8,6 +8,8 @@ A scenario file is TOML::
                                           # (optionally setup_margin_x_mm / setup_margin_y_mm)
     [[fleet]]                             # player 0, then player 1
     ships = [ { card = "<ship card id>", x = 457.2, y = 80.0, heading_deg = 90.0, speed = 1 } ]
+    [features]                            # optional: pin feature switches (name = true/false)
+    damage_effects = false
     [[obstacle]]
     name = "station"                      # an obstacle in armada/data/obstacles.toml
     x = 457.2
@@ -27,7 +29,8 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +41,7 @@ from armada.rulesets.loader import RulesetError
 
 SCENARIO_DIR = Path(__file__).resolve().parent
 TOP_KEYS = frozenset({"title", "description", "hand_made", "ruleset", "first_player", "play_area", "fleet",
-                      "obstacle"})
+                      "obstacle", "features"})
 HEADING_KEYS = frozenset({"heading_deg", "heading_rad"})  # a pose gives exactly one of these
 SHIP_KEYS = frozenset({"card", "x", "y", "speed"}) | HEADING_KEYS
 OBSTACLE_KEYS = frozenset({"name", "x", "y"}) | HEADING_KEYS
@@ -60,6 +63,8 @@ class Scenario:
     fleets: tuple[tuple[ShipPlacement, ...], tuple[ShipPlacement, ...]]
     obstacles: tuple[tuple[str, Pose], ...]
     first_player: int
+    # Feature switches the scenario pins (``[features]``); a feature not named here is free.
+    features: Mapping[str, bool] = field(default_factory=dict, hash=False)
 
 
 def scenario_path(path_or_name: str | Path) -> Path:
@@ -160,7 +165,14 @@ class _Reader:
             raise self.err(f"must be a player index below {PLAYERS}, got {first}", "first_player")
         obstacles = tuple(self.obstacle(o, f"obstacle[{i}]")
                           for i, o in enumerate(self.items(t.get("obstacle", []), "obstacle")))
-        return Scenario(t["ruleset"], self.play_area(t["play_area"]), (fleets[0], fleets[1]), obstacles, first)
+        pins = t.get("features", {})
+        if not isinstance(pins, dict):
+            raise self.err(f"must be a table, got {pins!r}", "features")
+        for name, value in pins.items():
+            if not isinstance(value, bool):
+                raise self.err(f"must be true or false, got {value!r}", f"features.{name}")
+        return Scenario(t["ruleset"], self.play_area(t["play_area"]), (fleets[0], fleets[1]), obstacles, first,
+                        dict(pins))
 
 
 def load_scenario(path_or_name: str | Path) -> Scenario:

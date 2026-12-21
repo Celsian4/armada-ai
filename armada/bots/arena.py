@@ -8,15 +8,18 @@ mean damage dealt, read from each game's final state.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from armada.engine.game import Game
-from armada.engine.records import replay
+from armada.engine.records import GameRecord, replay
 from armada.geometry import compiled
+from armada.rulesets.loader import RulesetError
+from armada.rulesets.switches import resolve_switches
+from armada.scenarios.scenario import load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat, split_seat, validate_seat_name
-from armada.seats.runner import DEFAULT_RULESET, play
+from armada.seats.runner import play
 
 
 @dataclass(frozen=True)
@@ -46,17 +49,30 @@ def _check(name: str) -> str:
     return name
 
 
-def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core_learn") -> ArenaResult:
-    """Play ``games`` games of ``seat_a`` against ``seat_b``; game ``i`` uses seed ``seed + i``, sides alternate."""
-    _check(seat_a), _check(seat_b)
-    wins, margin = [0, 0], 0
-    destroyed, damage = [0, 0], [0, 0]  # sums per seat (A, B)
+def arena_games(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core_learn", *,
+                with_: Iterable[str] = (), without: Iterable[str] = ()) -> Iterator[tuple[int, GameRecord]]:
+    """Play the games: yields (seat A's player index, the game's record); game ``i`` uses seed ``seed + i``.
+
+    The scenario's ruleset is compiled with the feature switches ``with_``/``without`` over its defaults and pins.
+    """
+    loaded = load_scenario(scenario)
+    ruleset = loaded.ruleset
+    features = resolve_switches(ruleset, loaded, with_, without)
     for i in range(games):
         game_seed, a = seed + i, i % 2  # a: seat A's player index this game
         seats: list[Seat | None] = [None, None]
         seats[a] = make_seat(seat_a, game_seed, a)
         seats[1 - a] = make_seat(seat_b, game_seed, 1 - a)
-        record = play(DEFAULT_RULESET, scenario, seats, game_seed)
+        yield a, play(ruleset, scenario, seats, game_seed, features=features)
+
+
+def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core_learn", *,
+          with_: Iterable[str] = (), without: Iterable[str] = ()) -> ArenaResult:
+    """Play ``games`` games of ``seat_a`` against ``seat_b``; game ``i`` uses seed ``seed + i``, sides alternate."""
+    _check(seat_a), _check(seat_b)
+    wins, margin = [0, 0], 0
+    destroyed, damage = [0, 0], [0, 0]  # sums per seat (A, B)
+    for a, record in arena_games(seat_a, seat_b, games, seed, scenario, with_=with_, without=without):
         result, final = record.result, replay(record)
         # result.winner is never None: ties go to the ruleset's tie_winner rule, so wins include tie-breaks.
         # Sides alternate between games, so the tie-break favours neither seat kind.
@@ -81,6 +97,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--games", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--scenario", default="core_learn")
+    ap.add_argument("--with", dest="with_", action="append", default=[], metavar="NAME", help="switch a feature on")
+    ap.add_argument("--without", action="append", default=[], metavar="NAME", help="switch a feature off")
     args = ap.parse_args(argv)
     if args.games < 1:
         ap.error("--games must be at least 1")
@@ -90,7 +108,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ValueError as e:
             ap.error(str(e))
     print(f"geometry: {'compiled' if compiled() else 'pure'}")
-    r = arena(args.seat_a, args.seat_b, args.games, args.seed, args.scenario)
+    try:
+        r = arena(args.seat_a, args.seat_b, args.games, args.seed, args.scenario, with_=args.with_,
+                  without=args.without)
+    except (ValueError, RulesetError) as e:
+        ap.error(str(e))
     print(f"{r.seats[0]} vs {r.seats[1]}: {r.games} games, wins {r.wins[0]}-{r.wins[1]}, "
           f"{r.seats[0]} win rate {r.wins[0] / r.games:.2f}, mean margin {r.mean_margin_a:+.1f}")
     for i in (0, 1):

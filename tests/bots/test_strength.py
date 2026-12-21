@@ -18,6 +18,8 @@ from armada.seats.runner import DEFAULT_RULESET, play
 with (Path(__file__).parent / "data" / "strength.toml").open("rb") as f:
     STRENGTH = tomllib.load(f)
 
+OFF = ("damage_effects",)  # the strength numbers were tuned on the core game, before the damage cards had effects
+
 
 def test_arena_counts_games():
     result = arena("random", "random", games=2, seed=0)
@@ -107,21 +109,21 @@ def test_arena_prints_geometry_mode(capsys):
 @pytest.mark.slow
 def test_habit_beats_random():
     t = STRENGTH["habit_vs_random"]
-    result = arena("habit", "random", games=t["games"], seed=t["seed"])
+    result = arena("habit", "random", games=t["games"], seed=t["seed"], without=OFF)
     assert result.wins[0] / result.games >= t["min_win_rate"], result
 
 
 @pytest.mark.slow
 def test_beginner_beats_random():
     t = STRENGTH["beginner_vs_random"]
-    result = arena("beginner", "random", games=t["games"], seed=t["seed"])
+    result = arena("beginner", "random", games=t["games"], seed=t["seed"], without=OFF)
     assert result.wins[0] / result.games >= t["min_win_rate"], result
 
 
 @pytest.mark.slow
 def test_beginner_matches_habit():
     t = STRENGTH["beginner_vs_habit"]
-    result = arena("beginner", "habit", games=t["games"], seed=t["seed"])
+    result = arena("beginner", "habit", games=t["games"], seed=t["seed"], without=OFF)
     assert result.mean_margin_a >= t["min_mean_margin"], result
 
 
@@ -129,7 +131,7 @@ def test_beginner_matches_habit():
 def test_neutral_beginner_engages_itself():
     """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships)."""
     t = STRENGTH["beginner_mirror"]
-    result = arena("beginner", "beginner", games=t["games"], seed=t["seed"])
+    result = arena("beginner", "beginner", games=t["games"], seed=t["seed"], without=OFF)
     assert sum(result.damage_dealt) >= t["min_mean_damage"], result
 
 
@@ -141,7 +143,7 @@ def test_styles_ordered_by_total_score():
     totals = []
     for name in names:
         seat = t["seat"] if name == NEUTRAL else f"{t['seat']}@{name}"
-        r = arena(seat, t["seat"], games=t["games"], seed=t["seed"])
+        r = arena(seat, t["seat"], games=t["games"], seed=t["seed"], without=OFF)
         totals.append(r.destroyed[0] + r.lost[0])
     assert len(t["min_total_step"]) == len(names) - 1
     for i, step in enumerate(t["min_total_step"]):

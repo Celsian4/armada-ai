@@ -50,7 +50,7 @@ def _pending(game: Game) -> tuple[Decision, ShipState, ChooseCourse] | None:
 def _max_clicks(game: Game, ship: ShipState, step: ChooseCourse) -> list[int]:
     if ship.speed == 0:
         return []
-    chart = yaw_chart(game.ctx, ship, step.joint, added_yaw(game.state, ship.uid))
+    chart = yaw_chart(game.state, game.ctx, ship, step.joint, added_yaw(game.state, ship.uid))
     return list(chart[ship.speed])
 
 
