@@ -272,7 +272,8 @@ def test_replay_steps_are_the_records_answers(finished):
         steps = replay_steps(finished.record, finished.scenario_text, seat)["steps"]
         assert [line for step in steps for line in step["log"]] == room.view(seat)["log"]
         assert steps[0]["log"] and any(step["log"] for step in steps[1:])
-    assert [e for step in made["steps"] for e in step["open"]["events"]] == game_scene(room_game, ALL, table=True)["events"]
+    events = [e for step in made["steps"] for e in step["open"]["events"]]
+    assert events == game_scene(room_game, ALL, table=True)["events"]
     whole = game_scene(room_game, ALL, table=True)
     assert {**made["steps"][-1]["open"], "events": None} == {**whole, "events": None}
     assert made["steps"][0]["answer"] is None

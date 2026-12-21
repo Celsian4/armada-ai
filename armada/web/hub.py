@@ -38,16 +38,18 @@ into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token 
 
 The replay. ``replay`` (the HTTP side, like ``create`` and ``join``) answers a seated player of a finished game
 with the game's position after every answer, as that player saw it and with both sides' hidden information
-(``armada.web.replay``): once a game is over nothing in it is hidden any more. It is refused for every other stage, so it can never show a game that is being played.
-The record is taken under the lobby's lock; the steps are built from it, turned into JSON text and compressed, in
-the executor, outside the lock. A finished game's replay is built once, for all its seats, and kept for
-``replay_cache_seconds`` (at most ``replay_cache_games`` games, the least recently asked for going first); asks
-that come while it is being built wait for that one build. A rematch drops it.
+(``armada.web.replay``): once a game is over nothing in it is hidden any more. It is refused for every other
+stage, so it can never show a game that is being played. The record is taken under the lobby's lock; the steps
+are built from it, turned into JSON text and compressed, in the executor, outside the lock. A finished game's
+replay is built once, for all its seats, and kept for ``replay_cache_seconds`` (at most ``replay_cache_games``
+games, the least recently asked for going first); asks that come while it is being built wait for that one build.
+A rematch drops it.
 
 Passcode guessing. Joining, a replay asked for with an unknown passcode or token and a socket refused for one
 all count against one limit per address (``join_attempts_per_minute``): ``RateLimited`` once it is reached, also
-for a socket (``connect``) and a replay. Watching one's own replay again does not count. ``replay`` says the same ``NotFound`` sentence for an unknown passcode and for a token with no seat in
-the game, so its answer does not tell which passcodes exist.
+for a socket (``connect``) and a replay. Watching one's own replay again does not count. ``replay`` says the same
+``NotFound`` sentence for an unknown passcode and for a token with no seat in the game, so its answer does not tell
+which passcodes exist.
 
 Order and threads. One ``asyncio.Lock`` per lobby serialises everything that reads or changes it, ``connect``
 included. Bots think in the executor, never on the event loop; the lobby's lock is held across each bot answer,
