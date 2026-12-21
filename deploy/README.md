@@ -54,7 +54,8 @@ Nothing here runs by itself: the site changes only when you run a command.
    ```
 
    It installs what the site needs (Caddy, the program that serves the site over HTTPS; Python; Node.js, used
-   to build the pages), makes a separate user for the website, and then stops to show you a **deploy key**: a
+   to build the pages), makes a separate user for the website and another one that builds new versions, and
+   then stops to show you a **deploy key**: a
    line starting with `ssh-ed25519`. The key lets this server download the private repository and nothing
    else.
 
@@ -169,6 +170,9 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   running the old version; the reason is in `journalctl -u armada-web -n 100`.
 - **"Another deploy is running".** Wait for it to finish. If none is, the server was cut off mid-deploy: run
   the command again.
+- **A deploy says processes of `armada-build` were still running.** Something the build started could not be
+  stopped (rare: a program stuck on a disk). Nothing was installed; `ps -u armada-build` shows it. Restart the
+  server if it does not go away, then deploy again.
 - **The disk is full.** Old versions are in `/opt/armada-web/releases`; lower `releases_kept` in the site file
   and deploy again.
 
@@ -181,6 +185,7 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
 | The deploy key (private half; never copy it anywhere) | `/etc/armada-web/deploy_key` |
 | Saved lobbies and games (back this up) | `/var/lib/armada-web` |
 | The code: one folder per version, `current` is the live one | `/opt/armada-web` |
+| The build's caches (pip, npm; safe to delete) | `/opt/armada-web/build-home` |
 | Caddy's settings (written by the install script) | `/etc/caddy/Caddyfile` |
 | The service (written by the install script) | `/etc/systemd/system/armada-web.service` |
 
@@ -190,22 +195,40 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   that is not in it. The scripts and the `*.in` templates hold no values of their own.
 - `deploy.sh` downloads and asks, then hands over to the new version's own copy of itself to build, test,
   switch, check and tidy, so a fix to deploying arrives with the deploy that carries it.
-- Root never runs or trusts a file the website's user could have written. The build (pip, npm, the tests)
-  runs as the website's user inside the new release folder, so a bad package could change anything in that
-  folder while it builds. So: the hand-over runs the new `deploy.sh` from a copy of `deploy/` in a private
-  `mktemp` folder of root's, taken from the release right after root unpacked it and before the build starts.
-  After the build the release is given back to root, and only then are `deploy/` (what the next deploy and
-  `--rollback` run), `.release-commit` and `.web.toml` written in it: whatever the build left at those names
-  is deleted first, so no planted file, symbolic link or still-open file handle reaches them, and
-  `render.py web-config` refuses to write over anything that exists. The commit ids read back from releases
-  must look like commit ids before git sees them. Every command run as the website's user runs in a PID
-  namespace of its own (`unshare`), so no process of the build is still running when root takes the release
-  back. Taking it back means owner and group root, ACLs removed (`setfacl`, from the `acl` package that
-  `install.sh` installs; without it a release with an ACL is refused), writable by root only, no setuid or
-  setgid bits; a release that is otherwise afterwards, or that has a hard link (it could be one of the live
-  site's saved games), is refused. The packaged `web.toml` is read from root's repository, not from the
-  release. (Hard links to other users' files are also prevented by the kernel's `fs.protected_hardlinks`, on
-  by default on Ubuntu and Debian.)
+- Two users, made by `install.sh` (names in the site file): `service_user` runs the website, `build_user`
+  builds and tests new versions. Neither can log in. The build (pip, npm, the tests) runs code from the
+  internet, so it must not be able to reach the live site: as another user it cannot trace or signal the
+  website's process (not even where `kernel.yama.ptrace_scope` is 0, as on Debian), cannot open the data
+  folder (the website's alone, 0700) or the settings folder, and owns no file of the website's. The website's
+  user never owns or writes a release. The build needs nothing of the website's: its own home
+  (`build-home`, for pip's and npm's caches), the release folder it builds and the programs everyone may run.
+  The build user may not use cron (`install.sh` adds it to `cron_deny`) or at (added to `at_deny` when that
+  file is there; with neither `at.allow` nor `at.deny` only root may use at, and making `at.deny` would open
+  it to every other user, so nothing is written then; run `install.sh` again after installing `at`). If an
+  `.allow` file exists, the user is taken off it.
+- Root never runs or trusts a file the build could have written. The build runs as the build user inside the
+  new release folder, so a bad package could change anything in that folder while it builds. So: the
+  hand-over runs the new `deploy.sh` from a copy of `deploy/` in a private `mktemp` folder of root's, taken from
+  the release right after root unpacked it and before the build starts. Every command run as another user runs
+  in PID and mount namespaces of its own (`unshare --pid --fork --kill-child --mount-proc`): it sees only its
+  own processes in `/proc`, and when it ends every process it started ends with it.
+- Taking the release back after the build, in this order: it is moved (one rename) into a fresh folder of
+  root's, mode 0700, inside the releases folder, so from then on no process can reach it by its path; every
+  process of the build user is killed (`pkill -KILL`, by real and effective user, until `ps` shows none: one
+  started outside the deploy, or one holding a file of the release open, would otherwise outlive the checks);
+  then a release with a hard link is refused (one to a file outside could be another user's, which the chown
+  would take; `find` cannot tell that from two names inside the release, and a build makes none); then owner
+  and group root, ACLs removed (`setfacl`, from the `acl` package that `install.sh` installs; without it a
+  release with an ACL is refused), writable by root only, no setuid, setgid or sticky bits, and a release that
+  is otherwise afterwards is refused; and only then does it get its name back. With nothing of the build left
+  running and the folder out of reach, nothing can change it between the checks (no new hard link, no file
+  swapped for a symbolic link, no file still open for writing). Only then are `deploy/` (what the next deploy
+  and `--rollback` run), `.release-commit` and `.web.toml` written in it: whatever the build left at those
+  names is deleted first, and `render.py web-config` refuses to write over anything that exists. The commit
+  ids read back from releases must look like commit ids before git sees them. The packaged `web.toml` is read
+  from root's repository, not from the release. (The website itself cannot write the release at any time: its
+  service sees `/opt` read-only, `ProtectSystem=strict`. Hard links to other users' files are also prevented
+  by the kernel's `fs.protected_hardlinks`, on by default on Ubuntu and Debian.)
 - The questions about games in play: before a deploy whose `rules_paths` differ from the live version, again
   just before the switch if none were in play at first (a build takes minutes), and before a `--rollback`
   whose target has other rules. The automatic return after a failed health check asks nothing.
@@ -214,5 +237,7 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   live connection carries the player's seat token (see the comment in `Caddyfile.in`).
 - Tests: `pytest tests/deploy`. The full run of `deploy.sh` against a pretend server (builds real releases,
   needs the network, about two minutes): `ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py`.
-  The script has no test switch: that test puts stand-ins for `systemctl`, `runuser`, `chown`, `install` and
-  `id` first on its PATH, so nothing needs root and the code under test is the code a server runs.
+  It runs as root and makes two throw-away users with `useradd`. The script has no test switch: the long
+  run puts stand-ins for `systemctl`, `runuser`, `chown`, `install` and `id` first on its PATH (so it can play
+  builds that misbehave); the short run stands in only for `systemctl` and deploys with the real users, a
+  real build user and a process of that user's started outside the deploy, as a cron job could be.

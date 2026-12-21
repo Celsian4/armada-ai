@@ -11,7 +11,8 @@
 #   1. checks the system (apt, a new enough Python);
 #   2. installs the system packages, stops if another web server uses the public ports, then installs
 #      Node.js (from NodeSource, when the server's is missing or too old to build the pages);
-#   3. makes the website's user and its folders; the data folder is for that user alone;
+#   3. makes the website's user and its folders (the data folder is for that user alone), and a separate
+#      user that builds new versions, with no login and no cron or at jobs;
 #   4. makes a deploy key (it never leaves this server), shows its public half and where to add it in GitHub
 #      as a read-only key, and waits until GitHub accepts it;
 #   5. downloads the repository;
@@ -62,6 +63,9 @@ python_min="$(cfg python_min)"
 node_min="$(cfg node_min)"
 node_major="$(cfg node_major)"
 service_user="$(cfg service_user)"
+build_user="$(cfg build_user)"
+cron_deny="$(cfg cron_deny)"
+at_deny="$(cfg at_deny)"
 service_name="$(cfg service_name)"
 install_dir="$(cfg install_dir)"
 releases_dir="$(cfg releases_dir)"
@@ -80,6 +84,26 @@ keyring_dir="$(cfg keyring_dir)"
 apt_sources_dir="$(cfg apt_sources_dir)"
 mapfile -t apt_packages < <(cfg apt_packages)
 mapfile -t public_ports < <(cfg public_ports)
+
+# Keep a user from scheduling jobs with cron or at (a job would run outside any deploy, as that user), and
+# change nothing for anyone else. The program reads the .allow file beside the .deny file if there is one
+# (only the users listed there may), else the .deny file (all but those listed). With neither file, cron lets
+# everybody ($3 true: a .deny file naming the user is made) but at lets only root ($3 false: nothing to do, and
+# a .deny file would let every other user in).
+deny_jobs() {
+    local user="$1" deny="$2" open_without_lists="$3" allow="${2%.deny}.allow"
+    if [ -f "$allow" ]; then
+        if grep -qxF "$user" "$allow"; then
+            grep -vxF "$user" "$allow" >"$allow.new" || true
+            chmod --reference="$allow" "$allow.new"
+            mv "$allow.new" "$allow"
+        fi
+    elif [ -f "$deny" ] || $open_without_lists; then
+        if ! { [ -f "$deny" ] && grep -qxF "$user" "$deny"; }; then
+            printf '%s\n' "$user" >>"$deny"
+        fi
+    fi
+}
 
 # True when version $1 is at least version $2 (numbers with dots).
 at_least() { printf '%s\n%s\n' "$2" "$1" | sort --version-sort --check=quiet; }
@@ -127,15 +151,30 @@ fi
 
 # ---- 3. the website's user and folders ----
 
-step "Making the website's user and folders"
+step "Making the website's user, the build user and their folders"
 if id -u "$service_user" >/dev/null 2>&1; then
     say "User $service_user is already there."
 else
-    useradd --system --user-group --home-dir "$build_home" --no-create-home --shell /usr/sbin/nologin "$service_user"
-    say "Made user $service_user (no password, cannot log in)."
+    useradd --system --user-group --home-dir "$data_dir" --no-create-home --shell /usr/sbin/nologin "$service_user"
+    say "Made user $service_user for the website (no password, cannot log in)."
 fi
+# New versions are built and tested as a user of their own: it cannot trace or signal the running website
+# (another user), cannot open the data folder, and has no files of the website's to read.
+if id -u "$build_user" >/dev/null 2>&1; then
+    say "User $build_user is already there."
+else
+    useradd --system --user-group --home-dir "$build_home" --no-create-home --shell /usr/sbin/nologin "$build_user"
+    say "Made user $build_user for building new versions (no password, cannot log in)."
+fi
+deny_jobs "$build_user" "$cron_deny" true
+deny_jobs "$build_user" "$at_deny" false
+say "User $build_user may not use cron or at ($cron_deny, $at_deny)."
 install -d -m 0755 "$install_dir" "$releases_dir"
-install -d -m 0700 -o "$service_user" -g "$service_user" "$build_home"
+# The build's home holds only the caches of pip and npm; one another user had (an older setup) is started afresh.
+if [ -d "$build_home" ] && [ "$(stat -c %U "$build_home")" != "$build_user" ]; then
+    rm -rf "$build_home"
+fi
+install -d -m 0700 -o "$build_user" -g "$build_user" "$build_home"
 # Saved games hold each player's secret seat token: the folder is for the website's user alone.
 install -d -m 0700 -o "$service_user" -g "$service_user" "$data_dir"
 install -d -m 0750 -o root -g "$service_user" "$config_dir"

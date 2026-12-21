@@ -75,14 +75,104 @@ def test_deploy_has_no_test_switch_and_root_runs_nothing_from_the_release_being_
     assert "mktemp -d" in text
 
 
+def _function(script: str, name: str) -> str:
+    """The text of one shell function of a deploy script: ``name() {`` to the ``}`` that starts a line, or a
+    function on one line."""
+    text = (DEPLOY / script).read_text(encoding="utf-8")
+    return re.search(rf"^{name}\(\) \{{(\n.*?^\}}| [^\n]*\}})\n", text, re.MULTILINE | re.DOTALL).group(0)
+
+
 def test_build_steps_end_with_their_processes_and_read_nothing_root_trusts_from_the_release():
-    """Every command run as the website's user runs in a PID namespace of its own (nothing it starts outlives
-    it); the packaged web.toml is read from root's repository, not from the folder the build could change."""
+    """Every command run as another user runs in a PID and mount namespace of its own (nothing it starts
+    outlives it, and it sees only its own processes in /proc); the packaged web.toml is read from root's
+    repository, not from the folder the build could change."""
     text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
     runuser = [line for line in text.splitlines() if "runuser " in line and not line.lstrip().startswith("#")]
-    assert runuser and all("unshare --pid --fork --kill-child -- runuser" in line for line in runuser), runuser
+    assert runuser and all("unshare --pid --fork --kill-child --mount-proc -- runuser" in line
+                           for line in runuser), runuser
     assert 'git_repo show "$new:$packaged_web_config"' in text
     assert '"$release/$packaged_web_config"' not in text
+
+
+def test_the_build_runs_as_its_own_user_never_as_the_website():
+    """The build user is not the website's: it cannot trace or signal the live site, nor read its data. Only
+    counting the games in play (the live release's code reading the data folder) runs as the website's user."""
+    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+    assert 'as_build "$@"' in _function("deploy.sh", "in_release")
+    assert '"$build_user"' in _function("deploy.sh", "as_build")
+    assert 'chown -R "$build_user:" "$release"' in text
+    assert 'chown -R "$service_user' not in text
+    users = re.findall(r"as_(build|service) ", text)
+    assert users.count("service") == 1 and "as_service" in _function("deploy.sh", "count_games")
+
+
+def test_the_release_is_taken_back_out_of_reach_with_no_build_process_left():
+    """Before any check, the release is moved into a folder only root can open, and every process of the build
+    user is killed; it gets its own name back only once it is root's alone."""
+    function = _function("deploy.sh", "take_back")
+    steps = [function.index(step) for step in ('mktemp -d "$releases_dir/', 'mv -T "$release"',
+                                               "stop_build_processes", "make_root_only", 'mv -T "$held" "$release"')]
+    assert steps == sorted(steps), function
+    stop = _function("deploy.sh", "stop_build_processes")
+    assert 'pkill -KILL -u "$build_user"' in stop and 'pkill -KILL -U "$build_user"' in stop and "ps " in stop
+
+
+def test_a_build_that_stops_early_is_cleaned_up():
+    """The exit trap of the build stage is set only once the function it names exists, and the release
+    folder is attached to it as soon as releases_dir is known."""
+    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+    assert text.index("finish_build() {") < text.index("trap finish_build EXIT")
+    assert text.index('releases_dir="$(cfg releases_dir)"') < text.index('building="$build"') \
+        < text.index('service_user="$(cfg service_user)"')
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("setfacl") is None,
+                    reason="gives files to root and sets an ACL: needs root and setfacl")
+def test_without_setfacl_a_release_with_an_acl_is_refused(tmp_path):
+    release = tmp_path / "release"
+    (release / "web").mkdir(parents=True)
+    (release / "web" / "page.js").write_text("ok\n", encoding="utf-8")
+    if subprocess.run(["setfacl", "-m", "u:nobody:rwx", str(release / "web")]).returncode != 0:
+        pytest.skip("this filesystem has no ACLs")
+    tools = tmp_path / "bin"  # every tool the step uses, but not setfacl
+    tools.mkdir()
+    for name in ("find", "chown", "chmod", "python3"):
+        (tools / name).symlink_to(shutil.which(name))
+    script = f'fail() {{ echo "$*" >&2; exit 1; }}\n{_function("deploy.sh", "make_root_only")}' \
+             'make_root_only "$1"\n'
+    has_acl = re.search(r"^has_acl='.*?^'\n", (DEPLOY / "deploy.sh").read_text(encoding="utf-8"),
+                        re.MULTILINE | re.DOTALL).group(0)
+    done = subprocess.run(["/bin/bash", "-c", has_acl + script, "make_root_only", str(release)],
+                          env={"PATH": str(tools)}, capture_output=True, text=True)
+    assert done.returncode != 0 and "has an ACL" in done.stderr and "web" in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize(("kind", "allow", "deny", "allow_after", "deny_after"), [
+    ("cron", None, None, None, "builder\n"),  # no lists: everybody may use cron, so a deny list is made
+    ("at", None, None, None, None),  # no lists: only root may use at already, and a deny list would let others
+    ("cron", None, "daemon\n", None, "daemon\nbuilder\n"),
+    ("cron", None, "daemon\nbuilder\n", None, "daemon\nbuilder\n"),  # run again: nothing changes
+    ("at", "carter\nbuilder\n", "daemon\n", "carter\n", "daemon\n"),  # an allow list wins: taken off it
+])
+def test_the_build_user_may_not_leave_jobs_behind(tmp_path, kind, allow, deny, allow_after, deny_after):
+    deny_file, allow_file = tmp_path / f"{kind}.deny", tmp_path / f"{kind}.allow"
+    for path, text in ((deny_file, deny), (allow_file, allow)):
+        if text is not None:
+            path.write_text(text, encoding="utf-8")
+    opens = "true" if kind == "cron" else "false"
+    script = f'{_function("install.sh", "deny_jobs")}deny_jobs builder "$1" {opens}\n'
+    done = subprocess.run(["bash", "-c", script, "deny_jobs", str(deny_file)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    for path, text in ((deny_file, deny_after), (allow_file, allow_after)):
+        assert (path.read_text(encoding="utf-8") if path.exists() else None) == text, path.name
+
+
+def test_install_makes_a_build_user_apart_from_the_website_user():
+    text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    assert re.search(r'useradd .*"\$build_user"', text) and re.search(r'useradd .*"\$service_user"', text)
+    assert 'install -d -m 0700 -o "$build_user" -g "$build_user" "$build_home"' in text
+    assert 'deny_jobs "$build_user" "$cron_deny" true' in text
+    assert 'deny_jobs "$build_user" "$at_deny" false' in text
 
 
 @pytest.mark.parametrize(("old", "new", "differ"), [
@@ -91,8 +181,7 @@ def test_build_steps_end_with_their_processes_and_read_nothing_root_trusts_from_
     ("a" * 40, "a" * 40, False),
 ])
 def test_an_unknown_version_counts_as_a_change_of_the_rules(old, new, differ):
-    text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
-    function = re.search(r"^rules_differ\(\) \{\n.*?^\}\n", text, re.MULTILINE | re.DOTALL).group(0)
+    function = _function("deploy.sh", "rules_differ")
     script = f'git_repo() {{ return 0; }}\nrules_paths=(armada/rules)\n{function}rules_differ "$1" "$2"\n'
     done = subprocess.run(["bash", "-c", script, "rules_differ", old, new])
     assert (done.returncode == 0) == differ

@@ -12,7 +12,7 @@
 #   1. downloads the branch from GitHub with the server's read-only deploy key;
 #   2. if the new version changes the rules (the site file's rules_paths) and games are in play, lists them
 #      and asks before going on;
-#   3. builds the new version in a folder of its own (Python environment, the pages), as the website's user;
+#   3. builds the new version in a folder of its own (Python environment, the pages), as the build user;
 #   4. runs the website's tests there; a failure stops here and the live site is untouched;
 #   5. writes the website's settings for this server, points "current" at the new folder, restarts the service
 #      and waits for the site to answer;
@@ -22,15 +22,19 @@
 # Every value (paths, names, port, timings) comes from the site file through render.py: none is written here.
 # Steps 3 to 7 are run by the NEW version's copy of this script, so a fix to deploying arrives with the deploy.
 #
-# Root never runs or trusts a file the website's user could have written. The build (pip, npm, the tests) runs
-# as that user in the release folder, so for its duration that folder is theirs. Therefore:
+# Root never runs or trusts a file the build could have written, and the build cannot reach the live site. The
+# build (pip, npm, the tests) runs as the build user (build_user), never as the website's user, in the release
+# folder, so for its duration that folder is the build user's. That user cannot trace or signal the running
+# website (another user) nor open its data folder (the website's alone), and has no cron or at jobs (install.sh).
+# Therefore:
 #   - steps 3 to 7 run from a copy of deploy/ in a private folder of root's (mktemp), taken from the freshly
 #     unpacked release before the build starts, never from the release folder itself;
-#   - every command run as that user runs in a PID namespace of its own, so when the command ends, every
-#     process it started ends with it: nothing of the build is still running when root takes the release back;
-#   - after the build the release goes back to root: owner and group root, no ACLs, nobody but root may write
-#     it, no setuid/setgid bits; a check refuses the release if anything is otherwise (or is a hard link,
-#     which could be a file of the live site's);
+#   - every command run as another user runs in a PID namespace of its own with its own /proc, so it sees no
+#     other process, and when the command ends every process it started ends with it;
+#   - to take the release back, root first moves it into a folder only root can open (so no process that is
+#     not yet dead can find it by name), kills whatever the build user still has running, and only then gives
+#     it to root: owner and group root, no ACLs, nobody but root may write it, no setuid/setgid bits; a check
+#     refuses the release if anything is otherwise (or is a hard link). Then it gets its name back;
 #   - then its deploy/ folder (what the next deploy and --rollback run), .release-commit and .web.toml are
 #     written afresh: whatever the build left at those names is deleted first, so no file, symlink or open
 #     file handle of the build reaches them; the packaged web.toml is read from root's repository, not from
@@ -53,6 +57,8 @@ build=""
 build_commit=""
 games_seen=""
 building=""            # with --build: the release folder being built, once it is known to be in releases_dir
+staging=""             # while the release is taken back: the root-only folder it is in
+tools=""               # with --build: this script's private copy (the folder holding deploy/)
 build_previous=""      # the release that was live when the build began; empty when none was
 build_state="building"
 dry_run=false
@@ -81,6 +87,37 @@ fi
 if [ "$(id -u)" -ne 0 ]; then
     fail "this must run as root: put sudo in front of the command"
 fi
+
+# Whatever stops a build: before the switch the new folder is removed and nothing else has changed; after it
+# the version before is made live again. Defined here, before the trap that names it; what the "switched" case
+# uses (go_back_to, the health values) exists by the time anything can be switched.
+finish_build() {
+    local code=$?
+    trap - EXIT
+    set +e
+    rm -rf "$tools"  # this script's private copy, made by the hand-over below
+    if [ "$code" -ne 0 ]; then
+        case "$build_state" in
+            building)
+                [ -z "$staging" ] || rm -rf "$staging"
+                [ -z "$building" ] || rm -rf "$building"
+                say "The new version was NOT installed (see the error above). The live site was not touched." >&2
+                ;;
+            switched)
+                say "The new version did not answer at $health_url within $health_timeout_seconds seconds." >&2
+                if [ -n "$build_previous" ]; then
+                    go_back_to "$build_previous"
+                    rm -rf "$building"
+                else
+                    say "There is no version before this one to go back to. Look at the log:" \
+                        "journalctl -u $service_name -n 50" >&2
+                fi
+                ;;
+        esac
+    fi
+    exit "$code"
+}
+
 if [ -n "$build" ]; then
     # This script's private copy (made by the hand-over at the bottom): deleted however the build ends.
     tools="$(dirname "$here")"
@@ -91,10 +128,16 @@ fi
 # One value of the site file (a list: one entry per line). A bad site file stops everything here.
 cfg() { python3 "$here/render.py" --site "$site" get "$1"; }
 
+releases_dir="$(cfg releases_dir)"
+if [ -n "$build" ]; then
+    [ "$(dirname "$build")" = "$releases_dir" ] || fail "--build takes a folder in $releases_dir"
+    building="$build"  # from here on, a build that stops removes it (finish_build)
+fi
 service_user="$(cfg service_user)"
+build_user="$(cfg build_user)"
+build_stop_seconds="$(cfg build_stop_seconds)"
 service_name="$(cfg service_name)"
 data_dir="$(cfg data_dir)"
-releases_dir="$(cfg releases_dir)"
 current_link="$(cfg current_link)"
 repo_dir="$(cfg repo_dir)"
 build_home="$(cfg build_home)"
@@ -111,21 +154,28 @@ branch="$(cfg branch)"
 python_extras="$(cfg python_extras)"
 mapfile -t rules_paths < <(cfg rules_paths)
 mapfile -t test_paths < <(cfg test_paths)
-if [ -n "$build" ]; then
-    [ "$(dirname "$build")" = "$releases_dir" ] || fail "--build takes a folder in $releases_dir"
-    building="$build"  # from here on, a build that stops removes it (finish_build)
-fi
 
 commit_file=".release-commit"        # in each release folder: the version it was built from
 release_web_config=".web.toml"       # in each release folder: the website's settings rendered for it
 built_page="armada/web/static/index.html"
 packaged_web_config="armada/web/web.toml"
 
-# Run a command as the website's user (building and testing never run as root), in a PID namespace of its own:
-# when the command ends, the kernel ends every process it left running (no daemon of a package outlives it).
-as_service() {
-    unshare --pid --fork --kill-child -- runuser -u "$service_user" -- env HOME="$build_home" "$@"
+# Run a command as another user, in a PID namespace of its own with its own /proc: it sees no process but its
+# own (none of the live site's), and when the command ends the kernel ends every process it left running (no
+# daemon of a package outlives it).
+as_user() {
+    local user="$1"
+    shift
+    unshare --pid --fork --kill-child --mount-proc -- runuser -u "$user" -- "$@"
 }
+
+# Building and testing run as the build user (never root, never the website's user), with its own home for
+# the caches of pip and npm. Counting games runs as the website's user: it reads the data folder.
+as_build() { as_user "$build_user" env HOME="$build_home" "$@"; }
+as_service() { as_user "$service_user" "$@"; }
+
+# The release folders, oldest first (a dot-folder is a release being taken back, never a release).
+releases() { find "$releases_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | sort; }
 
 git_repo() {
     GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes" \
@@ -254,35 +304,7 @@ warn_if_changed() {
 
 # ---- steps 3 to 7: build a release folder and make it live (run from root's private copy of its deploy/) ----
 
-# Whatever stops a build: before the switch the new folder is removed and nothing else has changed; after it
-# the version before is made live again.
-finish_build() {
-    local code=$?
-    trap - EXIT
-    set +e
-    rm -rf "$tools"  # this script's private copy, made by the hand-over below
-    if [ "$code" -ne 0 ]; then
-        case "$build_state" in
-            building)
-                [ -z "$building" ] || rm -rf "$building"
-                say "The new version was NOT installed (see the error above). The live site was not touched." >&2
-                ;;
-            switched)
-                say "The new version did not answer at $health_url within $health_timeout_seconds seconds." >&2
-                if [ -n "$build_previous" ]; then
-                    go_back_to "$build_previous"
-                    rm -rf "$building"
-                else
-                    say "There is no version before this one to go back to. Look at the log:" \
-                        "journalctl -u $service_name -n 50" >&2
-                fi
-                ;;
-        esac
-    fi
-    exit "$code"
-}
-
-in_release() { (cd "$building" && as_service "$@"); }
+in_release() { (cd "$building" && as_build "$@"); }
 
 # Prints the first path under a folder that has an ACL (kept in these extended attributes); nothing if none has.
 has_acl='
@@ -295,11 +317,12 @@ for folder, names, files in os.walk(sys.argv[1]):
 '
 
 # Give a built release to root: owner and group root, no ACLs, writable by root only, no setuid/setgid or
-# sticky bits; then refuse it if anything is otherwise. Every build process has ended by now (as_service), so
-# nothing changes it in between. A hard link is refused before the chown: it could be a file of the live
-# site's (its data) that the chown would take from the website. chown and chmod do not follow symbolic links
-# inside the folder; a link's own mode does not matter.
-take_back() {
+# sticky bits; then refuse it if anything is otherwise. Nothing of the build can change it meanwhile (see
+# take_back). Any hard link is refused, before the chown: one to a file outside the release could be a file of
+# another user's that the chown would take, and find cannot tell such a link from two names inside the
+# release, which a build (pip, npm, vite) never makes anyway. chown and chmod do not follow symbolic links inside
+# the folder; a link's own mode does not matter.
+make_root_only() {
     local release="$1" found
     found="$(find "$release" ! -type d -links +1 -print -quit)"
     [ -z "$found" ] || fail "the build left a hard link ($found); a release may not have any"
@@ -316,12 +339,45 @@ take_back() {
     [ -z "$found" ] || fail "$found has an ACL that could not be removed (install the acl package)"
 }
 
+# Kill every process of the build user (by real and by effective user) until none is left: one started
+# outside a deploy's namespaces, or one that got out some other way, could still hold a file of the release
+# open, or a folder of it as its working folder. Zombies hold nothing and are not counted. (ps rather than
+# pgrep: pgrep counts zombies, and takes -U and -u together as both, not either.)
+stop_build_processes() {
+    local deadline=$((SECONDS + build_stop_seconds)) left
+    # shellcheck disable=SC2009
+    while left="$(ps -o stat= -U "$build_user" -u "$build_user" | grep -cv '^Z' || true)"; [ "$left" != "0" ]; do
+        [ "$SECONDS" -lt "$deadline" ] \
+            || fail "$left processes of $build_user were still running after $build_stop_seconds seconds"
+        pkill -KILL -U "$build_user" || true
+        pkill -KILL -u "$build_user" || true
+    done
+}
+
+# Take a built release back from the build user. First it moves into a folder that only root can open, so no
+# process can reach it by its path any more; then whatever the build user still has running is killed, so no
+# process holds a file or folder of it either; then it is made root's alone, and only then gets its name back.
+take_back() {
+    local release="$1" held
+    staging="$(mktemp -d "$releases_dir/.taking-back.XXXXXXXX")"  # root's, mode 0700
+    held="$staging/release"
+    mv -T "$release" "$held"
+    stop_build_processes
+    make_root_only "$held"
+    mv -T "$held" "$release"
+    rmdir "$staging"
+    staging=""
+}
+
 build_and_switch() {
     local release="$1" new="$2"
     build_previous="$(live_release)"
 
+    # A folder left by a deploy that was cut off while taking its release back (this deploy holds the lock).
+    find "$releases_dir" -mindepth 1 -maxdepth 1 -type d -name '.taking-back.*' -exec rm -rf {} +
+
     say "Building version ${new:0:12} in $release ..."
-    chown -R "$service_user:" "$release"
+    chown -R "$build_user:" "$release"
     in_release python3 -m venv .venv
     in_release .venv/bin/pip install --quiet --disable-pip-version-check --editable ".[$python_extras]"
     in_release npm --prefix web ci --no-audit --no-fund --no-update-notifier --loglevel=error
@@ -374,7 +430,7 @@ build_and_switch() {
             rm -rf "$old"
             say "Deleted the old version in $old."
         fi
-    done < <(find "$releases_dir" -mindepth 1 -maxdepth 1 -type d | sort | head -n "-$releases_kept")
+    done < <(releases | head -n "-$releases_kept")
     warn_if_changed
 }
 
@@ -394,7 +450,7 @@ flock --nonblock 9 || fail "another deploy is running (lock: $lock_file)"
 if $rollback; then
     live="$(live_release)"
     [ -n "$live" ] || fail "nothing is live yet, so there is nothing to go back from"
-    before="$(find "$releases_dir" -mindepth 1 -maxdepth 1 -type d | sort | awk -v live="$live" '$0 < live' | tail -n 1)"
+    before="$(releases | awk -v live="$live" '$0 < live' | tail -n 1)"
     [ -n "$before" ] || fail "there is no older version on this server to go back to"
     if rules_differ "$(commit_of "$live")" "$(commit_of "$before")"; then
         say "Going back changes the game's rules or engine (${rules_paths[*]})."
@@ -461,7 +517,7 @@ fi
 # ---- hand over to the new version's own copy of this script ----
 
 # Unpacked by root, so nobody else has touched it yet; its deploy/ is copied to a folder only root can open,
-# and that copy runs the build (the release folder itself is the website user's while it is built).
+# and that copy runs the build (the release folder itself is the build user's while it is built).
 mkdir -p "$release"
 tools="$(mktemp -d -t armada-deploy.XXXXXXXX)"
 if ! git_repo archive "$new" | tar -x --no-same-owner --no-same-permissions -C "$release" \

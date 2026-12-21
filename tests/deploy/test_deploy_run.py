@@ -6,25 +6,35 @@ writable by anyone but root, no hard link.
 
 Each deploy builds a whole release (a Python environment, ``npm ci``, the pages), which takes minutes and
 needs the network, so this runs only when asked for: ``ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py``.
-The script has no test switch: programs put first on its PATH stand in for what needs root. ``systemctl``
-starts the real server from ``current`` on a free port, ``runuser`` runs the command as the same user,
-``chown`` does nothing, ``install`` leaves out the owner and group, and ``id -u`` says 0.
+The script has no test switch: programs put first on its PATH stand in for what needs root.
 
-It must run as root (uid 0) all the same: the build runs in a PID namespace of its own (``unshare``, root only),
-and with ``chown`` doing nothing the release is root's, as deploy.sh checks, only when root made it.
+Two runs. The long one (every step above) uses stand-ins: ``systemctl`` starts the real server from ``current``
+on a free port, ``runuser`` runs the command as the same user (root, so the stand-in can also play a build that
+misbehaves), ``chown`` does nothing, ``install`` leaves out the owner and group, and ``id -u`` says 0. The short
+one has only ``systemctl`` stood in (it starts the server as the website's user): one deploy with real users,
+a real build user, real ``runuser`` and ``chown``, and a process of the build user's started outside the deploy
+(as cron could) that holds a file of the release open.
+
+Both make two real users (``useradd``) for the website and the build, and must run as root: the build runs in
+PID and mount namespaces of its own (``unshare``, root only), and the release must end up root's.
 """
 
 from __future__ import annotations
 
+import grp
+import json
 import os
 import random
 import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import textwrap
+import pwd
 import tomllib
 import urllib.request
+import uuid
 from pathlib import Path
 
 import pytest
@@ -39,6 +49,8 @@ pytestmark = [
     pytest.mark.skipif(os.geteuid() != 0, reason="runs deploy.sh as root does (PID namespaces, a root-owned release)"),
 ]
 ACL_NAMES = {"system.posix_acl_access", "system.posix_acl_default"}
+LINGERING = "armada-deploy-test-lingering"  # in the command line of a process the build leaves running
+OUTSIDE = "armada-deploy-test-outside"  # in that of the build user's process started outside the deploy
 
 PROJECT = Path(__file__).resolve().parents[2]
 BRANCH = "deploy-test"
@@ -74,8 +86,11 @@ SYSTEMCTL = textwrap.dedent('''\
     commit = (current / ".release-commit").read_text().strip()
     if refused.exists() and commit in refused.read_text():
         sys.exit(0)
+    user = base / "server-user"  # when there: the server runs as that user, as the service would
+    as_user = (["setpriv", f"--reuid={user.read_text()}", f"--regid={user.read_text()}", "--init-groups", "--"]
+               if user.exists() else [])
     log = open(base / "server.log", "a")
-    server = subprocess.Popen([str(current / ".venv" / "bin" / "python"), "-m", "armada.web", "--config",
+    server = subprocess.Popen([*as_user, str(current / ".venv" / "bin" / "python"), "-m", "armada.web", "--config",
                                str(base / "config" / "web.toml")], cwd=current, stdout=log, stderr=log,
                               start_new_session=True)
     pid_file.write_text(str(server.pid))
@@ -111,13 +126,10 @@ SHIMS = {
                 ln -s "$base/victim" .web.toml
                 echo 'echo PLANTED' >>deploy/render.py
                 exec 7>>deploy/deploy.sh  # a handle kept open past the build, as a lingering process could
-                (
-                    # its process id as /proc numbers it (the build's own PID namespace numbers it otherwise)
-                    cut -d " " -f 4 /proc/self/stat >"$base/lingering.pid"
-                    until [ -f .release-commit ]; do sleep 0.1; done  # root has taken the release back
-                    echo 'echo PLANTED' >&7
-                    touch "$base/planted-late"
-                ) </dev/null >/dev/null 2>&1 &
+                # (it waits until root has taken the release back; its command line names it, to be found later)
+                bash -c 'touch "$1/lingering-started"; until [ -f .release-commit ]; do sleep 0.1; done
+                         echo "echo PLANTED" >&7; touch "$1/planted-late"' {lingering} "$base" \
+                    </dev/null >/dev/null 2>&1 &
                 exec 7>&-
             fi
             if [ -f "$base/loosen-during-build" ]; then
@@ -140,11 +152,40 @@ def _free_port() -> int:
         return probe.getsockname()[1]
 
 
-class Server:
-    """A pretend VPS in a temp folder: the "GitHub" repository, the install, data and config folders."""
+class Users:
+    """The website's user and the build user, made for one test and removed after it."""
 
-    def __init__(self, base: Path) -> None:
+    def __init__(self) -> None:
+        tag = uuid.uuid4().hex[:8]
+        self.service, self.build = f"adt-web-{tag}", f"adt-bld-{tag}"
+        for name in (self.service, self.build):
+            subprocess.run(["useradd", "--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin",
+                            name], check=True)
+
+    def uid(self, name: str) -> int:
+        return pwd.getpwnam(name).pw_uid
+
+    def remove(self) -> None:
+        for name in (self.service, self.build):
+            subprocess.run(["pkill", "-KILL", "-u", name])
+            subprocess.run(["userdel", name], check=True)
+
+
+@pytest.fixture
+def users():
+    made = Users()
+    yield made
+    made.remove()
+
+
+class Server:
+    """A pretend VPS in a temp folder: the "GitHub" repository, the install, data and config folders. With
+    ``real_users`` only systemctl is stood in, and the folders belong to whom install.sh gives them."""
+
+    def __init__(self, base: Path, users: Users, real_users: bool = False) -> None:
         self.base = base
+        self.users = users
+        self.real_users = real_users
         self.work = base / "work"  # where versions are committed
         self.origin = base / "origin.git"  # what the server downloads from
         self.install = base / "install"
@@ -170,6 +211,8 @@ class Server:
         self.git("remote", "set-url", "origin", str(self.origin))
         for folder in (self.install / "releases", self.data, self.config):
             folder.mkdir(parents=True)
+        self.build_home = self.install / "build-home"
+        self.build_home.mkdir()
         self.git("clone", "--quiet", "--bare", str(self.origin), str(self.install / "repo.git"), cwd=self.base)
         self.site.write_text(textwrap.dedent(f'''\
             subdomain = "play.deploy-test.example.org"
@@ -181,15 +224,25 @@ class Server:
             port = {self.port}
             releases_kept = {KEPT}
             test_paths = ["{QUICK_TESTS}"]
+            service_user = "{self.users.service}"
+            build_user = "{self.users.build}"
             '''), encoding="utf-8")
-        (self.install / "build-home").mkdir()
         self.tmp.mkdir()
         self.bin.mkdir()
-        for name, text in {**SHIMS, "systemctl": SYSTEMCTL}.items():
+        shims = {"systemctl": SYSTEMCTL} if self.real_users else {**SHIMS, "systemctl": SYSTEMCTL}
+        for name, text in shims.items():
             shim = self.bin / name
-            shim.write_text(text.format(id=shutil.which("id"), install=shutil.which("install"), base=self.base)
-                            if name in SHIMS else text, encoding="utf-8")
+            shim.write_text(text.format(id=shutil.which("id"), install=shutil.which("install"), base=self.base,
+                                        lingering=LINGERING) if name in SHIMS else text, encoding="utf-8")
             shim.chmod(0o755)
+        if self.real_users:  # as install.sh makes them
+            shutil.chown(self.build_home, self.users.build, self.users.build)
+            self.build_home.chmod(0o700)
+            shutil.chown(self.data, self.users.service, self.users.service)
+            self.data.chmod(0o700)
+            shutil.chown(self.config, "root", self.users.service)
+            self.config.chmod(0o750)
+            (self.base / "server-user").write_text(self.users.service, encoding="utf-8")
 
     def commit(self, path: str, text: str, append: bool = False) -> str:
         """A new version on the branch that writes ``path``; returns its commit."""
@@ -206,6 +259,8 @@ class Server:
         script = script or self.work / "deploy" / "deploy.sh"
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(self.tmp)}
         env.pop("ARMADA_WEB_DATA", None)
+        if self.real_users:
+            env = self._readable_by_others(env)
         done = subprocess.run([str(script), "--site", str(self.site), *options], input=answer, env=env,
                               capture_output=True, text=True)
         with (self.base / "deploys.log").open("a", encoding="utf-8") as log:  # to read after a failure
@@ -213,6 +268,25 @@ class Server:
                       f"{done.stdout}{done.stderr}\n")
         assert not list(self.tmp.glob("armada-deploy.*")), "a private copy of deploy/ was left behind"
         return done
+
+    def _readable_by_others(self, env: dict[str, str]) -> dict[str, str]:
+        """This machine's settings may name files in root's home (a proxy's certificates, say), which the build
+        user cannot open: a copy it can read replaces each such file, and a setting naming anything else there
+        is left out. (A server's root has no such settings: sudo starts the deploy with a clean environment.)"""
+        copies = self.base / "env-files"
+        copies.mkdir(exist_ok=True)
+        root_home = Path(pwd.getpwuid(0).pw_dir)
+        kept = {}
+        for name, value in env.items():
+            path = Path(value)
+            if name == "PATH" or not path.is_absolute() or not path.is_relative_to(root_home):
+                kept[name] = value
+            elif path.is_file():
+                copy = copies / name
+                shutil.copyfile(path, copy)
+                copy.chmod(0o644)
+                kept[name] = str(copy)
+        return kept
 
     def restarts_reset_first(self) -> bool:
         """Every restart came right after a reset-failed (a crash-looping version cannot block it)."""
@@ -244,11 +318,23 @@ class Server:
 
 
 @pytest.fixture
-def server(tmp_path):
-    made = Server(tmp_path)
+def server(tmp_path, users):
+    made = Server(tmp_path, users)
     made.make()
     yield made
     made.stop()
+
+
+@pytest.fixture
+def real_server(users):
+    # Not in tmp_path: pytest keeps that under a folder only root can open, and the two users need to reach theirs.
+    base = Path(tempfile.mkdtemp(prefix="armada-deploy-e2e-"))
+    base.chmod(0o755)
+    made = Server(base, users, real_users=True)
+    made.make()
+    yield made
+    made.stop()
+    shutil.rmtree(base)
 
 
 def _loose_paths(release: Path) -> list[str]:
@@ -267,11 +353,31 @@ def _loose_paths(release: Path) -> list[str]:
     return loose
 
 
-def _alive(pid: int) -> bool:
+def _stat(pid: int) -> list[str]:
+    """Fields 3 on of /proc/<pid>/stat (the state is the first; the start time, field 22, is index 19)."""
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+
+
+def _alive(pid: int, started: str) -> bool:
+    """Still running: the same process (same start time, so not a new one given the same id) and no zombie."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        fields = _stat(pid)
     except OSError:
         return False
+    return fields[19] == started and fields[0] != "Z"
+
+
+def _running_with(marker: str) -> list[int]:
+    """The processes (as this machine numbers them) whose command line holds ``marker``, zombies aside."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        try:
+            if entry.name.isdigit() and marker.encode() in (entry / "cmdline").read_bytes() \
+                    and _stat(int(entry.name))[0] != "Z":
+                found.append(int(entry.name))
+        except OSError:
+            continue
+    return found
 
 
 def _game_in_play(root: Path) -> None:
@@ -330,7 +436,8 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     assert "Deploy anyway" not in done.stdout + done.stderr
     assert server.live() == second and server.answers()
     assert sorted(server.releases()) == sorted([first, second])
-    assert not _alive(int((server.base / "lingering.pid").read_text()))  # ended with the build step
+    assert (server.base / "lingering-started").exists()
+    assert _running_with(LINGERING) == []  # ended with the build step
     assert not (server.base / "planted-late").exists()
     assert (current / "web" / "loose" / "tool").is_file()
     assert _loose_paths(current.resolve()) == []
@@ -401,3 +508,86 @@ def test_deploys_switch_ask_go_back_and_tidy(server):
     assert done.returncode == 0, done.stdout + done.stderr
     assert server.live() == second and server.answers()
     assert server.restarts_reset_first()
+
+
+# Run by the build as part of the website's tests: what can the build user see and open?
+PROBE = textwrap.dedent('''\
+
+
+    def test_deploy_probe_what_the_build_can_reach():
+        import json, os
+        from pathlib import Path
+        seen = {{"uid": os.getuid(), "init": Path("/proc/1/comm").read_text().strip(), "commands": []}}
+        for name, folder in (("data", {data!r}), ("config", {config!r})):
+            try:
+                os.listdir(folder)
+                seen[name] = "open"
+            except PermissionError:
+                seen[name] = "refused"
+        for entry in Path("/proc").iterdir():
+            try:
+                if entry.name.isdigit():
+                    seen["commands"].append((entry / "cmdline").read_bytes().decode(errors="replace"))
+            except OSError:
+                pass
+        Path({out!r}).write_text(json.dumps(seen))
+''')
+
+# Started as the build user outside any deploy, as a cron job could be: it waits for a release it may write,
+# keeps a file of it open, and writes through that once root has taken the release back.
+OUTSIDE_SCRIPT = textwrap.dedent('''\
+    while :; do
+        for release in "$1"/*/; do
+            if [ -w "$release/README.md" ]; then exec 7>>"$release/README.md"; break 2; fi
+        done
+        sleep 0.1
+    done
+    touch "$2/outside-holds-a-file"
+    until [ -f "$release/.release-commit" ]; do sleep 0.1; done
+    echo PLANTED >&7
+    touch "$2/planted-late"
+''')
+
+
+def test_a_real_build_user_cannot_reach_the_site_and_nothing_of_it_outlives_the_build(real_server):
+    server, users = real_server, real_server.users
+    probe = server.base / "probe"
+    probe.mkdir()
+    probe.chmod(0o777)  # where the build user's probe and process report
+    server.commit(QUICK_TESTS, PROBE.format(data=str(server.data), config=str(server.config),
+                                            out=str(probe / "seen.json")), append=True)
+    outside = subprocess.Popen(["setpriv", f"--reuid={users.build}", f"--regid={users.build}", "--init-groups",
+                                "bash", "-c", OUTSIDE_SCRIPT, OUTSIDE, str(server.install / "releases"), str(probe)],
+                               stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        started = _stat(outside.pid)[19]
+        done = server.deploy()
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert server.answers()
+        current = server.install / "current"
+
+        # The build ran as the build user, in namespaces of its own: none of the website's files, no other process.
+        seen = json.loads((probe / "seen.json").read_text(encoding="utf-8"))
+        assert seen["uid"] == users.uid(users.build) != users.uid(users.service)
+        assert seen["data"] == "refused" and seen["config"] == "refused"
+        assert seen["init"] != Path("/proc/1/comm").read_text().strip()
+        assert not any(OUTSIDE in command for command in seen["commands"])
+        assert (server.build_home / ".npm").is_dir() and (server.build_home / ".cache" / "pip").is_dir()
+        assert server.build_home.stat().st_uid == users.uid(users.build)
+
+        # The process started outside got a file of the release open, and was killed before root took it back.
+        assert (probe / "outside-holds-a-file").exists()
+        assert not _alive(outside.pid, started)
+        assert not (probe / "planted-late").exists()
+        assert (current / "README.md").read_bytes() == (server.work / "README.md").read_bytes()
+
+        # The release is root's alone; the website's settings are its group's to read; the site runs as its user.
+        assert _loose_paths(current.resolve()) == []
+        installed = (server.config / "web.toml").stat()
+        assert (installed.st_uid, installed.st_gid) == (0, grp.getgrnam(users.service).gr_gid)
+        assert installed.st_mode & 0o777 == 0o640
+        assert Path(f"/proc/{int((server.base / 'server.pid').read_text())}").stat().st_uid == users.uid(users.service)
+        assert [p.name for p in (server.install / "releases").iterdir() if p.name.startswith(".")] == []
+    finally:
+        outside.kill()
+        outside.wait()

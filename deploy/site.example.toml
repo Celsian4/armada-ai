@@ -16,6 +16,8 @@ branch = "main"
 # ---- Usually left alone ----
 
 service_user = "armada-web"         # the Linux user the website runs as; made by install.sh, has no password or login
+build_user = "armada-build"         # the Linux user new versions are built and tested as; made by install.sh, no login,
+                                    #   no cron or at jobs. Never the website's user: it cannot reach the live site or its data
 service_name = "armada-web"         # the name of the service: "journalctl -u armada-web", "systemctl status armada-web"
 install_dir = "/opt/armada-web"     # the code: one folder per deployed version, and "current" pointing at the live one
 data_dir = "/var/lib/armada-web"    # saved lobbies and games; this is the folder to back up. Never inside install_dir
@@ -32,6 +34,7 @@ start_limit_burst = 5               #   this many seconds (a deploy clears that 
 stop_timeout_seconds = 15           # how long systemd waits for the website to stop (it saves games) before killing it
 service_umask = "0077"              # files the website makes are its user's alone (saved games hold seat tokens)
 deploy_command = "/usr/local/bin/armada-deploy"  # the one command that deploys; made by install.sh
+build_stop_seconds = 10            # how long a deploy waits for processes the build left running to be killed
 
 # A deploy asks before going on when the new version changes any of these folders and games are in play: the
 # saved games are replayed by these rules, and a game the new rules cannot replay is ended.
@@ -61,6 +64,8 @@ caddyfile = "/etc/caddy/Caddyfile"  # Caddy's settings file; install.sh writes i
 systemd_dir = "/etc/systemd/system" # where the service file goes
 keyring_dir = "/etc/apt/keyrings"   # where the signing keys of the two package sources go
 apt_sources_dir = "/etc/apt/sources.list.d"  # where the two package sources are listed
+cron_deny = "/etc/cron.deny"       # install.sh adds the build user here (and to at_deny) so it cannot leave jobs behind
+at_deny = "/etc/at.deny"           #   that run outside a deploy; the matching .allow file, if there is one, wins
 
 # ---- Website settings ----
 # Any setting of armada/web/web.toml can be changed here, for example:

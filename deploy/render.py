@@ -36,9 +36,12 @@ WEB_TABLE = "web"  # the site file's table of website settings
 REQUIRED = ("subdomain", "repo_url", "branch")  # a site file must say these itself
 NOT_THE_EXAMPLES = ("subdomain", "repo_url")  # and these must differ from the example's
 PATH_KEYS = ("install_dir", "data_dir", "config_dir", "deploy_command", "caddyfile", "systemd_dir", "keyring_dir",
-             "apt_sources_dir")
+             "apt_sources_dir", "cron_deny", "at_deny")
+DENY_KEYS = ("cron_deny", "at_deny")  # each beside its .allow file (install.sh reads both)
+DENY_SUFFIX = ".deny"
 OWN_FOLDERS = ("install_dir", "data_dir", "config_dir")  # each a folder of its own, none inside another
-NAME_KEYS = ("service_user", "service_name")
+NAME_KEYS = ("service_user", "build_user", "service_name")
+SUPERUSER = "root"
 VERSION_KEYS = ("python_min", "node_min")
 HOME_ROOTS = ("/home", "/root", "/run/user")  # the service is shut out of these (ProtectHome in the unit)
 
@@ -123,6 +126,13 @@ def _check(site: dict[str, Any]) -> None:
     for key in NAME_KEYS:
         if not _NAME.fullmatch(site[key]):
             raise ValueError(f"{key} must be a plain lower-case name (letters, digits, - and _), got {site[key]!r}")
+    if site["build_user"] == site["service_user"] or SUPERUSER in (site["build_user"], site["service_user"]):
+        raise ValueError("build_user and service_user must be two different users, neither of them root: the "
+                         f"build must not be able to reach the live site, got {site['build_user']!r} and "
+                         f"{site['service_user']!r}")
+    for key in DENY_KEYS:
+        if not site[key].endswith(DENY_SUFFIX):
+            raise ValueError(f"{key} must be a file whose name ends in {DENY_SUFFIX}, got {site[key]!r}")
     for key in VERSION_KEYS:
         if not _VERSION.fullmatch(site[key]):
             raise ValueError(f"{key} must be a version number like 3.12, got {site[key]!r}")

@@ -91,6 +91,9 @@ def test_values_left_as_in_the_example_are_refused(tmp_path, example):
     ('rules_paths = ["armada/rules", 3]', "rules_paths"),
     ('service_umask = "077"', "service_umask"),
     ('service_umask = "0088"', "service_umask"),
+    ('build_user = "armada-web"', "build_user"),  # the website's own user: the build could reach the live site
+    ('build_user = "root"', "build_user"),
+    ('at_deny = "/etc/at.allow"', "at_deny"),
 ])
 def test_senseless_site_values_are_refused(tmp_path, line, named):
     key = line.split(" =")[0]
