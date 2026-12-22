@@ -189,8 +189,9 @@ apt-get update --quiet
 apt-get install --yes --quiet "${apt_packages[@]}"
 install -d -m 0755 "$keyring_dir"
 
-# The website can only listen on an address this server has.
-[ -n "$(ip -oneline address show to "$app_host")" ] \
+# Behind an existing Caddy the website may listen on another address than loopback: this server must have it.
+[ "$web_server" != existing ] || [[ "$app_host" == 127.* || "$app_host" == ::1 ]] \
+    || [ -n "$(ip -oneline address show to "$app_host")" ] \
     || fail "this server does not have the address $app_host (app_host in the site file). Its addresses are: $(hostname -I). Nothing of the website was set up."
 
 # Another web server on the public ports would fight Caddy for them: stop rather than break what is there.
@@ -404,7 +405,11 @@ install_caddy() {
 
 if [ "$web_server" = existing ]; then
     install -m 0644 "$rendered/Caddyfile.site" "$site_block"
-    say "The lines for the Caddy already on this server: $site_block (shown again at the end)."
+    say "The lines for the Caddy already on this server: $site_block (shown at the end)."
+    if [ -f "$config_dir/Caddyfile.installed" ]; then
+        say "Note: an earlier run installed a Caddy of the website's own. If it is still there and serves nothing"
+        say "else, switch it off: sudo systemctl disable --now caddy"
+    fi
 else
     install_caddy
 fi
@@ -419,9 +424,9 @@ step "Deploying"
 
 step "Done"
 if [ "$web_server" = existing ]; then
-    say "The website runs on this server, at $health_url. One step is left: add this to the Caddyfile of the"
-    say "Caddy that is already here, and have that Caddy read it again (README.md, \"A server that already runs"
-    say "Caddy\"):"
+    say "The website runs on this server, at $health_url. The Caddy that is already here must have these lines in"
+    say "its Caddyfile (add them, or replace the Armada lines of an earlier run with them), and then read it again."
+    say "The steps are in README.md, \"A server that already runs Caddy\"."
     say ""
     cat "$site_block"
     say ""

@@ -45,6 +45,7 @@ NAME_KEYS = ("service_user", "build_user", "service_name", "sshd_service")
 SUPERUSER = "root"
 EXISTING_SERVER = "existing"  # a Caddy that was already on the server, perhaps in a container, serves the site
 WEB_SERVERS = ("bundled", EXISTING_SERVER)
+PRIVATE_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))  # RFC 1918
 VERSION_KEYS = ("python_min", "node_min")
 HOME_ROOTS = ("/home", "/root", "/run/user")  # the service is shut out of these (ProtectHome in the unit)
 
@@ -171,10 +172,9 @@ def _check_app_host(host: str, behind_existing: bool) -> None:
     if not behind_existing:
         raise ValueError("app_host must be an address of this machine only (127.0.0.1): Caddy is the only way in "
                          f"from outside, got {host!r}")
-    if (address is None or address.version != 4 or not address.is_private or address.is_unspecified
-            or address.is_link_local or address.is_reserved):
-        raise ValueError("app_host must be 127.0.0.1 or a private address of this server, like Docker's "
-                         f"(172.17.0.1): Caddy is the only way in from outside, got {host!r}")
+    if address is None or address.version != 4 or not any(address in network for network in PRIVATE_NETWORKS):
+        raise ValueError("app_host must be 127.0.0.1 or Docker's private address on this server (usually "
+                         f"172.17.0.1): Caddy is the only way in from outside, got {host!r}")
 
 
 def load_site(path: Path) -> dict[str, Any]:

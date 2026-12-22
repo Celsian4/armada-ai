@@ -36,6 +36,9 @@ Nothing here runs by itself: the site changes only when you run a command.
    scp -r deploy YOU@SERVER-ADDRESS:armada-deploy
    ```
 
+   To copy a newer version of the folder over it later, use `scp -r deploy/. YOU@SERVER-ADDRESS:armada-deploy/`
+   (your `site.toml` there stays).
+
 3. **Fill in your site file.** Log in to the server (`ssh YOU@SERVER-ADDRESS`), then:
 
    ```bash
@@ -78,7 +81,7 @@ If a Caddy for another site already holds ports 80 and 443, it can serve this si
 installs no Caddy, and you add a few lines to the one you have. These steps are for a Caddy in a Docker
 container; `CADDY` stands for the container's name, the last column of
 `sudo docker ps --filter publish=443`. (For a Caddy installed on the server itself, set only `web_server` in
-step 2, skip step 4, and edit and reload that Caddy the way you usually do.)
+step 2, skip steps 1, 4 and 5, and edit and reload that Caddy the way you usually do.)
 
 1. **Find Docker's address on this server.** A container cannot reach `127.0.0.1` of the server, so the website
    listens on Docker's own address there, which the internet cannot reach:
@@ -87,7 +90,9 @@ step 2, skip step 4, and edit and reload that Caddy the way you usually do.)
    ip -4 address show docker0
    ```
 
-   It is the number after `inet`, without the `/16`: usually `172.17.0.1`.
+   It is the number after `inet`, without the `/16`: usually `172.17.0.1`. Use this address only, never the one
+   of the server's own network connection: that could let the internet in past Caddy. (This needs Docker from
+   its apt package, not from snap: the website waits for the first to start after a reboot.)
 
 2. **Say so in the site file.** Add these two lines to `site.toml`, above the `[web]` line (change the values if
    the lines are already there):
@@ -107,32 +112,53 @@ step 2, skip step 4, and edit and reload that Caddy the way you usually do.)
    ```
 
    It should print a long line of text. If it times out, the server's firewall is in the way. With `ufw`, this
-   lets Docker's containers in and nobody else (Docker takes its networks from these ranges):
+   lets in the ranges Docker takes its networks from; it does not touch the other site:
 
    ```bash
    sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 8780 proto tcp
    sudo ufw allow from 192.168.0.0/16 to 172.17.0.1 port 8780 proto tcp
    ```
+   (The same commands with `sudo ufw delete allow ...` take the rules away again.)
 
-5. **Add the lines to your Caddy's file.** This shows where the file is on the server (the path before the
-   arrow whose other side is `/etc/caddy` or `/etc/caddy/Caddyfile`):
+5. **Find your Caddy's file.** The first command shows how that Caddy was started, the second its folders on the
+   server and in the container:
 
    ```bash
+   sudo docker inspect CADDY --format '{{.Path}} {{join .Args " "}}'
    sudo docker inspect CADDY --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'
    ```
 
-   Make a copy of it, then add the lines from step 3 at the end, and change nothing else. If the other site is
-   deployed from a repository, make the same change there, or its next deploy will remove the lines.
+   The path after `--config` in the first (normally `/etc/caddy/Caddyfile`) is the file **in the container**:
+   `INSIDE` below. In the second, find the line whose right side is that path or its folder: the left side is
+   the same file (or folder) **on the server**: `OUTSIDE` below. If there is no `--config`, or no such line,
+   stop here: this Caddy gets its settings some other way, and these steps could break the other site.
 
-6. **Check the file, then load it.** The other site keeps running; if the check complains, do not go on:
+6. **Add the lines.** Make a copy first, then open the file and paste the lines from step 3 at the end. Change
+   nothing else. (If Armada lines from an earlier run are there, replace them.)
 
    ```bash
-   sudo docker exec CADDY caddy validate --config /etc/caddy/Caddyfile
-   sudo docker exec CADDY caddy reload --config /etc/caddy/Caddyfile
+   sudo cp OUTSIDE ~/Caddyfile.before
+   sudo nano OUTSIDE
    ```
 
-   If the check does not see the new lines (some editors replace the file, and the container keeps the old
-   one), `sudo docker restart CADDY` instead: the other site is away for a few seconds.
+   If the other site is deployed from a repository, make the same change there too, or its next deploy will
+   remove the lines.
+
+7. **Check, then load.** Run these one at a time, and go on only if each does what it should:
+
+   ```bash
+   sudo docker exec CADDY grep armada.yourdomain.com INSIDE
+   sudo docker exec CADDY caddy validate --adapter caddyfile --config INSIDE
+   sudo docker exec CADDY caddy reload --adapter caddyfile --config INSIDE
+   ```
+
+   The first must print the line with the address (if it prints nothing, the container does not see your
+   change: do not go on). The second must end with `Valid configuration`. The third loads the file without
+   stopping the other site; pages that keep a live connection open may reconnect. If the third says
+   `connection refused`, that Caddy takes no reloads: `sudo docker restart CADDY` does it, with the other
+   site away for a few seconds.
+
+   To undo everything: `sudo cp ~/Caddyfile.before OUTSIDE`, then the third command (or the restart) again.
 
 Keep `log_skip` and `handle_errors` in the lines: they keep the players' secret seat tokens out of that
 Caddy's logs. Its `debug` option would log them all the same, so leave that off.
@@ -220,7 +246,15 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   sudo /opt/armada-web/current/deploy/install.sh --site /etc/armada-web/site.toml
   ```
 
+  With an existing Caddy, then replace the Armada lines in its file with the ones the script shows (steps 6
+  and 7 of [A server that already runs Caddy](#a-server-that-already-runs-caddy)).
+
 ## If something goes wrong
+
+With an existing Caddy in a container, its log is `sudo docker logs --tail 50 CADDY` (instead of
+`journalctl -u caddy` and `systemctl status caddy` below), and the page says "The Armada website is not
+answering right now" instead of "502": look at the website's own log as below, and if that is fine, repeat step
+4 of [A server that already runs Caddy](#a-server-that-already-runs-caddy) to check the firewall.
 
 - **The browser says the site cannot be reached.** Check the address points at the server (`nslookup`, step 1)
   and that ports 80 and 443 are open in the firewall. Then `systemctl status caddy`.
@@ -254,6 +288,7 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
 | The build's caches (pip, npm; safe to delete) | `/opt/armada-web/build-home` |
 | What keeps both users off SSH (written by the install script) | `/etc/ssh/sshd_config.d/armada-web.conf` |
 | Caddy's settings (written by the install script) | `/etc/caddy/Caddyfile` |
+| The lines for an existing Caddy (written by the install script) | `/etc/armada-web/Caddyfile.site` |
 | The service (written by the install script) | `/etc/systemd/system/armada-web.service` |
 
 ## For whoever maintains these scripts

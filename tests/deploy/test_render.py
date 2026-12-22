@@ -255,6 +255,14 @@ def test_an_existing_caddy_keeps_seat_tokens_out_of_its_logs_and_still_logs_its_
     assert TOKEN not in text
 
 
+def test_the_block_for_an_existing_caddy_has_what_keeps_tokens_out_of_its_logs(site):
+    text = render.render_template((DEPLOY / "Caddyfile.site.in").read_text(encoding="utf-8"), render.values(site))
+    lines = [line.strip() for line in text.splitlines() if not line.startswith("#")]
+    assert lines[0] == f"{SUBDOMAIN} {{"
+    assert "log_skip" in lines and "handle_errors {" in lines and "log" not in lines
+    assert f"reverse_proxy {site['app_host']}:{site['port']}" in lines
+
+
 def test_service_starts_after_docker_whose_address_it_may_listen_on(site):
     text = render.render_template((DEPLOY / "armada-web.service.in").read_text(encoding="utf-8"),
                                   render.values(site))

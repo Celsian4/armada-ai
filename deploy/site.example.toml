@@ -27,7 +27,8 @@ web_server = "bundled"              # who serves the site to the internet. "bund
                                     #   public ports alone and shows the lines to add to that Caddy (see README.md)
 app_host = "127.0.0.1"              # where the website listens: this machine only; Caddy is the public door. With an
                                     #   existing Caddy in a Docker container: Docker's own address on this server
-                                    #   (usually 172.17.0.1), since a container cannot reach 127.0.0.1
+                                    #   (usually 172.17.0.1), since a container cannot reach 127.0.0.1.
+                                    #   Never the address of the server's own network connection
 port = 8780                         # the port the website listens on (on this machine only)
 releases_kept = 5                   # deployed versions kept on disk to roll back to; older ones are deleted
 health_timeout_seconds = 30         # after a restart, how long a deploy waits for the site to answer before rolling back

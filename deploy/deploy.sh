@@ -315,6 +315,8 @@ warn_if_changed() {
                 && [ -f "$installed" ] && ! cmp --silent "$rendered" "$installed"; then
             say "Note: $installed is not what this version would write. To update it, run:" \
                 "sudo $current_link/deploy/install.sh --site $site"
+            [ "$installed" != "$(cfg site_block)" ] \
+                || say "Then put the new lines it shows in the Caddyfile of the Caddy that serves the site."
         fi
     done
     rm -f "$rendered"
