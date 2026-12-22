@@ -112,3 +112,23 @@ Flags: `--scenario`, `--ruleset`, `--seed`, `--seats A B` (seat names), `--recor
 Colours, widths, ghost opacity, playback speeds, port and snapshot spacing live in `armada/display/display.toml`.
 
 To add a seat (a bot), add one line to `armada/seats/seats.toml`: `name = "module:factory"`, where `factory(seed=..., player=...)` returns the seat. It then appears in the seat pickers and `--seats`. `human` is reserved for a person answering in the browser.
+
+## Player website
+
+The website where people play each other or the bots online: a Python server (`armada/web`) and a Svelte front
+end (`web/`, built into `armada/web/static`). Its settings live in `armada/web/web.toml`.
+
+```bash
+.venv/bin/pip install -e ".[web,test]"   # the server's Python packages
+npm --prefix web ci                      # the front end's packages (Node.js 22.12 or newer)
+
+.venv/bin/python -m armada.web           # the server, on the address in web.toml (flags: --config PATH, --port N)
+npm --prefix web run dev                 # in a second terminal: the pages with live reload; open the address it prints
+npm --prefix web run build               # or build the pages once; the Python server then serves them itself
+
+.venv/bin/pytest tests/web               # server tests
+npm --prefix web test                    # front end tests
+```
+
+Putting it on a server (HTTPS, one command to deploy, backups, going back a version) is described step by step
+in [deploy/README.md](deploy/README.md).

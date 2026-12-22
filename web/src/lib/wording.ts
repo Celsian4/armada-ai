@@ -1,0 +1,470 @@
+/**
+ * The engine's words as the page says them: who a ship is, what a decision asks, what each of its
+ * options does, and what a line of the battle log says.
+ *
+ * The server sends a decision's `kind`, `prompt`, `context` and, per option, an `index`, the
+ * engine's own `label` (short, written for a developer: `ship 3`, `(0, -1, 2) left`) and what the
+ * option is about as named fields (`kind: 'ship', ship: 3`: lib/types.ts `OptionFields`). The page
+ * words an option from those fields and never reads anything out of a label; a label is shown,
+ * tidied, only where the fields say nothing more than "this is some choice". Nothing here decides
+ * anything: an option is still answered by its `index`, and a kind this file does not know is
+ * shown in the engine's own words (underscores as blanks).
+ *
+ * Every table below is keyed by the server's identifiers; armada/rules/flow/*.py,
+ * armada/rules/blocks.py, armada/view/options.py and armada/view/log.py are where they come from.
+ */
+import { commandLabel, isCommand } from './commands'
+import type { DecisionOption, LogEntry, PendingDecision, PlayerIndex, Scene, SceneEvent } from './types'
+
+/** Who is reading, and what each player is called (`names[you]` is "You"). */
+export interface Speaker {
+  you: PlayerIndex | null
+  names: string[]
+}
+
+/** What the wording functions need to know of the game. */
+export interface Wording {
+  /** `attack` (the attack being resolved) names the dice and the defender's tokens an option points at. */
+  scene: Pick<Scene, 'ships' | 'obstacles'> & Partial<Pick<Scene, 'attack'>>
+  who: Speaker
+}
+
+// ---- small tools ----
+
+/** First letter upper case. */
+export function sentence(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** An identifier of the engine's in plain words: `hit_hit` → "hit hit", `obstacle.station` → "obstacle: station". */
+export function plain(text: string): string {
+  return text.replace(/_/g, ' ').replace(/(\w)\.(\w)/g, '$1: $2')
+}
+
+export function playerName(who: Speaker, player: PlayerIndex): string {
+  return who.names[player] ?? `Player ${player + 1}`
+}
+
+/** "your" or "Grace's". (Only for a name that reads well so: `owned` handles every name.) */
+export function possessive(who: Speaker, player: PlayerIndex): string {
+  return player === who.you ? 'your' : `${playerName(who, player)}'s`
+}
+
+/**
+ * Something as somebody's, by their name: "Grace's ships". The one place the page makes a
+ * possessive. A name that does not end in a letter or a digit (a bot's, "Beginner bot (neutral)")
+ * cannot take 's: it gets "ships of Beginner bot (neutral)".
+ */
+export function owned(name: string, thing: string): string {
+  return /[\p{L}\p{N}]$/u.test(name) ? `${name}'s ${thing}` : `${thing} of ${name}`
+}
+
+/** Something as a player's, as the reader says it: "your score", "Grace's score". */
+export function ownedBy(who: Speaker, player: PlayerIndex, thing: string): string {
+  return player === who.you ? `your ${thing}` : owned(playerName(who, player), thing)
+}
+
+/**
+ * A ship's name on its own: the scene's `title` (the card's name, numbered by the server when the
+ * fleet holds several of that card: "Nebulon-B Escort Frigate 2"). A list of ships without titles
+ * (not a table's scene) is numbered here by the same rule.
+ */
+export function shipTitle(scene: { ships: Pick<Scene['ships'][number], 'uid' | 'owner' | 'name'>[] }, uid: number): string {
+  const ship = scene.ships.find((one) => one.uid === uid)
+  if (!ship) return `ship ${uid}`
+  if ('title' in ship && typeof ship.title === 'string' && ship.title) return ship.title
+  const alike = scene.ships.filter((one) => one.owner === ship.owner && one.name === ship.name)
+  return alike.length > 1 ? `${ship.name} ${alike.indexOf(ship) + 1}` : ship.name
+}
+
+/** What a ship's title says after its card's name (its number among its fleet's ships of that card); '' when nothing. */
+export function shipNumber(scene: Pick<Scene, 'ships'>, uid: number): string {
+  const ship = scene.ships.find((one) => one.uid === uid)
+  const title = shipTitle(scene, uid)
+  return ship && title.startsWith(ship.name) ? title.slice(ship.name.length).trim() : ''
+}
+
+/** A ship with its owner: "your Victory II-class Star Destroyer", "Grace's CR90 Corvette A". */
+export function shipOf({ scene, who }: Wording, uid: number): string {
+  const ship = scene.ships.find((one) => one.uid === uid)
+  return ship ? ownedBy(who, ship.owner, shipTitle(scene, uid)) : `ship ${uid}`
+}
+
+/** The ship an option is about (the option's own field), or null. */
+export function optionShip(option: DecisionOption): number | null {
+  return option.kind === 'ship' ? option.ship : null
+}
+
+/** The engine's text tidied: a command's identifier worded, underscores gone. Nothing is read out of it. */
+function tidied(text: string): string {
+  return isCommand(text) ? commandLabel(text) : plain(text)
+}
+
+/** "a" or "an" for the word that follows. */
+const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a')
+
+/** A die's face in words: `hit_crit` is "hit + crit". */
+export function faceWords(face: string): string {
+  return face.split('_').join(' + ')
+}
+
+// ---- options ----
+
+/** The clicks of each joint (positive turns left: armada/geometry/maneuver.py) and the tool's side. */
+function courseWords(clicks: number[], side: string | null): string {
+  const bends = clicks
+    .map((click, joint) => (click === 0 ? null : `joint ${joint + 1}: ${Math.abs(click)} ${click > 0 ? 'left' : 'right'}`))
+    .filter((bend) => bend !== null)
+  const course = clicks.length === 0 ? 'Stay in place' : bends.length === 0 ? 'Straight ahead' : sentence(bends.join(', '))
+  return course + (side ? ` (tool on the ${side})` : '')
+}
+
+/** How to spend a command (`use_command`): the engine's one-word answers. */
+const COMMAND_USES: Record<string, string> = {
+  dial: 'Spend the dial',
+  token: 'Spend the token',
+  both: 'Spend the dial and the token',
+  not_now: 'Not now',
+}
+
+/** The words after a hull zone for the range the option's field gives (a defending zone's); none without one. */
+const rangeWords = (range: string | undefined): string => (range ? `, at ${plain(range)} range` : '')
+
+/** A defense token of the ship being attacked, by its place among that ship's tokens. */
+function defenderToken(wording: Wording, index: number): string | null {
+  const attack = wording.scene.attack
+  const defender = attack ? wording.scene.ships.find((ship) => ship.uid === attack.defender) : undefined
+  return defender?.tokens[index]?.[0] ?? null
+}
+
+type Worded<K extends DecisionOption['kind']> = (
+  option: Extract<DecisionOption, { kind: K }>,
+  decision: Pick<PendingDecision, 'kind'>,
+  wording: Wording,
+) => string | null
+
+/**
+ * Per kind of option (what its fields are), what its button says. Null: the fields are not what
+ * this page expects, or say nothing a player would read; the engine's label is then shown, tidied.
+ */
+const OPTION_WORDING: { [K in DecisionOption['kind']]?: Worded<K> } = {
+  ship: (option, decision, wording) => {
+    const ship = shipOf(wording, option.ship)
+    return decision.kind === 'activate_ship' ? `Activate ${ship}` : sentence(ship)
+  },
+  zone: (option, decision) =>
+    decision.kind === 'attack_zone'
+      ? `Attack from the ${option.zone} hull zone`
+      : `${sentence(plain(option.zone))} hull zone${rangeWords(option.range)}`,
+  token: (option, decision, wording) => {
+    const name = defenderToken(wording, option.token_index)
+    if (name === null) return null
+    return decision.kind === 'spend_accuracy' ? `Lock the ${plain(name)} token` : `${sentence(plain(name))} token`
+  },
+  die: (option) => `${sentence(option.color)} die`,
+  pool_die: (option, _decision, wording) => {
+    const die = wording.scene.attack?.pool[option.die_index]
+    return die ? `${sentence(die.color)} die: ${faceWords(die.face)}` : null
+  },
+  color: (option) => `${sentence(option.color)} dice`,
+  joint: (option) => `Joint ${option.joint + 1}`,
+  course: (option) => courseWords(option.clicks, option.side),
+  obstacle: (option, _decision, wording) => {
+    const obstacle = wording.scene.obstacles[option.obstacle]
+    return obstacle ? sentence(plain(obstacle.kind)) : null
+  },
+  faceup: (option) => `${sentence(plain(option.card))} (face up)`,
+  facedown: () => 'A face-down card',
+  command: (option) => commandLabel(option.command),
+  choice: (option, decision) => (decision.kind === 'use_command' ? (COMMAND_USES[option.choice] ?? null) : null),
+  speed: (option) => `Speed ${option.speed}`,
+  amount: (option) => `${option.amount} damage`,
+  item: (option) => `${sentence(plain(option.item))} (costs ${option.cost})`,
+  entry: (option) => sentence(plain(option.entry)),
+}
+
+/** What an option's button says. */
+export function optionLabel(decision: Pick<PendingDecision, 'kind'>, option: DecisionOption, wording: Wording): string {
+  const worded = Object.hasOwn(OPTION_WORDING, option.kind) ? (OPTION_WORDING[option.kind] as Worded<DecisionOption['kind']>) : undefined
+  return worded?.(option, decision, wording) ?? sentence(tidied(option.label))
+}
+
+/**
+ * Every option's words, with the ones that would read alike told apart by their place ("Brace
+ * token (2)"): two options are never the same button. In the order of `decision.options`.
+ */
+export function optionLabels(decision: Pick<PendingDecision, 'kind' | 'options'>, wording: Wording): string[] {
+  const labels = (decision.options ?? []).map((option) => optionLabel(decision, option, wording))
+  const seen = new Map<string, number>()
+  return labels.map((label) => {
+    if (labels.filter((other) => other === label).length < 2) return label
+    const place = (seen.get(label) ?? 0) + 1
+    seen.set(label, place)
+    return `${label} (${place})`
+  })
+}
+
+// ---- what a decision asks ----
+
+/** A value of the decision's `context` by its key. */
+const about = (decision: PendingDecision, key: string): unknown => decision.context.find(([name]) => name === key)?.[1]
+
+/**
+ * The headings of the `block_choice` prompts that are not the name of what is chosen (`hull_zone`) but of
+ * the rule asking (a damage card's): what the player chooses, said in full.
+ */
+const BLOCK_CHOICE_TITLES: Record<string, string> = {
+  remove_die_to_roll: 'Choose a die to remove before the roll',
+  lose_most_shielded_zone: 'Choose the hull zone that loses all its shields',
+}
+
+/**
+ * Per decision kind, its heading when the engine's `prompt` is not one: several prompts are only a
+ * command's or an effect's identifier, and some name a ship by its id (`defending hull zone of
+ * ship 0`), which the `context` says properly. Null: the context is not as expected; the prompt is shown.
+ */
+const TITLES: Record<string, (decision: PendingDecision, wording: Wording) => string | null> = {
+  set_dial: () => 'Set a command dial',
+  activate_ship: () => 'Activate a ship',
+  dial_or_token: (decision) => `${commandLabel(decision.prompt)} dial revealed: keep it or take a token`,
+  use_command: (decision) => `Resolve ${commandLabel(decision.prompt)} now?`,
+  spend_points: (decision) => `${commandLabel(decision.prompt)}: spend your points`,
+  course: () => 'Choose a course',
+  change_speed: () => 'Change speed',
+  attack_target: (decision) => {
+    const zone = about(decision, 'attacking_zone')
+    return typeof zone === 'string' ? `Choose a target for the ${plain(zone)} hull zone` : 'Choose a target'
+  },
+  defending_zone: (decision, wording) => {
+    const defender = about(decision, 'defender')
+    return typeof defender === 'number' ? `Choose the hull zone of ${shipOf(wording, defender)} to attack` : 'Choose the defending hull zone'
+  },
+  block_choice: (decision) =>
+    Object.hasOwn(BLOCK_CHOICE_TITLES, decision.prompt)
+      ? BLOCK_CHOICE_TITLES[decision.prompt]
+      : `Choose ${article(decision.prompt)} ${plain(decision.prompt)}`,
+  use_effect: (decision) => `Resolve next: ${plain(decision.prompt).replace(': ', ' ')}`,
+}
+
+/** The heading of a decision. */
+export function decisionTitle(decision: PendingDecision, wording: Wording): string {
+  const worded = Object.hasOwn(TITLES, decision.kind) ? TITLES[decision.kind](decision, wording) : null
+  return worded ?? sentence(tidied(decision.prompt))
+}
+
+/** Context keys that name a ship by its id. */
+const SHIP_KEYS = new Set(['ship', 'attacker', 'defender'])
+/** Context keys that say nothing to a player (the owner is in the ship's name; `pool` is only a marker). */
+const SILENT_KEYS = new Set(['owner', 'pool'])
+
+/**
+ * What the decision is about, as "name: value" pairs from the engine's `context`: ships, obstacles and
+ * damage cards by name, everything else in the engine's own words. Values that are not a word or a number are left out.
+ */
+export function decisionContext(decision: PendingDecision, wording: Wording): { name: string; value: string }[] {
+  const lines = []
+  for (const [key, value] of decision.context) {
+    if (SILENT_KEYS.has(key)) continue
+    if (typeof value !== 'string' && typeof value !== 'number') continue
+    const name = sentence(plain(key))
+    if (SHIP_KEYS.has(key) && typeof value === 'number') lines.push({ name, value: sentence(shipOf(wording, value)) })
+    else if (key === 'obstacle' && typeof value === 'number')
+      lines.push({ name, value: sentence(plain(wording.scene.obstacles[value]?.kind ?? String(value))) })
+    else if (key === 'card' && typeof value === 'number') {
+      // a damage card that asks something: its index in the face-up cards of the context's `ship`
+      const card = wording.scene.ships.find((ship) => ship.uid === about(decision, 'ship'))?.faceup[value]
+      lines.push({ name, value: card === undefined ? String(value) : sentence(plain(card)) })
+    }
+    else lines.push({ name, value: plain(String(value)) })
+  }
+  return lines
+}
+
+/** The line shown while somebody else decides. */
+export function waitingLine(decision: PendingDecision, wording: Wording): string {
+  return `Waiting for ${playerName(wording.who, decision.player)}: ${decisionTitle(decision, wording)}.`
+}
+
+// ---- the event log ----
+
+const tuple = (data: unknown): unknown[] => (Array.isArray(data) ? data : [])
+
+/** A damage card as far as the reader may know it; a way of lying this page does not know is not guessed at. */
+function damageCard(face: unknown, card: unknown): string {
+  if (face === 'faceup') return typeof card === 'string' ? `a face-up damage card: ${plain(card)}` : 'a face-up damage card'
+  return face === 'facedown' ? 'a face-down damage card' : 'a damage card'
+}
+const isUid = (value: unknown): value is number => typeof value === 'number'
+
+/**
+ * The engine's own events (`scene.events`: positional data; a replay's steps carry these). Per
+ * event kind (`Event(...)` in armada/rules and armada/engine/deck.py), its sentence. `data` is
+ * what the player may know: an event hidden from them arrives in its redacted form (a dial set by
+ * the opponent has no command). Null when the data is not as expected: the general line is used.
+ */
+const EVENTS: Record<string, (data: unknown[], wording: Wording) => string | null> = {
+  dial_set: ([uid, command], wording) => {
+    if (!isUid(uid)) return null
+    const ship = sentence(shipOf(wording, uid))
+    return typeof command === 'string'
+      ? `${ship}: ${commandLabel(command)} dial set.`
+      : `${ship}: a command dial set, face down.`
+  },
+  dial_revealed: ([uid, command], wording) =>
+    isUid(uid) && typeof command === 'string'
+      ? `${sentence(shipOf(wording, uid))} revealed ${commandLabel(command)}.`
+      : null,
+  damage_card_dealt: ([uid, face, card], wording) => {
+    if (!isUid(uid)) return null
+    const ship = sentence(shipOf(wording, uid))
+    return `${ship} was dealt ${damageCard(face, card)}.`
+  },
+  ship_destroyed: ([uid], wording) => (isUid(uid) ? `${sentence(shipOf(wording, uid))} was destroyed.` : null),
+  deck_reshuffled: () => 'The damage deck was reshuffled.',
+}
+
+/** One engine event as a sentence. An event this page does not know is named in the engine's words, never dropped. */
+export function eventSentence(event: SceneEvent, wording: Wording): string {
+  const known = typeof event?.kind === 'string' && Object.hasOwn(EVENTS, event.kind) ? EVENTS[event.kind](tuple(event.data), wording) : null
+  if (known) return known
+  return `${sentence(plain(String(event?.kind ?? 'event')))}.`
+}
+
+// ---- the battle log (`view.log`) ----
+
+type Fields = Record<string, unknown>
+/** A number as text; null when the field is not a number. */
+const num = (value: unknown): string | null => (typeof value === 'number' ? String(value) : null)
+const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** A ship of a log line at the start of its sentence; null when the field is not a ship's id. */
+function shipAt(wording: Wording, value: unknown): string | null {
+  return typeof value === 'number' ? sentence(shipOf(wording, value)) : null
+}
+
+/** A ship of a log line within its sentence. */
+function shipIn(wording: Wording, value: unknown): string | null {
+  return typeof value === 'number' ? shipOf(wording, value) : null
+}
+
+/** A pool of dice in words: "red hit + hit, red blank, blue crit". */
+function diceWords(pool: unknown): string | null {
+  if (!Array.isArray(pool)) return null
+  const dice = pool.map((die: Fields) => (textOf(die?.color) && textOf(die?.face) ? `${die.color} ${faceWords(String(die.face))}` : null))
+  if (dice.some((die) => die === null)) return null
+  return dice.length ? dice.join(', ') : 'no dice'
+}
+
+/** A sentence from parts that may be missing (null): null when any is. */
+function said(parts: (string | null)[], make: (...parts: string[]) => string): string | null {
+  return parts.every((part) => part !== null) ? make(...(parts as string[])) : null
+}
+
+const commandOf = (value: unknown): string | null => (typeof value === 'string' ? commandLabel(value) : null)
+const zoneOf = (value: unknown): string | null => (typeof value === 'string' ? `${plain(value)} hull zone` : null)
+const amountOf = (value: unknown, one: string): string | null => (typeof value === 'number' ? count(value, one) : null)
+
+/**
+ * Per kind of log line (armada/view/log.py), its sentence. A line hidden from the reader arrives
+ * without what they may not know (the opponent's dial has no `command`, a face-down card no
+ * `card`). Null when a field is not as expected: the neutral line is used.
+ */
+const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = {
+  round_started: (entry) => said([num(entry.round)], () => `Round ${entry.round} began.`),
+  phase_started: (entry) => said([textOf(entry.phase)], (phase) => `${sentence(plain(phase))} phase.`),
+  ship_activated: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} activated.`),
+  dial_set: (entry, w) =>
+    said([shipAt(w, entry.ship)], (ship) =>
+      typeof entry.command === 'string' ? `${ship}: ${commandLabel(entry.command)} dial set.` : `${ship}: a command dial set, face down.`,
+    ),
+  dial_revealed: (entry, w) => said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) => `${ship} revealed ${command}.`),
+  command_resolved: (entry, w) => said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) => `${ship} resolved ${command}.`),
+  command_token_gained: (entry, w) =>
+    said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) => `${ship} took ${article(command)} ${command} token.`),
+  command_token_spent: (entry, w) =>
+    said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) => `${ship} spent ${article(command)} ${command} token.`),
+  command_token_discarded: (entry, w) =>
+    said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) => `${ship} discarded ${article(command)} ${command} token (over its limit).`),
+  speed_changed: (entry, w) =>
+    said([shipAt(w, entry.ship), num(entry.was), num(entry.speed)], (ship) => `${ship} changed speed from ${entry.was} to ${entry.speed}.`),
+  ship_moved: (entry, w) => said([shipAt(w, entry.ship), num(entry.speed)], (ship) => `${ship} moved at speed ${entry.speed}.`),
+  attack_declared: (entry, w) =>
+    said(
+      [shipAt(w, entry.attacker), shipIn(w, entry.defender), zoneOf(entry.attacking_zone), zoneOf(entry.defending_zone), textOf(entry.range)],
+      (attacker, defender, from, at, range) =>
+        `${attacker} attacked ${defender}: ${from} against ${at}, at ${plain(range)} range${entry.obstructed === true ? ', obstructed' : ''}.`,
+    ),
+  dice_rolled: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker} rolled ${dice}.`),
+  dice_changed: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker}: the dice are now ${dice}.`),
+  accuracy_spent: (entry, w) =>
+    said(
+      [shipAt(w, entry.attacker), shipIn(w, entry.defender), textOf(entry.token_type)],
+      (attacker, defender, token) => `${attacker} spent an accuracy: the ${plain(token)} token of ${defender} is locked.`,
+    ),
+  defense_token_spent: (entry, w) =>
+    said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state)], (ship, token, state) => `${ship} spent ${article(token)} ${plain(token)} token (now ${plain(state)}).`),
+  defense_token_changed: (entry, w) =>
+    said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state), textOf(entry.was)], (ship, token, state, was) =>
+      state === 'ready' ? `${ship} readied its ${plain(token)} token.` : `${ship}: its ${plain(token)} token is now ${plain(state)} (was ${plain(was)}).`,
+    ),
+  damage_totaled: (entry, w) =>
+    said(
+      [shipAt(w, entry.attacker), shipIn(w, entry.defender), num(entry.damage)],
+      (attacker, defender) =>
+        `${attacker} deals ${entry.damage} damage to ${defender}${typeof entry.was === 'number' ? ` (${entry.was} before the defense tokens)` : ''}.`,
+    ),
+  shields_lost: (entry, w) =>
+    said([shipAt(w, entry.ship), amountOf(entry.amount, 'shield'), zoneOf(entry.zone), num(entry.shields)], (ship, lost, zone) =>
+      `${ship} lost ${lost} in the ${zone}${entry.redirected === true ? ' (redirected)' : ''}: ${entry.shields} left.`,
+    ),
+  shields_gained: (entry, w) =>
+    said([shipAt(w, entry.ship), amountOf(entry.amount, 'shield'), zoneOf(entry.zone), num(entry.shields)], (ship, gained, zone) =>
+      `${ship} recovered ${gained} in the ${zone}: now ${entry.shields}.`,
+    ),
+  shields_moved: (entry, w) =>
+    said([shipAt(w, entry.ship), amountOf(entry.amount, 'shield'), zoneOf(entry.from_zone), zoneOf(entry.to_zone)], (ship, moved, from, to) =>
+      `${ship} moved ${moved} from the ${from} to the ${to}.`,
+    ),
+  hull_damaged: (entry, w) =>
+    said([shipAt(w, entry.ship), amountOf(entry.amount, 'damage card')], (ship, cards) =>
+      `${ship} took ${cards}${typeof entry.zone === 'string' ? ` through the ${plain(entry.zone)} hull zone` : ''}.`,
+    ),
+  attack_ended: (entry, w) =>
+    said([shipAt(w, entry.attacker), shipIn(w, entry.defender), num(entry.damage)], (attacker, defender) => {
+      const damage = entry.damage === 0 ? 'no damage' : `${entry.damage} damage`
+      return `${attacker} finished its attack on ${defender}: ${damage}${entry.destroyed === true ? ', destroying it' : ''}.`
+    }),
+  damage_card_dealt: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was dealt ${damageCard(entry.face, entry.card)}.`),
+  damage_card_discarded: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} discarded ${damageCard(entry.face, entry.card)}.`),
+  ship_destroyed: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was destroyed.`),
+  pass_token_spent: (entry, w) =>
+    said([typeof entry.player === 'number' ? playerName(w.who, entry.player) : null], (player) => `${player} passed, spending a pass token.`),
+  score_changed: (entry, w) =>
+    said(
+      [typeof entry.player === 'number' ? sentence(ownedBy(w.who, entry.player, 'score')) : null, num(entry.score), num(entry.was)],
+      (score) => `${score} is now ${entry.score} (was ${entry.was}).`,
+    ),
+  deck_reshuffled: () => 'The damage deck was reshuffled.',
+  // An engine event the log has no fields for: named by the engine's word.
+  event: (entry) => said([textOf(entry.event)], (event) => `${sentence(plain(event))}.`),
+}
+
+/** One line of the battle log. A kind this page does not know is named in the server's word, never dropped. */
+export function logSentence(entry: LogEntry, wording: Wording): string {
+  const fields = entry as unknown as Fields | null
+  const kind = typeof fields?.kind === 'string' ? fields.kind : null
+  const known = kind !== null && Object.hasOwn(LOG, kind) ? LOG[kind](fields as Fields, wording) : null
+  return known ?? `${sentence(plain(kind ?? 'event'))}.`
+}
+
+/** Lines that follow each other and say the same (a dial set face down, three times) as one line with a count. */
+export function groupRepeats(lines: string[]): { text: string; count: number }[] {
+  const groups: { text: string; count: number }[] = []
+  for (const text of lines) {
+    const last = groups.at(-1)
+    if (last && last.text === text) last.count += 1
+    else groups.push({ text, count: 1 })
+  }
+  return groups
+}

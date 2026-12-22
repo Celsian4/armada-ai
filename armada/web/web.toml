@@ -1,0 +1,59 @@
+# Player website settings. Every number, limit and path the web server uses lives here.
+
+# Where the server listens. Caddy on the VPS forwards the public HTTPS address to this.
+host = "127.0.0.1"
+port = 8780
+public_origin = ""                  # the site's address, e.g. "https://armada.example.com"; empty = any localhost origin
+trust_proxy = false                 # true only behind a proxy on this machine (Caddy on the VPS): a visitor's address is
+                                    # then the last entry of X-Forwarded-For, which the proxy writes. When false the
+                                    # header is ignored (anyone could write it) and the connection's own address is used.
+
+# What a browser may send, and how far it may fall behind.
+max_message_bytes = 65536           # the largest request body or WebSocket message taken; a larger one is refused
+ws_send_queue = 64                  # messages that may wait for one browser; a browser further behind is disconnected
+                                    # (it connects again and gets the current state). Must hold the few messages
+                                    # sent at once when a player connects.
+
+# Saved lobbies and games (JSON). A relative path is resolved against this file's folder;
+# the environment variable ARMADA_WEB_DATA overrides it.
+data_dir = "data"
+finished_games_kept = 50            # older finished games are deleted
+unfinished_games_idle_days = 14     # a lobby or game not yet over in which nothing has happened for this long (nothing
+                                    # saved, nobody connected) is deleted, when the server starts and whenever old
+                                    # games are tidied (a game finishing, a new game made)
+
+# Lobbies
+passcode_length = 6
+passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
+name_max_chars = 24                 # display names are trimmed to this
+fleet_max_cards = 40                # a longer fleet list is refused outright
+join_attempts_per_minute = 10       # per address: joining, asking for a replay, and sockets refused for an unknown
+                                    # passcode or seat all count; guards passcode guessing
+create_attempts_per_minute = 6      # new lobbies per address; guards the data dir against being filled
+
+# Replays of finished games: each is built once (for all its seats, compressed) and kept in memory a while.
+replay_cache_games = 8              # replays kept at once; the one asked for least recently goes first
+replay_cache_seconds = 900          # how long a replay is kept after it was first asked for
+
+# Bots think on their own threads, never on the server's event loop.
+bot_workers = 2
+
+# Game options offered in the lobby
+points_presets = [180, 400, 500]    # fleet point limits offered as buttons
+points_min = 100                    # bounds of a custom fleet point limit
+points_max = 1000
+play_area_presets = ["core", "standard"]  # names in armada/data/measurements.toml
+custom_area_min_in = 36             # bounds of a custom table's width and length, inches; the obstacles do not
+                                    # fit on a table much smaller than the core set's (36 x 36)
+custom_area_max_in = 72
+obstacle_kinds = ["station", "asteroid_field_1", "debris_field_1"]  # names in armada/data/obstacles.toml
+default_ruleset = "amg-1.6.0"
+
+# What the home screen and the lobby start from, and the names they show. A default must be one of the things
+# offered above (or, for the bot, a seat of armada/seats/seats.toml and one of its play styles).
+default_points = 400                # need not be a preset: the "custom" field then starts from it
+default_play_area = "standard"
+default_bot = "beginner"
+default_bot_style = "neutral"       # a play style of default_bot by its own name; "" for a bot without styles
+bot_labels = { random = "Random", habit = "Habit", beginner = "Beginner" }  # one for every bot in seats.toml
+play_area_labels = { core = "Core set", standard = "Standard" }              # one for every play_area_presets name

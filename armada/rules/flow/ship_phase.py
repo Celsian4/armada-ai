@@ -66,7 +66,7 @@ class ShipTurn(Step):
             g.players[player].passed_with_token_last_turn = False
             g.stack.extend([ShipTurn(), EndTurn()])
             return None
-        options = tuple(Option(("ship", s.uid), f"activate ship {s.uid}") for s in ships)
+        options = tuple(Option((registry.SHIP_OPTION, s.uid), f"activate ship {s.uid}") for s in ships)
         if may_spend_pass_token(g, player):
             options += (Option(PASS, "pass (spend a pass token)"),)
         return Decision(player, ACTIVATE_SHIP, "activate a ship or pass", options)
@@ -96,4 +96,4 @@ class ShipPhase(Step):
 
 @registry.flow_module("ship_phase.standard")
 def _module(ctx: EngineContext) -> registry.FlowModule:
-    return registry.FlowModule("ship_phase.standard", begin=ShipPhase)
+    return registry.FlowModule("ship_phase.standard", begin=ShipPhase, phase=PHASE)

@@ -67,4 +67,4 @@ class CommandPhase(Step):
 
 @registry.flow_module("command_phase.standard")
 def _module(ctx: EngineContext) -> registry.FlowModule:
-    return registry.FlowModule("command_phase.standard", begin=CommandPhase)
+    return registry.FlowModule("command_phase.standard", begin=CommandPhase, phase=PHASE)

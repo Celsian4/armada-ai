@@ -17,7 +17,12 @@ A scenario file is TOML::
     heading_deg = 0.0
 
 Positions are in mm, headings in degrees anticlockwise from +x; player 0 sits at the y = 0 edge.
+A ship or obstacle may give ``heading_rad`` (radians) in place of ``heading_deg``: written scenarios use it
+for the headings that no number of degrees gives back exactly.
 Errors are ``RulesetError`` naming the file and the field.
+
+``scenario_to_toml`` writes a scenario as such a file and ``scenario_from_text`` reads one from text; a
+scenario that is written and read back is equal to the original, poses included.
 """
 
 from __future__ import annotations
@@ -37,8 +42,9 @@ from armada.rulesets.loader import RulesetError
 SCENARIO_DIR = Path(__file__).resolve().parent
 TOP_KEYS = frozenset({"title", "description", "hand_made", "ruleset", "first_player", "play_area", "fleet",
                       "obstacle", "features"})
-SHIP_KEYS = frozenset({"card", "x", "y", "heading_deg", "speed"})
-OBSTACLE_KEYS = frozenset({"name", "x", "y", "heading_deg"})
+HEADING_KEYS = frozenset({"heading_deg", "heading_rad"})  # a pose gives exactly one of these
+SHIP_KEYS = frozenset({"card", "x", "y", "speed"}) | HEADING_KEYS
+OBSTACLE_KEYS = frozenset({"name", "x", "y"}) | HEADING_KEYS
 PLAY_AREA_KEYS = frozenset({"width_mm", "depth_mm", "setup_margin_x_mm", "setup_margin_y_mm"})
 PLAYERS = 2  # fleets in a scenario: one per player
 
@@ -102,8 +108,12 @@ class _Reader:
         return value
 
     def pose(self, t: dict, field: str) -> Pose:
+        given = sorted(HEADING_KEYS & t.keys())
+        if len(given) != 1:
+            raise self.err(f"needs exactly one of {sorted(HEADING_KEYS)}, got {given}", field)
+        heading = self.number(t[given[0]], f"{field}.{given[0]}")
         return Pose(self.number(t["x"], f"{field}.x"), self.number(t["y"], f"{field}.y"),
-                    math.radians(self.number(t["heading_deg"], f"{field}.heading_deg")))
+                    math.radians(heading) if given[0] == "heading_deg" else heading)
 
     def play_area(self, value: Any) -> PlayArea:
         if isinstance(value, str):
@@ -119,7 +129,7 @@ class _Reader:
             raise self.err(str(e), "play_area") from None
 
     def ship(self, value: Any, field: str) -> ShipPlacement:
-        t = self.table(value, field, SHIP_KEYS, SHIP_KEYS)
+        t = self.table(value, field, SHIP_KEYS, SHIP_KEYS - HEADING_KEYS)
         card_id = t["card"]
         if card_id not in ship_ids():
             raise self.err(f"unknown ship card {card_id!r}", f"{field}.card")
@@ -130,7 +140,7 @@ class _Reader:
         return ShipPlacement(card_id, self.pose(t, field), speed)
 
     def obstacle(self, value: Any, field: str) -> tuple[str, Pose]:
-        t = self.table(value, field, OBSTACLE_KEYS, OBSTACLE_KEYS)
+        t = self.table(value, field, OBSTACLE_KEYS, OBSTACLE_KEYS - HEADING_KEYS)
         known = load_obstacles()
         if t["name"] not in known:
             raise self.err(f"unknown obstacle {t['name']!r}; obstacles are {sorted(known)}", f"{field}.name")
@@ -168,10 +178,85 @@ class _Reader:
 def load_scenario(path_or_name: str | Path) -> Scenario:
     path = scenario_path(path_or_name)
     try:
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        raise RulesetError(f"invalid TOML: {e}", file=str(path)) from e
-    except OSError as e:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         raise RulesetError(f"cannot read scenario: {e}", file=str(path)) from e
-    return _Reader(str(path)).scenario(raw)
+    return scenario_from_text(text, str(path))
+
+
+def scenario_from_text(text: str, name: str) -> Scenario:
+    """The scenario in ``text`` (a scenario file's content), with ``load_scenario``'s checks; errors name ``name``."""
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise RulesetError(f"invalid TOML: {e}", file=name) from e
+    return _Reader(name).scenario(raw)
+
+
+def _toml_string(value: str) -> str:
+    """``value`` as a TOML basic string."""
+    out = []
+    for ch in value:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ch < " " or ch == "\x7f":  # the control characters TOML does not allow unescaped
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _toml_number(value: float) -> str:
+    """``value`` as a TOML float that reads back as the same float."""
+    return repr(float(value))
+
+
+def _pose_items(pose: Pose) -> list[tuple[str, str]]:
+    """A pose's key/value pairs: the heading in degrees when that reads back exactly, in radians otherwise."""
+    degrees = math.degrees(pose.heading)
+    heading = (("heading_deg", degrees) if math.radians(degrees) == pose.heading else ("heading_rad", pose.heading))
+    return [("x", _toml_number(pose.x)), ("y", _toml_number(pose.y)), (heading[0], _toml_number(heading[1]))]
+
+
+def _play_area_value(pa: PlayArea) -> str:
+    """A play area as its preset's name, or as its sizes; ``ValueError`` if neither gives the same play area back."""
+    m = load_measurements()
+    if pa.name in m.play_areas and PlayArea.from_preset(m, pa.name) == pa:
+        return _toml_string(pa.name)
+    sizes = {"width_mm": pa.width_mm, "depth_mm": pa.depth_mm,
+             "setup_margin_x_mm": pa.setup_x0, "setup_margin_y_mm": pa.setup_y0}
+    try:
+        same = PlayArea.custom(**sizes) == pa
+    except ValueError:
+        same = False
+    if not same:
+        raise ValueError(f"play area {pa!r} is neither a preset nor a custom size with centred setup margins, "
+                         "so a scenario file cannot hold it")
+    return "{ " + ", ".join(f"{k} = {_toml_number(v)}" for k, v in sizes.items()) + " }"
+
+
+def _toml_key(name: str) -> str:
+    """``name`` as a TOML key: bare when TOML allows it, otherwise quoted."""
+    return name if name and all(c.isascii() and (c.isalnum() or c in "_-") for c in name) else _toml_string(name)
+
+
+def scenario_to_toml(s: Scenario, title: str = "") -> str:
+    """``s`` as scenario file text that ``scenario_from_text`` reads back equal to ``s``; ``title`` is kept if given."""
+    lines = []
+    if title:
+        lines.append(f"title = {_toml_string(title)}")
+    lines += [f"ruleset = {_toml_string(s.ruleset)}", f"first_player = {s.first_player}",
+              f"play_area = {_play_area_value(s.play_area)}"]
+    for fleet in s.fleets:
+        lines += ["", "[[fleet]]", "ships = ["]
+        for ship in fleet:
+            items = [("card", _toml_string(ship.card_id)), *_pose_items(ship.pose), ("speed", str(ship.speed))]
+            lines.append("  { " + ", ".join(f"{k} = {v}" for k, v in items) + " },")
+        lines.append("]")
+    for name, pose in s.obstacles:
+        lines += ["", "[[obstacle]]", f"name = {_toml_string(name)}"]
+        lines += [f"{k} = {v}" for k, v in _pose_items(pose)]
+    if s.features:
+        lines += ["", "[features]"] + [f"{_toml_key(name)} = {'true' if on else 'false'}"
+                                          for name, on in sorted(s.features.items())]
+    return "\n".join(lines) + "\n"

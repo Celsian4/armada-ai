@@ -1,0 +1,85 @@
+# The website's settings on your server. Copy this file to "site.toml" (same folder) and change the first
+# three values. Everything below them already has a working value: site.toml only needs the lines you change.
+# install.sh keeps your copy on the server (in config_dir), and every deploy reads it from there.
+
+# ---- Yours to fill in ----
+
+# The address people will type, without "https://". Its DNS record must point at this server.
+subdomain = "armada.example.com"
+
+# The private GitHub repository, in its SSH form (GitHub: Code button, SSH tab).
+repo_url = "git@github.com:OWNER/REPOSITORY.git"
+
+# The branch a deploy takes.
+branch = "main"
+
+# ---- Usually left alone ----
+
+service_user = "armada-web"         # the Linux user the website runs as; made by install.sh, has no password or login
+build_user = "armada-build"         # the Linux user new versions are built and tested as; made by install.sh, no login,
+                                    #   no cron or at jobs. Never the website's user: it cannot reach the live site or its data
+service_name = "armada-web"         # the name of the service: "journalctl -u armada-web", "systemctl status armada-web"
+install_dir = "/opt/armada-web"     # the code: one folder per deployed version, and "current" pointing at the live one
+data_dir = "/var/lib/armada-web"    # saved lobbies and games; this is the folder to back up. Never inside install_dir
+config_dir = "/etc/armada-web"      # your site.toml, the rendered web settings, and the deploy key
+app_host = "127.0.0.1"              # where the website listens: this machine only; Caddy is the public door
+port = 8780                         # the port the website listens on (on this machine only)
+releases_kept = 5                   # deployed versions kept on disk to roll back to; older ones are deleted
+health_timeout_seconds = 30         # after a restart, how long a deploy waits for the site to answer before rolling back
+health_poll_seconds = 1             # how often it asks during that wait
+health_path = "/api/options"        # the page it asks for
+restart_seconds = 2                 # if the website crashes, systemd starts it again after this long
+start_limit_interval_seconds = 60   # systemd gives up restarting the website when it crashes this often within
+start_limit_burst = 5               #   this many seconds (a deploy clears that before its own restart)
+stop_timeout_seconds = 15           # how long systemd waits for the website to stop (it saves games) before killing it
+service_umask = "0077"              # files the website makes are its user's alone (saved games hold seat tokens)
+deploy_command = "/usr/local/bin/armada-deploy"  # the one command that deploys; made by install.sh
+build_stop_seconds = 10            # how long a deploy waits for processes the build left running to be killed
+account_home = "/nonexistent"      # the login home of both users: a folder neither can write (none at all, as
+                                    #   is usual for system accounts), so neither can leave itself an SSH key there
+
+# A deploy asks before going on when the new version changes any of these folders and games are in play: the
+# saved games are rebuilt by replaying their answers with this code (the rules, the engine, the game's data, the
+# geometry that decides whether a maneuver is legal and where a ship ends up, and the scenario a game was set up
+# on), and a game the new code cannot replay is ended.
+rules_paths = ["armada/rules", "armada/rulesets", "armada/engine", "armada/data", "armada/geometry", "armada/scenarios"]
+
+# How a version is built and checked before it goes live.
+python_extras = "web,test"          # the optional parts of the Python project a deploy installs (pyproject.toml)
+test_paths = ["tests/web"]          # the tests every deploy runs before switching; a failure stops the deploy
+python_min = "3.12"                 # the oldest Python the project runs on (Ubuntu 24.04 and Debian 13 have it)
+node_min = "22.12"                  # the oldest Node.js that builds the pages (the "engines" of the build tools)
+node_major = 22                     # the Node.js line install.sh installs when the server's is missing or older
+
+# The ports Caddy serves the site on (http and https). install.sh stops if another program already listens on
+# one of them, and the server's firewall must let them in.
+public_ports = [80, 443]
+
+# What install.sh installs with apt, and where it gets Caddy and Node.js from (their official package sources).
+apt_packages = ["git", "curl", "ca-certificates", "gnupg", "openssh-client", "python3", "python3-venv", "iproute2", "acl"]
+caddy_key_url = "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"   # the key Caddy's packages are signed with
+caddy_repo_url = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian"  # Caddy's official apt source
+caddy_repo_suite = "any-version main"                                       # the part of that source to use
+node_key_url = "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key"  # the key Node.js packages are signed with
+node_repo_url = "https://deb.nodesource.com"                                # NodeSource, the usual apt source of Node.js
+node_repo_suite = "nodistro main"                                           # the part of that source to use
+github_keys_url = "https://api.github.com/meta"  # GitHub's list of its own SSH host keys, so git knows it is GitHub
+caddyfile = "/etc/caddy/Caddyfile"  # Caddy's settings file; install.sh writes it (a file already there is kept as a copy)
+systemd_dir = "/etc/systemd/system" # where the service file goes
+keyring_dir = "/etc/apt/keyrings"   # where the signing keys of the two package sources go
+apt_sources_dir = "/etc/apt/sources.list.d"  # where the two package sources are listed
+cron_deny = "/etc/cron.deny"       # install.sh adds the build user here (and to at_deny) so it cannot leave jobs behind
+at_deny = "/etc/at.deny"           #   that run outside a deploy; the matching .allow file, if there is one, wins
+login_defs = "/etc/login.defs"     # where SYS_UID_MAX is: a user already there with one of the names above is taken
+system_uid_max = 999                #   only if it is a system account with no login; this limit when that file says none
+sshd_config = "/etc/ssh/sshd_config"  # the SSH server's settings; when they read the folder of sshd_dropin, install.sh
+sshd_dropin = "/etc/ssh/sshd_config.d/armada-web.conf"  # writes this file there, so neither user may log in
+sshd_service = "ssh"                #   over SSH, and reloads this service (nothing is changed without an SSH server)
+
+# ---- Website settings ----
+# Any setting of armada/web/web.toml can be changed here, for example:
+#   [web]
+#   finished_games_kept = 100
+# Each deploy takes the web.toml of the version being deployed and lays these over it. Not here: host, port,
+# data_dir, public_origin and trust_proxy, which a deploy sets from the values above.
+[web]

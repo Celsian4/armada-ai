@@ -1,0 +1,162 @@
+"""The fleet catalog (cards a player can pick) and fleet legality."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from armada.data.cards import BATTERY_COLORS, load_ship_card
+from armada.data.config import SHIP_GEOMETRY_DIR, load_measurements, load_ship_geometry
+from armada.scenarios.scenario import load_scenario
+from armada.web.config import load_web_config
+from armada.web.fleets import (DEFAULT_RULES, RULES_FILE, CardInfo, FleetRules, auto_fleet, catalog, check_fleet,
+                               fleet_rules, load_fleet_rules)
+
+VICTORY = "victory-ii-class-star-destroyer"
+
+
+@pytest.fixture
+def cfg():
+    return load_web_config()
+
+
+@pytest.fixture
+def rules(cfg) -> FleetRules:
+    return fleet_rules(cfg.default_ruleset)
+
+
+def _card(card_id: str) -> CardInfo:
+    return next(c for c in catalog() if c.id == card_id)
+
+
+def _points(card_ids) -> int:
+    return sum(_card(i).points for i in card_ids)
+
+
+def _other(faction: str, rules: FleetRules) -> str:
+    return next(f for f in rules.factions if f != faction)
+
+
+def test_catalog_only_playable():
+    cards = catalog()
+    assert [c.id for c in cards] == sorted(p.stem for p in SHIP_GEOMETRY_DIR.glob("*.toml"))
+    assert {c.kind for c in cards} == {"ship"}
+
+
+def test_card_info_matches_card():
+    info, card = _card(VICTORY), load_ship_card(VICTORY)
+    assert (info.name, info.faction, info.points, info.size) == (card.name, card.faction, 85, card.size)
+    assert (info.hull, info.shields["front"]) == (8, 3)
+    assert (info.command, info.squadron, info.engineering) == (card.command, card.squadron, card.engineering)
+    assert info.battery == {zone: list(dice) for zone, dice in card.battery.items()}
+    assert info.anti_squadron == list(card.anti_squadron)
+    assert info.speed_chart == {speed: list(joints) for speed, joints in card.speed_chart.items()}
+    assert info.defense_tokens == list(card.defense_tokens)
+    base = load_measurements().bases[load_ship_geometry(VICTORY).base_size]
+    assert load_ship_geometry(VICTORY).base_size == "medium"
+    assert info.base_mm == (base.width_mm, base.length_mm)
+
+
+def test_card_info_to_json():
+    info = _card(VICTORY)
+    data = json.loads(json.dumps(info.to_json()))  # plain JSON all the way down
+    assert data["id"] == VICTORY and data["kind"] == "ship" and data["points"] == info.points
+    assert data["dice_colors"] == list(BATTERY_COLORS)
+    assert all(len(dice) == len(BATTERY_COLORS) for dice in data["battery"].values())
+    assert len(data["anti_squadron"]) == len(BATTERY_COLORS)
+    assert data["speed_chart"] == {str(speed): joints for speed, joints in info.speed_chart.items()}
+    assert data["base_mm"] == list(info.base_mm)
+
+
+def test_default_rules(rules):
+    assert rules.one_faction is True
+    assert rules.factions == ("Galactic Empire", "Rebel Alliance")
+    assert fleet_rules("a-ruleset-with-no-table") == rules
+    assert rules.to_json() == {"one_faction": rules.one_faction, "factions": list(rules.factions)}
+    assert {c.faction for c in catalog()} <= set(rules.factions)
+
+
+def test_ruleset_table_overrides_default(tmp_path):
+    path = tmp_path / "fleet_rules.toml"
+    path.write_text(RULES_FILE.read_text() + '\n[mixed]\none_faction = false\n')
+    tables = load_fleet_rules(path)
+    assert tables["mixed"].one_faction is False
+    assert tables["mixed"].factions == tables[DEFAULT_RULES].factions
+
+
+def test_bad_rules_file_refused(tmp_path):
+    path = tmp_path / "fleet_rules.toml"
+    path.write_text('[default]\none_faction = true\nfactions = ["A"]\nextra = 1\n')
+    with pytest.raises(ValueError, match="extra"):
+        load_fleet_rules(path)
+    path.write_text('[other]\none_faction = true\n')
+    with pytest.raises(ValueError, match=DEFAULT_RULES):
+        load_fleet_rules(path)
+
+
+def test_points_over_limit(rules):
+    card = _card(VICTORY)
+    assert check_fleet([VICTORY], card.faction, card.points, rules) == []
+    problems = check_fleet([VICTORY], card.faction, card.points - 1, rules)
+    assert len(problems) == 1
+    assert str(card.points) in problems[0] and str(card.points - 1) in problems[0]
+
+
+def test_wrong_faction(rules, cfg):
+    card = _card(VICTORY)
+    problems = check_fleet([VICTORY], _other(card.faction, rules), max(cfg.points_presets), rules)
+    assert len(problems) == 1 and card.name in problems[0] and card.faction in problems[0]
+
+
+def test_mixed_factions_allowed_when_rules_say_so(rules, cfg):
+    mixed = FleetRules(one_faction=False, factions=rules.factions)
+    card = _card(VICTORY)
+    assert check_fleet([VICTORY], _other(card.faction, rules), max(cfg.points_presets), mixed) == []
+
+
+def test_unknown_faction_refused(rules, cfg):
+    problems = check_fleet([VICTORY], "Nobody", max(cfg.points_presets), rules)
+    assert any("Nobody" in p for p in problems)
+
+
+def test_empty_fleet_refused(rules, cfg):
+    problems = check_fleet([], rules.factions[0], min(cfg.points_presets), rules)
+    assert len(problems) == 1 and "at least one ship" in problems[0]
+
+
+def test_unknown_card_refused(rules, cfg):
+    card = _card(VICTORY)
+    problems = check_fleet([VICTORY, "no-such-card"], card.faction, max(cfg.points_presets), rules)
+    assert len(problems) == 1 and "no-such-card" in problems[0]
+    # A real card the engine cannot put on the table yet is refused the same way.
+    unplaceable = "imperial-i-class-star-destroyer"
+    assert load_ship_card(unplaceable).faction == card.faction
+    assert check_fleet([unplaceable], card.faction, max(cfg.points_presets), rules)
+
+
+def test_legal_core_fleets(rules, cfg):
+    limit = min(cfg.points_presets)
+    for fleet in load_scenario("core_learn").fleets:
+        ids = [ship.card_id for ship in fleet]
+        assert check_fleet(ids, _card(ids[0]).faction, limit, rules) == []
+
+
+def test_auto_fleet_legal_and_deterministic(rules, cfg):
+    cheapest = {f: min(c.points for c in catalog() if c.faction == f) for f in rules.factions}
+    for faction in rules.factions:
+        for limit in cfg.points_presets:
+            fleet = auto_fleet(faction, limit, rules)
+            assert fleet and isinstance(fleet, tuple)
+            assert check_fleet(fleet, faction, limit, rules) == []
+            assert auto_fleet(faction, limit, rules) == fleet
+            assert limit - _points(fleet) < cheapest[faction]  # nothing more of this side fits
+            costs = [_card(i).points for i in fleet]
+            assert costs == sorted(costs, reverse=True)  # most expensive first
+
+
+def test_auto_fleet_with_no_legal_fleet(rules):
+    faction = rules.factions[0]
+    too_small = min(c.points for c in catalog() if c.faction == faction) - 1
+    with pytest.raises(ValueError, match=faction):
+        auto_fleet(faction, too_small, rules)

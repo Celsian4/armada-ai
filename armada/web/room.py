@@ -1,0 +1,299 @@
+"""The game room: one live game on the server, as each player may see it.
+
+A room holds the true game and never hands it out to a browser. ``view(player)`` is built from
+``game_scene(game, player)``, which reads only ``observe(game, player)``: the opponent's unrevealed dials, the
+identity of face-down damage cards and the deck order are not in it. Its ``log`` is the player's own too
+(``armada.view.log``): every line is read off two successive observations of that player, so a reloaded room,
+which applies the record's answers again, tells the same log. Legality is the engine's: an answer is the
+index of an offered option, a course is looked up among the offered courses, and everything else is refused with
+a ``RoomError`` whose message is a whole sentence for the player, capital and full stop included (the page
+shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
+of any type is either accepted or refused with a ``RoomError``.
+
+The game runs with ``auto_single=False``, so its history is the record's answer list. After every answer the room
+takes the steps nobody chooses, as the display's ``Session`` does in live play: chance is sampled with the game's
+own rng, and a decision with a single option is answered with it. So a room is always either over or waiting on a
+decision with more than one option, a person's (``waiting_on``) or a bot's (``bot_to_move``).
+
+Play only goes forward: there is no rewind. ``answered`` (the number of answers so far, forced ones and chance
+included) names the pending decision; an answer sent for another count is stale and refused, which is how a
+double click or a second tab is told from a real answer.
+
+Reloading: ``from_record`` re-applies the recorded answers and chance outcomes, so the position is exact, but the
+rng state the original game had there is not kept in a record. As ``Session`` does for a loaded record that
+continues live, the room then reseeds the game's rng from the seed and the number of answers in the record
+(``random.Random(f"{seed}:{answers}")``). The dice after a reload therefore differ from the ones the original
+room would have rolled, but depend only on the seed and where the record ended: loading the same record twice
+gives the same game. Bots are rebuilt as at the start, with ``make_seat(name, seed, player)`` and ``begin_game``.
+
+Threads: a room has no locks. Its methods must be called one at a time; the hub guarantees that for each room.
+With that, ``bot_move`` (which may take long) is safe to call from a worker thread.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Hashable, Sequence
+from typing import Any
+
+from armada.engine.game import Game
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_ruleset
+from armada.engine.setup import new_game
+from armada.engine.steps import Chance, Decision
+from armada.rules.compiler import CompiledRuleset
+from armada.rules.flow.maneuver import COURSE
+from armada.scenarios.scenario import Scenario, scenario_from_text
+from armada.seats.base import Seat
+from armada.seats.registry import HUMAN, make_seat
+from armada.view import moves
+from armada.view.log import PublicLog
+from armada.view.scene import CourseEntry, game_scene
+
+# Every refusal is a whole sentence: the page shows it as it is.
+GAME_OVER = "The game is over."
+ALREADY_ANSWERED = "That decision has already been answered."
+NOT_YOUR_DECISION = "It is not your decision."
+BOT_SEAT = "That seat is played by a bot."
+NO_SUCH_PLAYER = "There is no such player."
+NO_SUCH_OPTION = "That is not one of the options."
+NO_COURSE_ASKED = "No course is being asked for."
+BAD_COURSE = "A course is a list of whole numbers and a side."
+NOT_A_BOT_DECISION = "No bot has a decision to make."
+# Why a course is refused, by the reason ``moves.preview`` gives for it. ``moves.preview`` keeps its short
+# reasons, which the dev display shows; the room's own ``preview`` and a refused answer give these sentences.
+COURSE_REFUSALS = {
+    moves.WRONG_JOINTS: "A course needs one setting for each joint the ship's speed uses.",
+    moves.BEYOND_CHART: "That course turns further than the ship's speed chart allows.",
+    moves.TOOL_OVERLAPS: "The maneuver tool would overlap the ship's final position on this side.",
+    moves.NOT_OFFERED: "That is not a course this ship can take.",
+}
+
+SCENARIO_NAME = "the room's scenario"  # names the scenario text in errors about it
+
+
+class RoomError(Exception):
+    """A request the room refuses; the message is a plain sentence for the player."""
+
+
+class GameRoom:
+    def __init__(self, compiled: CompiledRuleset, scenario: Scenario, scenario_text: str, seed: int,
+                 seats: Sequence[str], *, _recorded: Sequence[Hashable] = ()) -> None:
+        """A new game. ``scenario_text`` is ``scenario`` as scenario file text, kept beside the record."""
+        if len(seats) != len(scenario.fleets):
+            raise ValueError(f"the scenario needs {len(scenario.fleets)} seats, got {len(seats)}")
+        self._compiled = compiled
+        self._scenario_text = scenario_text
+        self._seed = seed
+        self._seats: tuple[str, ...] = tuple(seats)
+        self._game = new_game(compiled, scenario, seed, auto_single=False)
+        self._game.current()  # run setup up to the first ask
+        self._last_course: CourseEntry | None = None
+        self._log = PublicLog(self._game)
+        self._bots = self._build_bots()
+        for answer in _recorded:
+            if self._game.current() is None:
+                raise ValueError("the game is over before the record ends")
+            self._apply(answer)
+        if _recorded:
+            self._game.state.rng.setstate(random.Random(f"{seed}:{len(_recorded)}").getstate())
+        self._settle()
+
+    @classmethod
+    def from_record(cls, record: GameRecord, scenario_text: str) -> GameRoom:
+        """The room of ``record``, ready to go on (see the module docstring for the dice after a reload).
+
+        ``scenario_text`` is the scenario kept beside the record. ValueError when the ruleset has changed since
+        the record was made, when the record has no seats or when its answers do not fit the game.
+        """
+        compiled = record_ruleset(record)
+        if record.seats is None:
+            raise ValueError("the record does not say who played")
+        scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
+        return cls(compiled, scenario, scenario_text, record.seed, record.seats, _recorded=record.answers)
+
+    def _build_bots(self) -> tuple[Seat | None, ...]:
+        bots = []
+        for player, name in enumerate(self._seats):
+            seat = make_seat(name, self._seed, player)
+            if seat is not None and hasattr(seat, "begin_game"):
+                seat.begin_game(self._game.ctx, player)
+            bots.append(seat)
+        return tuple(bots)
+
+    # ---- what the hub reads ----
+
+    @property
+    def game(self) -> Game:
+        """The true game, hidden information included: for the server only, never sent to a browser."""
+        return self._game
+
+    @property
+    def seats(self) -> tuple[str, ...]:
+        return self._seats
+
+    @property
+    def scenario_text(self) -> str:
+        return self._scenario_text
+
+    @property
+    def over(self) -> bool:
+        return self._game.is_over()
+
+    @property
+    def waiting_on(self) -> int | None:
+        """The player who must answer (a person or a bot), or None when the game is over."""
+        p = self._game.current()
+        return p.player if isinstance(p, Decision) else None
+
+    @property
+    def bot_to_move(self) -> bool:
+        player = self.waiting_on
+        return player is not None and self._bots[player] is not None
+
+    @property
+    def answered(self) -> int:
+        """The number of answers so far; it names the pending decision."""
+        return len(self._game.state.history)
+
+    def view(self, player: int, log_from: int = 0) -> dict[str, Any]:
+        """What ``player`` may see, as plain JSON: nothing in it is hidden from them.
+
+        ``scene`` is ``game_scene`` for the player with everything the game table reads (``table``), the last
+        course answered as its trace; ``log`` is what has happened, as the player may know it, oldest first, from
+        line ``log_from`` of the whole log on, and ``log_from`` says which line that is: the lines a reader has
+        not had yet, so that a view costs the same late in a game as early. A ``log_from`` that is not a line of
+        this game's log (it is past its end) gives the whole log, from 0. ``course`` (the limits of the maneuver
+        tool) is there only while the pending course decision is this player's.
+        """
+        self._check_player(player)
+        if not _is_int(log_from) or not 0 <= log_from <= self._log.length(player):
+            log_from = 0
+        out: dict[str, Any] = {
+            "scene": game_scene(self._game, player, self._last_course, table=True),
+            "log": self._log.entries(player, log_from), "log_from": log_from,
+            "answered": self.answered, "seats": list(self._seats), "you": player,
+        }
+        if self._course_pending_for(player):
+            out["course"] = moves.course_limits(self._game)
+        return out
+
+    def record(self) -> GameRecord:
+        """The game so far, with the seats; its scenario is inline (the text travels beside the record)."""
+        return make_record(self._game, self._compiled, INLINE_SCENARIO, self._seed, self._seats)
+
+    # ---- answers from a browser ----
+
+    def answer(self, player: int, option_index: int, expected_answers: int) -> None:
+        """``player`` picks option ``option_index`` of the decision they saw at ``expected_answers`` answers."""
+        decision = self._decision_of(player, expected_answers)
+        if not _is_int(option_index) or not 0 <= option_index < len(decision.options):
+            raise RoomError(NO_SUCH_OPTION)
+        self._answer(decision.options[option_index].payload)
+
+    def answer_course(self, player: int, clicks: Sequence[int], side: str | None, expected_answers: int) -> None:
+        """``player`` sets the maneuver tool; refused with the preview's reason when the course is not offered."""
+        decision = self._decision_of(player, expected_answers)
+        if decision.kind != COURSE:
+            raise RoomError(NO_COURSE_ASKED)
+        payload = moves.course_payload(_course(clicks, side), side)
+        if not any(o.payload == payload for o in decision.options):
+            reason = moves.preview(self._game, clicks, side)["reason"]
+            raise RoomError(COURSE_REFUSALS.get(reason, COURSE_REFUSALS[moves.NOT_OFFERED]))
+        self._answer(payload)
+
+    def preview(self, player: int, clicks: Sequence[int], side: str | None) -> dict[str, Any]:
+        """``moves.preview`` of a course, for the player whose course decision is pending; changes nothing.
+
+        Its ``actual`` is where the engine would leave the ship, which the player is about to see anyway. Its
+        ``reason``, when the course is not legal, is the whole sentence a refused answer of that course gets.
+        """
+        self._check_player(player)
+        if not self._course_pending_for(player):
+            raise RoomError(NO_COURSE_ASKED)
+        result = moves.preview(self._game, _course(clicks, side), side)
+        if result["reason"] is not None:
+            result["reason"] = COURSE_REFUSALS.get(result["reason"], COURSE_REFUSALS[moves.NOT_OFFERED])
+        return result
+
+    def bot_move(self) -> None:
+        """Ask the bot whose decision is pending and apply its answer.
+
+        The bot may think for a long time: the hub calls this off the event loop, and calls nothing else on the
+        room until it returns.
+        """
+        p = self._game.current()
+        if not isinstance(p, Decision) or self._bots[p.player] is None:
+            raise RoomError(NOT_A_BOT_DECISION)
+        seat = self._bots[p.player]
+        assert seat is not None
+        self._answer(seat.choose(self._game.observe(p.player), p))
+
+    # ---- parts ----
+
+    def _check_player(self, player: Any) -> None:
+        if not _is_int(player) or not 0 <= player < len(self._seats):
+            raise RoomError(NO_SUCH_PLAYER)
+
+    def _course_pending_for(self, player: int) -> bool:
+        p = self._game.current()
+        return isinstance(p, Decision) and p.kind == COURSE and p.player == player
+
+    def _decision_of(self, player: Any, expected_answers: Any) -> Decision:
+        """The pending decision, when it is a person's, ``player``'s, and the one they answered; else RoomError."""
+        self._check_player(player)
+        p = self._game.current()
+        if not isinstance(p, Decision):  # the room never rests on a chance, so the game is over
+            raise RoomError(GAME_OVER)
+        if not _is_int(expected_answers) or expected_answers != self.answered:
+            raise RoomError(ALREADY_ANSWERED)
+        if self._seats[player] != HUMAN:
+            raise RoomError(BOT_SEAT)
+        if p.player != player:
+            raise RoomError(NOT_YOUR_DECISION)
+        return p
+
+    def _answer(self, payload: Hashable) -> None:
+        self._apply(payload)
+        self._settle()
+
+    def _apply(self, payload: Hashable | None) -> None:
+        """One step: an answer to the pending decision, or a chance outcome (None samples it with the game's rng)."""
+        g = self._game
+        p = g.current()
+        if isinstance(p, Chance):
+            g.resolve_chance(payload)
+            self._log.advance(g)
+            return
+        moved = None  # the ship a course moves and where it stood, read before the answer changes it
+        if isinstance(p, Decision) and p.kind == COURSE:
+            uid = dict(p.context)["ship"]
+            moved = uid, next(s for s in g.state.ships if s.uid == uid).pose
+        step = len(g.state.history)
+        g.apply(payload)  # refuses a payload that is not offered with ValueError, before anything changes
+        if moved is not None:
+            _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
+            self._last_course = CourseEntry(step, *moved, clicks, side)
+        self._log.advance(g)
+
+    def _settle(self) -> None:
+        """Take every step nobody chooses: chance, and decisions with a single option."""
+        while (p := self._game.current()) is not None:
+            if isinstance(p, Chance):
+                self._apply(None)
+            elif len(p.options) == 1:
+                self._apply(p.options[0].payload)
+            else:
+                return
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _course(clicks: Any, side: Any) -> list[int]:
+    """``clicks`` when it is a list of ints and ``side`` a string or None; else RoomError."""
+    if not isinstance(clicks, list) or not all(_is_int(c) for c in clicks):
+        raise RoomError(BAD_COURSE)
+    if side is not None and not isinstance(side, str):
+        raise RoomError(BAD_COURSE)
+    return clicks

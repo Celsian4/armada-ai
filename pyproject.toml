@@ -11,6 +11,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "hypothesis>=6.100", "shapely>=2.0", "pytest-benchmark>=4"]
+web = ["starlette>=1.11", "uvicorn[standard]>=0.58", "httpx2>=2.0"]  # the player website: python -m armada.web
 fast = ["mypy[mypyc]==2.3.1"]  # mypyc + setuptools, for the opt-in compiled geometry: python -m armada.build_fast
 
 [tool.setuptools.packages.find]
@@ -22,13 +23,15 @@ include = ["armada*"]
 "armada.scenarios" = ["*.toml"]
 "armada.seats" = ["*.toml"]
 "armada.display" = ["*.toml", "static/*"]
+"armada.web" = ["*.toml", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--benchmark-skip -m 'not slow and not styles and not parity'"
+addopts = "--benchmark-skip -m 'not slow and not styles and not parity and not e2e'"
 markers = [
     "slow: heavier whole-game variants; run with -m slow (the routine strength check, about 8 minutes)",
     "styles: the play-style ordering check; run with -m styles before merging or after retuning (about 40 minutes)",
     "parity: compiled vs pure geometry give identical game records; run with -m parity after python -m armada.build_fast",
+    "e2e: the website in a real browser (needs Python Playwright and Chromium); run with -m e2e tests/web_e2e (about 3 to 4 minutes)",
 ]
 filterwarnings = ["ignore::armada.data.config.UnconfirmedMeasurementWarning"]

@@ -48,6 +48,7 @@ SPEND_ACCURACY = registry.decision_kind("spend_accuracy")
 SPEND_DEFENSE_TOKEN = registry.decision_kind("spend_defense_token")
 CRITICAL_EFFECT = registry.decision_kind("critical_effect")
 NO_MORE: Hashable = ("none",)
+RANGES = "ranges"  # the defending_zone decision's context: (zone, attack range) of each zone offered
 STANDARD, NO_CRITICAL = "standard", "none"  # critical_effect payloads
 DEFENSE_TOKEN = registry.entry_kind("defense_token")  # the entry kind of defense tokens
 ONCE_PER_ATTACK = registry.limit("once_per_attack")  # the entry limit cleared when an attack ends
@@ -127,6 +128,11 @@ def _icons(ctx: EngineContext, a: AttackState, icon: str) -> list[int]:
     return [i for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice for _ in range(icons[face][icon])]
 
 
+def pool_damage(ctx: EngineContext, a: AttackState) -> int:
+    """The damage the pool shows now: each unspent die's hit and critical icons."""
+    return len(_icons(ctx, a, "hit")) + len(_icons(ctx, a, "crit"))
+
+
 def _drop_attack(g: GameState) -> None:
     """Drop the rest of the current attack's steps, down to (not including) its EndAttack."""
     while g.stack and not isinstance(g.stack[-1], EndAttack):
@@ -151,7 +157,8 @@ class ShipAttacks(Step):
             return None
         zones = [z for z in ctx.ruleset.rules.hull_zones if z not in self.used and targets(g, ctx, self.ship, z)
                  ] if checks.may_attack_ship(g, ctx, ship) else []
-        options = tuple(Option(("zone", z), f"attack from {z}") for z in zones) + (Option(NO_MORE, "no more attacks"),)
+        options = (tuple(Option((registry.ZONE_OPTION, z), f"attack from {z}") for z in zones)
+                   + (Option(NO_MORE, "no more attacks"),))
         return Decision(ship.owner, ATTACK_ZONE, "attack from a hull zone", options, context=(("ship", self.ship),))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
@@ -168,7 +175,7 @@ class ChooseTarget(Step):
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         uids = sorted({t.defender for t in targets(g, ctx, self.ship, self.zone)})
-        options = tuple(Option(("ship", u), f"ship {u}") for u in uids)
+        options = tuple(Option((registry.SHIP_OPTION, u), f"ship {u}") for u in uids)
         return Decision(_ship(g, self.ship).owner, ATTACK_TARGET, f"target for {self.zone}", options,
                         context=(("attacker", self.ship), ("attacking_zone", self.zone)))
 
@@ -186,13 +193,15 @@ class ChooseDefendingZone(Step):
         return [t for t in targets(g, ctx, self.ship, self.zone) if t.defender == self.defender]
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
-        options = tuple(Option(("zone", t.zone), f"{t.zone} ({t.range})") for t in self._targets(g, ctx))
+        found = self._targets(g, ctx)
+        options = tuple(Option((registry.ZONE_OPTION, t.zone), f"{t.zone} ({t.range})") for t in found)
         return Decision(_ship(g, self.ship).owner, DEFENDING_ZONE, f"defending hull zone of ship {self.defender}",
                         options, context=(("attacker", self.ship), ("attacking_zone", self.zone),
-                                          ("defender", self.defender)))
+                                          ("defender", self.defender),
+                                          (RANGES, tuple((t.zone, t.range) for t in found))))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
-        t = next(t for t in self._targets(g, ctx) if ("zone", t.zone) == payload)
+        t = next(t for t in self._targets(g, ctx) if (registry.ZONE_OPTION, t.zone) == payload)
         set_attack(g, AttackState(
             attacker=self.ship, defender=self.defender, attacking_zone=self.zone, defending_zone=t.zone,
             range=t.range, obstructed=t.obstructed, pool=(), locked=(), spent_types=(), damage=None, redirects=(),
@@ -241,7 +250,7 @@ class RemoveObstructedDie(Step):
         a = attack_state(g)
         if not a.to_roll:
             return None
-        options = tuple(Option(("die", c), c) for c in BATTERY_COLORS if c in a.to_roll)
+        options = tuple(Option((registry.DIE_OPTION, c), c) for c in BATTERY_COLORS if c in a.to_roll)
         return Decision(_ship(g, a.attacker).owner, REMOVE_OBSTRUCTED_DIE, "remove a die (obstructed)", options,
                         context=_bindings(a))
 
@@ -277,7 +286,7 @@ class SpendAccuracy(Step):
                     if state != DISCARDED and i not in a.locked_tokens]
         if not lockable:
             return None
-        options = tuple(Option(("token", i), f"lock {t}") for i, t in lockable) + (Option(DONE, "done"),)
+        options = tuple(Option((registry.TOKEN_OPTION, i), f"lock {t}") for i, t in lockable) + (Option(DONE, "done"),)
         return Decision(attacker.owner, SPEND_ACCURACY, "spend accuracy", options, context=_bindings(a))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
@@ -318,7 +327,7 @@ class SpendDefenseToken(Step):
         spendable = self._spendable(g, ctx, a)
         if not spendable:
             return None
-        options = tuple(Option(("token", i), t) for i, t in spendable) + (Option(DONE, "done"),)
+        options = tuple(Option((registry.TOKEN_OPTION, i), t) for i, t in spendable) + (Option(DONE, "done"),)
         return Decision(_ship(g, a.defender).owner, SPEND_DEFENSE_TOKEN, "spend a defense token", options,
                         context=_bindings(a))
 
@@ -357,11 +366,11 @@ class CriticalEffect(Step):
 
 @dataclass(frozen=True)
 class TotalDamage(Step):
-    """The damage total: each unspent die's hit and critical icons."""
+    """The damage total: ``pool_damage``."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        set_attack(g, replace(a, damage=len(_icons(ctx, a, "hit")) + len(_icons(ctx, a, "crit"))))
+        set_attack(g, replace(a, damage=pool_damage(ctx, a)))
         return None
 
 

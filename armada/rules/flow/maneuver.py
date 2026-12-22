@@ -89,11 +89,11 @@ def yaw_chart(g: GameState, ctx: EngineContext, ship: ShipState, joint: int | No
 def course_options(g: GameState, ctx: EngineContext, ship: ShipState, joint: int | None) -> tuple[Hashable, ...]:
     """The ``course`` payloads for ``ship`` at its speed, ``joint`` taking the added yaw (module docstring, step 2)."""
     if ship.speed == 0:
-        return (("course", (), None),)
+        return ((registry.COURSE_OPTION, (), None),)
     chart = yaw_chart(g, ctx, ship, joint, added_yaw(g, ship.uid))
     placed = ship.placed(ctx.shapes)
     tool = ctx.measurements.tool
-    every = [("course", c, side) for c in legal_clicks(chart, ship.speed) for side in SIDES]
+    every = [(registry.COURSE_OPTION, c, side) for c in legal_clicks(chart, ship.speed) for side in SIDES]
     legal = tuple(o for o in every if not tool_overlaps_final(placed, ship.speed, o[1], o[2], tool, _eps(ctx)))
     # Review Focus 2: no course clears the tool, so every course is offered with the tool overlap ignored.
     return legal or tuple(every)
@@ -112,7 +112,8 @@ class DetermineCourse(Step):
         if ship.speed == 0 or added_yaw(g, ship.uid) <= 0:
             g.stack.append(ChooseCourse(self.ship))
             return None
-        options = tuple(Option(("joint", j), f"joint {j + 1}") for j in range(ship.speed)) + (Option(NO_YAW, "none"),)
+        options = (tuple(Option((registry.JOINT_OPTION, j), f"joint {j + 1}") for j in range(ship.speed))
+                   + (Option(NO_YAW, "none"),))
         return Decision(ship.owner, ADD_YAW, "add yaw to a joint", options, context=(("ship", ship.uid),))
 
     def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
@@ -195,7 +196,7 @@ class ShipOverlap(Step):
             return None
         closest = self._closest(g, ctx)
         if len(closest) > 1:
-            options = tuple(Option(("ship", u), f"ship {u}") for u in closest)
+            options = tuple(Option((registry.SHIP_OPTION, u), f"ship {u}") for u in closest)
             return Decision(ship.owner, OVERLAP_CLOSEST, "the closest overlapped ship", options,
                             context=(("ship", ship.uid),))
         if closest:

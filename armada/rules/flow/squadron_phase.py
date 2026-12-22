@@ -24,4 +24,4 @@ class NoSquadronPhase(Step):
 
 @registry.flow_module("squadron_phase.none")
 def _module(ctx: EngineContext) -> registry.FlowModule:
-    return registry.FlowModule("squadron_phase.none", begin=NoSquadronPhase)
+    return registry.FlowModule("squadron_phase.none", begin=NoSquadronPhase, phase=PHASE)

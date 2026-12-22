@@ -20,15 +20,13 @@ from __future__ import annotations
 import dataclasses
 import random
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 from armada.display.config import DisplayConfig
 from armada.engine.game import EngineContext, Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_switches
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
-from armada.geometry.primitives import Pose
 from armada.rules.compiler import CompiledRuleset, load_ruleset
 from armada.rules.flow.end import GameResult
 from armada.rules.flow.maneuver import COURSE
@@ -36,19 +34,9 @@ from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
+from armada.view.scene import CourseEntry
 
 SeatFactory = Callable[[str, int, int], "Seat | None"]
-
-
-@dataclass(frozen=True)
-class CourseEntry:
-    """The course answered at timeline index ``index``: the ship, where it started, and the course."""
-
-    index: int
-    ship: int
-    start: Pose
-    clicks: tuple[int, ...]
-    side: str | None
 
 
 class Session:
@@ -97,11 +85,7 @@ class Session:
     def from_record(cls, record: GameRecord, config: DisplayConfig, seats: Sequence[str] | None = None,
                     scenario: Scenario | None = None, *, seat_factory: SeatFactory = make_seat) -> Session:
         """The record's game with the cursor at its end; seats default to the record's, else two humans."""
-        ref = record.ruleset_ref or record.ruleset_id
-        compiled = load_ruleset(ref, features=record_switches(record, ref))
-        if compiled.raw.content_hash != record.ruleset_hash:
-            raise ValueError(f"ruleset {record.ruleset_id!r} has changed since the record was made "
-                             f"(hash {compiled.raw.content_hash} != {record.ruleset_hash})")
+        compiled = record_ruleset(record)
         if scenario is None:
             if record.scenario == INLINE_SCENARIO:
                 raise ValueError("the record is of an inline scenario: pass it to from_record")
