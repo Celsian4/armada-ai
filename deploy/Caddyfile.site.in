@@ -1,0 +1,15 @@
+# The Armada player website, for a Caddy that already runs on this server (Caddy 2.8 or newer). Add this block
+# to that Caddy's own Caddyfile. Made by install.sh from deploy/Caddyfile.site.in and the site file.
+#
+# The address of the game's socket carries the player's secret seat token (/ws?passcode=...&token=...), so it
+# must stay out of Caddy's logs. "log_skip" keeps this site out of the access log. "handle_errors" keeps it out
+# of the error log, which otherwise names the whole address whenever the website does not answer, e.g. during
+# a restart. Keep both lines. Other sites' logs do not change.
+{subdomain} {
+	log_skip
+	encode zstd gzip
+	reverse_proxy {app_host}:{port}
+	handle_errors {
+		respond "The Armada website is not answering right now. Try again in a minute."
+	}
+}

@@ -11,7 +11,8 @@ Nothing here runs by itself: the site changes only when you run a command.
 - A server running **Ubuntu 24.04 or newer, or Debian 13 or newer**, that you can log in to over SSH (a remote
   terminal) with a user that may use `sudo` (run commands as the administrator).
 - Nothing else on that server serving web pages (nothing using ports 80 and 443). The install script checks
-  and stops if something is.
+  and stops if something is. The exception is a Caddy that is already there for another site: see
+  [A server that already runs Caddy](#a-server-that-already-runs-caddy).
 - The address you want for the site, for example `armada.yourdomain.com` (a "subdomain" of your domain).
 - Ports 80 and 443 open to the internet in the server's firewall and, if your hosting provider has one, in
   theirs. The install script does not change any firewall.
@@ -70,6 +71,71 @@ Nothing here runs by itself: the site changes only when you run a command.
 
 If the script stops with a message, fix what it says and run `sudo ./install.sh` again: it is safe to run as
 often as needed, and it carries on where it stopped.
+
+## A server that already runs Caddy
+
+If a Caddy for another site already holds ports 80 and 443, it can serve this site too. The install script then
+installs no Caddy, and you add a few lines to the one you have. These steps are for a Caddy in a Docker
+container; `CADDY` stands for the container's name, the last column of
+`sudo docker ps --filter publish=443`. (For a Caddy installed on the server itself, set only `web_server` in
+step 2, skip step 4, and edit and reload that Caddy the way you usually do.)
+
+1. **Find Docker's address on this server.** A container cannot reach `127.0.0.1` of the server, so the website
+   listens on Docker's own address there, which the internet cannot reach:
+
+   ```bash
+   ip -4 address show docker0
+   ```
+
+   It is the number after `inet`, without the `/16`: usually `172.17.0.1`.
+
+2. **Say so in the site file.** Add these two lines to `site.toml`, above the `[web]` line (change the values if
+   the lines are already there):
+
+   ```toml
+   web_server = "existing"
+   app_host = "172.17.0.1"
+   ```
+
+3. **Run the install script** (`sudo ./install.sh`), as in the first install. At the end it shows the lines for
+   your Caddy. They are also kept in `/etc/armada-web/Caddyfile.site`.
+
+4. **Check that the container reaches the website:**
+
+   ```bash
+   sudo docker exec CADDY wget -qO- -T 5 http://172.17.0.1:8780/api/options
+   ```
+
+   It should print a long line of text. If it times out, the server's firewall is in the way. With `ufw`, this
+   lets Docker's containers in and nobody else (Docker takes its networks from these ranges):
+
+   ```bash
+   sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 8780 proto tcp
+   sudo ufw allow from 192.168.0.0/16 to 172.17.0.1 port 8780 proto tcp
+   ```
+
+5. **Add the lines to your Caddy's file.** This shows where the file is on the server (the path before the
+   arrow whose other side is `/etc/caddy` or `/etc/caddy/Caddyfile`):
+
+   ```bash
+   sudo docker inspect CADDY --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'
+   ```
+
+   Make a copy of it, then add the lines from step 3 at the end, and change nothing else. If the other site is
+   deployed from a repository, make the same change there, or its next deploy will remove the lines.
+
+6. **Check the file, then load it.** The other site keeps running; if the check complains, do not go on:
+
+   ```bash
+   sudo docker exec CADDY caddy validate --config /etc/caddy/Caddyfile
+   sudo docker exec CADDY caddy reload --config /etc/caddy/Caddyfile
+   ```
+
+   If the check does not see the new lines (some editors replace the file, and the container keeps the old
+   one), `sudo docker restart CADDY` instead: the other site is away for a few seconds.
+
+Keep `log_skip` and `handle_errors` in the lines: they keep the players' secret seat tokens out of that
+Caddy's logs. Its `debug` option would log them all the same, so leave that off.
 
 ## Deploying an update
 
@@ -254,6 +320,13 @@ Your settings live on the server in `/etc/armada-web/site.toml` (edit with `sudo
   package; nothing here needs the API.) So `systemctl reload caddy` (which
   goes through that API) does not work: after a change to the Caddy file, `systemctl restart caddy`, as
   `install.sh` does (open games reconnect).
+- With `web_server = "existing"` the Caddy already there is not touched: `install.sh` only writes the lines to
+  add (`Caddyfile.site.in`). The website may then listen on a private IPv4 address instead of loopback
+  (`render.py` refuses any other), because a container reaches the server only through Docker's address. Other
+  containers on the server can reach it too: they could make up a visitor's address and so get round the
+  limits on passcode attempts, which matters only if one of them is hostile. That Caddy's own settings (its
+  admin API, its global `log` options) are its owner's. The service starts after Docker, whose address exists
+  only then.
 - Tests: `pytest tests/deploy`. The full run of `deploy.sh` against a pretend server (builds real releases,
   needs the network, about two minutes): `ARMADA_DEPLOY_E2E=1 pytest tests/deploy/test_deploy_run.py`.
   It runs as root and makes two throw-away users with `useradd`. The script has no test switch: the long

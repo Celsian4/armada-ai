@@ -43,6 +43,8 @@ DROPIN_SUFFIX = ".conf"  # sshd's own settings read only the files of its drop-i
 OWN_FOLDERS = ("install_dir", "data_dir", "config_dir")  # each a folder of its own, none inside another
 NAME_KEYS = ("service_user", "build_user", "service_name", "sshd_service")
 SUPERUSER = "root"
+EXISTING_SERVER = "existing"  # a Caddy that was already on the server, perhaps in a container, serves the site
+WEB_SERVERS = ("bundled", EXISTING_SERVER)
 VERSION_KEYS = ("python_min", "node_min")
 HOME_ROOTS = ("/home", "/root", "/run/user")  # the service is shut out of these (ProtectHome in the unit)
 
@@ -58,6 +60,7 @@ DERIVED = {
     "site_file": "{config_dir}/site.toml",
     "deploy_key": "{config_dir}/deploy_key",
     "known_hosts": "{config_dir}/known_hosts",
+    "site_block": "{config_dir}/Caddyfile.site",
     "unit_file": "{systemd_dir}/{service_name}.service",
     "health_url": "http://{app_host}:{port}{health_path}",
 }
@@ -147,17 +150,31 @@ def _check(site: dict[str, Any]) -> None:
     if not _HOSTNAME.fullmatch(site["subdomain"]):
         raise ValueError("subdomain must be the bare address people type, like play.example.org: lower case, no "
                          f"https:// and nothing after the name, got {site['subdomain']!r}")
-    try:
-        loopback = ipaddress.ip_address(site["app_host"]).is_loopback
-    except ValueError:
-        loopback = False
-    if not loopback:
-        raise ValueError("app_host must be an address of this machine only (127.0.0.1): Caddy is the only way in "
-                         f"from outside, got {site['app_host']!r}")
+    if site["web_server"] not in WEB_SERVERS:
+        raise ValueError(f"web_server must be one of {', '.join(WEB_SERVERS)}, got {site['web_server']!r}")
+    _check_app_host(site["app_host"], site["web_server"] == EXISTING_SERVER)
     if not _UMASK.fullmatch(site["service_umask"]):
         raise ValueError(f"service_umask must be four octal digits like 0077, got {site['service_umask']!r}")
     if not site["health_path"].startswith("/"):
         raise ValueError(f"health_path must start with /, got {site['health_path']!r}")
+
+
+def _check_app_host(host: str, behind_existing: bool) -> None:
+    """Raise ``ValueError`` when the website would listen where the internet could reach it past Caddy. A Caddy
+    in a container cannot reach loopback, so behind an existing one a private IPv4 address will do too."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and address.is_loopback:
+        return
+    if not behind_existing:
+        raise ValueError("app_host must be an address of this machine only (127.0.0.1): Caddy is the only way in "
+                         f"from outside, got {host!r}")
+    if (address is None or address.version != 4 or not address.is_private or address.is_unspecified
+            or address.is_link_local or address.is_reserved):
+        raise ValueError("app_host must be 127.0.0.1 or a private address of this server, like Docker's "
+                         f"(172.17.0.1): Caddy is the only way in from outside, got {host!r}")
 
 
 def load_site(path: Path) -> dict[str, Any]:
