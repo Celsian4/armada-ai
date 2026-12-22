@@ -3,10 +3,14 @@ a template, and the web settings of a deploy are the packaged ones with the site
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -23,6 +27,18 @@ SUBDOMAIN = "play.fleet-night.net"
 REPO = "git@github.com:someone/their-armada.git"
 OWN_VALUES = f'subdomain = "{SUBDOMAIN}"\nrepo_url = "{REPO}"\nbranch = "main"\n'
 PLACEHOLDER = re.compile(r"\{[a-z][a-z0-9_]*\}")
+
+
+LOG_SKIP_SINCE = (2, 8)  # the Caddy version that named the directive so
+
+
+def _caddy_version() -> tuple[int, ...]:
+    """The installed Caddy's version, or () without one."""
+    if shutil.which("caddy") is None:
+        return ()
+    said = subprocess.run(["caddy", "version"], capture_output=True, text=True).stdout
+    found = re.match(r"v?(\d+)\.(\d+)", said)
+    return tuple(int(part) for part in found.groups()) if found else ()
 
 
 def _site_file(tmp_path: Path, text: str = OWN_VALUES) -> Path:
@@ -85,6 +101,8 @@ def test_values_left_as_in_the_example_are_refused(tmp_path, example):
     ('data_dir = "/var/lib/armada web"', "data_dir"),
     ('service_user = "root; rm"', "service_user"),
     ('app_host = "0.0.0.0"', "app_host"),
+    ('app_host = "172.17.0.1"', "app_host"),  # not loopback: only behind an existing Caddy
+    ('web_server = "nginx"', "web_server"),
     ('subdomain = "https://play.example.org"', "subdomain"),
     ('subdomain = "play.example.org/x"', "subdomain"),
     ('branch = "main\\nExecStart=/bin/sh"', "branch"),
@@ -105,6 +123,19 @@ def test_senseless_site_values_are_refused(tmp_path, line, named):
         render.load_site(_site_file(tmp_path, text))
 
 
+@pytest.mark.parametrize("host, taken", [
+    ("127.0.0.1", True), ("172.17.0.1", True), ("192.168.1.5", True),
+    ("0.0.0.0", False), ("8.8.8.8", False), ("169.254.1.1", False), ("fd00::1", False), ("docker0", False),
+])
+def test_behind_an_existing_caddy_the_site_may_listen_on_a_private_address_only(tmp_path, host, taken):
+    path = _site_file(tmp_path, OWN_VALUES + f'web_server = "{render.EXISTING_SERVER}"\napp_host = "{host}"\n')
+    if taken:
+        assert render.load_site(path)["app_host"] == host
+    else:
+        with pytest.raises(ValueError, match="app_host"):
+            render.load_site(path)
+
+
 def test_data_dir_inside_the_install_dir_is_refused(tmp_path, example):
     inside = f'{example["install_dir"]}/data'
     with pytest.raises(ValueError, match="data_dir"):
@@ -114,7 +145,7 @@ def test_data_dir_inside_the_install_dir_is_refused(tmp_path, example):
 # ---- templates ----
 
 def test_there_are_templates():
-    assert {path.name for path in TEMPLATES} >= {"armada-web.service.in", "Caddyfile.in"}
+    assert {path.name for path in TEMPLATES} >= {"armada-web.service.in", "Caddyfile.in", "Caddyfile.site.in"}
 
 
 @pytest.mark.parametrize("template", TEMPLATES, ids=lambda path: path.name)
@@ -175,6 +206,68 @@ def test_caddy_accepts_the_caddyfile(site, tmp_path):
     (server,) = servers.values()
     assert server["routes"][0]["match"] == [{"host": [SUBDOMAIN]}]
     assert f'"dial": "{site["app_host"]}:{site["port"]}"' in json.dumps(config)
+
+
+OTHER_SITE = "other.fleet-night.net"
+TOKEN = "a-secret-seat-token"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.skipif(_caddy_version() < LOG_SKIP_SINCE, reason="needs a Caddy that knows log_skip")
+def test_an_existing_caddy_keeps_seat_tokens_out_of_its_logs_and_still_logs_its_other_site(tmp_path):
+    """The block for an existing Caddy, in a file with another site that is logged, while the website is down."""
+    door = _free_port()
+    path = _site_file(tmp_path, OWN_VALUES + f'web_server = "{render.EXISTING_SERVER}"\nport = {_free_port()}\n')
+    block = render.render_template((DEPLOY / "Caddyfile.site.in").read_text(encoding="utf-8"),
+                                   render.values(render.load_site(path)))
+    block = block.replace(f"\n{SUBDOMAIN} {{", f"\nhttp://{SUBDOMAIN}:{door} {{")  # no certificate in a test
+    caddyfile, log = tmp_path / "Caddyfile", tmp_path / "log"
+    caddyfile.write_text(f"{{\n\tadmin off\n}}\nhttp://{OTHER_SITE}:{door} {{\n\tlog\n\trespond ok\n}}\n{block}",
+                         encoding="utf-8")
+    with log.open("wb") as out:
+        caddy = subprocess.Popen(["caddy", "run", "--config", str(caddyfile), "--adapter", "caddyfile"],
+                                 stdout=out, stderr=out)
+    try:
+        def ask(host: str, target: str) -> int:
+            with contextlib.closing(http.client.HTTPConnection("127.0.0.1", door, timeout=5)) as connection:
+                connection.request("GET", target, headers={"Host": host})
+                return connection.getresponse().status
+
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                assert ask(OTHER_SITE, "/other-page") == 200
+                break
+            except ConnectionError:
+                assert time.monotonic() < deadline, log.read_text(encoding="utf-8")
+                time.sleep(0.05)
+        assert ask(SUBDOMAIN, f"/ws?passcode=ABCDEF&token={TOKEN}") == 502
+    finally:
+        caddy.terminate()
+        caddy.wait(timeout=10)
+    text = log.read_text(encoding="utf-8")
+    assert "/other-page" in text
+    assert TOKEN not in text
+
+
+def test_the_block_for_an_existing_caddy_has_what_keeps_tokens_out_of_its_logs(site):
+    text = render.render_template((DEPLOY / "Caddyfile.site.in").read_text(encoding="utf-8"), render.values(site))
+    lines = [line.strip() for line in text.splitlines() if not line.startswith("#")]
+    assert lines[0] == f"{SUBDOMAIN} {{"
+    assert "log_skip" in lines and "handle_errors {" in lines and "log" not in lines
+    assert f"reverse_proxy {site['app_host']}:{site['port']}" in lines
+
+
+def test_service_starts_after_docker_whose_address_it_may_listen_on(site):
+    text = render.render_template((DEPLOY / "armada-web.service.in").read_text(encoding="utf-8"),
+                                  render.values(site))
+    (after,) = [line for line in text.splitlines() if line.startswith("After=")]
+    assert "docker.service" in after
 
 
 def test_service_runs_the_site_as_its_own_user_with_the_rendered_settings(site):

@@ -18,7 +18,8 @@
 #      as a read-only key, and waits until GitHub accepts it;
 #   5. downloads the repository;
 #   6. writes the service file and the deploy command, installs Caddy (from Caddy's own apt source) and
-#      writes its file;
+#      writes its file (with web_server = "existing" it installs no Caddy and leaves the public ports alone:
+#      it writes the lines to add to the Caddy that is already there, and shows them at the end);
 #   7. runs the first deploy (deploy.sh).
 #
 # It does not change the firewall. Every value comes from the site file through render.py: none is written here.
@@ -87,6 +88,10 @@ deploy_key="$(cfg deploy_key)"
 known_hosts="$(cfg known_hosts)"
 unit_file="$(cfg unit_file)"
 caddyfile="$(cfg caddyfile)"
+web_server="$(cfg web_server)"
+app_host="$(cfg app_host)"
+site_block="$(cfg site_block)"
+health_url="$(cfg health_url)"
 deploy_command="$(cfg deploy_command)"
 keyring_dir="$(cfg keyring_dir)"
 apt_sources_dir="$(cfg apt_sources_dir)"
@@ -184,15 +189,24 @@ apt-get update --quiet
 apt-get install --yes --quiet "${apt_packages[@]}"
 install -d -m 0755 "$keyring_dir"
 
+# Behind an existing Caddy the website may listen on another address than loopback: this server must have it.
+[ "$web_server" != existing ] || [[ "$app_host" == 127.* || "$app_host" == ::1 ]] \
+    || [ -n "$(ip -oneline address show to "$app_host")" ] \
+    || fail "this server does not have the address $app_host (app_host in the site file). Its addresses are: $(hostname -I). Nothing of the website was set up."
+
 # Another web server on the public ports would fight Caddy for them: stop rather than break what is there.
-for port in "${public_ports[@]}"; do
-    listeners="$(ss --no-header --listening --tcp --numeric --processes "sport = :$port" | grep -v '"caddy"' || true)"
-    if [ -n "$listeners" ]; then
-        say "$listeners"
-        fail "another program already listens on port $port (shown above). Caddy needs that port. Stop or remove that program first, then run this again. Nothing of the website was set up."
-    fi
-done
-say "Ports ${public_ports[*]}: free (or already Caddy's)."
+if [ "$web_server" = existing ]; then
+    say "The Caddy already on this server will serve the site: ports ${public_ports[*]} are left as they are."
+else
+    for port in "${public_ports[@]}"; do
+        listeners="$(ss --no-header --listening --tcp --numeric --processes "sport = :$port" | grep -v '"caddy"' || true)"
+        if [ -n "$listeners" ]; then
+            say "$listeners"
+            fail "another program already listens on port $port (shown above). Caddy needs that port. Stop or remove that program first, or, if it is a Caddy that has to stay, see \"A server that already runs Caddy\" in README.md; then run this again. Nothing of the website was set up."
+        fi
+    done
+    say "Ports ${public_ports[*]}: free (or already Caddy's)."
+fi
 
 node_has=""
 if command -v node >/dev/null; then
@@ -343,6 +357,7 @@ rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
 python3 "$here/render.py" --site "$site" template "$here/armada-web.service.in" "$rendered/unit"
 python3 "$here/render.py" --site "$site" template "$here/Caddyfile.in" "$rendered/Caddyfile"
+python3 "$here/render.py" --site "$site" template "$here/Caddyfile.site.in" "$rendered/Caddyfile.site"
 python3 "$here/render.py" --site "$site" template "$here/armada-deploy.in" "$rendered/deploy-command"
 
 install -m 0644 "$rendered/unit" "$unit_file"
@@ -350,41 +365,54 @@ systemctl daemon-reload
 systemctl enable --quiet "$service_name"
 say "Service $service_name: $unit_file (starts by itself when the server boots)."
 
-caddy_is_new=false
-if command -v caddy >/dev/null; then
-    say "Caddy is already installed: $(caddy version | cut -d' ' -f1)."
-else
-    say "Installing Caddy from its own package source ..."
-    curl --fail --silent --show-error --location "$(cfg caddy_key_url)" | gpg --dearmor --yes -o "$keyring_dir/caddy-stable.gpg"
-    say "deb [signed-by=$keyring_dir/caddy-stable.gpg] $(cfg caddy_repo_url) $(cfg caddy_repo_suite)" >"$apt_sources_dir/caddy-stable.list"
-    apt-get update --quiet
-    apt-get install --yes --quiet caddy
-    caddy_is_new=true
-fi
-
-# Caddy's file is replaced only when Caddy was installed just now, or the file is ours from an earlier run, or
-# it is the untouched one Caddy's package came with. Anything else is somebody's own settings: stop and say so.
-ours="$config_dir/Caddyfile.installed"
-if ! $caddy_is_new && [ -f "$caddyfile" ] && ! { [ -f "$ours" ] && cmp --silent "$caddyfile" "$ours"; }; then
-    packaged_sum="$(dpkg-query --show --showformat='${Conffiles}\n' caddy 2>/dev/null | awk -v file="$caddyfile" '$1 == file { print $2 }')"
-    if [ "$(md5sum "$caddyfile" | cut -d' ' -f1)" != "$packaged_sum" ]; then
-        say "The website's part would be:"
-        say ""
-        cat "$rendered/Caddyfile"
-        say ""
-        fail "$caddyfile has settings of its own, so it was not replaced. If Caddy serves nothing else here, move that file away and run this again; otherwise add the lines above to it by hand."
+install_caddy() {
+    local caddy_is_new=false ours packaged_sum caddy_says
+    if command -v caddy >/dev/null; then
+        say "Caddy is already installed: $(caddy version | cut -d' ' -f1)."
+    else
+        say "Installing Caddy from its own package source ..."
+        curl --fail --silent --show-error --location "$(cfg caddy_key_url)" | gpg --dearmor --yes -o "$keyring_dir/caddy-stable.gpg"
+        say "deb [signed-by=$keyring_dir/caddy-stable.gpg] $(cfg caddy_repo_url) $(cfg caddy_repo_suite)" >"$apt_sources_dir/caddy-stable.list"
+        apt-get update --quiet
+        apt-get install --yes --quiet caddy
+        caddy_is_new=true
     fi
+
+    # Caddy's file is replaced only when Caddy was installed just now, or the file is ours from an earlier run, or
+    # it is the untouched one Caddy's package came with. Anything else is somebody's own settings: stop and say so.
+    ours="$config_dir/Caddyfile.installed"
+    if ! $caddy_is_new && [ -f "$caddyfile" ] && ! { [ -f "$ours" ] && cmp --silent "$caddyfile" "$ours"; }; then
+        packaged_sum="$(dpkg-query --show --showformat='${Conffiles}\n' caddy 2>/dev/null | awk -v file="$caddyfile" '$1 == file { print $2 }')"
+        if [ "$(md5sum "$caddyfile" | cut -d' ' -f1)" != "$packaged_sum" ]; then
+            say "The website's part would be:"
+            say ""
+            cat "$rendered/Caddyfile"
+            say ""
+            fail "$caddyfile has settings of its own, so it was not replaced. If Caddy serves nothing else here, move that file away and run this again; otherwise add the lines above to it by hand."
+        fi
+    fi
+    if ! caddy_says="$(caddy validate --config "$rendered/Caddyfile" --adapter caddyfile 2>&1)"; then
+        say "$caddy_says"
+        fail "Caddy does not accept the file made for it (Caddy's own words are above). $caddyfile was not changed."
+    fi
+    install -m 0644 "$rendered/Caddyfile" "$caddyfile"
+    install -m 0644 "$rendered/Caddyfile" "$ours"
+    systemctl enable --quiet --now caddy
+    # A restart, not a reload: the reload goes through Caddy's admin API, which the Caddy file switches off.
+    systemctl restart caddy
+    say "Caddy: $caddyfile (serves https://$subdomain and gets its certificate by itself)."
+}
+
+if [ "$web_server" = existing ]; then
+    install -m 0644 "$rendered/Caddyfile.site" "$site_block"
+    say "The lines for the Caddy already on this server: $site_block (shown at the end)."
+    if [ -f "$config_dir/Caddyfile.installed" ]; then
+        say "Note: an earlier run installed a Caddy of the website's own. If it is still there and serves nothing"
+        say "else, switch it off: sudo systemctl disable --now caddy"
+    fi
+else
+    install_caddy
 fi
-if ! caddy_says="$(caddy validate --config "$rendered/Caddyfile" --adapter caddyfile 2>&1)"; then
-    say "$caddy_says"
-    fail "Caddy does not accept the file made for it (Caddy's own words are above). $caddyfile was not changed."
-fi
-install -m 0644 "$rendered/Caddyfile" "$caddyfile"
-install -m 0644 "$rendered/Caddyfile" "$ours"
-systemctl enable --quiet --now caddy
-# A restart, not a reload: the reload goes through Caddy's admin API, which the Caddy file switches off.
-systemctl restart caddy
-say "Caddy: $caddyfile (serves https://$subdomain and gets its certificate by itself)."
 
 install -m 0755 "$rendered/deploy-command" "$deploy_command"
 say "Deploy command: $deploy_command"
@@ -395,7 +423,15 @@ step "Deploying"
 "$here/deploy.sh" --site "$site" --again
 
 step "Done"
-say "The site should now be at https://$subdomain (the first visit can take a minute while Caddy gets the certificate)."
+if [ "$web_server" = existing ]; then
+    say "The website runs on this server, at $health_url. The Caddy that is already here must have these lines in"
+    say "its Caddyfile (add them, or replace the Armada lines of an earlier run with them), and then read it again."
+    say "The steps are in README.md, \"A server that already runs Caddy\"."
+    say ""
+    cat "$site_block"
+    say ""
+fi
+say "The site's address is https://$subdomain (the first visit can take a minute while Caddy gets the certificate)."
 say ""
 say "Two things this script cannot do for you:"
 say "  - Firewall: ports ${public_ports[*]} must be open to the internet (at your hosting provider's firewall and on"

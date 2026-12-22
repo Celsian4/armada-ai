@@ -275,6 +275,34 @@ def test_an_unknown_version_counts_as_a_change_of_the_rules(old, new, differ):
     assert (done.returncode == 0) == differ
 
 
+@pytest.mark.parametrize("web_server, template", [("bundled", "Caddyfile.in"), ("existing", "Caddyfile.site.in")])
+def test_a_deploy_compares_the_caddy_file_this_server_uses(tmp_path, web_server, template):
+    """In each mode an outdated file of that mode is told, and the other mode's is not looked at."""
+    config = tmp_path / "etc"
+    config.mkdir()
+    site = tmp_path / "site.toml"
+    site.write_text('subdomain = "play.fleet-night.net"\nrepo_url = "git@github.com:a/b.git"\nbranch = "main"\n'
+                    f'web_server = "{web_server}"\nconfig_dir = "{config}"\ncaddyfile = "{config}/Caddyfile"\n'
+                    f'systemd_dir = "{config}"\n', encoding="utf-8")
+    for name in ("Caddyfile", "Caddyfile.site"):
+        (config / name).write_text("old", encoding="utf-8")
+    script = (f'say() {{ printf "%s\\n" "$*"; }}\nhere={DEPLOY}\nsite={site}\ncurrent_link=/live\n'
+              f'cfg() {{ python3 "$here/render.py" --site "$site" get "$1"; }}\n'
+              f'{_function("deploy.sh", "warn_if_changed")}warn_if_changed\n')
+    done = subprocess.run(["bash", "-euc", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    told = re.findall(r"^Note: (\S+) is not", done.stdout, re.MULTILINE)
+    assert told == [str(config / template.removesuffix(".in"))]
+
+
+def test_with_an_existing_caddy_install_leaves_ports_and_caddy_alone():
+    text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    ports, caddy = re.findall(r'^if \[ "\$web_server" = existing \]; then\n(.*?)^else\n(.*?)^fi$', text, re.M | re.S)
+    assert "ss --no-header" in ports[1] and "ss " not in ports[0]
+    assert caddy[1].strip() == "install_caddy" and "install_caddy" not in caddy[0]
+    assert len(re.findall(r"^\s*install_caddy$", text, re.M)) == 1
+
+
 def test_caddy_is_restarted_not_reloaded():
     """Caddy's admin API is off (Caddyfile.in), and "systemctl reload caddy" needs it."""
     text = (DEPLOY / "install.sh").read_text(encoding="utf-8")

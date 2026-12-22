@@ -22,7 +22,13 @@ service_name = "armada-web"         # the name of the service: "journalctl -u ar
 install_dir = "/opt/armada-web"     # the code: one folder per deployed version, and "current" pointing at the live one
 data_dir = "/var/lib/armada-web"    # saved lobbies and games; this is the folder to back up. Never inside install_dir
 config_dir = "/etc/armada-web"      # your site.toml, the rendered web settings, and the deploy key
-app_host = "127.0.0.1"              # where the website listens: this machine only; Caddy is the public door
+web_server = "bundled"              # who serves the site to the internet. "bundled": install.sh installs Caddy for it.
+                                    #   "existing": a Caddy already on this server does; install.sh then leaves the
+                                    #   public ports alone and shows the lines to add to that Caddy (see README.md)
+app_host = "127.0.0.1"              # where the website listens: this machine only; Caddy is the public door. With an
+                                    #   existing Caddy in a Docker container: Docker's own address on this server
+                                    #   (usually 172.17.0.1), since a container cannot reach 127.0.0.1.
+                                    #   Never the address of the server's own network connection
 port = 8780                         # the port the website listens on (on this machine only)
 releases_kept = 5                   # deployed versions kept on disk to roll back to; older ones are deleted
 health_timeout_seconds = 30         # after a restart, how long a deploy waits for the site to answer before rolling back
@@ -52,7 +58,7 @@ node_min = "22.12"                  # the oldest Node.js that builds the pages (
 node_major = 22                     # the Node.js line install.sh installs when the server's is missing or older
 
 # The ports Caddy serves the site on (http and https). install.sh stops if another program already listens on
-# one of them, and the server's firewall must let them in.
+# one of them (unless web_server is "existing"), and the server's firewall must let them in.
 public_ports = [80, 443]
 
 # What install.sh installs with apt, and where it gets Caddy and Node.js from (their official package sources).

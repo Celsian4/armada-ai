@@ -303,14 +303,20 @@ go_back_to() {
 warn_if_changed() {
     # The service file and the Caddy file are written by install.sh. Say so when this version would write them
     # differently (new template, or a changed site file), since a deploy does not touch them.
-    local template installed rendered
+    local template installed rendered caddy_part
     rendered="$(mktemp)"
-    for template in "armada-web.service.in:$(cfg unit_file)" "Caddyfile.in:$(cfg caddyfile)"; do
+    caddy_part="Caddyfile.in:$(cfg caddyfile)"
+    if [ "$(cfg web_server)" = existing ]; then
+        caddy_part="Caddyfile.site.in:$(cfg site_block)"
+    fi
+    for template in "armada-web.service.in:$(cfg unit_file)" "$caddy_part"; do
         installed="${template#*:}"
         if python3 "$here/render.py" --site "$site" template "$here/${template%%:*}" "$rendered" \
                 && [ -f "$installed" ] && ! cmp --silent "$rendered" "$installed"; then
             say "Note: $installed is not what this version would write. To update it, run:" \
                 "sudo $current_link/deploy/install.sh --site $site"
+            [ "$installed" != "$(cfg site_block)" ] \
+                || say "Then put the new lines it shows in the Caddyfile of the Caddy that serves the site."
         fi
     done
     rm -f "$rendered"
