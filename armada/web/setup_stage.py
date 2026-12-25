@@ -88,7 +88,8 @@ class SetupState:
             "play_area": {"width_mm": pa.width_mm, "depth_mm": pa.depth_mm},
             "zones": [poly(_zone(pa, player, m)) for player in range(PLAYERS)],
             "obstacles": [obstacle_shape(o) for o in _placed_obstacles(self)],
-            "ships": [{"card_id": p.card_id, "art": load_ship_geometry(p.card_id).art, "name": load_ship_card(p.card_id).name, "owner": owner,
+            "ships": [{"card_id": p.card_id, "art": load_ship_geometry(p.card_id).art,
+                       "name": load_ship_card(p.card_id).name, "owner": owner,
                        "x": p.pose.x, "y": p.pose.y, "heading_deg": math.degrees(p.pose.heading), "speed": p.speed,
                        **ship_geometry(_placed_ship(p, m))}
                       for owner, fleet in enumerate(self.placed) for p in fleet],

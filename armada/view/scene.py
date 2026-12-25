@@ -166,7 +166,8 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None,
     placed = PlacedShip(ctx.shapes[v.card_id], v.pose)
     card = ctx.cards[v.card_id]
     out = {
-        "uid": v.uid, "owner": v.owner, "card_id": v.card_id, "art": load_ship_geometry(v.card_id).art, "name": card.name,
+        "uid": v.uid, "owner": v.owner, "card_id": v.card_id, "art": load_ship_geometry(v.card_id).art,
+        "name": card.name,
         "pose": list(v.pose), "speed": v.speed, "shields": _encode(v.shields), "tokens": _encode(v.tokens),
         "dials": None if v.dials is None else list(v.dials), "dial_count": v.dial_count,
         "revealed_dial": v.revealed_dial, "command_tokens": list(v.command_tokens), "faceup": list(v.faceup),
