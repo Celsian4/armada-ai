@@ -125,6 +125,11 @@ export interface CardInfo {
   defense_tokens: string[]
   /** `[width, length]` of the base in millimetres. */
   base_mm: [number, number]
+  /** The model the card is, shared by the cards of one hull (`hull` is the card's hull points). */
+  hull_id: string
+  /** The hull whose drawing the card uses. */
+  art: string
+  flotilla: boolean
   dice_colors: string[]
 }
 
@@ -228,6 +233,8 @@ export interface ObstacleShape {
 
 export interface SetupShip extends ShipGeometry {
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   name: string
   owner: PlayerIndex
   x: number
@@ -242,6 +249,8 @@ export interface SetupNext {
   /** Its place in that player's fleet. */
   index: number
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   name: string
   base_size: string
   base_mm: { width_mm: number; length_mm: number }
@@ -281,8 +290,10 @@ export interface SetupView {
 export interface SceneShip extends ShipGeometry {
   uid: number
   owner: PlayerIndex
-  /** The ship's card: also what its art is looked up by. */
+  /** The ship's card. */
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   /** The card's name. */
   name: string
   /** What to call the ship: its card's name, numbered when its fleet holds several of that card. */

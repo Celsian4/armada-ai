@@ -383,7 +383,7 @@
         zoomButtons={false}
         wheel={stacked ? 'modifier' : 'plain'}
         {selected}
-        nameAlways={(ship) => !artFor({ id: ship.card_id }) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
+        nameAlways={(ship) => !artFor(ship) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
         onship={(ship, _key, point) => 'uid' in ship && clickedShip(ship.uid, point)}
       >
         {#snippet overlays(table: TableView)}

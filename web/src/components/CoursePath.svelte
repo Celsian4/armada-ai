@@ -40,7 +40,7 @@
     <polygon class="segment" data-course-tool={index} points={pointsOf(segment)} />
   {/each}
   {#if ship && ghostPose && planned}
-    <ShipToken cardId={ship.card_id} pose={ghostPose} base={planned} ghost outside={variant === 'refused'} />
+    <ShipToken art={ship.art} pose={ghostPose} base={planned} ghost outside={variant === 'refused'} />
   {/if}
   {#if planned}<polygon class="planned" data-course-planned points={pointsOf(planned)} />{/if}
   {#if actual}<polygon class="actual" data-course-actual points={pointsOf(actual)} />{/if}

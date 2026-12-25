@@ -307,7 +307,7 @@
           application
           pointer={myTurn}
           names={showNames ? 'always' : 'hover'}
-          nameAlways={(ship) => !artFor({ id: ship.card_id })}
+          nameAlways={(ship) => !artFor(ship)}
           selected={picked}
           onship={(_ship, key) => (picked = picked === key ? null : key)}
           onhover={follow}
@@ -318,7 +318,7 @@
             {#if ghost && ghostBase && next}
               <g data-ghost={outside ? 'outside' : 'inside'}>
                 <ShipToken
-                  cardId={next.card_id}
+                  art={next.art}
                   pose={ghost}
                   base={ghostBase}
                   localZones={next.local.zones}

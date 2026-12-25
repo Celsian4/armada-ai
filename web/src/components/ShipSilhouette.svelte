@@ -8,19 +8,19 @@
 -->
 <script lang="ts">
   import { sideColour } from '../config'
-  import { ART_BOX, artFor } from '../lib/art'
+  import { ART_BOX, artFor, squadronArtFor } from '../lib/art'
   import type { CardInfo } from '../lib/types'
 
   interface Props {
-    card: Pick<CardInfo, 'id' | 'name' | 'kind' | 'faction' | 'base_mm'>
+    card: Pick<CardInfo, 'id' | 'name' | 'kind' | 'faction' | 'base_mm' | 'art'>
     /** Which of the theme's scales to draw at. */
     size?: 'row' | 'card'
   }
 
   let { card, size = 'row' }: Props = $props()
 
-  const art = $derived(artFor(card))
   const round = $derived(card.kind === 'squadron')
+  const art = $derived(round ? squadronArtFor(card) : artFor(card))
   const width = $derived(card.base_mm[0])
   const length = $derived(round ? card.base_mm[0] : card.base_mm[1])
   // The art's box onto the base, in millimetres.

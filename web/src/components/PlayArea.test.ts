@@ -113,7 +113,7 @@ describe('PlayArea', () => {
 
   it('writes a ship\'s name in sight while the pointer is on it, and always for the ships the screen says', async () => {
     const drawn = SETUP.ships[0]
-    const unknown = { ...drawn, card_id: 'a-ship-without-art', name: 'Mystery Cruiser' }
+    const unknown = { ...drawn, card_id: 'a-ship-without-art', art: 'a-ship-without-art', name: 'Mystery Cruiser' }
     const nameAlways = (ship: { card_id: string }) => ship.card_id === unknown.card_id
     const { container } = render(PlayArea, { area: SETUP.play_area, ships: [drawn, unknown], nameAlways })
     const [first, second] = labelsOf(container)
@@ -134,7 +134,7 @@ describe('PlayArea', () => {
   })
 
   it('does not decide by itself which ships are always named: it knows nothing of who has a drawing', () => {
-    const unknown = { ...SETUP.ships[0], card_id: 'a-ship-without-art', name: 'Mystery Cruiser' }
+    const unknown = { ...SETUP.ships[0], card_id: 'a-ship-without-art', art: 'a-ship-without-art', name: 'Mystery Cruiser' }
     const { container } = render(PlayArea, { area: SETUP.play_area, ships: [unknown] })
     expect(named(labelsOf(container)[0])).toBe(false)
   })

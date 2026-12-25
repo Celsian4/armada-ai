@@ -12,8 +12,8 @@
  * `lines` (thin panel lines) and `glow` (engine exhausts).
  *
  * Several cards share a hull (a CR90 A and a CR90 B are the same ship), so art is keyed by hull
- * and `HULL_OF_CARD` finds a card's hull from the start of its id. A card with no art is drawn
- * as its base outline and name.
+ * and the server says which drawing a ship card uses (`art`). Squadron drawings are found by the
+ * start of the squadron's id. A card with no art is drawn as its base outline and name.
  */
 
 export interface ShipArt {
@@ -213,17 +213,18 @@ const ART: Record<string, ShipArt> = {
  */
 export const BOW_MARK: string = line([-12, -14], [0, -34], [12, -14])
 
-/** Which hull a card is: the start of its id (as the rules data names cards) to a key of the art. */
-const HULL_OF_CARD: [prefix: string, hull: string][] = [
-  ['victory-', 'victory'],
-  ['cr90-', 'cr90'],
-  ['nebulon-b-', 'nebulon-b'],
-  ['tie-fighter', 'tie-fighter'],
-  ['x-wing', 'x-wing'],
-]
+const drawing = (name: string): ShipArt | null => (Object.hasOwn(ART, name) ? ART[name] : null)
 
-/** The drawing for a card, or null when nobody has drawn its hull yet. */
-export function artFor(card: { id: string }): ShipArt | null {
-  const hull = HULL_OF_CARD.find(([prefix]) => card.id.startsWith(prefix))?.[1]
-  return (hull && ART[hull]) || null
+/** The drawing for a ship, or null when nobody has drawn its hull yet. */
+export function artFor(card: { art: string }): ShipArt | null {
+  return drawing(card.art)
+}
+
+/** Which drawing a squadron is: the start of its id to a key of the art. */
+const SQUADRONS = ['tie-fighter', 'x-wing']
+
+/** The drawing for a squadron card, or null when nobody has drawn it yet. */
+export function squadronArtFor(card: { id: string }): ShipArt | null {
+  const name = SQUADRONS.find((squadron) => card.id.startsWith(squadron))
+  return name ? drawing(name) : null
 }

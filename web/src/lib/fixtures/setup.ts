@@ -54,6 +54,7 @@ const fixture: ServerMessageOf<'setup'> = {
     "ships": [
       {
         "card_id": "nebulon-b-escort-frigate",
+        "art": "nebulon-b",
         "name": "Nebulon-B Escort Frigate",
         "owner": 1,
         "x": 324.29905895433535,
@@ -160,6 +161,7 @@ const fixture: ServerMessageOf<'setup'> = {
       "player": 0,
       "index": 0,
       "card_id": "victory-ii-class-star-destroyer",
+      "art": "victory",
       "name": "Victory II-class Star Destroyer",
       "base_size": "medium",
       "base_mm": {"width_mm": 63.0, "length_mm": 102.0},

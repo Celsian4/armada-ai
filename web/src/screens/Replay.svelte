@@ -261,7 +261,7 @@
         label="Play area at this step of the replay. Plus and minus zoom; the arrow keys move a zoomed view."
         zoomable
         selected={about}
-        nameAlways={(ship) => !artFor({ id: ship.card_id })}
+        nameAlways={(ship) => !artFor(ship)}
       />
     </section>
 

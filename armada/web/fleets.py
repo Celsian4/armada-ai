@@ -13,8 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from armada.data.cards import BATTERY_COLORS, load_ship_card, ship_ids
-from armada.data.config import SHIP_GEOMETRY_DIR, load_measurements, load_ship_geometry
+from armada.data.cards import BATTERY_COLORS, load_ship_card
+from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
 
 RULES_FILE = Path(__file__).with_name("fleet_rules.toml")
 DEFAULT_RULES = "default"  # the table every ruleset starts from
@@ -40,6 +40,9 @@ class CardInfo:
     speed_chart: dict[int, list[int]]  # speed -> most clicks at each joint
     defense_tokens: list[str]
     base_mm: tuple[float, float]  # width, length
+    hull_id: str  # the model the card is (``hull`` is the card's hull points)
+    art: str  # the hull whose drawing the page shows
+    flotilla: bool
 
     def __hash__(self) -> int:  # dict fields make the default hash fail
         return hash((self.kind, self.id))
@@ -55,7 +58,8 @@ class CardInfo:
 
 def _ship_info(ship_id: str) -> CardInfo:
     card = load_ship_card(ship_id)
-    base = load_measurements().bases[load_ship_geometry(ship_id).base_size]
+    geometry = load_ship_geometry(ship_id)
+    base = load_measurements().bases[geometry.base_size]
     return CardInfo(
         id=ship_id,
         name=card.name,
@@ -73,13 +77,15 @@ def _ship_info(ship_id: str) -> CardInfo:
         speed_chart={speed: list(joints) for speed, joints in card.speed_chart.items()},
         defense_tokens=list(card.defense_tokens),
         base_mm=(base.width_mm, base.length_mm),
+        hull_id=geometry.hull,
+        art=geometry.art,
+        flotilla=card.flotilla,
     )
 
 
 @lru_cache(maxsize=None)
 def _catalog() -> tuple[CardInfo, ...]:
-    playable = {p.stem for p in SHIP_GEOMETRY_DIR.glob("*.toml")}  # the engine can only place these
-    return tuple(_ship_info(ship_id) for ship_id in ship_ids() if ship_id in playable)
+    return tuple(_ship_info(ship_id) for ship_id in playable_ship_ids())  # the engine can only place these
 
 
 def catalog() -> list[CardInfo]:

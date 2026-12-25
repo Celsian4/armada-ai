@@ -7,7 +7,7 @@ import json
 import pytest
 
 from armada.data.cards import BATTERY_COLORS, load_ship_card
-from armada.data.config import SHIP_GEOMETRY_DIR, load_measurements, load_ship_geometry
+from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
 from armada.scenarios.scenario import load_scenario
 from armada.web.config import load_web_config
 from armada.web.fleets import (DEFAULT_RULES, RULES_FILE, CardInfo, FleetRules, auto_fleet, catalog, check_fleet,
@@ -40,8 +40,17 @@ def _other(faction: str, rules: FleetRules) -> str:
 
 def test_catalog_only_playable():
     cards = catalog()
-    assert [c.id for c in cards] == sorted(p.stem for p in SHIP_GEOMETRY_DIR.glob("*.toml"))
+    assert [c.id for c in cards] == playable_ship_ids()
     assert {c.kind for c in cards} == {"ship"}
+
+
+def test_catalog_names_each_cards_hull_art_and_flotilla():
+    for info in catalog():
+        geometry, card = load_ship_geometry(info.id), load_ship_card(info.id)
+        assert (info.hull_id, info.art, info.flotilla) == (geometry.hull, geometry.art, card.flotilla)
+        sent = info.to_json()
+        assert (sent["hull_id"], sent["art"], sent["flotilla"], sent["hull"]) == (
+            geometry.hull, geometry.art, card.flotilla, card.hull)
 
 
 def test_card_info_matches_card():

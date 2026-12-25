@@ -2,12 +2,15 @@ import warnings
 
 import pytest
 
+from armada.data import config
 from armada.data.config import (
     PlayArea,
     UnconfirmedMeasurementWarning,
     load_measurements,
     load_obstacles,
+    hull_index,
     load_ship_geometry,
+    playable_ship_ids,
 )
 
 STARTER_SHIPS = ["victory-ii-class-star-destroyer", "cr90-corvette-a", "nebulon-b-escort-frigate"]
@@ -62,6 +65,83 @@ def test_ship_geometry_zones(ship_id):
     pts = [*g.inner_points.values(), *g.targeting_points.values(), *g.arc_points.values()]
     for fx, fy in pts:
         assert 0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0
+
+
+def test_geometry_found_by_card():
+    g = load_ship_geometry("cr90-corvette-a")
+    assert (g.hull, g.ship_id) == ("cr90", "cr90-corvette-a")
+
+
+def test_two_cards_share_a_hull():
+    a, b = load_ship_geometry("cr90-corvette-a"), load_ship_geometry("cr90-corvette-b")
+    assert b.ship_id == "cr90-corvette-b"
+    assert (a.hull, a.base_size, a.inner_points, a.arc_points, a.targeting_points) == (
+        b.hull, b.base_size, b.inner_points, b.arc_points, b.targeting_points)
+
+
+def test_playable_ships_are_the_cards_hulls_list():
+    assert playable_ship_ids() == sorted(hull_index())
+    assert {*STARTER_SHIPS, "cr90-corvette-b", "nebulon-b-support-refit",
+            "victory-i-class-star-destroyer"} <= set(playable_ship_ids())
+
+
+@pytest.fixture
+def geometry_dir(tmp_path, monkeypatch):
+    """An empty geometry folder in place of the packaged one, with nothing cached."""
+    monkeypatch.setattr(config, "SHIP_GEOMETRY_DIR", tmp_path)
+    hull_index.cache_clear()
+    load_ship_geometry.cache_clear()
+    yield tmp_path
+    hull_index.cache_clear()
+    load_ship_geometry.cache_clear()
+
+
+def _hull_file(folder, hull, cards, art=None):
+    """A hull file with ``cr90``'s points, listing ``cards``."""
+    packaged = (config.DATA_DIR / "ship_geometry" / "cr90.toml").read_text()
+    points = packaged[packaged.index("[inner_points]"):]
+    head = f'hull = "{hull}"\ncards = {list(cards)!r}\nbase_size = "small"\n'
+    if art:
+        head += f'art = "{art}"\n'
+    (folder / f"{hull}.toml").write_text(head + points)
+
+
+def test_card_in_two_hulls_is_an_error(geometry_dir):
+    _hull_file(geometry_dir, "one", ["cr90-corvette-a"])
+    _hull_file(geometry_dir, "two", ["cr90-corvette-a"])
+    with pytest.raises(ValueError) as error:
+        load_ship_geometry("cr90-corvette-a")
+    for part in ("cr90-corvette-a", "one.toml", "two.toml"):
+        assert part in str(error.value)
+
+
+def test_hull_card_without_card_file_is_an_error(geometry_dir):
+    _hull_file(geometry_dir, "one", ["cr90-corvette-a", "a-ship-with-no-card"])
+    with pytest.raises(ValueError) as error:
+        playable_ship_ids()
+    assert "a-ship-with-no-card" in str(error.value) and "one.toml" in str(error.value)
+
+
+def test_hull_that_is_not_its_files_name_is_an_error(geometry_dir):
+    _hull_file(geometry_dir, "one", ["cr90-corvette-a"])
+    (geometry_dir / "one.toml").rename(geometry_dir / "other.toml")
+    with pytest.raises(ValueError, match="other.toml"):
+        hull_index()
+
+
+def test_unlisted_card_raises_keyerror_naming_it(geometry_dir):
+    _hull_file(geometry_dir, "one", ["cr90-corvette-a"])
+    with pytest.raises(KeyError, match="victory-ii-class-star-destroyer"):
+        load_ship_geometry("victory-ii-class-star-destroyer")
+    assert playable_ship_ids() == ["cr90-corvette-a"]  # a card no hull lists is just not playable
+
+
+def test_art_defaults_to_hull_and_can_be_named(geometry_dir):
+    _hull_file(geometry_dir, "plain", ["cr90-corvette-a"])
+    _hull_file(geometry_dir, "borrowed", ["cr90-corvette-b"], art="plain")
+    assert load_ship_geometry("cr90-corvette-a").art == "plain"
+    assert load_ship_geometry("cr90-corvette-b").art == "plain"
+    assert load_ship_geometry("cr90-corvette-b").hull == "borrowed"
 
 
 def test_obstacles_load():

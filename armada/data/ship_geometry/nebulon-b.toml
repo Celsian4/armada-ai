@@ -1,9 +1,10 @@
-# Ship token geometry. Points are fractions of the printed token:
+# Ship token geometry, one file per hull; a new card of the hull is one more name in ``cards``. Points are fractions of the printed token:
 #   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
 # Arc lines run from an inner point (front or rear) out to a point on the token edge.
 # Placeholder values, identical for every ship until each token is measured.
-ship_id = "victory-ii-class-star-destroyer"
-base_size = "medium"
+hull = "nebulon-b"
+cards = ["nebulon-b-escort-frigate", "nebulon-b-support-refit"]  # the ship cards that are this model
+base_size = "small"
 confirmed = false
 
 [inner_points]

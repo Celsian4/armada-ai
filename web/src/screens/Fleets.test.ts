@@ -394,7 +394,8 @@ describe('Fleets', () => {
 
   it('says how many of a ship are in the fleet in words a screen reader is given', async () => {
     await fleets(asHost(mine(EMPIRE, [DESTROYER, DESTROYER])))
-    const count = screen.getByText(/in your fleet/).closest('.held')!
+    const row = button(`Add ${DESTROYER.name} to fleet`).closest('li')!
+    const count = within(row).getByText(/in your fleet/).closest('.held')!
     expect(count.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 in your fleet')
     expect(document.querySelector('span[aria-label]')).toBeNull()
   })

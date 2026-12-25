@@ -177,7 +177,7 @@ describe('ShipSilhouette', () => {
   })
 
   it('test_missing_art_falls_back', () => {
-    const unknown: CardInfo = { ...CORVETTE, id: 'a-hull-nobody-drew', name: 'Mystery Freighter' }
+    const unknown: CardInfo = { ...CORVETTE, id: 'a-hull-nobody-drew', art: 'a-hull-nobody-drew', name: 'Mystery Freighter' }
     expect(artFor(unknown)).toBeNull()
     const { container } = render(ShipSilhouette, { card: unknown })
     expect(container.querySelector('.hull')).toBeNull()

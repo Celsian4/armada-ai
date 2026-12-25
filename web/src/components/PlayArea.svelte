@@ -380,7 +380,7 @@
           onclick={(event) => shipClicked(event, ship, keyOf(ship, i))}
         >
           <ShipToken
-            cardId={ship.card_id}
+            art={ship.art}
             pose={poseOf(ship)}
             base={ship.base}
             zones={'zones' in ship ? ship.zones : []}

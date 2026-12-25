@@ -14,6 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from armada.data.cards import ship_ids
+
 DATA_DIR = Path(__file__).resolve().parent
 SHIP_GEOMETRY_DIR = DATA_DIR / "ship_geometry"
 
@@ -143,7 +145,11 @@ class PlayArea:
 
 @dataclass(frozen=True)
 class ShipGeometry:
-    ship_id: str
+    """The geometry of the hull that lists a card."""
+
+    ship_id: str  # the card asked for
+    hull: str  # the geometry file's name
+    art: str  # the hull whose drawing it uses
     base_size: str
     inner_points: dict[str, Fraction2]
     arc_points: dict[str, Fraction2]
@@ -213,11 +219,39 @@ def _pair(v) -> Fraction2:
 
 
 @lru_cache(maxsize=None)
-def load_ship_geometry(ship_id: str) -> ShipGeometry:
-    raw = _read(SHIP_GEOMETRY_DIR / f"{ship_id}.toml")
-    _check_confirmed(raw, f"ship_geometry/{ship_id}")
+def hull_index() -> dict[str, str]:
+    """The hull that lists each card, by card id. Every listed card has a card file and is listed once."""
+    cards = set(ship_ids())
+    index: dict[str, str] = {}
+    for path in sorted(SHIP_GEOMETRY_DIR.glob("*.toml")):
+        raw = _read(path)
+        if raw["hull"] != path.stem:
+            raise ValueError(f"{path.name}: hull = {raw['hull']!r} is not the file's name")
+        for card_id in raw["cards"]:
+            if card_id in index:
+                raise ValueError(f"ship card {card_id!r} is listed twice: in {index[card_id]}.toml and {path.name}")
+            if card_id not in cards:
+                raise ValueError(f"{path.name} lists ship card {card_id!r}, which has no card file")
+            index[card_id] = path.stem
+    return index
+
+
+def playable_ship_ids() -> list[str]:
+    """The cards the engine can put on the table: those a hull lists."""
+    return sorted(hull_index())
+
+
+@lru_cache(maxsize=None)
+def load_ship_geometry(card_id: str) -> ShipGeometry:
+    hull = hull_index().get(card_id)
+    if hull is None:
+        raise KeyError(f"no hull in {SHIP_GEOMETRY_DIR} lists ship card {card_id!r}")
+    raw = _read(SHIP_GEOMETRY_DIR / f"{hull}.toml")
+    _check_confirmed(raw, f"ship_geometry/{hull}")
     return ShipGeometry(
-        ship_id=raw["ship_id"],
+        ship_id=card_id,
+        hull=hull,
+        art=raw.get("art", hull),
         base_size=raw["base_size"],
         inner_points={k: _pair(v) for k, v in raw["inner_points"].items()},
         arc_points={k: _pair(v) for k, v in raw["arc_points"].items()},

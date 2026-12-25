@@ -19,7 +19,8 @@
   import type { ByZone, Polygon } from '../lib/types'
 
   interface Props {
-    cardId: string
+    /** The hull whose drawing the ship uses. */
+    art: string
     pose: TablePose
     /** The base's outline on the table. */
     base: Polygon
@@ -35,10 +36,10 @@
     outside?: boolean
   }
 
-  let { cardId, pose, base, zones = [], localZones = [], tone = 'plain', ghost = false, outside = false }: Props =
+  let { art: hull, pose, base, zones = [], localZones = [], tone = 'plain', ghost = false, outside = false }: Props =
     $props()
 
-  const art = $derived(artFor({ id: cardId }))
+  const art = $derived(artFor({ art: hull }))
   const size = $derived(baseSize(base, pose.headingDeg))
   /** The ship's own frame onto the table: turned by the heading, then moved (the table's group flips y for the screen). */
   const placed = $derived(`translate(${pose.x} ${pose.y}) rotate(${pose.headingDeg})`)
