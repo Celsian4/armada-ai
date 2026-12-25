@@ -18,7 +18,7 @@ fast = ["mypy[mypyc]==2.3.1"]  # mypyc + setuptools, for the opt-in compiled geo
 include = ["armada*"]
 
 [tool.setuptools.package-data]
-"armada.data" = ["*.toml", "ship_geometry/*.toml", "bots/*.toml", "bots/styles/*.toml"]
+"armada.data" = ["*.toml", "ship_geometry/*.toml", "ship_cards/*/*.json", "bots/*.toml", "bots/styles/*.toml"]
 "armada.rulesets" = ["builtin/*/*.toml"]
 "armada.scenarios" = ["*.toml"]
 "armada.seats" = ["*.toml"]

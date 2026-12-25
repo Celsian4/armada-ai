@@ -1,4 +1,4 @@
-"""Load ship cards from the vendored rkbodenner/star-wars-armada-data JSON."""
+"""Load ship cards: our own JSON files over the vendored rkbodenner/star-wars-armada-data ones."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 CARD_DIR = Path(__file__).resolve().parents[2] / "vendor" / "star-wars-armada-data" / "data"
+OWN_CARD_DIR = Path(__file__).resolve().parent / "ship_cards"  # our additions and corrections; vendor/ is not edited
 ZONES = ("front", "left", "right", "rear")
 _YAW_SYMBOLS = {"-": 0, "|": 1, "||": 2}
 BATTERY_COLORS = ("red", "blue", "black")  # the die color of each count in a battery or anti-squadron armament
@@ -30,14 +31,29 @@ class ShipCard:
     defense_tokens: tuple[str, ...]
     slots: tuple[str, ...]
     points: int
+    flotilla: bool = False
 
     def __hash__(self) -> int:
         return hash(self.ship_id)
 
 
+def _folder_index(folder: Path) -> dict[str, Path]:
+    index: dict[str, Path] = {}
+    for path in sorted(folder.rglob("*.json")):
+        if path.stem in index:
+            raise ValueError(f"ship card {path.stem!r} is in two files: {index[path.stem]} and {path}")
+        index[path.stem] = path
+    return index
+
+
 @lru_cache(maxsize=None)
 def _ship_index() -> dict[str, Path]:
-    return {p.stem: p for p in (CARD_DIR / "ship-card").rglob("*.json")}
+    return _folder_index(CARD_DIR / "ship-card") | _folder_index(OWN_CARD_DIR)
+
+
+def card_sources() -> dict[str, Path]:
+    """The file each ship card is read from, by ship id."""
+    return dict(_ship_index())
 
 
 def ship_ids() -> list[str]:
@@ -67,4 +83,5 @@ def load_ship_card(ship_id: str) -> ShipCard:
         defense_tokens=tuple(t.lower() for t in card["defense-tokens"]),
         slots=tuple(card.get("slots", ())),
         points=int(card["points"]),
+        flotilla=bool(card.get("flotilla", False)),
     )
