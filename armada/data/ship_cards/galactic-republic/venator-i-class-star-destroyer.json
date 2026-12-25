@@ -1,0 +1,40 @@
+[
+  {
+    "name": "Venator I-class Star Destroyer",
+    "size": "large",
+    "faction": "Galactic Republic",
+    "hull": 9,
+    "__comment": "dice array is [red, blue, black] counts",
+    "squadron-attack": [0, 2, 0],
+    "command": 3,
+    "squadron": 3,
+    "engineering": 4,
+    "attack": {
+      "front": [3, 0, 3],
+      "right": [1, 1, 2],
+      "left": [1, 1, 2],
+      "rear": [1, 1, 1]
+    },
+    "shield": {
+      "front": 4,
+      "right": 3,
+      "left": 3,
+      "rear": 2
+    },
+    "defense-tokens": ["Brace", "Redirect", "Contain", "Salvo"],
+    "speed-chart": {
+      "1": ["|"],
+      "2": ["|", "|"],
+      "3": ["-", "|", "-"]
+    },
+    "slots": [
+      "Officer",
+      "Weapons Team",
+      "Fleet Command",
+      "Offensive Retrofit",
+      "Ordnance",
+      "Turbolasers"
+    ],
+    "points": 86
+  }
+]

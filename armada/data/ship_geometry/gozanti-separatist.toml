@@ -5,7 +5,9 @@
 # Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
 # ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
 hull = "gozanti-separatist"
-cards = []
+cards = [
+    "gozanti-class-cruisers-separatist",
+]
 art = "gozanti"  # the hull whose drawing it uses
 source = "vassal-4.16.1"
 base_size = "small"

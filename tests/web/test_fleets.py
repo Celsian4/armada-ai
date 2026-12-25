@@ -83,6 +83,11 @@ def test_default_rules(rules):
     assert rules.factions == ("Galactic Empire", "Rebel Alliance")
     assert fleet_rules("a-ruleset-with-no-table") == rules
     assert rules.to_json() == {"one_faction": rules.one_faction, "factions": list(rules.factions)}
+    assert set(rules.factions) <= {c.faction for c in catalog()}
+
+
+@pytest.mark.xfail(strict=True, reason="the Clone Wars sides are offered on the website from Task 10")
+def test_every_cards_side_can_be_chosen(rules):
     assert {c.faction for c in catalog()} <= set(rules.factions)
 
 

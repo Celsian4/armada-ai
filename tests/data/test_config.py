@@ -4,7 +4,7 @@ import warnings
 import pytest
 
 from armada.data import config
-from armada.data.cards import load_ship_card
+from armada.data.cards import load_ship_card, ship_ids
 from armada.data.config import (
     PlayArea,
     UnconfirmedMeasurementWarning,
@@ -95,9 +95,14 @@ def test_every_hull_file_is_sound(path):
     for (left_x, left_y), (right_x, right_y) in pairs:
         assert left_x == pytest.approx(right_x, abs=tolerance)
         assert left_y == pytest.approx(1 - right_y, abs=tolerance)
-    assert raw["cards"] == [c for c in sources["hull"][path.stem]["cards"] if c in raw["cards"]]
+    # Fails when a card file was added and the measuring tool was not run again.
+    assert raw["cards"] == [c for c in sources["hull"][path.stem]["cards"] if c in ship_ids()]
     for card_id in raw["cards"]:
         assert load_ship_card(card_id).size == raw["base_size"], card_id
+
+
+def test_hull_files_are_the_sources_hulls():
+    assert {p.stem for p in GEOMETRY_FILES} == set(tomllib.loads(TOOL_SOURCES.read_text())["hull"])
 
 
 def test_geometry_found_by_card():

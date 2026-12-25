@@ -8,6 +8,7 @@ hull = "victory"
 cards = [
     "victory-i-class-star-destroyer",
     "victory-ii-class-star-destroyer",
+    "victory-i-class-star-destroyer-republic",
 ]
 source = "vassal-4.16.1"
 base_size = "medium"

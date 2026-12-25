@@ -119,16 +119,18 @@ downloads it to a scratch folder, the host is allowed from the cloud environment
 are also in the project files at `/mnt/project-files/ship-references/vassal-4.16.1-arcs-and-bases.zip`. Seen in
 the real module on 2026-12-25: `images/arcs_v4_*.png` and `arcs_v5_*.png` overlays (1547x1615 for small bases,
 1593x1687 medium, 1627x1751 large, transparent with thin coloured arc lines that meet at the inner points; some
-also have a short horizontal line of another colour, which is not an arc line); `images/ship_<name> noFade.png` base
+also have a short horizontal line of another colour, which is not an arc line); `images/ship_<name> yesFade.png` base
 images (143x211, 189x283, 223x347) with a black token area, yellow dots, and a red and a yellow square outline that
-are not targeting points; `images/shipcard_<card>.png` card pictures (300x516); `buildFile.xml` names the overlay
+are not targeting points (`yesFade` shows the ship half transparent; in the `noFade` images it hides most of the
+dots); `images/shipcard_<card>.png` card pictures (300x516); `buildFile.xml` names the overlay
 and base image of each piece. The line colour differs per ship, so the script finds lines by saturation, not hue.
 
 - Input: a folder with the module's images and its `buildFile.xml`, and `tools/ship_geometry_sources.toml`, which
-  maps each hull to its `arcs_*.png` overlay and `ship_* noFade.png` base image, its base size and its cards. The
+  maps each hull to its `arcs_*.png` overlay and `ship_* yesFade.png` base image, its base size and its cards. The
   build file is the check that a base image and an overlay belong together.
-- Arc lines: the overlay is centred on the base and drawn at a fixed scale (about 2.33 px per mm: the overlays of
-  the three base sizes differ by exactly the difference in base sizes). The script fits the coloured line segments,
+- Arc lines: the overlay is centred on the base and drawn at a fixed scale (2.37 px per mm: every overlay is the
+  base plus 722 px on each side, which is the 1 ft range ruler; derivation in `tools/README.md`). The script fits the
+  coloured line segments,
   takes their meeting points as the front and rear inner points, and takes where each line crosses the token edge
   as the four arc points. Lines that meet at one point give equal front and rear inner points, which the geometry
   already supports. When the front lines would meet behind the rear ones, the inner points are `left` and `right`:

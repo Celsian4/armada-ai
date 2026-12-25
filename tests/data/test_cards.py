@@ -4,9 +4,24 @@ import shutil
 import pytest
 
 from armada.data import cards
-from armada.data.cards import card_sources, load_ship_card, ship_ids
+from armada.data.cards import ZONES, card_sources, load_ship_card, ship_ids
+from armada.data.config import playable_ship_ids
+from armada.rules.compiler import load_ruleset
+from armada.rulesets import list_features
 
 IMPERIAL_I = "imperial-i-class-star-destroyer"
+RULESET = "amg-1.6.0"
+FACTIONS = {"Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"}
+FLOTILLAS = {
+    "gozanti-class-cruisers", "gozanti-class-assault-carriers", "gozanti-class-cruisers-separatist",
+    "gr-75-medium-transports", "gr-75-combat-retrofits",
+}
+SECOND_FACTION = {  # cards printed for two factions: the second one's id names its faction
+    "venator-ii-class-star-destroyer-imperial": ("venator-ii-class-star-destroyer", "Galactic Empire"),
+    "providence-class-carrier-rebel": ("providence-class-carrier", "Rebel Alliance"),
+    "victory-i-class-star-destroyer-republic": ("victory-i-class-star-destroyer", "Galactic Republic"),
+    "gozanti-class-cruisers-separatist": ("gozanti-class-cruisers", "Separatist Alliance"),
+}
 
 
 def _clear_caches():
@@ -93,3 +108,37 @@ def test_same_id_twice_in_one_folder_is_an_error(own_dir):
     with pytest.raises(ValueError) as error:
         ship_ids()
     assert all(str(path) in str(error.value) for path in paths)
+
+
+def test_sixty_ships_are_playable():
+    assert len(playable_ship_ids()) == 60
+
+
+@pytest.mark.parametrize("ship_id", playable_ship_ids())
+def test_playable_card_is_complete(ship_id):
+    card = load_ship_card(ship_id)
+    assert card.faction in FACTIONS
+    assert card.size in load_ruleset(RULESET).rules.size_classes
+    assert set(card.shields) == set(card.battery) == set(ZONES)
+    assert sorted(card.speed_chart) == list(range(1, max(card.speed_chart) + 1))
+    assert all(len(joints) == speed for speed, joints in card.speed_chart.items())
+    assert card.defense_tokens
+
+
+@pytest.mark.xfail(strict=True, reason="contain, salvo and scatter get their rules in Tasks 6 and 7")
+def test_every_defense_token_has_a_rule():
+    every_feature = {f.name: True for f in list_features(RULESET)}
+    entries = load_ruleset(RULESET, features=every_feature).entries
+    tokens = {t for ship_id in playable_ship_ids() for t in load_ship_card(ship_id).defense_tokens}
+    assert {t for t in tokens if f"defense_token.{t}" not in entries} == set()
+
+
+def test_flotillas():
+    assert {i for i in playable_ship_ids() if load_ship_card(i).flotilla} == FLOTILLAS
+
+
+@pytest.mark.parametrize("ship_id", SECOND_FACTION)
+def test_card_of_two_factions(ship_id):
+    first, faction = SECOND_FACTION[ship_id]
+    assert {ship_id, first} <= set(playable_ship_ids())
+    assert load_ship_card(ship_id).faction == faction != load_ship_card(first).faction

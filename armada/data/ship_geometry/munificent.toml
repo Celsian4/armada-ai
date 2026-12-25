@@ -5,7 +5,10 @@
 # Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
 # ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
 hull = "munificent"
-cards = []
+cards = [
+    "munificent-class-comms-frigate",
+    "munificent-class-star-frigate",
+]
 source = "vassal-4.16.1"
 base_size = "medium"
 confirmed = false

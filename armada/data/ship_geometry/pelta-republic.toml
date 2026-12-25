@@ -5,7 +5,10 @@
 # Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
 # ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
 hull = "pelta-republic"
-cards = []
+cards = [
+    "pelta-class-medical-frigate",
+    "pelta-class-transport-frigate",
+]
 art = "pelta"  # the hull whose drawing it uses
 source = "vassal-4.16.1"
 base_size = "small"

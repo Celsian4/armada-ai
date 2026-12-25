@@ -5,7 +5,11 @@
 # Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
 # ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
 hull = "venator"
-cards = []
+cards = [
+    "venator-i-class-star-destroyer",
+    "venator-ii-class-star-destroyer",
+    "venator-ii-class-star-destroyer-imperial",
+]
 source = "vassal-4.16.1"
 base_size = "large"
 confirmed = false
