@@ -37,7 +37,8 @@ from collections.abc import Hashable, Sequence
 from typing import Any
 
 from armada.engine.game import Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_ruleset
+from armada.engine.records import (INLINE_SCENARIO, GameRecord, check_record_data, make_record,
+                                   record_ruleset)
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset
@@ -102,13 +103,14 @@ class GameRoom:
     def from_record(cls, record: GameRecord, scenario_text: str) -> GameRoom:
         """The room of ``record``, ready to go on (see the module docstring for the dice after a reload).
 
-        ``scenario_text`` is the scenario kept beside the record. ValueError when the ruleset has changed since
-        the record was made, when the record has no seats or when its answers do not fit the game.
+        ``scenario_text`` is the scenario kept beside the record. ValueError when the ruleset or the ship data has
+        changed since the record was made, when the record has no seats or when its answers do not fit the game.
         """
         compiled = record_ruleset(record)
         if record.seats is None:
             raise ValueError("the record does not say who played")
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
+        check_record_data(record, scenario.card_ids())
         return cls(compiled, scenario, scenario_text, record.seed, record.seats, _recorded=record.answers)
 
     def _build_bots(self) -> tuple[Seat | None, ...]:

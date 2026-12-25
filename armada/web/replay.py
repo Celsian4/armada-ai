@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from armada.engine.records import GameRecord, apply_answers, record_ruleset
+from armada.engine.records import GameRecord, apply_answers, check_record_data, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Decision
 from armada.scenarios.scenario import scenario_from_text
@@ -50,12 +50,15 @@ def replays(record: GameRecord, scenario_text: str) -> list[dict[str, Any]]:
     ``open`` scenes are the same objects in all of them.
 
     ValueError when the record is not of a finished game (its position would hold what one player may not know),
-    when the ruleset has changed since the record was made, or when the answers do not fit the game.
+    when the ruleset or the ship data has changed since the record was made, or when the answers do not fit the
+    game.
     """
     if record.result is None:
         raise ValueError("only a finished game has a replay")
     compiled = record_ruleset(record)
-    game = new_game(compiled, scenario_from_text(scenario_text, SCENARIO_NAME), record.seed, auto_single=False)
+    scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
+    check_record_data(record, scenario.card_ids())
+    game = new_game(compiled, scenario, record.seed, auto_single=False)
     game.current()  # runs the game on to its first question, where the live room makes its log
     log = PublicLog(game)
     seats = range(len(game.state.players))

@@ -66,6 +66,10 @@ class Scenario:
     # Feature switches the scenario pins (``[features]``); a feature not named here is free.
     features: Mapping[str, bool] = field(default_factory=dict, hash=False)
 
+    def card_ids(self) -> tuple[str, ...]:
+        """The card of every ship, fleet by fleet (a card two ships share is named twice)."""
+        return tuple(ship.card_id for fleet in self.fleets for ship in fleet)
+
 
 def scenario_path(path_or_name: str | Path) -> Path:
     """A bare name (no folder, no suffix) is ``armada/scenarios/<name>.toml``; anything else is a path."""

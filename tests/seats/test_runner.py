@@ -49,19 +49,17 @@ def test_replay_reproduces_final_state():
 
 def test_replay_rejects_changed_ruleset_hash():
     rec = _rec(0)
-    bad = GameRecord(rec.ruleset_id, "0" * 8, rec.scenario, rec.seed, rec.engine_version, rec.answers, rec.result)
+    bad = dataclasses.replace(rec, ruleset_hash="0" * 8)
     with pytest.raises(ValueError, match="changed"):
         replay(bad)
 
 
 def test_replay_rejects_leftover_and_missing_answers():
     rec = _rec(0)
-    more = GameRecord(*(getattr(rec, f) for f in ("ruleset_id", "ruleset_hash", "scenario", "seed",
-                                                   "engine_version")), rec.answers + (0,), rec.result)
+    more = dataclasses.replace(rec, answers=rec.answers + (0,))
     with pytest.raises(ValueError):
         replay(more)
-    less = GameRecord(*(getattr(rec, f) for f in ("ruleset_id", "ruleset_hash", "scenario", "seed",
-                                                   "engine_version")), rec.answers[:-3], rec.result)
+    less = dataclasses.replace(rec, answers=rec.answers[:-3])
     with pytest.raises(ValueError):
         replay(less)
 
