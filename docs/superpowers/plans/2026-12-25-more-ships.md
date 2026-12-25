@@ -186,7 +186,7 @@
 - Test: the matching `*.test.ts` files, `web/src/theme.test.ts`, `tests/web/test_fleets.py`, `tests/web/sentences.py` users
 
 **Interfaces:**
-- Consumes: `CardInfo.hull`, `.art`, `.flotilla` (Task 2); the attack's `kind` (Task 7); features listed by the lobby as it does for `damage_effects`.
+- Consumes: `CardInfo.hull_id` (the hull name; `hull` is the hull points), `.art`, `.flotilla` (Task 2); the attack's `kind` (Task 7); features listed by the lobby as it does for `damage_effects`.
 - Produces: tones `republic` and `separatists`; `sideColour` covers the four names; the fleet list groups a side's cards under their hull (heading: the hull's cards' common name stem is not computed; show the first card's drawing once per group and the cards under it), marks flotillas with the word "Flotilla", and scrolls inside its panel; a salvo attack's decision title and log lines say it is a salvo (for example "Nebulon-B 2 fires back at Victory 1 (salvo)").
 
 - [ ] **Step 1: Failing tests:** `theme.test.ts` contrast checks include the two new side colours (same thresholds as the existing two); `Fleets.test.ts`: with a catalog of four cards on two hulls of one side, two groups render, each card is addable, a flotilla card shows "Flotilla"; a Republic player sees only Republic cards; `wording.test.ts`: a salvo `attack_declared` line and decision title; `DefenseTokens` shows an icon (not an initial) for salvo; Python: `fleet_rules("amg-1.6.0").factions` has the four names, and a bot seat gets a legal automatic fleet for each of the four.
