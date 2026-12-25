@@ -6,8 +6,9 @@ These files replace or add to the vendored cards in `vendor/star-wars-armada-dat
 The other cards were compared with `shipFactory.ts` of Flagship (https://github.com/videege/flagship, MIT, notice
 below).
 
-All cards were checked against pictures of the printed cards, and the printed card decides. What was checked and what
-was corrected is in `docs/reference/ship-card-check.md`.
+All cards were checked against card pictures, and the picture decides every stat except points: some pictures show
+the fan-made Community Edition's points, and these files keep the official ones. What was checked and what was corrected
+is in `docs/reference/ship-card-check.md`.
 
 ## Flagship's license
 

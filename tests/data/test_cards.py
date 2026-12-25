@@ -1,5 +1,7 @@
 import json
 import shutil
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +13,7 @@ from armada.rulesets import list_features
 
 IMPERIAL_I = "imperial-i-class-star-destroyer"
 RULESET = "amg-1.6.0"
+OFFICIAL_POINTS = tomllib.loads((Path(__file__).parent / "official_points.toml").read_text())["points"]
 FACTIONS = {"Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"}
 FLOTILLAS = {
     "gozanti-class-cruisers", "gozanti-class-assault-carriers", "gozanti-class-cruisers-separatist",
@@ -142,3 +145,8 @@ def test_card_of_two_factions(ship_id):
     first, faction = SECOND_FACTION[ship_id]
     assert {ship_id, first} <= set(playable_ship_ids())
     assert load_ship_card(ship_id).faction == faction != load_ship_card(first).faction
+
+
+@pytest.mark.parametrize("ship_id", OFFICIAL_POINTS)
+def test_points_are_official_not_community_edition(ship_id):
+    assert load_ship_card(ship_id).points == OFFICIAL_POINTS[ship_id]

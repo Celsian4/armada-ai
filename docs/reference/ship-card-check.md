@@ -7,8 +7,28 @@ How: the pictures were enlarged three times and every value was read off and wri
 any data. That covers hull, anti-squadron dice, command, squadron, engineering, defense tokens, the four batteries and
 shields, the speed chart, the upgrade slots, points, title and faction emblem. The readings were then compared by
 script with the two sources, and most of the values on which picture and source differ were enlarged further and read
-again. The card file always has the picture's value. Finally the loaded card files were compared with the readings:
-all 60 agree.
+again. The card file has the picture's value, except for the points of the six cards below. Finally the loaded card
+files were compared with the readings: all 60 agreed. The six points values were changed after that.
+
+## Community Edition points
+
+Card pictures in the module may show points from the fan-made Community Edition. This project uses the official cards,
+so for these six the card files keep the official points:
+
+| Card | Picture (Community Edition) | Card file (official) |
+|---|---|---|
+| `interdictor-combat-refit` | 85 | 93 |
+| `modified-pelta-class-assault-ship` | 52 | 56 |
+| `venator-i-class-star-destroyer` | 86 | 90 |
+| `acclamator-ii-class-assault-ship` | 67 | 71 |
+| `victory-i-class-star-destroyer-republic` | 71 | 73 |
+| `munificent-class-comms-frigate` | 65 | 70 |
+
+Sources of the official values: the two older data sources (the vendored data and Flagship) where they agree, and the
+changelog at https://armada.wiki/changelog (read 2026-12-25). The vendored data has only the first two of these cards,
+and Flagship agrees with it on both. The other four are only in Flagship. For
+`victory-i-class-star-destroyer-republic` Flagship says 75 and the changelog's official baseline says 73; 73 is used.
+`tests/data/official_points.toml` holds the six values, and a test compares the card files with it.
 
 - "Vendored data": `vendor/star-wars-armada-data`. A card that matches is used from there, unless it is a flotilla
   (our file adds the `flotilla` flag). A correction reads old -> new, and our file has the new value.
@@ -29,7 +49,7 @@ all 60 agree.
 | `imperial-ii-class-star-destroyer` | `shipcard_imperial-ii-class-star-destroyer.png` | matches | speed 1: [\|\|] -> [\|] |
 | `imperial-star-destroyer-cymoon-1-refit` | `shipcard_imperial-star-destroyer-cymoon-1-refit.png` | matches | squadron: 4 -> 3; speed 1: [\|\|] -> [\|] |
 | `imperial-star-destroyer-kuat-refit` | `shipcard_imperial-star-destroyer-kuat-refit.png` | slots: Turbolasers -> Ordnance | squadron: 4 -> 2; speed 1: [\|\|] -> [\|] |
-| `interdictor-combat-refit` | `shipcard_interdictor-combat-refit.png` | points: 93 -> 85 | points: 93 -> 85 |
+| `interdictor-combat-refit` | `shipcard_interdictor-combat-refit.png` | points: 93 official, kept in the card file; the picture shows the Community Edition's 85 | matches the official 93 |
 | `interdictor-suppression-refit` | `shipcard_interdictor-suppression-refit.png` | matches | matches |
 | `quasar-fire-i-class-cruiser-carrier` | `shipcard_quasar-fire-i-class-cruiser-carrier.png` | matches | matches |
 | `quasar-fire-ii-class-cruiser-carrier` | `shipcard_quasar-fire-ii-class-cruiser-carrier.png` | matches | matches |
@@ -39,14 +59,14 @@ all 60 agree.
 | `victory-i-class-star-destroyer` | `shipcard_victory-i-class-star-destroyer.png` | matches | matches |
 | `victory-ii-class-star-destroyer` | `shipcard_victory-ii-class-star-destroyer.png` | matches | matches |
 | `acclamator-i-class-assault-ship` | `shipcard_acclamator-i-class-assault-ship.png` | not in it | matches |
-| `acclamator-ii-class-assault-ship` | `shipcard_acclamator-ii-class-assault-ship.png` | not in it | points: 71 -> 67 |
+| `acclamator-ii-class-assault-ship` | `shipcard_acclamator-ii-class-assault-ship.png` | not in it | points: 71 official, kept in the card file; the picture shows the Community Edition's 67 |
 | `consular-class-armed-cruiser` | `shipcard_consular-class-armed-cruiser.png` | not in it | matches |
 | `consular-class-charger-c70` | `shipcard_consular-class-charger-c70-refit.png` | not in it | matches |
 | `pelta-class-medical-frigate` | `shipcard_pelta-class-medical-frigate.png` | not in it | matches |
 | `pelta-class-transport-frigate` | `shipcard_pelta-class-transport-frigate.png` | not in it | matches |
-| `venator-i-class-star-destroyer` | `shipcard_venator-i-class-star-destroyer.png` | not in it | points: 90 -> 86 |
+| `venator-i-class-star-destroyer` | `shipcard_venator-i-class-star-destroyer.png` | not in it | points: 90 official, kept in the card file; the picture shows the Community Edition's 86 |
 | `venator-ii-class-star-destroyer` | `shipcard_venator-ii-class-star-destroyer.png` | not in it | matches |
-| `victory-i-class-star-destroyer-republic` | `shipcard_victory-i-class-star-destroyer-gar.png` | not in it | points: 75 -> 71 |
+| `victory-i-class-star-destroyer-republic` | `shipcard_victory-i-class-star-destroyer-gar.png` | not in it | points: 73 official, kept in the card file; the picture shows the Community Edition's 71; Flagship says 75 |
 | `assault-frigate-mark-ii-a` | `shipcard_assault-frigate-mark-II-a.png` | matches | matches |
 | `assault-frigate-mark-ii-b` | `shipcard_assault-frigate-mark-II-b.png` | matches | matches |
 | `cr90-corvette-a` | `shipcard_cr90a-corvette.png` | slots: Ion Cannons -> Turbolasers | matches |
@@ -63,7 +83,7 @@ all 60 agree.
 | `mc80-battle-cruiser` | `shipcard_mc80-battle-cruiser.png` | matches | matches |
 | `mc80-command-cruiser` | `shipcard_mc80-command-cruiser.png` | matches | squadron: 3 -> 4 |
 | `mc80-star-cruiser` | `shipcard_mc80-star-cruiser.png` | matches | matches |
-| `modified-pelta-class-assault-ship` | `shipcard_modified-pelta-class-assault-ship.png` | points: 56 -> 52 | points: 56 -> 52 |
+| `modified-pelta-class-assault-ship` | `shipcard_modified-pelta-class-assault-ship.png` | points: 56 official, kept in the card file; the picture shows the Community Edition's 52 | matches the official 56 |
 | `modified-pelta-class-command-ship` | `shipcard_modified-pelta-class-command-ship.png` | matches | matches |
 | `nebulon-b-escort-frigate` | `shipcard_nebulon-b-escort-frigate.png` | matches | matches |
 | `nebulon-b-support-refit` | `shipcard_nebulon-b-support-refit.png` | matches | squadron: 2 -> 1 |
@@ -73,7 +93,7 @@ all 60 agree.
 | `gozanti-class-cruisers-separatist` | `shipcard_gozanti-cruiser-cis.png` | not in it | hull: 1 -> 3; slots: Boarding Team, Title, Fleet Support, Fleet Command -> none |
 | `hardcell-class-battle-refit` | `shipcard_hardcell-class-battle-refit.png` | not in it | speed 1: [\|] -> [\|\|] |
 | `hardcell-class-transport` | `shipcard_hardcell-class-transport.png` | not in it | engineering: 2 -> 3; speed 1: [\|] -> [\|\|] |
-| `munificent-class-comms-frigate` | `shipcard_munificent-class-comms-frigate.png` | not in it | points: 70 -> 65 |
+| `munificent-class-comms-frigate` | `shipcard_munificent-class-comms-frigate.png` | not in it | points: 70 official, kept in the card file; the picture shows the Community Edition's 65 |
 | `munificent-class-star-frigate` | `shipcard_munificent-class-star-frigate.png` | not in it | matches |
 | `providence-class-carrier` | `shipcard_providence-class-carrier.png` | not in it | defense-tokens: Evade -> Redirect |
 | `providence-class-dreadnought` | `shipcard_providence-class-dreadnought.png` | not in it | right attack: [2, 2, 2] -> [3, 1, 2]; defense-tokens: Evade -> Redirect |

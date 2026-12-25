@@ -81,8 +81,9 @@ ruleset, switched by a feature; what cannot be said with existing blocks gets a 
   `providence-class-carrier-rebel`; `victory-i-class-star-destroyer` (Empire) and
   `victory-i-class-star-destroyer-republic`; `gozanti-class-cruisers` (Empire) and
   `gozanti-class-cruisers-separatist`. Each has the stats printed on its own card.
-- Source order for stats: the card picture in the Vassal module (`images/shipcard_*.png`) decides. Flagship (MIT)
-  and the vendored data are the starting text. `docs/reference/ship-card-check.md` records, per card, the picture
+- Source order for stats: the card picture in the Vassal module (`images/shipcard_*.png`) decides every stat except
+  points; for points the official value stands (the pictures of six cards show Community Edition points). Flagship
+  (MIT) and the vendored data are the starting text. `docs/reference/ship-card-check.md` records, per card, the picture
   it was checked against and every value that was corrected. A card whose picture cannot be read with confidence is
   listed there as unchecked and reported to Carter, not guessed.
 - Speed charts are written in the vendored notation (`-`, `|`, `||` per joint).

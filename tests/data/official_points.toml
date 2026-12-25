@@ -1,0 +1,9 @@
+# Official points of the cards whose picture in the Vassal module shows the fan-made Community Edition's points.
+# See docs/reference/ship-card-check.md.
+[points]
+interdictor-combat-refit = 93
+modified-pelta-class-assault-ship = 56
+venator-i-class-star-destroyer = 90
+acclamator-ii-class-assault-ship = 71
+victory-i-class-star-destroyer-republic = 73
+munificent-class-comms-frigate = 70
