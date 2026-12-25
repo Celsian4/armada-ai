@@ -92,6 +92,9 @@ ruleset, switched by a feature; what cannot be said with existing blocks gets a 
 - `armada/data/ship_geometry/<hull>.toml`, one per hull, in today's format plus `cards = [card ids]`,
   `source = "vassal-4.16.1"` and the existing `confirmed` flag. `load_ship_geometry(card_id)` finds the hull that
   lists the card. A card listed by no hull, or by two, is an error at load.
+- `[inner_points]` has exactly `front` and `rear`, or exactly `left` and `right`. With `left` and `right` (mc75,
+  starhawk, munificent) both arc lines of a side start at that side's inner point: the left and right zones are
+  wedges, and the front and rear zones share the crosswise line between the points, which also bounds their arcs.
 - A card is playable when a hull lists it and a card file exists (today: when a geometry file is named after it).
 - `ShipGeometry` gains `hull: str` and `art: str` (the hull whose drawing it uses; its own name unless the file
   says `art = "<hull>"`). The website catalog sends each card's `art`, and the site picks the drawing by it instead
@@ -128,7 +131,8 @@ and base image of each piece. The line colour differs per ship, so the script fi
   the three base sizes differ by exactly the difference in base sizes). The script fits the coloured line segments,
   takes their meeting points as the front and rear inner points, and takes where each line crosses the token edge
   as the four arc points. Lines that meet at one point give equal front and rear inner points, which the geometry
-  already supports.
+  already supports. When the front lines would meet behind the rear ones, the inner points are `left` and `right`:
+  where each side's front and rear lines meet.
 - Targeting points: the centres of the yellow dots in the base image, assigned to front, left, right, rear by
   position.
 - Output: fractions of the token as the geometry files define them, rounded to a precision set in the sources

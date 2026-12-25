@@ -25,11 +25,13 @@ lines must lie on the image's arc lines, the circles on its yellow dots. The cya
 
 The `yesFade` images show the ship half transparent. In the `noFade` images the ship hides most of the dots.
 
-### Hulls that cannot be written
+### Inner points: along the ship or across it
 
-On `mc75`, `munificent` and `starhawk` the left and right zones end in two corners beside each other, and the front
-and rear zones share an edge between them. A geometry file has only a front and a rear inner point, so the tool
-reports these three and writes no file. Their cards are not playable until the format can hold such a token.
+On most hulls the two front lines meet on the centre line and so do the two rear lines, at one point or at two joined
+by a line along the ship. The file's `inner_points` are then `front` and `rear`. On `mc75`, `munificent` and
+`starhawk` the front and rear lines of one side meet instead, off the centre line, and a line across the ship joins
+the two points: `inner_points` are then `left` and `right`. The tool tells them apart by drawing the lines on: if the
+front lines would meet behind the rear ones, the inner points are side by side.
 
 ### Scale: 2.37 px per mm
 

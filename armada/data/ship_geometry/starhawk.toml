@@ -1,0 +1,30 @@
+# Ship token geometry, one file per hull; a new card of the hull is one more name in ``cards``.
+# Points are fractions of the printed token:
+#   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
+# Arc lines run from an inner point (left or right) out to a point on the token edge.
+# Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
+# ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
+hull = "starhawk"
+cards = [
+    "starhawk-class-battleship-mark-i",
+    "starhawk-class-battleship-mark-ii",
+]
+source = "vassal-4.16.1"
+base_size = "large"
+confirmed = false
+
+[inner_points]
+left = [0.5, 0.555]
+right = [0.5, 0.446]
+
+[arc_points]
+front_left = [1.0, 0.985]
+front_right = [1.0, 0.016]
+rear_left = [0.0, 0.985]
+rear_right = [0.0, 0.015]
+
+[targeting_points]
+front = [0.87, 0.503]
+left = [0.549, 0.675]
+right = [0.549, 0.325]
+rear = [0.071, 0.503]

@@ -27,6 +27,7 @@ from armada.data.config import (
     Measurements,
     ShipGeometry,
     UnconfirmedMeasurementWarning,
+    inner_point_of,
     load_measurements,
 )
 from armada.geometry.primitives import point_in_polygon
@@ -84,7 +85,7 @@ class HullMeasurement:
 
     lines: int
     dots: int
-    # Where the two front lines meet and where the two rear lines meet, if need be when drawn on.
+    # ``front`` and ``rear``, or ``left`` and ``right``: where the two arc lines on that part of the ship meet.
     inner_points: dict[str, Fraction2] = field(default_factory=dict)
     arc_points: dict[str, Fraction2] = field(default_factory=dict)
     targeting_points: dict[str, Fraction2] = field(default_factory=dict)
@@ -237,10 +238,17 @@ def _measure_arcs(overlay: Image.Image, s: MeasureSettings) -> tuple[int, dict, 
     if count != len(ENDS) * len(SIDES) or len(lines) != count:
         return count if count != len(ENDS) * len(SIDES) else len(lines), {}, {}
     inner = {end: _meet(lines[end, "left"], lines[end, "right"]) for end in ENDS}
+    ahead = inner["rear"][1] - inner["front"][1]  # y runs down
     if np.hypot(*(inner["front"] - inner["rear"])) <= s.same_point_mm * s.px_per_mm:
         inner = dict.fromkeys(ENDS, (inner["front"] + inner["rear"]) / 2)
-    arcs = {f"{end}_{side}": _edge_point(inner[end], lines[end, side], side, overlay.size, s)
-            for end in ENDS for side in SIDES}
+    elif ahead < 0:
+        # The front lines would meet behind the rear ones: they stop before that, at a line across the ship.
+        inner = {side: _meet(lines["front", side], lines["rear", side]) for side in SIDES}
+    arcs = {}
+    for end in ENDS:
+        for side in SIDES:
+            name = f"{end}_{side}"
+            arcs[name] = _edge_point(inner[inner_point_of(name, inner)], lines[end, side], side, overlay.size, s)
     return (count, {k: _fraction(p, overlay.size, s) for k, p in inner.items()},
             {k: _fraction(p, overlay.size, s) for k, p in arcs.items()})
 
@@ -283,15 +291,14 @@ def check_measurement(m: HullMeasurement, settings: MeasureSettings) -> list[str
         problems.append(f"found {m.dots} dots, not {len(ENDS) + len(SIDES)}")
     if problems:
         return problems
-    if m.inner_points["front"][0] < m.inner_points["rear"][0]:
-        # The left and right zones end in corners beside each other, and front and rear share an edge between
-        # them. ShipShape would build crossed side zones from front and rear inner points.
-        return ["the inner points are side by side, which a geometry file cannot describe"]
-    for end in ENDS:
-        (lx, ly), (rx, ry) = m.arc_points[f"{end}_left"], m.arc_points[f"{end}_right"]
+    pairs = [(f"{end}_left", f"{end}_right", m.arc_points) for end in ENDS]
+    if set(SIDES) <= set(m.inner_points):
+        pairs.append(("inner left", "inner right", {f"inner {side}": m.inner_points[side] for side in SIDES}))
+    for left, right, points in pairs:
+        (lx, ly), (rx, ry) = points[left], points[right]
         off = max(abs(lx - rx), abs(ly - (1 - ry)))
         if off > settings.mirror_tolerance:
-            problems.append(f"{end}_left and {end}_right do not mirror each other: {off:.3f} apart")
+            problems.append(f"{left} and {right} do not mirror each other: {off:.3f} apart")
     shape = ShipShape.build(
         ShipGeometry("measured", "measured", "measured", settings.base_size,
                      m.inner_points, m.arc_points, m.targeting_points), settings.measurements)
@@ -312,7 +319,7 @@ GEOMETRY_FILE = """\
 # Ship token geometry, one file per hull; a new card of the hull is one more name in ``cards``.
 # Points are fractions of the printed token:
 #   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
-# Arc lines run from an inner point (front or rear) out to a point on the token edge.
+# Arc lines run from an inner point ({inner}) out to a point on the token edge.
 # Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
 # ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
 """
@@ -322,7 +329,8 @@ def geometry_toml(hull: str, source: dict, m: HullMeasurement, origin: str, exis
     """The geometry file's text. Lists only the hull's cards that have a card file."""
     known = set(existing_cards)
     cards = "".join(f'    "{c}",\n' for c in source["cards"] if c in known)
-    out = [GEOMETRY_FILE, f'hull = "{hull}"\n', f"cards = [\n{cards}]\n" if cards else "cards = []\n"]
+    head = GEOMETRY_FILE.format(inner=" or ".join(m.inner_points))
+    out = [head, f'hull = "{hull}"\n', f"cards = [\n{cards}]\n" if cards else "cards = []\n"]
     if "art" in source:
         out.append(f'art = "{source["art"]}"  # the hull whose drawing it uses\n')
     out.append(f'source = "{origin}"\nbase_size = "{source["base_size"]}"\nconfirmed = false\n')
@@ -343,9 +351,9 @@ def preview(base: Image.Image, m: HullMeasurement, s: MeasureSettings, scale: in
 
     draw.rectangle((*at((1.0, 1.0)), *at((0.0, 0.0))), outline="cyan")
     if m.inner_points:
-        draw.line([at(m.inner_points[end]) for end in ENDS], fill="white")
+        draw.line([at(p) for p in m.inner_points.values()], fill="white")
     for name, point in m.arc_points.items():
-        draw.line([at(m.inner_points[name.split("_")[0]]), at(point)], fill="magenta")
+        draw.line([at(m.inner_points[inner_point_of(name, m.inner_points)]), at(point)], fill="magenta")
     for point in m.targeting_points.values():
         x, y = at(point)
         r = 1.5 * scale

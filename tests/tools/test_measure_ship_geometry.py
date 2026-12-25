@@ -102,19 +102,28 @@ def test_two_inner_points_joined_by_a_centre_line(settings):
     assert tool.check_measurement(m, settings) == []
 
 
-def test_check_reports_side_by_side_inner_points(settings):
-    """Front and rear zones that share an edge: a geometry file has no place for the two corners beside it."""
-    left, right = (0.5, 0.6), (0.5, 0.4)
+def _crosswise(settings, left, right):
+    """Two inner points side by side, joined by a crosswise line."""
     corner = {"front_left": left, "front_right": right, "rear_left": left, "rear_right": right}
     segments = [(corner[n], _beyond(corner[n], ARCS[n], 1.5), LINE) for n in ARCS]
     overlay = _overlay(settings, [*segments, (left, right, LINE)])
-    m = tool.measure_hull(overlay, _base(settings, TARGETS.values()), settings)
-    # From (0.8, 1.0) through (0.5, 0.6) to the centre line is another 0.1 / 0.4 of the way.
-    reach = 0.3 * 0.1 / 0.4
-    _close(m.inner_points, {"front": (0.5 - reach, 0.5), "rear": (0.5 + reach, 0.5)}, 10**-settings.round_decimals)
+    return tool.measure_hull(overlay, _base(settings, TARGETS.values()), settings)
+
+
+@pytest.mark.parametrize("half_gap", [0.03, 0.1])
+def test_two_inner_points_joined_by_a_crosswise_line(settings, half_gap):
+    inner = {"left": (0.5, 0.5 + half_gap), "right": (0.5, 0.5 - half_gap)}
+    m = _crosswise(settings, **inner)
+    _close(m.inner_points, inner, 10**-settings.round_decimals)
     _close(m.arc_points, ARCS, 10**-settings.round_decimals)
-    problems = tool.check_measurement(m, settings)
-    assert len(problems) == 1 and "side by side" in problems[0]
+    assert tool.check_measurement(m, settings) == []
+
+
+def test_check_reports_inner_points_that_do_not_mirror(settings):
+    m = _crosswise(settings, (0.5, 0.6), (0.5, 0.4))
+    moved = replace(m, inner_points=m.inner_points | {"left": (0.5 + 3 * settings.mirror_tolerance, 0.6)})
+    problems = tool.check_measurement(moved, settings)
+    assert len(problems) == 1 and "inner" in problems[0] and "mirror" in problems[0]
 
 
 def test_lines_may_leave_through_the_front_edge(settings):
@@ -183,3 +192,20 @@ def test_written_file_lists_only_cards_that_exist(settings, tmp_path):
         "some-hull", "other", "a-source", SIZE, False)
     for table in ("inner_points", "arc_points", "targeting_points"):
         assert {k: tuple(v) for k, v in raw[table].items()} == getattr(m, table)
+
+
+def test_written_file_keeps_crosswise_inner_points(settings):
+    import tomllib
+
+    m = _crosswise(settings, (0.5, 0.6), (0.5, 0.4))
+    text = tool.geometry_toml("some-hull", {"base_size": SIZE, "cards": []}, m, "a-source", [])
+    assert {k: tuple(v) for k, v in tomllib.loads(text)["inner_points"].items()} == m.inner_points
+    assert "(left or right)" in text
+
+
+def test_preview_draws_a_crosswise_hull(settings):
+    m = _crosswise(settings, (0.5, 0.6), (0.5, 0.4))
+    base = _base(settings, TARGETS.values())
+    picture = tool.preview(base, m, settings, 1)
+    x, y = (round(v + 0.5) for v in _pixel(settings, (0.5, 0.55), base.size))
+    assert (255, 255, 255, 255) in {picture.getpixel((x, y + d)) for d in (-1, 0, 1)}  # the line between the two

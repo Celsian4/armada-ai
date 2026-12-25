@@ -82,13 +82,17 @@ def test_every_hull_file_is_sound(path):
     sources = tomllib.loads(TOOL_SOURCES.read_text())
     m = load_measurements()
     points = {t: {k: tuple(v) for k, v in raw[t].items()} for t in ("inner_points", "arc_points", "targeting_points")}
+    assert set(points["inner_points"]) in config.INNER_POINT_LAYOUTS
     shape = ShipShape.build(config.ShipGeometry(path.stem, path.stem, path.stem, raw["base_size"], **points), m)
     for zone in ZONES:
         assert polygon_area(shape.zones[zone]) > 0, zone
         assert point_in_polygon(shape.targeting[zone], shape.zones[zone], m.epsilon_mm), zone
+    assert sum(polygon_area(z) for z in shape.zones.values()) == pytest.approx(polygon_area(shape.token))
     tolerance = sources["settings"]["mirror_tolerance"]
-    for end in ("front", "rear"):
-        (left_x, left_y), (right_x, right_y) = (points["arc_points"][f"{end}_{side}"] for side in ("left", "right"))
+    pairs = [[points["arc_points"][f"{end}_{side}"] for side in ("left", "right")] for end in ("front", "rear")]
+    if "left" in points["inner_points"]:
+        pairs.append([points["inner_points"][side] for side in ("left", "right")])
+    for (left_x, left_y), (right_x, right_y) in pairs:
         assert left_x == pytest.approx(right_x, abs=tolerance)
         assert left_y == pytest.approx(1 - right_y, abs=tolerance)
     assert raw["cards"] == [c for c in sources["hull"][path.stem]["cards"] if c in raw["cards"]]
@@ -156,6 +160,30 @@ def test_hull_that_is_not_its_files_name_is_an_error(geometry_dir):
     (geometry_dir / "one.toml").rename(geometry_dir / "other.toml")
     with pytest.raises(ValueError, match="other.toml"):
         hull_index()
+
+
+def _with_inner_points(folder, names):
+    """A hull file, "one", whose inner points have these names."""
+    _hull_file(folder, "one", ["cr90-corvette-a"])
+    path = folder / "one.toml"
+    head, rest = path.read_text().split("[inner_points]")
+    points = "".join(f"{name} = [0.5, 0.{4 + i}]\n" for i, name in enumerate(names))
+    path.write_text(f"{head}[inner_points]\n{points}\n{rest[rest.index('[arc_points]'):]}")
+
+
+@pytest.mark.parametrize("names", [("front", "rear"), ("right", "left")])
+def test_inner_points_lie_along_or_across_the_ship(geometry_dir, names):
+    _with_inner_points(geometry_dir, names)
+    assert load_ship_geometry("cr90-corvette-a").inner_points == {names[0]: (0.5, 0.4), names[1]: (0.5, 0.5)}
+
+
+@pytest.mark.parametrize("names", [
+    ("front", "left"), ("front",), ("left",), ("front", "rear", "left"), ("front", "rear", "left", "right"),
+    ("top", "bottom"), ()])
+def test_other_inner_points_are_an_error(geometry_dir, names):
+    _with_inner_points(geometry_dir, names)
+    with pytest.raises(ValueError, match="one.toml.*inner_points"):
+        load_ship_geometry("cr90-corvette-a")
 
 
 def test_unlisted_card_raises_keyerror_naming_it(geometry_dir):

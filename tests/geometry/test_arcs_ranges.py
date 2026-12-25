@@ -6,11 +6,11 @@ from hypothesis import strategies as st
 from shapely.geometry import Polygon as SPolygon
 
 from armada.geometry.arcs import in_arc, part_in_arc
-from armada.geometry.primitives import Pose, polygon_distance
+from armada.geometry.primitives import Pose, point_in_polygon, polygon_distance
 from armada.geometry.ranges import attack_range, component_distance, distance_band, range_band
 from armada.geometry.shapes import ZONES, PlacedShip, PlacedSquadron
 
-from .conftest import STARTER_SHIPS
+from .conftest import LAYOUTS, STARTER_SHIPS
 
 
 def _front_left_line(ship):
@@ -31,6 +31,50 @@ def test_squadron_tangent_to_arc_line_is_in_arc(shapes, m):
         apart = PlacedSquadron.at((along[0] + out[0] * (r + 0.01), along[1] + out[1] * (r + 0.01)), m)
         assert in_arc(ship, "front", touching, m.epsilon_mm)
         assert not in_arc(ship, "front", apart, m.epsilon_mm)
+
+
+def _arcs_with(shape, point, eps):
+    """The zones whose arc has the point, which the arc region and the half-planes agree on."""
+    found = {z for z in ZONES if point_in_polygon(point, shape.arc_regions[z], eps)}
+    assert found == {z for z in ZONES if all(_keeps(hp, point) for hp in shape.arc_halfplanes[z])}
+    return found
+
+
+def _keeps(halfplane, point):
+    (ox, oy), (dx, dy) = halfplane
+    return dx * (point[1] - oy) - dy * (point[0] - ox) >= 0
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_arcs_of_every_layout(layouts, m, layout):
+    shape = layouts[layout]
+    far = m.ruler.long_mm
+    for zone, point in {"front": (far, 0.0), "rear": (-far, 0.0), "left": (0.0, far), "right": (0.0, -far)}.items():
+        assert _arcs_with(shape, point, m.epsilon_mm) == {zone}
+        ship, squadron = PlacedShip(shape, Pose(0.0, 0.0, 0.0)), PlacedSquadron.at(point, m)
+        assert [z for z in ZONES if in_arc(ship, z, squadron, m.epsilon_mm)] == [zone]
+
+
+def test_crosswise_arc_lines_start_at_their_sides_inner_point(layouts, m):
+    shape = layouts["crosswise"]
+    (ox, oy), (dx, dy) = shape.arc_halfplanes["left"][0]  # the front-left line, from the left inner point
+    assert oy > 0
+    sign = math.copysign(1.0, dx)  # forwards
+    length = math.hypot(dx, dy)
+    ux, uy = sign * dx / length, sign * dy / length
+    x, y = ox + ux, oy + uy  # on the line, one millimetre out
+    assert _arcs_with(shape, (x - 0.1 * uy, y + 0.1 * ux), m.epsilon_mm) == {"left"}
+    assert _arcs_with(shape, (x + 0.1 * uy, y - 0.1 * ux), m.epsilon_mm) == {"front"}
+
+
+@pytest.mark.parametrize("zone, behind", [("front", "rear"), ("rear", "front")])
+def test_the_crosswise_line_bounds_the_front_and_rear_arcs(layouts, m, zone, behind):
+    shape = layouts["crosswise"]
+    point = (-1.0 if zone == "front" else 1.0, 0.0)  # just behind the line between the inner points
+    lines = shape.arc_halfplanes[zone]
+    assert len(lines) == 3 and [_keeps(hp, point) for hp in lines] == [True, True, False]
+    assert _arcs_with(shape, point, m.epsilon_mm) == {behind}
+    assert len(shape.arc_halfplanes["left"]) == len(shape.arc_halfplanes["right"]) == 2
 
 
 def test_range_uses_only_the_in_arc_part(shapes, m):
@@ -112,8 +156,8 @@ def test_distance_band_edges_and_symmetry(m):
 
 @settings(max_examples=200, deadline=None)
 @given(
-    st.sampled_from(STARTER_SHIPS),
-    st.sampled_from(STARTER_SHIPS),
+    st.sampled_from([*STARTER_SHIPS, "crosswise"]),
+    st.sampled_from([*STARTER_SHIPS, "crosswise"]),
     st.floats(-300, 300),
     st.floats(-300, 300),
     st.floats(-math.pi, math.pi),
@@ -121,7 +165,8 @@ def test_distance_band_edges_and_symmetry(m):
     st.sampled_from(ZONES),
     st.sampled_from(ZONES),
 )
-def test_attack_range_matches_shapely(shapes, m, a_id, d_id, x, y, ha, hd, za, zd):
+def test_attack_range_matches_shapely(shapes, layouts, m, a_id, d_id, x, y, ha, hd, za, zd):
+    shapes = shapes | layouts
     attacker = PlacedShip(shapes[a_id], Pose(0.0, 0.0, ha))
     defender = PlacedShip(shapes[d_id], Pose(x, y, hd))
     assume(not SPolygon(attacker.base).intersects(SPolygon(defender.base)))

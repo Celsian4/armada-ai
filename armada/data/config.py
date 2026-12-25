@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import tomllib
 import warnings
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -143,6 +144,16 @@ class PlayArea:
         )
 
 
+# The two inner points lie along the ship's centre line or side by side, joined by a line. Each arc line starts at
+# the one its own name has a part of: "front_left" at "front" or at "left".
+INNER_POINT_LAYOUTS = ({"front", "rear"}, {"left", "right"})
+
+
+def inner_point_of(arc_point: str, inner_points: Collection[str]) -> str:
+    """The name of the inner point that the arc line to ``arc_point`` starts at."""
+    return next(part for part in arc_point.split("_") if part in inner_points)
+
+
 @dataclass(frozen=True)
 class ShipGeometry:
     """The geometry of the hull that lists a card."""
@@ -151,7 +162,7 @@ class ShipGeometry:
     hull: str  # the geometry file's name
     art: str  # the hull whose drawing it uses
     base_size: str
-    inner_points: dict[str, Fraction2]
+    inner_points: dict[str, Fraction2]  # named as in one of INNER_POINT_LAYOUTS
     arc_points: dict[str, Fraction2]
     targeting_points: dict[str, Fraction2]
 
@@ -220,13 +231,17 @@ def _pair(v) -> Fraction2:
 
 @lru_cache(maxsize=None)
 def hull_index() -> dict[str, str]:
-    """The hull that lists each card, by card id. Every listed card has a card file and is listed once."""
+    """The hull that lists each card, by card id. Every listed card has a card file and is listed once.
+    Every hull file is checked here, also one that lists no card."""
     cards = set(ship_ids())
     index: dict[str, str] = {}
     for path in sorted(SHIP_GEOMETRY_DIR.glob("*.toml")):
         raw = _read(path)
         if raw["hull"] != path.stem:
             raise ValueError(f"{path.name}: hull = {raw['hull']!r} is not the file's name")
+        if set(raw["inner_points"]) not in INNER_POINT_LAYOUTS:
+            layouts = " or ".join(" and ".join(sorted(layout)) for layout in INNER_POINT_LAYOUTS)
+            raise ValueError(f"{path.name}: inner_points has {sorted(raw['inner_points'])}, not {layouts}")
         for card_id in raw["cards"]:
             if card_id in index:
                 raise ValueError(f"ship card {card_id!r} is listed twice: in {index[card_id]}.toml and {path.name}")

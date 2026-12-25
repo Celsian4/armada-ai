@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal
 
-from armada.data.config import Measurements, ObstacleSpec, ShipGeometry
+from armada.data.config import Measurements, ObstacleSpec, ShipGeometry, inner_point_of
 
 from .primitives import (
     Point,
@@ -22,6 +22,13 @@ from .primitives import (
 )
 
 ZONES = ("front", "left", "right", "rear")
+# The arc lines on either side of each hull zone, counter-clockwise, by the arc point they run out to.
+ZONE_ARC_POINTS = {
+    "front": ("front_right", "front_left"),
+    "left": ("front_left", "rear_left"),
+    "rear": ("rear_left", "rear_right"),
+    "right": ("rear_right", "front_right"),
+}
 HalfPlane = tuple[Point, Point]  # (origin, direction): keep the left side
 
 
@@ -100,40 +107,21 @@ class ShipShape:
             return ((frac[0] - 0.5) * lt, (frac[1] - 0.5) * wt)
 
         token = _rect(lt, wt)
-        inner_f, inner_r = local(geom.inner_points["front"]), local(geom.inner_points["rear"])
-        fl, fr = local(geom.arc_points["front_left"]), local(geom.arc_points["front_right"])
-        rl, rr = local(geom.arc_points["rear_left"]), local(geom.arc_points["rear_right"])
+        outer = {name: local(p) for name, p in geom.arc_points.items()}
+        inner = {name: local(geom.inner_points[inner_point_of(name, geom.inner_points)]) for name in outer}
 
-        def walk(a: Point, b: Point) -> list[Point]:
-            return [a, *_corners_between(a, b, token), b]
-
-        zones = {
-            "front": ensure_ccw((inner_f, *walk(fr, fl))),
-            "left": ensure_ccw((inner_f, *walk(fl, rl), inner_r)),
-            "rear": ensure_ccw((inner_r, *walk(rl, rr))),
-            "right": ensure_ccw((inner_r, *walk(rr, fr), inner_f)),
-        }
-        zones = {z: tuple(dict.fromkeys(poly)) for z, poly in zones.items()}  # drop repeated points
-
-        centroids = {z: polygon_centroid(p) for z, p in zones.items()}
-        halfplanes: dict[str, tuple[HalfPlane, ...]] = {
-            "front": (
-                _halfplane_containing(inner_f, fl, centroids["front"]),
-                _halfplane_containing(inner_f, fr, centroids["front"]),
-            ),
-            "rear": (
-                _halfplane_containing(inner_r, rl, centroids["rear"]),
-                _halfplane_containing(inner_r, rr, centroids["rear"]),
-            ),
-        }
-        for z, (fp, rp) in (("left", (fl, rl)), ("right", (fr, rr))):
-            planes = [
-                _halfplane_containing(inner_f, fp, centroids[z]),
-                _halfplane_containing(inner_r, rp, centroids[z]),
-            ]
-            if inner_f != inner_r:
-                planes.append(_halfplane_containing(inner_r, inner_f, centroids[z]))
-            halfplanes[z] = tuple(planes)
+        zones: dict[str, Polygon] = {}
+        halfplanes: dict[str, tuple[HalfPlane, ...]] = {}
+        for zone, (start, end) in ZONE_ARC_POINTS.items():
+            a, b = outer[start], outer[end]
+            corners = ensure_ccw((inner[start], a, *_corners_between(a, b, token), b, inner[end]))
+            zones[zone] = tuple(dict.fromkeys(corners))  # drop repeated points
+            centroid = polygon_centroid(zones[zone])
+            first, second = sorted((start, end))  # front before rear, left before right
+            planes = [_halfplane_containing(inner[name], outer[name], centroid) for name in (first, second)]
+            if inner[first] != inner[second]:  # the line between the inner points is an edge of this zone
+                planes.append(_halfplane_containing(inner[second], inner[first], centroid))
+            halfplanes[zone] = tuple(planes)
 
         def loosen(hp: HalfPlane) -> HalfPlane:
             (ox, oy), (dx, dy) = hp

@@ -176,7 +176,6 @@ cards = [
     "mc30c-torpedo-frigate",
 ]
 
-# Not written: its inner points are side by side (see README.md).
 [hull.mc75]
 overlay = "arcs_v4_MC75Prof.png"
 base_image = "ship_MC75_Prof yesFade.png"
@@ -223,7 +222,6 @@ cards = [
     "pelta-class-transport-frigate",
 ]
 
-# Not written: its inner points are side by side (see README.md).
 [hull.starhawk]
 overlay = "arcs_v4_starhawk.png"
 base_image = "ship_starhawk yesFade.png"
@@ -261,7 +259,6 @@ cards = [
     "consular-class-charger-c70",
 ]
 
-# Not written: its inner points are side by side (see README.md).
 [hull.munificent]
 overlay = "arcs_v5_munificent.png"
 base_image = "ship_munificent yesFade.png"
