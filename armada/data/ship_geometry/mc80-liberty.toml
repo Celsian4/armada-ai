@@ -1,0 +1,30 @@
+# Ship token geometry, one file per hull; a new card of the hull is one more name in ``cards``.
+# Points are fractions of the printed token:
+#   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
+# Arc lines run from an inner point (front or rear) out to a point on the token edge.
+# Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
+# ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
+hull = "mc80-liberty"
+cards = [
+    "mc80-battle-cruiser",
+    "mc80-star-cruiser",
+]
+source = "vassal-4.16.1"
+base_size = "large"
+confirmed = false
+
+[inner_points]
+front = [0.371, 0.5]
+rear = [0.335, 0.5]
+
+[arc_points]
+front_left = [0.694, 1.0]
+front_right = [0.694, 0.0]
+rear_left = [0.03, 1.0]
+rear_right = [0.029, 0.0]
+
+[targeting_points]
+front = [0.929, 0.5]
+left = [0.362, 0.873]
+right = [0.362, 0.138]
+rear = [0.075, 0.5]

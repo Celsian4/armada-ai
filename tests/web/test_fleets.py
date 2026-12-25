@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from armada.data.cards import BATTERY_COLORS, load_ship_card
+from armada.data.cards import BATTERY_COLORS, load_ship_card, ship_ids
 from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
 from armada.scenarios.scenario import load_scenario
 from armada.web.config import load_web_config
@@ -139,8 +139,8 @@ def test_unknown_card_refused(rules, cfg):
     problems = check_fleet([VICTORY, "no-such-card"], card.faction, max(cfg.points_presets), rules)
     assert len(problems) == 1 and "no-such-card" in problems[0]
     # A real card the engine cannot put on the table yet is refused the same way.
-    unplaceable = "imperial-i-class-star-destroyer"
-    assert load_ship_card(unplaceable).faction == card.faction
+    unplaceable = next(i for i in ship_ids()
+                       if i not in playable_ship_ids() and load_ship_card(i).faction == card.faction)
     assert check_fleet([unplaceable], card.faction, max(cfg.points_presets), rules)
 
 

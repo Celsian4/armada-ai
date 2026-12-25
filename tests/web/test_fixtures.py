@@ -51,7 +51,7 @@ from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDA
 from armada.rules.windows import DONE, USE_EFFECT
 from armada.web.app import make_app
 from armada.web.config import WebConfig, load_web_config
-from armada.web.fleets import auto_fleet, catalog, fleet_rules
+from armada.web.fleets import catalog, fleet_rules
 from armada.web.hub import Hub
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
 from armada.web.store import RECORD_FILE, Store
@@ -62,6 +62,8 @@ TYPES_FILE = FIXTURES_DIR.parent / "types.ts"
 WRITE_ENV = "ARMADA_WRITE_FIXTURES"  # set (to anything) to write the files instead of checking them
 SEED = 20261220  # of the hub (passcodes, game seeds) and of the answers the people give
 BOT = "random"
+# By seat, in place of an automatic fleet: the front end's tests name these ships, so more cards must not change them.
+FLEETS = (("victory-ii-class-star-destroyer",) * 2, ("nebulon-b-escort-frigate",) * 3)
 PLAYERS = (HOST_SEAT, GUEST_SEAT)
 NAMES = ("Ada", "Grace")
 LINE_CHARS = 110  # a list or object that fits in this many characters is written on one line
@@ -307,9 +309,7 @@ def _settings(cfg: WebConfig) -> dict[str, Any]:
 
 
 def _fleet(cfg: WebConfig, seat: int) -> dict[str, Any]:
-    rules = fleet_rules(cfg.default_ruleset)
-    faction = rules.factions[seat]
-    return {"type": "fleet", "faction": faction, "cards": list(auto_fleet(faction, cfg.points_presets[0], rules))}
+    return {"type": "fleet", "faction": fleet_rules(cfg.default_ruleset).factions[seat], "cards": list(FLEETS[seat])}
 
 
 def _pending(message: dict[str, Any]) -> dict[str, Any] | None:
@@ -473,27 +473,34 @@ async def _two_people_ready(play: Play) -> tuple[str, list[str], list[Browser]]:
     return passcode, held, browsers
 
 
+FACE_UP_GAMES = 8  # games played, at most, until a damage card is dealt face up
+
+
 async def _face_up_card(play: Play) -> None:
-    """A second game, played until a ship has a face-up damage card. The players answer at random, except that
+    """More games, played until a ship has a face-up damage card. The players answer at random, except that
     an attacker always takes the standard critical effect (the first damage card face up)."""
     hub = play.hub
-    passcode, held, browsers = await _two_people_ready(play)
-    while (room := hub.room(passcode)) is None:
-        await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
     pick = random.Random(SEED)
-    while not any(ship["faceup"] for ship in _ships(browsers[HOST_SEAT].last("game"))):
-        assert not room.over, "the game ended before any damage card was dealt face up"
-        decision, player = room.game.current(), room.waiting_on
-        standard = [index for index, option in enumerate(decision.options) if option.payload == STANDARD]
-        option = standard[0] if standard else pick.randrange(len(decision.options))
-        await hub.handle(passcode, held[player], {"type": "answer", "option": option, "answered": room.answered})
-    play.made["game-faceup"] = browsers[HOST_SEAT].last("game")
+    for _ in range(FACE_UP_GAMES):
+        passcode, held, browsers = await _two_people_ready(play)
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while not room.over:
+            if any(ship["faceup"] for ship in _ships(browsers[HOST_SEAT].last("game"))):
+                play.made["game-faceup"] = browsers[HOST_SEAT].last("game")
+                return
+            decision, player = room.game.current(), room.waiting_on
+            standard = [index for index, option in enumerate(decision.options) if option.payload == STANDARD]
+            option = standard[0] if standard else pick.randrange(len(decision.options))
+            await hub.handle(passcode, held[player], {"type": "answer", "option": option, "answered": room.answered})
+    raise AssertionError("no game dealt a damage card face up")
 
 
 ATTACK_EXAMPLES = ("game-attack", "game-defense-token", "game-attack-damage")
 # Decisions of the same games, each the view of the player deciding, by the decision's kind.
 OWN_DECISIONS = {"attack_target": "game-attack-target", "defending_zone": "game-defending-zone",
                  "change_speed": "game-speed", "add_yaw": "game-yaw"}
+ATTACK_SEED = SEED + 103  # of the answers in those games: the front end's tests rely on how the attacks go
 ATTACK_GAMES = 8  # games played, at most, until every example of an attack has come up
 
 
@@ -517,7 +524,7 @@ async def _attacks(play: Play) -> None:
     one; and the damage totaled with a critical effect chosen (the defender says how much to redirect). The
     decisions of ``OWN_DECISIONS`` are kept on the way, when they come up first."""
     hub, made = play.hub, play.made
-    pick = random.Random(SEED)
+    pick = random.Random(ATTACK_SEED)
     wanted = (*ATTACK_EXAMPLES, *OWN_DECISIONS.values())
     for _ in range(ATTACK_GAMES):
         passcode, held, browsers = await _two_people_ready(play)

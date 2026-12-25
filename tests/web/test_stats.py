@@ -20,6 +20,7 @@ from armada.engine.game import Game
 from armada.engine.records import GameRecord
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
+from armada.geometry.overlap import inside_play_area
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, ROLL
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
@@ -34,17 +35,17 @@ BOT = "random"
 COMPILED = load_ruleset(RS)
 SCENARIO = load_scenario("core_learn")
 TEXT = scenario_to_toml(SCENARIO)
-SEEDS = range(5)  # whole random games the properties are checked over
+SEEDS = range(1, 6)  # whole random games the properties are checked over
 DAMAGE_ICONS = ("hit", "crit")  # the icons the attack flow totals as damage
 BRACE = "brace"
-# Pinned seeds, found by search over SEEDS; each test asserts the game still has what it was picked for.
-LOSS_SEED = 2  # a player loses two ships, in different rounds
-BOTH_LOSE_SEED = 4  # each player loses a ship
+# Pinned seeds, found by search; each test asserts the game still has what it was picked for.
+LOSS_SEED = 7  # a player loses two ships, in different rounds
+BOTH_LOSE_SEED = 10  # each player loses a ship
 BRACE_SEED = 4  # has an attack in which the defender spends a brace and no other token, on 2 or more damage
 ONE_RED_SEED = 4  # has an attack whose roll is one red die
 ROUND_END_SEED = 5  # a ship is destroyed by the last maneuver of a round, which ends before the next question
 OBSTACLE_SEED = 0  # ships take damage outside attacks (obstacles)
-LAST_SPEND_SEED = 39  # has an attack whose last answer is the defender's only spend, a brace, on 2 or more damage
+LAST_SPEND_SEED = 41  # has an attack whose last answer is the defender's only spend, a brace, on 2 or more damage
 
 
 @lru_cache(maxsize=None)
@@ -317,9 +318,11 @@ def test_damage_sums_match_hull_and_shields_lost(seed):
         by_attacks = sum(u["damage"] for u in s["damage_by_unit"] if u["player"] != receiver)
         assert by_attacks + s["other_damage"][receiver] == lost[receiver] + dealt[receiver]
     cards = Counter(e.data[0] for e in game.state.events if e.kind == DAMAGE_CARD_DEALT)
-    for ship in game.state.ships:  # a destroyed ship was dealt its hull in cards, and a ship afloat still holds
-        if ship.destroyed:         # no more cards than it was dealt
-            assert cards[ship.uid] >= game.ctx.cards[ship.card_id].hull
+    for ship in game.state.ships:  # a destroyed ship was dealt its hull in cards or left the table, and a ship
+        if ship.destroyed:         # afloat still holds no more cards than it was dealt
+            assert (cards[ship.uid] >= game.ctx.cards[ship.card_id].hull
+                    or not inside_play_area(ship.placed(game.ctx.shapes), game.ctx.play_area,
+                                            game.ctx.measurements.epsilon_mm))
         else:
             assert len(ship.faceup) + len(ship.facedown) <= cards[ship.uid]
     assert all(u["damage"] >= 0 for u in s["damage_by_unit"]) and min(s["other_damage"]) >= 0

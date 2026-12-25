@@ -1,8 +1,10 @@
+import tomllib
 import warnings
 
 import pytest
 
 from armada.data import config
+from armada.data.cards import load_ship_card
 from armada.data.config import (
     PlayArea,
     UnconfirmedMeasurementWarning,
@@ -12,6 +14,8 @@ from armada.data.config import (
     load_ship_geometry,
     playable_ship_ids,
 )
+from armada.geometry.primitives import point_in_polygon, polygon_area
+from armada.geometry.shapes import ZONES, ShipShape
 
 STARTER_SHIPS = ["victory-ii-class-star-destroyer", "cr90-corvette-a", "nebulon-b-escort-frigate"]
 
@@ -65,6 +69,31 @@ def test_ship_geometry_zones(ship_id):
     pts = [*g.inner_points.values(), *g.targeting_points.values(), *g.arc_points.values()]
     for fx, fy in pts:
         assert 0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0
+
+
+GEOMETRY_FILES = sorted(config.SHIP_GEOMETRY_DIR.glob("*.toml"))
+TOOL_SOURCES = config.DATA_DIR.parents[1] / "tools" / "ship_geometry_sources.toml"
+
+
+@pytest.mark.parametrize("path", GEOMETRY_FILES, ids=lambda p: p.stem)
+def test_every_hull_file_is_sound(path):
+    """Read as a file, not through a card: some hulls have no card yet."""
+    raw = tomllib.loads(path.read_text())
+    sources = tomllib.loads(TOOL_SOURCES.read_text())
+    m = load_measurements()
+    points = {t: {k: tuple(v) for k, v in raw[t].items()} for t in ("inner_points", "arc_points", "targeting_points")}
+    shape = ShipShape.build(config.ShipGeometry(path.stem, path.stem, path.stem, raw["base_size"], **points), m)
+    for zone in ZONES:
+        assert polygon_area(shape.zones[zone]) > 0, zone
+        assert point_in_polygon(shape.targeting[zone], shape.zones[zone], m.epsilon_mm), zone
+    tolerance = sources["settings"]["mirror_tolerance"]
+    for end in ("front", "rear"):
+        (left_x, left_y), (right_x, right_y) = (points["arc_points"][f"{end}_{side}"] for side in ("left", "right"))
+        assert left_x == pytest.approx(right_x, abs=tolerance)
+        assert left_y == pytest.approx(1 - right_y, abs=tolerance)
+    assert raw["cards"] == [c for c in sources["hull"][path.stem]["cards"] if c in raw["cards"]]
+    for card_id in raw["cards"]:
+        assert load_ship_card(card_id).size == raw["base_size"], card_id
 
 
 def test_geometry_found_by_card():

@@ -428,7 +428,7 @@ def test_attack_zone_picks_most_dice(game_at):
 
 
 def test_attack_target_fewest_hull_then_lowest_uid(game_at):
-    g, d = game_at("attack_target", seed=0)
+    g, d = game_at("attack_target", seed=1)
     uids = [o.payload[1] for o in d.options]
     left = {u: g.ctx.cards[ship_by(g, u).card_id].hull - len(ship_by(g, u).faceup) - len(ship_by(g, u).facedown)
             for u in uids}

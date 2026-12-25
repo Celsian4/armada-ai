@@ -14,7 +14,7 @@ from armada.view.log import ENTRY_FIELDS, PublicLog, changes
 
 RS = "amg-1.6.0"
 SCEN = "core_learn"
-SEEDS = (1, 2, 3)
+SEEDS = (2, 4, 5)  # games that between them have every kind of line and a ship destroyed by an attack
 PLAYERS = (0, 1)
 
 
