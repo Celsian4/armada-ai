@@ -382,6 +382,19 @@ def test_get_prints_one_value_and_lists_line_by_line(tmp_path, site):
     assert _run("--site", path, "get", "rules_paths").stdout.split() == site["rules_paths"]
 
 
+@pytest.mark.parametrize(("line", "said"), [("", "false"), ("compile_geometry = false\n", "false"),
+                                             ("compile_geometry = true\n", "true")])
+def test_get_says_whether_to_compile_the_geometry(tmp_path, line, said):
+    """Off unless the site file switches it on, so an existing server's deploys do not change."""
+    assert render.lookup(render.load_site(_site_file(tmp_path, OWN_VALUES + line)), "compile_geometry") == [said]
+
+
+@pytest.mark.parametrize("value", ['"yes"', '"true"', "1", "[true]"])
+def test_compile_geometry_takes_only_true_or_false(tmp_path, value):
+    with pytest.raises(ValueError, match="compile_geometry must be true or false"):
+        render.load_site(_site_file(tmp_path, OWN_VALUES + f"compile_geometry = {value}\n"))
+
+
 def test_get_of_an_unknown_key_fails_loudly(tmp_path):
     done = _run("--site", str(_site_file(tmp_path)), "get", "prot")
     assert done.returncode != 0 and "prot" in done.stderr and done.stdout == ""

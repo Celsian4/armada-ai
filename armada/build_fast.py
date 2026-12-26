@@ -163,13 +163,18 @@ def _refusal(perf: Performance) -> str | None:
     return None
 
 
+def source_paths(perf: Performance) -> list[str]:
+    """The files the build compiles; mypyc also type-checks everything they import."""
+    return [str(GEOMETRY_DIR / f"{m}.py") for m in perf.modules]
+
+
 def _compile(perf: Performance, work: Path) -> Path:
     """Compile into ``work`` and return a directory holding just the built extension files."""
     from mypyc.build import mypycify
     from setuptools import Distribution
     from setuptools.command.build_ext import build_ext
 
-    sources = [str(GEOMETRY_DIR / f"{m}.py") for m in perf.modules]
+    sources = source_paths(perf)
     cwd = Path.cwd()
     os.chdir(work)  # mypy's cache and mypyc's generated C land in the temp dir, not the repo
     try:

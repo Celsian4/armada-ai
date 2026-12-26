@@ -34,6 +34,7 @@ X, Y = 300.0, 200.0  # the moving ship's start (player 0, uid 0, facing +y)
 FAR = Pose(800.0, 800.0, DOWN)  # somewhere out of the way for a ship that must exist
 NONE, DONE = ("none",), ("done",)
 SIDES = ("left", "right")
+MID_GAME_ANSWERS = 60  # answers that take a core_learn game to its middle (a whole game is about 115 decisions)
 QUIET = "concentrate_fire"  # a dial that never asks during a maneuver with no attack
 
 
@@ -580,3 +581,30 @@ def test_core_learn_plays_to_the_end():
                 g.apply(pick.choice(p.options).payload)
         assert g.state.phase == OVER and g.state.round <= g.ctx.ruleset.rules.rounds
         result(g.state, g.ctx)
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_move_end_matches_move_run(seed):
+    """For every course of every ship of a mid-game position, ``move_end`` names the pose Move leaves the ship at and
+    the ships its ShipOverlap carries, and changes nothing."""
+    g = new_game(BASE, load_scenario("core_learn"), seed=seed)
+    pick = random.Random(seed)
+    for _ in range(MID_GAME_ANSWERS):
+        if isinstance(p := g.current(), Chance):
+            g.resolve_chance()
+        else:
+            g.apply(pick.choice(p.options).payload)
+    assert g.current() is not None  # the game is still running
+    before = g.state.clone()
+    ends = []
+    for ship in g.state.ships:
+        for _, clicks, side in maneuver.course_options(g.state, g.ctx, ship, None):
+            pose, overlapped = maneuver.move_end(g.state, g.ctx, ship, clicks, side)
+            c = g.clone()
+            c.state.stack.clear()
+            assert maneuver.Move(ship.uid, clicks, side).run(c.state, c.ctx) is None
+            assert pose == _find(c.state, ship.uid).pose
+            assert c.state.stack == ([maneuver.ShipOverlap(ship.uid, overlapped)] if overlapped else [])
+            ends.append(overlapped)
+    assert any(ends) and not all(ends)  # courses that overlap a ship and courses that do not are both checked
+    assert (g.state.ships, g.state.stack, g.state.history) == (before.ships, before.stack, before.history)

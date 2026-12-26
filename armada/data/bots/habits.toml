@@ -37,3 +37,16 @@ projector_tie_zone_order = ["rear", "left", "right", "front"]
 # Crew Panic: suffer one damage (it lands on a shield) while some zone holds at least this many shields, otherwise
 # discard the dial about to be revealed rather than strip the last shields: 2 keeps a zone from being emptied.
 crew_panic_discard_when_shields_below = 2
+
+[table_safety]  # removes the options that doom a ship to leave the table (armada/bots/table_safety.py)
+enabled = true                    # false: bots choose from every option, as before the check
+node_budget = 11000               # ship positions the check may look at in one decision, over all its options and the fleet
+                                  # mates it looks at. The bound protects the website's response time: when it runs out,
+                                  # what is not graded yet counts as unknown, better than doomed and worse than any way
+                                  # found. About twice the most a decision needed: 5540 in core games, 4634 on the mixed
+                                  # test set, 2525 in 900 habit games (2026-12-26; the longest check on the mixed set
+                                  # took 0.5 s with 4 games at once). Made to use it all, 68 decisions took 0.2 to 6.7 s
+fragile_courses = 4               # a ship does not end its move where it takes every way out of a fleet mate still to
+                                  # move, if that mate has at most this many safe courses left (0: not looked at). 4 is
+                                  # the most ways out seen on a mate that really was lost by it, in 1170 habit games of
+                                  # the mixed test set (2026-12-26); with more, a mate stopped short stayed on the table

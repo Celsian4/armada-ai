@@ -52,6 +52,8 @@ rules_paths = ["armada/rules", "armada/rulesets", "armada/engine", "armada/data"
 
 # How a version is built and checked before it goes live.
 python_extras = "web,test"          # the optional parts of the Python project a deploy installs (pyproject.toml)
+compile_geometry = false           # true: a deploy also compiles the game's geometry (faster bots); needs a C
+                                    #   compiler on the server (see README.md). If that fails, the site runs without it
 test_paths = ["tests/web"]          # the tests every deploy runs before switching; a failure stops the deploy
 python_min = "3.12"                 # the oldest Python the project runs on (Ubuntu 24.04 and Debian 13 have it)
 node_min = "22.12"                  # the oldest Node.js that builds the pages (the "engines" of the build tools)

@@ -92,6 +92,18 @@ def test_flotilla_flag_read(own_dir):
     assert load_ship_card("cr90-corvette-a").flotilla is True
 
 
+@pytest.mark.parametrize("field", ["attack", "squadron-attack"])
+def test_armament_of_the_wrong_length_is_an_error(own_dir, field):
+    source = _vendored_file("cr90-corvette-a")
+    raw = json.loads(source.read_text())
+    card = raw[0] if isinstance(raw, list) else raw
+    counts = card[field]["front"] if field == "attack" else card[field]
+    counts.append(1)
+    (own_dir / source.name).write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="3 dice counts"):
+        load_ship_card("cr90-corvette-a")
+
+
 def test_ship_ids_is_the_union_sorted(own_dir):
     source = _vendored_file("cr90-corvette-a")
     (own_dir / "faction").mkdir()

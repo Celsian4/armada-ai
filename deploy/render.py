@@ -210,6 +210,8 @@ def lookup(site: dict[str, Any], key: str) -> list[str]:
     """The value of ``key`` for a shell script, as lines: a list's entries, or the one value."""
     if isinstance(site.get(key), list):
         return [str(entry) for entry in site[key]]
+    if type(site.get(key)) is bool:  # a switch, written as TOML writes it; not a template placeholder
+        return ["true" if site[key] else "false"]
     known = values(site)
     if key not in known:
         raise ValueError(f"there is no setting called {key!r}")

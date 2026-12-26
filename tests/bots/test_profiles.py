@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from armada.bots.profiles import BOTS_DIR, load_habits, load_profile
+from armada.bots.profiles import BOTS_DIR, EXPANSIONS, load_habits, load_profile
 from armada.rules.compiler import load_ruleset
 
 
@@ -64,6 +64,19 @@ def test_out_of_range_values_rejected(tmp_path, old, new, key):
 def test_time_cap_optional_and_read(tmp_path):
     bad = _copy_profile(tmp_path, lambda t: t.replace("[search.weights]", "time_cap_s = 2.5\n\n[search.weights]"))
     assert load_profile(bad).search.time_cap_s == 2.5
+
+
+def test_expansion_optional_and_checked(tmp_path):
+    def with_line(line):
+        return _copy_profile(tmp_path, lambda t: re.sub(r"^expansion = .*\n(\s+#.*\n)*", line, t, flags=re.M))
+
+    assert load_profile("beginner").search.expansion in EXPANSIONS
+    assert load_profile(with_line("")).search.expansion == "listed"
+    for name in EXPANSIONS:
+        assert load_profile(with_line(f'expansion = "{name}"\n')).search.expansion == name
+    for wrong in ('"habit_first"', "3"):
+        with pytest.raises(ValueError, match="search.*expansion"):
+            load_profile(with_line(f"expansion = {wrong}\n"))
 
 
 def test_token_order_names_ruleset_tokens():
@@ -125,3 +138,39 @@ def test_aggression_out_of_range_rejected(tmp_path, key, value):
 def test_extreme_aggression_allowed(tmp_path, value):
     bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.M))
     assert load_profile(bad).search.aggression == value
+
+
+def test_table_safety_settings_are_read(tmp_path):
+    habits = load_habits()
+    assert habits.table_safety_enabled is True and habits.table_safety_node_budget >= 1
+    assert habits.table_safety_fragile_courses >= 1
+    path = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    path.write_text(re.sub(r"^enabled = true", "enabled = false", good, flags=re.M))
+    assert load_habits(path).table_safety_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("line", "new", "key"),
+    [
+        ("enabled", "", "table_safety.*enabled"),
+        ("node_budget", "", "table_safety.*node_budget"),
+        ("enabled", "enabled = 1", "table_safety.*enabled"),
+        ("node_budget", "node_budget = 0", "table_safety.*node_budget"),
+        ("node_budget", "node_budget = 2.5", "table_safety.*node_budget"),
+        ("node_budget", "node_budget = 5\nnode_bugdet = 5", "table_safety.*node_bugdet"),
+        ("fragile_courses", "", "table_safety.*fragile_courses"),
+        ("fragile_courses", "fragile_courses = -1", "table_safety.*fragile_courses"),
+        ("fragile_courses", "fragile_courses = 2.5", "table_safety.*fragile_courses"),
+        (r"\[table_safety\]", "table_safety = 3", "table_safety"),
+        (r"\[table_safety\]", "", "table_safety|enabled"),
+    ],
+)
+def test_bad_table_safety_settings_rejected(tmp_path, line, new, key):
+    path = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad = re.sub(rf"^{line}.*$", new, good, flags=re.M)
+    assert bad != good
+    path.write_text(bad)
+    with pytest.raises(ValueError, match=key):
+        load_habits(path)

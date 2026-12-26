@@ -16,10 +16,13 @@ from armada.data.config import DATA_DIR
 
 BOTS_DIR = DATA_DIR / "bots"
 CUTOFFS = ("round_end", "game_end")
+LISTED, POLICY_FIRST = EXPANSIONS = ("listed", "policy_first")
 
 
 DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
 DAMAGE_CARD_KEYS = {"injured_crew_token_order", "projector_tie_zone_order", "crew_panic_discard_when_shields_below"}
+TABLE_SAFETY = "table_safety"  # the habits.toml table of the table safety check
+TABLE_SAFETY_KEYS = {"enabled", "node_budget", "fragile_courses"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,9 @@ class HabitConfig:
     injured_crew_token_order: tuple[str, ...]  # Injured Crew: defense token types to discard first, in order
     projector_tie_zone_order: tuple[str, ...]  # Projector Misaligned: which of tied zones loses its shields first
     crew_panic_discard_when_shields_below: int  # Crew Panic: discard the dial once no zone holds this many shields
+    table_safety_enabled: bool  # remove options that doom a ship to leave the table (armada/bots/table_safety.py)
+    table_safety_node_budget: int  # positions the check looks at in one decision before it gives up
+    table_safety_fragile_courses: int  # do not block a fleet mate that has at most this many courses left (0: never)
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,11 @@ class SearchConfig:
     habit_only: tuple[str, ...]
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
+    # Which of a node's untried options comes next: the first the engine lists, or the playout policy's choice. The
+    # policy is asked on each visit that expands a node with several untried options (each visit is another
+    # determinization); if its choice there was already tried, one of the untried ones is drawn at random. With
+    # "policy_first" the seat also breaks ties among the most visited by the mean reward.
+    expansion: str = LISTED
 
     def __hash__(self) -> int:  # the weights mapping is not hashable
         return hash((self.iterations, self.playout_policy, self.evaluator, self.cutoff))
@@ -121,7 +132,8 @@ def load_habits(path: Path | None = None) -> HabitConfig:
 def build_habits(raw: dict, path: Path) -> HabitConfig:
     """Validate a raw habits table (``path`` only names it in errors) and build the config."""
     cards = DAMAGE_CARD_KEYS
-    fields = {f for f in HabitConfig.__dataclass_fields__} - cards | {DAMAGE_CARDS}
+    safety = {f"{TABLE_SAFETY}_{k}" for k in TABLE_SAFETY_KEYS}
+    fields = {f for f in HabitConfig.__dataclass_fields__} - cards - safety | {DAMAGE_CARDS, TABLE_SAFETY}
     _check_keys(raw, path, "", fields)
     if not isinstance(raw[DAMAGE_CARDS], dict):
         raise ValueError(f"{path}: key {DAMAGE_CARDS!r} must be a table")
@@ -131,6 +143,16 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     _typed(raw[DAMAGE_CARDS], path, "crew_panic_discard_when_shields_below", int, f"{DAMAGE_CARDS}.")
     if raw[DAMAGE_CARDS]["crew_panic_discard_when_shields_below"] < 1:
         raise ValueError(f"{path}: key '{DAMAGE_CARDS}.crew_panic_discard_when_shields_below' must be >= 1")
+    if not isinstance(raw[TABLE_SAFETY], dict):
+        raise ValueError(f"{path}: key {TABLE_SAFETY!r} must be a table")
+    _check_keys(raw[TABLE_SAFETY], path, f"{TABLE_SAFETY}.", TABLE_SAFETY_KEYS)
+    _typed(raw[TABLE_SAFETY], path, "enabled", bool, f"{TABLE_SAFETY}.")
+    _typed(raw[TABLE_SAFETY], path, "node_budget", int, f"{TABLE_SAFETY}.")
+    if raw[TABLE_SAFETY]["node_budget"] < 1:
+        raise ValueError(f"{path}: key '{TABLE_SAFETY}.node_budget' must be >= 1")
+    _typed(raw[TABLE_SAFETY], path, "fragile_courses", int, f"{TABLE_SAFETY}.")
+    if raw[TABLE_SAFETY]["fragile_courses"] < 0:
+        raise ValueError(f"{path}: key '{TABLE_SAFETY}.fragile_courses' must be >= 0")
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
@@ -168,13 +190,16 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         injured_crew_token_order=_strings(raw[DAMAGE_CARDS], path, "injured_crew_token_order", f"{DAMAGE_CARDS}."),
         projector_tie_zone_order=_strings(raw[DAMAGE_CARDS], path, "projector_tie_zone_order", f"{DAMAGE_CARDS}."),
         crew_panic_discard_when_shields_below=raw[DAMAGE_CARDS]["crew_panic_discard_when_shields_below"],
+        table_safety_enabled=raw[TABLE_SAFETY]["enabled"],
+        table_safety_node_budget=raw[TABLE_SAFETY]["node_budget"],
+        table_safety_fragile_courses=raw[TABLE_SAFETY]["fragile_courses"],
     )
 
 
 def build_search(raw: dict, path: Path) -> SearchConfig:
     """Validate a raw ``[search]`` table (``path`` only names it in errors) and build the config."""
-    fields = set(SearchConfig.__dataclass_fields__)
-    _check_keys(raw, path, "search.", fields - {"time_cap_s"}, frozenset({"time_cap_s"}))
+    fields, optional = set(SearchConfig.__dataclass_fields__), frozenset({"time_cap_s", "expansion"})
+    _check_keys(raw, path, "search.", fields - optional, optional)
     _typed(raw, path, "iterations", int, "search.")
     for key in ("exploration", "temperature", "reward_scale", "aggression", "opponent_aggression"):
         _typed(raw, path, key, float, "search.")
@@ -191,6 +216,9 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         raise ValueError(f"{path}: key 'search.reward_scale' must be > 0")
     if raw["cutoff"] not in CUTOFFS:
         raise ValueError(f"{path}: key 'search.cutoff' must be one of {CUTOFFS}, got {raw['cutoff']!r}")
+    expansion = _typed(raw, path, "expansion", str, "search.") if "expansion" in raw else LISTED
+    if expansion not in EXPANSIONS:
+        raise ValueError(f"{path}: key 'search.expansion' must be one of {EXPANSIONS}, got {expansion!r}")
     time_cap = _typed(raw, path, "time_cap_s", float, "search.") if "time_cap_s" in raw else None
     if time_cap is not None and time_cap <= 0:
         raise ValueError(f"{path}: key 'search.time_cap_s' must be > 0")
@@ -213,6 +241,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         habit_only=_strings(raw, path, "habit_only", "search."),
         time_cap_s=time_cap,
         weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
+        expansion=expansion,
     )
 
 

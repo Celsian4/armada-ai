@@ -37,6 +37,14 @@ class ShipCard:
         return hash(self.ship_id)
 
 
+def _triple(counts: list[str | int]) -> tuple[int, int, int]:
+    """One armament's dice counts, in BATTERY_COLORS order."""
+    if len(counts) != len(BATTERY_COLORS):
+        raise ValueError(f"an armament needs {len(BATTERY_COLORS)} dice counts, got {counts!r}")
+    red, blue, black = (int(x) for x in counts)
+    return red, blue, black
+
+
 def _folder_index(folder: Path) -> dict[str, Path]:
     index: dict[str, Path] = {}
     for path in sorted(folder.rglob("*.json")):
@@ -74,8 +82,8 @@ def load_ship_card(ship_id: str) -> ShipCard:
         squadron=int(card["squadron"]),
         engineering=int(card["engineering"]),
         shields={z: int(card["shield"][z]) for z in ZONES},
-        battery={z: tuple(int(x) for x in card["attack"][z]) for z in ZONES},
-        anti_squadron=tuple(int(x) for x in card["squadron-attack"]),
+        battery={z: _triple(card["attack"][z]) for z in ZONES},
+        anti_squadron=_triple(card["squadron-attack"]),
         speed_chart={
             int(speed): tuple(_YAW_SYMBOLS[s] for s in joints) for speed, joints in card["speed-chart"].items()
         },

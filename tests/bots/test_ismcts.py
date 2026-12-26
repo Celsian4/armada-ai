@@ -7,13 +7,15 @@ import random
 
 import pytest
 
-from armada.bots.ismcts import HIDDEN, _search_trees, pick, search
+from armada.bots import ismcts
+from armada.bots.ismcts import HIDDEN, _search_trees, pick, search, search_stats
 from armada.bots.profiles import load_profile
 from armada.bots.styles import styled_profile
 from tests.bots.toy_games import (
     CoinGame,
     HiddenGuessGame,
     ImmediateEndGame,
+    ManyOptionsGame,
     RoundsGame,
     ShrinkingOptionsGame,
     SwitchGame,
@@ -165,11 +167,12 @@ def test_evaluator_reward_signs():
 def test_zero_aggression_matches_old_rewards():
     # Visits recorded from the search before per-player rewards (zero-sum, the opponent's tree negated): with
     # aggression (0, 0) both trees must get exactly the old rewards, so the same seed gives the same visits.
-    trap = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET), random.Random(0), random_option, zero_eval,
-                  (0.0, 0.0))
+    trap = search(lambda r: TrapGame(UNIT), 0, cfg(iterations=BUDGET, expansion="listed"), random.Random(0),
+                  random_option, zero_eval, (0.0, 0.0))
     assert trap == {"a": 5, "b": 395}
-    coin = search(lambda r: CoinGame(r.getrandbits(32), p_heads=0.5, unit=UNIT), 0, cfg(iterations=BUDGET),
-                  random.Random(0), random_option, zero_eval)  # aggression defaults to (0, 0)
+    coin = search(lambda r: CoinGame(r.getrandbits(32), p_heads=0.5, unit=UNIT), 0,
+                  cfg(iterations=BUDGET, expansion="listed"), random.Random(0), random_option,
+                  zero_eval)  # aggression defaults to (0, 0)
     assert coin == {"bet": 112, "safe": 288}
 
 
@@ -245,3 +248,129 @@ def test_pick_samples_proportionally():
 
 def test_pick_low_temperature_does_not_overflow():
     assert pick({"a": BUDGET, "b": BUDGET - 1}, 1e-3, random.Random(0)) in ("a", "b")
+
+
+# ---- the order in which options are first tried ----
+
+OPTIONS = 50
+FEW = 10  # iterations: far fewer than the options
+
+
+def many(best=None):
+    return lambda r: ManyOptionsGame(OPTIONS, best, UNIT)
+
+
+def naming(k):
+    """A playout policy that always names option ``k``."""
+    return lambda g, d, rng: k
+
+
+def few_stats(expansion, playout, best=None, seed=0):
+    stats = search_stats(many(best), 0, cfg(iterations=FEW, expansion=expansion), random.Random(seed), playout,
+                         zero_eval)
+    visits, means = {k: n for k, (n, _) in stats.items()}, {k: m for k, (_, m) in stats.items()}
+    return stats, pick(visits, 0, random.Random(0), means)
+
+
+def test_policy_first_tries_the_policys_option_first_and_keeps_it_on_a_tie():
+    k = OPTIONS - 1
+    stats, chosen = few_stats("policy_first", naming(k))
+    tried = [o for o, (n, _) in stats.items() if n]
+    assert tried[0] == k and len(tried) == FEW
+    assert all(stats[o] == (1, 0.0) for o in tried)
+    assert chosen == k
+    assert list(stats)[:FEW] == tried  # the untried ones follow, in the decision's order
+    assert list(stats)[FEW:] == [o for o in range(OPTIONS) if o not in tried]
+    assert all(stats[o] == (0, 0.0) for o in list(stats)[FEW:])
+
+
+def test_policy_first_shuffles_the_rest_with_the_searchs_own_stream():
+    def tried(seed):
+        return [o for o, (n, _) in few_stats("policy_first", naming(3), seed=seed)[0].items() if n]
+
+    assert tried(1) == tried(1) != tried(2)
+    assert tried(1)[1:] != sorted(tried(1)[1:])
+
+
+def test_a_tried_option_with_a_higher_mean_beats_the_policys():
+    better = [o for o, (n, _) in few_stats("policy_first", naming(3))[0].items() if n][-1]  # the last one tried
+    stats, chosen = few_stats("policy_first", naming(3), best=better)
+    assert stats[better] == (1, 1.0) and stats[3] == (1, 0.0)
+    assert chosen == better
+
+
+def test_policy_is_asked_only_while_a_node_has_a_choice_of_unvisited_options():
+    calls = []
+
+    def spy(g, d, rng):
+        calls.append(len(d.options))
+        return d.options[-1].payload
+
+    n = 3  # one decision per game, so every call is for expansion
+    search(lambda r: ManyOptionsGame(n, unit=UNIT), 0, cfg(iterations=BUDGET, expansion="policy_first"),
+           random.Random(0), spy, zero_eval)
+    assert calls == [n] * (n - 1)  # the last unvisited option needs no asking
+    calls.clear()
+    search(lambda r: ManyOptionsGame(n, unit=UNIT), 0, cfg(iterations=BUDGET, expansion="listed"), random.Random(0),
+           spy, zero_eval)
+    assert calls == []
+
+
+def test_policy_first_also_orders_nodes_below_the_root():
+    # The first iteration tries go and grows player 1's reply node; the second tries the reply the policy names.
+    _, trees = _search_trees(lambda r: TradeGame(decider=1, unit=UNIT), 0, cfg(iterations=2, expansion="policy_first"),
+                             random.Random(0), lambda g, d, rng: d.options[-1].payload, zero_eval)
+    reply = trees[1].edges[(0, "go")].child.edges
+    assert {k: e.visits for k, e in reply.items()} == {(1, "trade"): 0, (1, "hold"): 1}
+
+
+def _select_before(node, d, exploration, *_):
+    """``_select`` as it was before the expansion setting."""
+    edges = [node.edges.setdefault((d.player, o.payload), ismcts.Edge()) for o in d.options]
+    for e in edges:
+        e.available += 1
+    for o, e in zip(d.options, edges, strict=True):
+        if e.visits == 0:
+            return o.payload, True
+    best, best_score = None, -math.inf
+    for o, e in zip(d.options, edges, strict=True):
+        score = e.total / e.visits + exploration * math.sqrt(math.log(e.available) / e.visits)
+        if score > best_score:
+            best, best_score = o.payload, score
+    return best, False
+
+
+@pytest.mark.parametrize("make", [
+    many(best=FEW), lambda r: TrapGame(UNIT), lambda r: CoinGame(r.getrandbits(32), 0.5, UNIT),
+    lambda r: HiddenGuessGame(None, UNIT), lambda r: SwitchGame(r.random() < 1 / 2, UNIT),
+    lambda r: ShrinkingOptionsGame(r.random() < 1 / 2, UNIT), lambda r: RoundsGame(3, UNIT),
+])
+@pytest.mark.parametrize("iterations", [FEW, BUDGET])
+def test_listed_searches_exactly_as_before(make, iterations, monkeypatch):
+    def run():
+        rng = random.Random(0)
+        visits, trees = _search_trees(make, 0, cfg(iterations=iterations, expansion="listed"), rng, random_option,
+                                      zero_eval)
+        return list(visits.items()), trees, rng.getstate()
+
+    now = run()
+    monkeypatch.setattr(ismcts, "_select", _select_before)
+    assert now == run()
+
+
+def test_search_stats_agrees_with_search():
+    def run(f):
+        return f(lambda r: CoinGame(r.getrandbits(32), 0.5, UNIT), 0, cfg(iterations=BUDGET), random.Random(0),
+                 random_option, zero_eval)
+
+    visits, stats = run(search), run(search_stats)
+    assert list(visits) == ["bet", "safe"]  # the decision's order, whatever was tried first
+    assert {k: n for k, (n, _) in stats.items()} == visits
+    assert stats["safe"][1] == 0.0 and -1 <= stats["bet"][1] <= 1
+
+
+def test_pick_breaks_ties_by_mean_then_order():
+    visits = {"a": 3, "b": 3, "c": 3, "d": 1}
+    assert pick(visits, 0, random.Random(0), {"a": 0.1, "b": 0.5, "c": 0.5, "d": 0.9}) == "b"
+    assert pick(visits, 0, random.Random(0)) == "a"
+    assert pick({"a": 0, "b": 0}, 0, random.Random(0), {"a": 0.0, "b": 0.0}) == "a"

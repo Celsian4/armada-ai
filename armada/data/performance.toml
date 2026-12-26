@@ -8,3 +8,6 @@ refuse_platforms = []          # e.g. ["darwin-arm64"] if parity cannot be fixed
 
 [cache]
 tool_overlap_entries = 4096    # 2 measured games used 1,340 distinct inputs
+attack_targets_entries = 4096  # 2 measured beginner games used 12,364 and 5,309 distinct inputs, but mostly recent ones:
+                               # hit rate 92.16% here against 92.24% at 16384 (first game), for about 5 MB instead of 22
+                               # (sizes on the core game; a full 4096 entries on the mixed test set is about 11 MB)

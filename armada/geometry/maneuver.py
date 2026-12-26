@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import threading
 from collections import OrderedDict
 from typing import Literal, cast
 
@@ -95,15 +96,18 @@ def tool_footprint(
 # Exact-input LRU for tool_overlaps_final. The key is every input as given (floats compared and hashed
 # exactly, with the sign of each coordinate kept so -0.0 and 0.0 stay distinct), so a hit returns precisely
 # what the uncached check would. ShipShape hashes by identity (one per ship type).
+# The website's bots share the cache between threads, so lookups and changes to it hold the lock.
 # Capacity comes from performance.toml (cache.tool_overlap_entries) and is read on the first call, not at
 # import. 0 disables the cache. Tests patch ``_cache_limit`` (-1 means "not loaded yet"); call
 # clear_tool_overlap_cache() after changing it.
 _TOOL_OVERLAP_CACHE: OrderedDict[tuple[object, ...], bool] = OrderedDict()
+_tool_overlap_lock = threading.Lock()
 _cache_limit = -1
 
 
 def clear_tool_overlap_cache() -> None:
-    _TOOL_OVERLAP_CACHE.clear()
+    with _tool_overlap_lock:
+        _TOOL_OVERLAP_CACHE.clear()
 
 
 def tool_overlaps_final(
@@ -121,14 +125,16 @@ def tool_overlaps_final(
         math.copysign(1.0, pose.x), math.copysign(1.0, pose.y), math.copysign(1.0, pose.heading),
     )  # fmt: skip
     cache = _TOOL_OVERLAP_CACHE
-    hit = cache.get(key)
-    if hit is not None:
-        cache.move_to_end(key)
-        return hit
+    with _tool_overlap_lock:
+        hit = cache.get(key)
+        if hit is not None:
+            cache.move_to_end(key)
+            return hit
     result = _tool_overlaps_final_uncached(placed, speed, clicks, side, tool, eps)
-    cache[key] = result
-    if len(cache) > _cache_limit:
-        cache.popitem(last=False)
+    with _tool_overlap_lock:
+        cache[key] = result
+        if len(cache) > _cache_limit:
+            cache.popitem(last=False)
     return result
 
 

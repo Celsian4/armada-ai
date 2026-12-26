@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import random
 import shutil
+from dataclasses import replace
 
 import pytest
 
 from armada.bots import seats as seats_module
-from armada.bots.profiles import BOTS_DIR, load_profile
+from armada.bots.evaluate import get_evaluator
+from armada.bots.habits import habit_choice
+from armada.bots.ismcts import pick, search, search_stats
+from armada.bots.profiles import BOTS_DIR, EXPANSIONS, POLICY_FIRST, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.seats import (
     DIAL_GUESSERS,
@@ -18,10 +22,11 @@ from armada.bots.seats import (
     beginner_seat,
 )
 from armada.bots.styles import style_names, styled_habits
-from armada.engine.observation import observe
+from armada.engine.observation import determinize, observe
 from armada.engine.steps import Chance, Decision
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import main, play
+from tests.bots.placed_ships import ONE_COURSE, SOME_COURSES, leaves_the_table, near_the_edge, no_way_out
 
 RS = "amg-1.6.0"
 TEST_ITERATIONS = 8  # the tests' own small search budget, so whole games stay quick
@@ -134,7 +139,7 @@ def test_habit_only_kinds_skip_search(game_at, tmp_path, monkeypatch):
     def no_search(*_args, **_kwargs):
         raise AssertionError("search ran for a habit-only kind")
 
-    monkeypatch.setattr(seats_module, "search", no_search)
+    monkeypatch.setattr(seats_module, "search_stats", no_search)
     g, d = game_at("set_dial", 0)
     seat = SearchSeat(0, profile)
     seat.begin_game(g.ctx, d.player)
@@ -267,9 +272,9 @@ def test_search_gets_aggression_by_player_index(game_at, small_path, monkeypatch
 
     def spy(root, player, cfg, rng, playout, evaluate, aggression=(0.0, 0.0)):
         seen.append((player, aggression))
-        return {next(iter(d.options)).payload: 1}
+        return {next(iter(d.options)).payload: (1, 0.0)}
 
-    monkeypatch.setattr(seats_module, "search", spy)
+    monkeypatch.setattr(seats_module, "search_stats", spy)
     g, d = game_at("attack_zone", 0)
     seat = SearchSeat(0, small_path, style_names()[-1])
     seat.begin_game(g.ctx, d.player)
@@ -297,3 +302,170 @@ def test_opponent_playouts_use_neutral_habits(game_at, small_path, monkeypatch):
     assert {p for p, _ in calls} == {0, 1}
     for player, cfg in calls:
         assert cfg == (seat.profile.habits if player == d.player else seat.neutral_habits)
+
+
+# ---- the table safety filter ----
+
+def _without_filter(profile):
+    return replace(profile, habits=replace(profile.habits, table_safety_enabled=False))
+
+
+def _choice(seat, g, d):
+    seat.begin_game(g.ctx, d.player)
+    return seat.choose(observe(g, d.player), d)
+
+
+@pytest.mark.parametrize("expansion", EXPANSIONS)
+@pytest.mark.parametrize("habit_only", (False, True))
+@pytest.mark.parametrize("room", (ONE_COURSE, SOME_COURSES))
+def test_search_seat_avoids_the_course_that_dooms_the_ship(ruleset, small_profile, room, habit_only, expansion):
+    small_profile = _with_expansion(small_profile, expansion)
+    if habit_only:
+        small_profile = replace(small_profile, search=replace(small_profile.search, habit_only=("course",)))
+    g, d = near_the_edge(ruleset, room)
+    # With some room the habit rule finds a way out by itself, and so does a search that tries its choice first.
+    if not (room == SOME_COURSES and (habit_only or expansion == POLICY_FIRST)):
+        assert leaves_the_table(g, _choice(SearchSeat(0, _without_filter(small_profile)), g, d))
+    seat = SearchSeat(0, small_profile)
+    assert not leaves_the_table(g, _choice(seat, g, d))
+    assert seat.forced_losses == 0
+
+
+def test_search_runs_on_the_kept_options_only_and_not_for_one(ruleset, small_profile, monkeypatch):
+    roots = []
+
+    def spy(*args, **kwargs):
+        roots.append(search_stats(*args, **kwargs))
+        return roots[-1]
+
+    monkeypatch.setattr(seats_module, "search_stats", spy)
+    g, d = near_the_edge(ruleset, SOME_COURSES)
+    _choice(SearchSeat(0, small_profile), g, d)
+    (stats,) = roots
+    kept = [o.payload for o in d.options if not leaves_the_table(g, o.payload)]
+    assert len(stats) == len(kept) and set(stats) == set(kept)
+    assert 1 < len(stats) < len(d.options)
+    g, d = near_the_edge(ruleset, ONE_COURSE)
+    _choice(SearchSeat(0, small_profile), g, d)
+    assert len(roots) == 1
+
+
+def test_search_seat_counts_forced_losses_per_game(ruleset, small_profile):
+    g, d = no_way_out(ruleset)
+    seat = SearchSeat(0, small_profile)
+    assert seat.forced_losses == 0
+    seat.begin_game(g.ctx, d.player)
+    for count in (1, 2):
+        assert seat.choose(observe(g, d.player), d) in {o.payload for o in d.options}
+        assert seat.forced_losses == count
+    seat.begin_game(g.ctx, d.player)
+    assert seat.forced_losses == 0
+
+
+def _with_expansion(profile, expansion):
+    return replace(profile, search=replace(profile.search, expansion=expansion))
+
+
+def test_policy_first_asks_the_habits_among_the_kept_options(ruleset, small_profile, monkeypatch):
+    g, d = near_the_edge(ruleset, SOME_COURSES)
+    kept = [o.payload for o in d.options if not leaves_the_table(g, o.payload)]
+    named, asked, roots = kept[-1], [], []
+
+    def policy(game, decision, cfg, rng):
+        if (decision.kind, decision.context) == (d.kind, d.context):  # the ship's one course this round
+            asked.append([o.payload for o in decision.options])
+            return named
+        return decision.options[0].payload
+
+    def spy(*args, **kwargs):
+        roots.append(search_stats(*args, **kwargs))
+        return roots[-1]
+
+    monkeypatch.setitem(PLAYOUT_POLICIES, "habit", policy)
+    monkeypatch.setattr(seats_module, "search_stats", spy)
+    _choice(SearchSeat(0, _with_expansion(small_profile, "policy_first")), g, d)
+    assert asked and all(options == kept for options in asked)
+    assert next(iter(roots[0])) == named
+
+
+def test_mean_reward_breaks_ties_only_with_policy_first(game_at, small_profile, monkeypatch):
+    g, d = game_at("course", 0)
+    first, better, *rest = (o.payload for o in d.options)
+    # As search_stats gives them, in the order tried: "listed" still takes the first the engine lists.
+    stats = {better: (1, 0.5), first: (1, 0.0), **{k: (0, 0.0) for k in rest}}
+    monkeypatch.setattr(seats_module, "search_stats", lambda *_args: stats)
+    small_profile = _without_filter(small_profile)
+    assert _choice(SearchSeat(0, _with_expansion(small_profile, "listed")), g, d) == first
+    assert _choice(SearchSeat(0, _with_expansion(small_profile, "policy_first")), g, d) == better
+
+
+def test_disabled_filter_does_not_determinize(game_at, small_profile, monkeypatch):
+    streams = []
+
+    def spy(obs, ctx, rng, *args):
+        streams.append(rng)
+        return determinize(obs, ctx, rng, *args)
+
+    monkeypatch.setattr(seats_module, "determinize", spy)
+    g, d = game_at("course", 0)
+    off = _without_filter(small_profile)
+    for on_seat, off_seat in ((SearchSeat(0, small_profile), SearchSeat(0, off)),
+                              (HabitSeat(0, small_profile.habits), HabitSeat(0, off.habits))):
+        _choice(on_seat, g, d)
+        assert any(rng is on_seat.filter_rng for rng in streams)
+        streams.clear()
+        _choice(off_seat, g, d)
+        assert streams and all(rng is off_seat.rng for rng in streams)
+        streams.clear()
+
+
+class _HabitBefore(HabitSeat):
+    """The habit seat's choice as it was before the filter."""
+
+    def choose(self, obs, decision):
+        return habit_choice(determinize(obs, self.ctx, self.rng), decision, self.cfg, self.rng)
+
+
+class _SearchBefore(SearchSeat):
+    """The search seat's choice as it was before the filter and the expansion setting, for an unstyled profile with the
+    uniform dial guesser."""
+
+    def choose(self, obs, decision):
+        s, habits = self.profile.search, self.profile.habits
+        if decision.kind in s.habit_only:
+            return habit_choice(determinize(obs, self.ctx, self.rng), decision, habits, self.rng)
+        visits = search(
+            lambda rng: EngineSearchGame(determinize(obs, self.ctx, rng)), obs.player, s, self.rng,
+            lambda g, d, rng: habit_choice(g.game, d, habits, rng),
+            lambda g, p: get_evaluator(s.evaluator)(g.game, p, s.weights),
+        )
+        return pick(visits, s.temperature, self.rng)
+
+
+def test_disabled_filter_replays_main(small_profile):
+    small_profile = _with_expansion(small_profile, "listed")
+    off = _without_filter(small_profile)
+
+    def records(search_seat, habit_seat, profile):
+        return [play(RS, "core_learn", [search_seat(seed, profile), habit_seat(seed + 100, profile.habits)], seed)
+                for seed in range(2)]
+
+    before = records(_SearchBefore, _HabitBefore, off)
+    assert records(SearchSeat, HabitSeat, off) == before
+    assert records(SearchSeat, HabitSeat, small_profile) != before  # the premise: the filter matters in these games
+
+
+def test_engine_search_game_restricts_the_root_decision_only(game_at):
+    g, d = game_at("course", 0)
+    kept = d.options[1:]
+    sg = EngineSearchGame(g.clone(), kept)
+    plain = EngineSearchGame(g.clone())
+    assert sg.pending() == sg.pending() == replace(d, options=kept)
+    before = sg.clone()
+    for game in (sg, plain):
+        game.apply(kept[0].payload)
+    after = sg.clone()
+    assert sg.pending() == after.pending() == plain.pending()
+    assert before.pending() == replace(d, options=kept)  # nothing was applied to it
+    before.apply(kept[0].payload)
+    assert before.pending() == plain.pending()

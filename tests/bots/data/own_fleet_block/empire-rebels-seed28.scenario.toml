@@ -1,0 +1,39 @@
+ruleset = "amg-1.6.0"
+first_player = 1
+play_area = "standard"
+
+[[fleet]]
+ships = [
+  { card = "imperial-ii-class-star-destroyer", x = 1380.718397814201, y = 108.99620243963028, heading_deg = 100.38592255284938, speed = 3 },
+  { card = "imperial-star-destroyer-cymoon-1-refit", x = 1198.1880742375388, y = 68.73195466278602, heading_deg = 89.07960423309072, speed = 2 },
+  { card = "gladiator-ii-class-star-destroyer", x = 512.4897408064467, y = 73.01274182310304, heading_deg = 90.06715675300448, speed = 1 },
+  { card = "arquitens-class-command-cruiser", x = 962.7015931499702, y = 142.9320424386135, heading_deg = 100.80869336761648, speed = 1 },
+  { card = "gozanti-class-assault-carriers", x = 723.9925266239661, y = 75.02637808624388, heading_deg = 100.42382968465868, speed = 2 },
+]
+
+[[fleet]]
+ships = [
+  { card = "starhawk-class-battleship-mark-ii", x = 633.1055388965808, y = 829.231063730571, heading_deg = -88.56011071601255, speed = 1 },
+  { card = "assault-frigate-mark-ii-a", x = 1349.5923754836351, y = 843.2255730988976, heading_deg = -76.36061089794794, speed = 3 },
+  { card = "mc30c-scout-frigate", x = 462.3809021381479, y = 819.3312621496957, heading_rad = -1.425551501790344, speed = 2 },
+  { card = "nebulon-b-escort-frigate", x = 373.22552433728674, y = 835.3601789178481, heading_deg = -78.8996953447008, speed = 3 },
+  { card = "gr-75-combat-retrofits", x = 1452.0836729836105, y = 811.558579147829, heading_rad = -1.6161399584093934, speed = 2 },
+]
+
+[[obstacle]]
+name = "station"
+x = 615.7801561815029
+y = 453.0258436368708
+heading_deg = 161.8167833239457
+
+[[obstacle]]
+name = "asteroid_field_1"
+x = 865.1485454274448
+y = 264.97630838154
+heading_deg = 7.736293895727195
+
+[[obstacle]]
+name = "debris_field_1"
+x = 1325.9750679278088
+y = 508.8218326333851
+heading_deg = 231.2259706556804
