@@ -11,7 +11,8 @@ table of end poses relative to the ship (built once per shape, speed and chart),
 Ships of one fleet can also take each other's way out. Two rules keep the owner from doing that to itself:
 
 - ``activate_ship``: each ship offered is graded as if it activated now, stopped by the ships in its way as the engine
-  would stop it. A ship whose way out is blocked waits while a fleet mate can still go first.
+  would stop it. Only the best graded ships are kept, so every ship graded lower waits while a better graded fleet mate
+  can go first: one whose way out is blocked, and also one that only ``NEEDS_NAVIGATE``, even if nothing blocks it.
 - ``course``: a course that ends on every way out of a fleet mate still to move this round counts as ``DOOMED``, unless
   every course that keeps the ship itself on the table does so: the moving ship comes first. Only mates with at most
   ``fragile_courses`` courses left are looked at. This is on the careful side: a ship that is stopped short on its way

@@ -1,4 +1,6 @@
 import dataclasses
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -122,3 +124,28 @@ def test_clear_tool_overlap_cache(shapes, m):
     assert len(maneuver._TOOL_OVERLAP_CACHE) > 0
     clear_tool_overlap_cache()
     assert len(maneuver._TOOL_OVERLAP_CACHE) == 0
+
+
+def test_threads_can_share_the_cache(shapes, m, monkeypatch):
+    """The website's bot threads share it: one looks an entry up while others push it out."""
+    _set_limit(monkeypatch, 2)
+    ships = [PlacedShip(shapes["cr90-corvette-a"], Pose(float(i), 0.0, 0.0)) for i in range(3)]
+    calls = [(ship, 1, (c,), "left", m.tool, m.epsilon_mm) for ship in ships for c in (0, -2)]
+    want = [_tool_overlaps_final_uncached(*args) for args in calls]
+    assert len(set(want)) == 2  # both answers, so a mixed-up entry would show
+    threads, rounds = 4, 1000
+
+    def ask(offset):
+        order = [(i + offset) % len(calls) for i in range(len(calls))]
+        return all(tool_overlaps_final(*calls[i]) == want[i] for _ in range(rounds) for i in (*order, order[-1]))
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # switch threads as often as Python can
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            assert all(pool.map(ask, range(threads)))
+    finally:
+        sys.setswitchinterval(interval)
+        size = len(maneuver._TOOL_OVERLAP_CACHE)
+        clear_tool_overlap_cache()
+    assert size <= 2

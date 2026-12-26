@@ -39,8 +39,8 @@ with a warning; rerun `python -m armada.build_fast` to rebuild.
 ## Playing against the bots
 
 Two bots play from what their side can see (hidden dials and the damage deck stay hidden): `habit`, a fixed set of
-rules of thumb, and `beginner`, a small search that plays the habit bot forward to compare its options (about half a
-second per decision). Their numbers live in `armada/data/bots/*.toml`.
+rules of thumb, and `beginner`, a small search that plays the habit bot forward to compare its options (about 0.12 s per
+decision in the core game and 0.6 s in 400 point games). Their numbers live in `armada/data/bots/*.toml`.
 
 ```bash
 python -m armada.seats.runner --seats terminal beginner   # you are player 0; also: habit, random

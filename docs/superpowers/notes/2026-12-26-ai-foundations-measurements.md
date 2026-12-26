@@ -29,8 +29,10 @@ The player could have moved the fleet mate first.
 
 **What was done.** Two rules were added, under the same on/off switch as the rest:
 
-- When choosing which ship to activate, a ship whose way out is blocked right now waits, as long as another ship can go
-  safely first.
+- When choosing which ship to activate, each ship is checked as if it went right now, and only the safest ones may go.
+  So a ship whose way out is blocked waits, as long as another ship can go safely first. A ship that is only safe if it
+  gets a navigate command later waits too, even if nothing blocks it. That is rare: 1 of 138 such choices in 30 habit
+  bot core games.
 - When choosing a course, a ship does not end its move where it takes the last ways out of a fleet mate that has still to
   move (one with at most 4 safe courses left). The moving ship's own safety comes first: if all its safe courses are in
   the way of a mate, it takes one anyway.
@@ -103,6 +105,9 @@ are well within it of each other: the beginner is neither shown stronger nor wea
 | | Before | Now | Faster by |
 | --- | --- | --- | --- |
 | Average time | 0.193 s | 0.120 s | 1.60 times (goal: 1.5) |
+
+Games between two habit bots, which do not search, became about 3 times slower: from 75 to 240 thousandths of a second
+for a whole game, because the table rule is now most of their work. That is still only a quarter of a second per game.
 
 ## What happened to each check
 

@@ -1,6 +1,7 @@
 # AI foundations: keeping ships on the table, speed fixes, and fairer tests
 
-Date: 2026-12-26. Status: draft for Carter's approval. Size: a project (full design).
+Date: 2026-12-26. Status: approved by Carter 2026-12-26; built (see
+docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md). Size: a project (full design).
 
 This is step 1 of the planner ladder Carter chose on 2026-12-26. The options, the measurements behind them and the
 later steps are in the options document "Improving the Armada AI: options and recommendation"
@@ -135,6 +136,9 @@ ship:
 | `use_command` for navigate | "Not now" gets the best grade reachable without it this round; the spending options get the best grade reachable with it |
 | `dial_or_token` when the dial is navigate | Keeping the dial and taking the token are each graded with what the ship then has |
 | `set_dial` | Each command is graded with that dial added to the queue |
+| `activate_ship` | Each of the player's own ships offered is graded as if it activated now, stopped by the ships in its way; a pass is not graded and always stays |
+| `discard_command_token` | Each token is graded with the tokens left after discarding it |
+| Crew Panic's choice (discard the dial or suffer the damage) | Discarding is graded without this round's dial; suffering the damage with it, and not graded if the damage is certain to destroy the ship |
 
 Then: keep only the options with the best grade present. If every option has the same grade, nothing is removed
 (this includes the case where all are `DOOMED`: the ship is lost whatever it does, and the bot's normal choice
@@ -156,8 +160,9 @@ Where it is applied:
   for step 3.)
 
 Settings, in a new `[table_safety]` table of `armada/data/bots/habits.toml`, validated like the other keys:
-`enabled` (true) and `node_budget`. A play style may override them like any habit value. With
-`enabled = false` the bots play exactly as before this change.
+`enabled` (true), `node_budget` and `fragile_courses` (a course does not take the last ways out of a fleet mate still
+to move that has at most this many left; 0 switches that off; see section 8). A play style may override them like any
+habit value. With `enabled = false` the bots play exactly as before this change.
 
 ### 5.3 The first-listed-course flaw in the search
 
@@ -282,13 +287,14 @@ beginner need only match the habit bot.
   keeping a dial, and cards like them) are not priced into later rounds. A ship one damage card from destruction
   can therefore be graded `SAFE` on a path it would not survive taking. Such a ship is lost on every branch
   (to its own card or to the edge), so the grade changes no outcome; found in review, accepted as a limit.
-- Review also extended the filter beyond the table in 5.2: discarding a command token, and Crew Panic's choice
+- Review also extended the filter (now in the table in 5.2): discarding a command token, and Crew Panic's choice
   to discard the dial, are graded too, because either can throw away the navigate a `SAFE` grade relied on.
 - The long test runs then found 4 ships lost in about 1,000 games, each with a single safe course whose end spot
-  was held by its own fleet mate that had not moved yet. Two more filters were added: a ship whose way out is
-  blocked right now is not activated while a mate that could clear it can still go first, and a ship does not end
-  its move on a fragile mate's only ways out (never at the cost of its own safety). Not covered: speed and navigate
-  choices against mates, a mate blocked by a third ship, and blocking in later rounds.
+  was held by its own fleet mate that had not moved yet. Two more filters were added: only the best graded ships
+  are activated, so every lower graded one waits (one whose way out is blocked right now, and also one that is
+  `NEEDS_NAVIGATE` with nothing in its way: rare, 1 of 138 activation decisions in 30 habit core games), and a ship
+  does not end its move on a fragile mate's only ways out (never at the cost of its own safety). Not covered: speed
+  and navigate choices against mates, a mate blocked by a third ship, and blocking in later rounds.
 - The node budget bounds one decision's work to protect the website's response time; a decision that used all of
   it could still take several seconds. No measured decision came near it.
 
