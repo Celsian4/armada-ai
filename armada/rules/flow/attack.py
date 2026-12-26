@@ -23,11 +23,15 @@ against the hull zone that attacked it, at the first attack's range and obstruct
 
 from __future__ import annotations
 
+import math
+import threading
+from collections import OrderedDict
 from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from armada.data.cards import BATTERY_COLORS
+from armada.data.config import load_performance
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.geometry.arcs import in_arc
 from armada.geometry.ranges import attack_range
@@ -100,10 +104,61 @@ def salvo_dice(g: GameState, ctx: EngineContext, ship: ShipState, battery: str, 
     return () if obstructed and len(dice) == 1 else dice
 
 
+# Exact-input LRU for ``targets``, like the maneuver tool's (geometry/maneuver.py). The key is every input the answer
+# is worked out from (``_targets_key``), so a hit returns precisely what ``_targets_uncached`` would. A new input read
+# there, or by a check it calls, must join the key.
+# Each entry holds the context parts its key names by id: while the entry lives no other object can have those ids.
+# The website's bots share the cache between threads, so lookups and changes to it hold the lock.
+# Capacity comes from performance.toml (cache.attack_targets_entries), read on the first call; 0 disables the cache.
+# Tests patch ``_targets_cache_limit`` (-1 means "not loaded yet") and call clear_attack_targets_cache().
+_TARGETS_CACHE: OrderedDict[tuple[Hashable, ...], tuple[tuple[object, ...], tuple[Target, ...]]] = OrderedDict()
+_targets_cache_lock = threading.Lock()
+_targets_cache_limit = -1
+
+
+def clear_attack_targets_cache() -> None:
+    with _targets_cache_lock:
+        _TARGETS_CACHE.clear()
+
+
+def _targets_key(g: GameState, context: tuple[object, ...], uid: int, zone: str) -> tuple[Hashable, ...]:
+    """Every input of ``_targets_uncached``: floats exactly, with their signs (-0.0 and 0.0 stay distinct), obstacles
+    by identity (they are immutable and compare so), and the parts of the context by id."""
+    sign = math.copysign
+    ships = tuple([
+        (s.uid, s.owner, s.card_id, s.destroyed, s.pose, sign(1.0, s.pose.x), sign(1.0, s.pose.y),
+         sign(1.0, s.pose.heading), tuple(s.faceup))
+        for s in g.ships
+    ])
+    return uid, zone, ships, g.obstacles, tuple(map(id, context))
+
+
 def targets(g: GameState, ctx: EngineContext, uid: int, zone: str) -> tuple[Target, ...]:
     """Each legal (enemy ship, defending zone) for ``zone`` of ship ``uid``, by ship uid then hull zone order.
 
-    The attacker's standing rules may forbid a range band or an obstructed target."""
+    The attacker's standing rules may forbid a range band or an obstructed target. Answers are cached."""
+    global _targets_cache_limit
+    if _targets_cache_limit < 0:
+        _targets_cache_limit = load_performance().attack_targets_cache_entries
+    if _targets_cache_limit == 0:
+        return _targets_uncached(g, ctx, uid, zone)
+    context = (ctx.ruleset, ctx.cards, ctx.shapes, ctx.measurements)
+    key = _targets_key(g, context, uid, zone)
+    with _targets_cache_lock:
+        hit = _TARGETS_CACHE.get(key)
+        if hit is not None:
+            _TARGETS_CACHE.move_to_end(key)
+            return hit[1]
+    found = _targets_uncached(g, ctx, uid, zone)
+    with _targets_cache_lock:
+        _TARGETS_CACHE[key] = (context, found)
+        if len(_TARGETS_CACHE) > _targets_cache_limit:
+            _TARGETS_CACHE.popitem(last=False)
+    return found
+
+
+def _targets_uncached(g: GameState, ctx: EngineContext, uid: int, zone: str) -> tuple[Target, ...]:
+    """The real work; ``targets`` wraps it with the cache."""
     attacker = _ship(g, uid)
     dice = _battery(ctx, attacker, zone)
     if not dice:
