@@ -150,6 +150,75 @@ def test_offline_commands_reach_only_their_own_loopback():
     assert done.returncode == 0 and done.stdout == "refused\n", done.stdout + done.stderr
 
 
+def _compile_step(tmp_path: Path, switch: str, failing: str = "") -> tuple[subprocess.CompletedProcess, list[str], Path]:
+    """``compile_geometry_in_release`` with stand-ins for the commands run in the release: each is logged, the
+    build and ``--clean`` make and remove the build folder, and the command holding ``failing`` fails."""
+    release, log = tmp_path / "release", tmp_path / "commands.log"
+    (release / "armada" / "geometry").mkdir(parents=True)
+    log.touch()
+    script = f'''set -euo pipefail
+say() {{ printf '%s\\n' "$*"; }}
+python_extras=web,test
+compile_geometry="$1"
+in_release() {{ run download "$@"; }}
+offline_in_release() {{ run offline "$@"; }}
+run() {{
+    local where="$1"; shift
+    printf '%s %s\\n' "$where" "$*" >>{log}
+    case "$*" in
+        *"build_fast --clean") rm -rf {release}/armada/geometry/_build ;;
+        *build_fast) mkdir -p {release}/armada/geometry/_build ;;
+    esac
+    if [ -n "$FAILING" ] && [[ "$*" != *--clean && "$*" == *"$FAILING"* ]]; then return 1; fi
+}}
+{_function("deploy.sh", "compile_geometry_in_release")}
+compile_geometry_in_release
+echo went on
+'''
+    done = subprocess.run(["bash", "-c", script, "compile", switch], capture_output=True, text=True,
+                          env={**os.environ, "FAILING": failing})
+    return done, log.read_text(encoding="utf-8").splitlines(), release / "armada" / "geometry"
+
+
+def test_without_the_switch_the_deploy_compiles_nothing(tmp_path):
+    done, commands, _ = _compile_step(tmp_path, "false")
+    assert done.returncode == 0 and done.stdout == "went on\n" and commands == [], done.stderr
+
+
+def test_with_the_switch_the_release_is_compiled_and_checked(tmp_path):
+    done, commands, geometry = _compile_step(tmp_path, "true")
+    assert done.returncode == 0 and done.stdout.endswith("went on\n"), done.stderr
+    install, build, loaded, parity = commands
+    assert install.startswith("download ") and "pip install" in install and "--editable .[web,test,fast,test]" in install
+    assert build == "offline .venv/bin/python -m armada.build_fast"
+    assert loaded.startswith("offline ") and "compiled()" in loaded  # the parity test skips without a build
+    assert parity.startswith("offline ") and "-m pytest -m parity -q" in parity
+    assert (geometry / "_build").is_dir() and "pure Python" not in done.stdout
+
+
+@pytest.mark.parametrize(("failing", "step", "ran"), [
+    ("pip install", "installing the compiler packages", 1),
+    ("-m armada.build_fast", "compiling", 2),
+    ("compiled()", "the parity check", 3),  # built, but not what Python loads
+    ("-m parity", "the parity check", 4),
+])
+def test_a_failed_compile_step_is_said_and_the_deploy_goes_on_pure(tmp_path, failing, step, ran):
+    done, commands, geometry = _compile_step(tmp_path, "true", failing)
+    assert done.returncode == 0 and done.stdout.endswith("went on\n"), done.stdout + done.stderr
+    assert len(commands) == ran + 1 and commands[-1] == "offline .venv/bin/python -m armada.build_fast --clean"
+    said = [line for line in done.stdout.splitlines() if "pure Python" in line]
+    assert len(said) == 1 and step in said[0], done.stdout
+    assert not (geometry / "_build").exists()
+
+
+def test_the_geometry_is_compiled_between_the_install_and_the_tests():
+    """So the website's tests run on the geometry that goes live."""
+    build = _function("deploy.sh", "build_and_switch")
+    steps = [build.index(step) for step in ('".[$python_extras]"', "compile_geometry_in_release", "-m pytest")]
+    assert steps == sorted(steps), build
+    assert 'compile_geometry="$(cfg compile_geometry)"' in (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+
+
 def test_a_build_that_stops_early_is_cleaned_up():
     """The exit trap of the build stage is set only once the function it names exists, and the release
     folder is attached to it as soon as releases_dir is known."""

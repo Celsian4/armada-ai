@@ -12,7 +12,8 @@
 #   1. downloads the branch from GitHub with the server's read-only deploy key;
 #   2. if the new version changes the rules (the site file's rules_paths) and games are in play, lists them
 #      and asks before going on;
-#   3. builds the new version in a folder of its own (Python environment, the pages), as the build user;
+#   3. builds the new version in a folder of its own (Python environment, the pages, and the compiled geometry
+#      if the site file asks for it), as the build user;
 #   4. runs the website's tests there; a failure stops here and the live site is untouched;
 #   5. writes the website's settings for this server, points "current" at the new folder, restarts the service
 #      and waits for the site to answer;
@@ -153,6 +154,7 @@ releases_kept="$(cfg releases_kept)"
 repo_url="$(cfg repo_url)"
 branch="$(cfg branch)"
 python_extras="$(cfg python_extras)"
+compile_geometry="$(cfg compile_geometry)"
 mapfile -t rules_paths < <(cfg rules_paths)
 mapfile -t test_paths < <(cfg test_paths)
 
@@ -328,6 +330,29 @@ in_release() { (cd "$building" && as_build "$@"); }
 # For what needs no download: the tests, and the check of the settings (code of the build's, both).
 offline_in_release() { (cd "$building" && as_build_offline "$@"); }
 
+# Compile the geometry in the release, if the site file says to (compile_geometry). It is a speed-up only, so a
+# step that fails does not stop the deploy: whatever was built is removed (as the build user, whose folder this
+# still is) and the release runs the pure Python geometry. The test extra has the parity check's tools.
+compile_geometry_in_release() {
+    local failed=""
+    [ "$compile_geometry" = true ] || return 0
+    say "Compiling the geometry ..."
+    if ! in_release .venv/bin/pip install --quiet --disable-pip-version-check --editable ".[$python_extras,fast,test]"
+    then
+        failed="installing the compiler packages"
+    elif ! offline_in_release .venv/bin/python -m armada.build_fast; then
+        failed="compiling"
+    # The parity test is skipped, not failed, when Python does not load the build, so that is asked first.
+    elif ! offline_in_release .venv/bin/python -c \
+            'import sys, armada.geometry; sys.exit(not armada.geometry.compiled())' \
+            || ! offline_in_release .venv/bin/python -m pytest -m parity -q -p no:cacheprovider; then
+        failed="the parity check"
+    fi
+    [ -n "$failed" ] || return 0
+    offline_in_release .venv/bin/python -m armada.build_fast --clean
+    say "The geometry is not compiled ($failed failed, see above): the site will run the pure Python geometry."
+}
+
 # Prints the first path under a folder that has an ACL (kept in these extended attributes); nothing if none has.
 has_acl='
 import os, sys
@@ -406,6 +431,7 @@ build_and_switch() {
     chown -R "$build_user:" "$release"
     in_release python3 -m venv .venv
     in_release .venv/bin/pip install --quiet --disable-pip-version-check --editable ".[$python_extras]"
+    compile_geometry_in_release
     in_release npm --prefix web ci --no-audit --no-fund --no-update-notifier --loglevel=error
     in_release npm --prefix web run --silent build -- --logLevel warn
     [ -f "$release/$built_page" ] || fail "the pages were not built: $built_page is missing"

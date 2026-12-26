@@ -32,6 +32,7 @@ pytest -m parity                    # compiled vs pure games must give identical
 
 On macOS install the compiler first with `xcode-select --install`. Not supported on Windows (pure Python is used).
 Measured on 4 beginner-vs-habit games: 56 s pure Python without the overlap cache, 42 s with it, 27 s compiled (~2x).
+The website compiles it only when its site file says so: see [deploy/README.md](deploy/README.md).
 A build made before later edits to the geometry sources (or `armada/data/config.py`, or the module list) is ignored
 with a warning; rerun `python -m armada.build_fast` to rebuild.
 
@@ -60,6 +61,17 @@ swapped (`--games` and `--scenario` are then ignored) and adds the paired margin
 first seat's margin from both sides, with its standard error, and in how many match-ups it came out ahead. The set
 `mixed` holds the core learning game and generated 400 point match-ups on the standard table, with ships of every size
 and faction.
+
+### Staying on the table
+
+A bot never chooses an option that dooms one of its ships to leave the table while another of its options does not.
+The check removes such options before the bot weighs the rest; if every option dooms a ship, all stay. It applies to
+`habit` and `beginner`, not to you or to the `random` seat. It is set in `[table_safety]` of
+`armada/data/bots/habits.toml`: `enabled = false` switches it off, `node_budget` bounds the work spent on one decision,
+and `fragile_courses` is how few safe courses a fleet mate still to move must have left before a ship avoids ending its
+move where it would take them all. The check cannot foresee everything (where ships will be in later rounds, damage
+cards not yet dealt), so a ship can still be lost. Measurements:
+[docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md](docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md).
 
 ### Play styles
 

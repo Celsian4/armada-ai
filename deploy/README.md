@@ -188,6 +188,22 @@ To see what a deploy would do without changing anything:
 sudo armada-deploy --dry-run
 ```
 
+## Faster bots: compiled geometry (optional)
+
+The bots spend much of their thinking time on the game's geometry, which can be compiled to run faster (the games
+play out the same). It is off unless you switch it on. Deploy this version once first (an older one refuses a site
+file with the new line), then:
+
+1. Install a C compiler and Python's headers: `sudo apt install build-essential python3-dev`
+2. Add `compile_geometry = true` to `/etc/armada-web/site.toml`, above the `[web]` line, and run
+   `sudo armada-deploy --again`.
+
+Every deploy then compiles the new version and checks that it plays the same games as without compiling, which
+takes a few minutes longer. If installing the compiler packages, compiling or that check fails, the deploy says
+which, and goes on: the site runs without the compiled geometry. To switch it off, remove the line and run
+`sudo armada-deploy --again`. Before going back (`--rollback`) to a version from before this setting, note that
+deploys run by that version refuse the line: remove it first.
+
 ## Looking at the logs
 
 The website's log (what it did, and any errors), newest 100 lines:
@@ -295,6 +311,9 @@ answering right now" instead of "502": look at the website's own log as below, a
 
 - `site.example.toml` lists every setting, with a comment each; `render.py` refuses a site file with a key
   that is not in it. The scripts and the `*.in` templates hold no values of their own.
+- With `compile_geometry = true` the build installs the `fast` and `test` extras, runs `python -m armada.build_fast`
+  and, once Python loads the build, `pytest -m parity`; all but the install run with no network. A failure removes
+  the build (`armada.build_fast --clean`) and the deploy goes on.
 - `deploy.sh` downloads and asks, then hands over to the new version's own copy of itself to build, test,
   switch, check and tidy, so a fix to deploying arrives with the deploy that carries it.
 - Two users, made by `install.sh` (names in the site file): `service_user` runs the website, `build_user`
