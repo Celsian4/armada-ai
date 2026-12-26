@@ -248,8 +248,12 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
         out.append({"kind": "accuracy_spent", "attacker": a.attacker, "defender": a.defender, "token_index": i,
                     "token_type": token(i)[0]})
     for i in a.spent_tokens[len(was.spent_tokens) if was is not None else 0:]:
-        out.append({"kind": "defense_token_spent", "ship": a.defender, "token_index": i, "token_type": token(i)[0],
-                    "state": token(i)[1]})
+        kind, state = token(i)
+        if not kind:  # the step ended the game, and the destroyed defender's tokens are gone
+            kind, old = next(v for v in before.ships if v.uid == a.defender).tokens[i]
+            state = SPENT[old]
+        out.append({"kind": "defense_token_spent", "ship": a.defender, "token_index": i, "token_type": kind,
+                    "state": state})
     old_damage = was.damage if was is not None else None
     if a.damage is not None and a.damage != old_damage:
         out.append({"kind": "damage_totaled", "attacker": a.attacker, "defender": a.defender, "damage": a.damage,

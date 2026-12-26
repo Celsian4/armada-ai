@@ -13,7 +13,7 @@ from armada.rules.flow.end import OVER
 from armada.view.log import ENTRY_FIELDS, PublicLog, changes
 from tests.rules.conftest import scratch_registry  # noqa: F401  (a fixture ``flow`` uses)
 from tests.rules.flow.test_attack import (  # noqa: F401  (flow is a fixture)
-    CR90, DONE, _doomed, activate, best_face, declare, facing, flow, start,
+    CR90, DONE, _doomed, activate, best_face, declare, facing, flow, roll, start, to_tokens,
 )
 from tests.rules.flow.test_salvo import CARRIER
 
@@ -285,3 +285,19 @@ def test_a_salvo_is_told_after_the_attack_it_answers(flow):  # noqa: F811
     assert [e["ship"] for e in told(lines, "ship_destroyed")] == [1]
     kinds = [(e["kind"], e.get("attack_kind")) for e in told(log.entries(0), "attack_declared", "attack_ended")]
     assert kinds == [("attack_ended", None), ("attack_declared", "salvo"), ("attack_ended", None)]
+
+
+def test_a_token_spent_by_the_answer_that_ends_the_game_is_named(flow):  # noqa: F811
+    """The defender is destroyed in the same step, so its tokens are gone from what the player sees after it."""
+    g = start(facing(CR90, CR90, "close"))
+    defender = _doomed(g, 1)
+    defender.tokens[:] = [("brace", "ready")]  # nothing is left to ask once it is spent
+    activate(g)
+    declare(g)
+    roll(g, lambda c: best_face(g, c))
+    to_tokens(g)
+    log = PublicLog(g)
+    g.apply(("token", 0))
+    assert g.current() is None and defender.destroyed and not defender.tokens
+    (spent,) = [e for e in log.advance(g)[0] if e["kind"] == "defense_token_spent"]
+    assert (spent["ship"], spent["token_index"], spent["token_type"], spent["state"]) == (1, 0, "brace", "exhausted")
