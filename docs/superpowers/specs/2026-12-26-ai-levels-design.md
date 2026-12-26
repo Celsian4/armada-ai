@@ -130,9 +130,10 @@ When does the drive apply? One setting, `drive.when`, with three values:
   and never presses: it can hang back for the whole game. This is what the lab measured (37 to 3).
 - `"always"`.
 
-Which one hard and medium ship with is Carter's choice (asked on a card on 2026-12-26; the recommendation is
-`"not_ahead"`, so that a person moving first does not meet a Hard that refuses to come out). The build measures
-all three on the mixed set and the notes report margins and stand-off shares for each.
+Hard and medium ship with `"not_ahead"`, so that a person moving first does not meet a Hard that refuses to
+come out. Carter has not chosen this: it is my recommendation, taken as the working choice on 2026-12-26 because
+it is one setting and easy to change. The build measures all three on the mixed set and the notes report margins
+and stand-off shares for each, so Carter can switch with the numbers in hand.
 
 ### 5.3 Profiles, seats and levels
 
@@ -231,6 +232,7 @@ wording of labels' help text, README and notes.
 
 ## 9. Calls I made that Carter has not been asked about
 
+- Hard and medium press for a fight unless ahead on points (5.2); the other two ways are one setting away.
 - If hard is not clearly ahead of the beginner on the mixed set, the build stops and reports (5.6).
 - Playouts run on through an automatic single-ship activation, as the lab's did (5.1).
 - Medium is held back by planning only a share of its activations (section 4).
