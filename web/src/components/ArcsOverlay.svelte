@@ -49,6 +49,14 @@
     --tone: var(--color-rebels);
   }
 
+  .arcs.tone-republic {
+    --tone: var(--color-republic);
+  }
+
+  .arcs.tone-separatists {
+    --tone: var(--color-separatists);
+  }
+
   .arcs polygon {
     vector-effect: non-scaling-stroke;
   }

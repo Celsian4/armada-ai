@@ -165,6 +165,12 @@
   const shown = $derived(
     (offered?.catalog.cards ?? []).filter((card) => side !== '' && (!rules?.one_faction || card.faction === side)),
   )
+  /** The shown cards by hull, the hulls and their cards in the catalog's order. */
+  const hulls = $derived.by(() => {
+    const by = new Map<string, CardInfo[]>()
+    for (const card of shown) by.set(card.hull_id, [...(by.get(card.hull_id) ?? []), card])
+    return [...by].map(([hull, cards]) => ({ hull, cards }))
+  })
   const countOf = (id: string) => fleet.filter((held) => held === id).length
 
   function add(card: CardInfo): void {
@@ -228,6 +234,9 @@
           Game {$lobby.passcode} ·
           {options?.rulesets.find((r) => r.id === $lobby.settings.ruleset)?.title ?? $lobby.settings.ruleset} ·
           {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)}
+          {#if rules?.max_flotillas}
+            · at most {rules.max_flotillas} {rules.max_flotillas === 1 ? 'flotilla' : 'flotillas'}
+          {/if}
         </p>
       {/if}
     </div>
@@ -276,25 +285,31 @@
           <p class="muted">Choose a side to see its ships.</p>
         {:else if rules}
           <ul class="catalog" aria-label="Ships of the {sideName(side)}">
-            {#each shown as card (card.id)}
-              <li class={['row', { open: card.id === open?.id }]}>
-                <button class="pick" type="button" aria-pressed={card.id === open?.id} onclick={() => pick(card)}>
-                  <ShipSilhouette {card} />
-                  <span class="about">
-                    <span class="name">{card.name}</span>
-                    <span class="muted small">{titled(card.size)} {card.kind} · {card.points} points</span>
-                    <span class="muted small">Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering {card.engineering}</span>
-                  </span>
-                </button>
-                <div class="count">
-                  <span class="number held">{countOf(card.id)}{' '}<span class="visually-hidden">in your fleet</span></span>
-                  <Button size="small" disabled={!connected || countOf(card.id) === 0} onclick={() => removeOne(card)}>
-                    <span>Remove <span class="visually-hidden">one {card.name}</span></span>
-                  </Button>
-                  <Button size="small" variant="primary" disabled={!connected} onclick={() => add(card)}>
-                    <span>Add <span class="visually-hidden">{card.name}</span> to fleet</span>
-                  </Button>
-                </div>
+            {#each hulls as group (group.hull)}
+              <li class="hull" data-hull={group.hull}>
+                <div class="drawing"><ShipSilhouette card={group.cards[0]} /></div>
+                <ul class="cards">
+                  {#each group.cards as card (card.id)}
+                    <li class={['row', { open: card.id === open?.id }]}>
+                      <button class="pick" type="button" aria-pressed={card.id === open?.id} onclick={() => pick(card)}>
+                        <span class="about">
+                          <span class="name">{card.name}</span>
+                          <span class="muted small">{titled(card.size)} {card.kind}{card.flotilla ? ' · Flotilla' : ''} · {card.points} points</span>
+                          <span class="muted small">Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering {card.engineering}</span>
+                        </span>
+                      </button>
+                      <div class="count">
+                        <span class="number held">{countOf(card.id)}{' '}<span class="visually-hidden">in your fleet</span></span>
+                        <Button size="small" disabled={!connected || countOf(card.id) === 0} onclick={() => removeOne(card)}>
+                          <span>Remove <span class="visually-hidden">one {card.name}</span></span>
+                        </Button>
+                        <Button size="small" variant="primary" disabled={!connected} onclick={() => add(card)}>
+                          <span>Add <span class="visually-hidden">{card.name}</span> to fleet</span>
+                        </Button>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
               </li>
             {/each}
           </ul>
@@ -453,12 +468,42 @@
   }
 
   .catalog,
+  .cards,
   .list {
     display: grid;
     gap: var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  /*
+   * A long catalog scrolls here; the padding keeps a focus ring inside what scrolls from being cut off.
+   * Positioned, so that the hidden words of its buttons scroll with it and do not lengthen the page.
+   */
+  .catalog {
+    position: relative;
+    align-content: start;
+    max-height: var(--catalog-height);
+    overflow-y: auto;
+    padding: calc(var(--focus-ring-offset) + var(--focus-ring-width));
+  }
+
+  /* A hull: its drawing once, its cards beside it; on a narrow screen the cards go under it. */
+  .hull {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3) var(--space-4);
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--color-line);
+    background: var(--color-panel);
+  }
+
+  .cards {
+    flex: 1 1 var(--column-side-min);
+    min-width: 0;
   }
 
   .row {
@@ -469,7 +514,7 @@
     gap: var(--space-3) var(--space-4);
     padding: var(--space-3) var(--space-4);
     border: var(--border-width) solid var(--color-line);
-    background: var(--color-panel);
+    background: var(--color-panel-raised);
     transition: border-color var(--motion-duration) var(--ease-out);
   }
 

@@ -21,7 +21,7 @@
 import type { PlayerIndex, Point, Polygon, SceneShip, SetupShip } from './types'
 
 /** The colour that goes with a player's side (a `Panel` tone); `plain` for a side this page does not know. */
-export type Tone = 'plain' | 'empire' | 'rebels'
+export type Tone = 'plain' | 'empire' | 'rebels' | 'republic' | 'separatists'
 
 /** What the table says about a player, by player index. */
 export interface TablePlayer {

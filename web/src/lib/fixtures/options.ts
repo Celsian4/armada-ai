@@ -9,8 +9,8 @@ const fixture: Options = {
   ],
   "default_ruleset": "amg-1.6.0",
   "factions": {
-    "amg-1.6.0": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}],
-    "tournament-2025": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}]
+    "amg-1.6.0": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}, {"id": "Galactic Republic", "name": "Galactic Republic"}, {"id": "Separatist Alliance", "name": "Separatist Alliance"}],
+    "tournament-2025": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}, {"id": "Galactic Republic", "name": "Galactic Republic"}, {"id": "Separatist Alliance", "name": "Separatist Alliance"}]
   },
   "features": {
     "amg-1.6.0": [

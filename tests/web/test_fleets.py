@@ -10,6 +10,7 @@ import pytest
 
 from armada.data.cards import BATTERY_COLORS, load_ship_card, ship_ids
 from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
+from armada.rules.compiler import load_ruleset
 from armada.scenarios.scenario import load_scenario
 from armada.web.config import load_web_config
 from armada.web.fleets import (DEFAULT_RULES, RULES_FILE, CardInfo, FleetRules, auto_fleet, catalog, check_fleet,
@@ -30,6 +31,10 @@ def rules(cfg) -> FleetRules:
 
 def _card(card_id: str) -> CardInfo:
     return next(c for c in catalog() if c.id == card_id)
+
+
+def _cheapest_ship(faction: str) -> CardInfo:
+    return min((c for c in catalog() if c.faction == faction and not c.flotilla), key=lambda c: (c.points, c.id))
 
 
 def _points(card_ids) -> int:
@@ -82,13 +87,13 @@ def test_card_info_to_json():
 
 def test_default_rules(rules):
     assert rules.one_faction is True
-    assert rules.factions == ("Galactic Empire", "Rebel Alliance")
+    assert rules.factions == ("Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance")
     assert fleet_rules("a-ruleset-with-no-table") == rules
-    assert rules.to_json() == {"one_faction": rules.one_faction, "factions": list(rules.factions)}
+    assert rules.to_json() == {"one_faction": rules.one_faction, "factions": list(rules.factions),
+                               "max_flotillas": rules.max_flotillas}
     assert set(rules.factions) <= {c.faction for c in catalog()}
 
 
-@pytest.mark.xfail(strict=True, reason="the Clone Wars sides are offered on the website from Task 10")
 def test_every_cards_side_can_be_chosen(rules):
     assert {c.faction for c in catalog()} <= set(rules.factions)
 
@@ -117,20 +122,56 @@ def test_flotilla_limit(ruleset, most, cfg):
     assert rules.max_flotillas == most
     flotilla = next(c for c in catalog() if c.flotilla and c.faction in rules.factions)
     limit = max(cfg.points_presets)
-    two = check_fleet([flotilla.id] * 2, flotilla.faction, limit, rules)
+    ship = _cheapest_ship(flotilla.faction).id
+    two = check_fleet([ship, *[flotilla.id] * 2], flotilla.faction, limit, rules)
     assert two == []
-    three = check_fleet([flotilla.id] * 3, flotilla.faction, limit, rules)
+    three = check_fleet([ship, *[flotilla.id] * 3], flotilla.faction, limit, rules)
     assert three == ([f"A fleet may hold at most {most} flotillas; this one has 3."] if most else [])
 
 
 def test_auto_fleet_keeps_the_flotilla_limit(cfg):
     rules = fleet_rules("tournament-2025")
     flotilla = min((c for c in catalog() if c.flotilla and c.faction in rules.factions), key=lambda c: c.points)
-    only_flotillas = replace(rules, factions=(flotilla.faction,))
-    with mock.patch("armada.web.fleets._catalog", lambda: (flotilla,)):
-        fleet = auto_fleet(flotilla.faction, max(cfg.points_presets), only_flotillas)
-    assert fleet == (flotilla.id,) * rules.max_flotillas
+    ship = replace(_cheapest_ship(flotilla.faction), points=flotilla.points * 4)  # one fits, a second does not
+    limit = ship.points + flotilla.points * 3
+    with mock.patch("armada.web.fleets._catalog", lambda: (flotilla, ship)):
+        fleet = auto_fleet(flotilla.faction, limit, rules)
+        assert check_fleet(fleet, flotilla.faction, limit, rules) == []
+    assert fleet.count(flotilla.id) == rules.max_flotillas and ship.id in fleet
 
+
+@pytest.mark.parametrize("ruleset", ["amg-1.6.0", "tournament-2025"])
+def test_a_fleet_of_only_flotillas(ruleset, cfg):
+    rules = fleet_rules(ruleset)
+    holds = load_ruleset(ruleset).scoring.flotillas_hold_fleet
+    assert rules.flotillas_hold_fleet == holds
+    flotilla = next(c for c in catalog() if c.flotilla and c.faction in rules.factions)
+    problems = check_fleet([flotilla.id], flotilla.faction, max(cfg.points_presets), rules)
+    assert problems == ([] if holds else ["A fleet needs at least one ship that is not a flotilla."])
+
+
+def test_auto_fleet_puts_a_holding_ship_in_even_when_a_flotilla_costs_more(cfg):
+    rules = fleet_rules("tournament-2025")
+    flotilla = next(c for c in catalog() if c.flotilla and c.faction in rules.factions)
+    ship = _cheapest_ship(flotilla.faction)
+    dear = replace(flotilla, points=ship.points + 1)
+    with mock.patch("armada.web.fleets._catalog", lambda: (dear, ship)):
+        limit = ship.points + dear.points
+        fleet = auto_fleet(flotilla.faction, limit, rules)
+        assert check_fleet(fleet, flotilla.faction, limit, rules) == []
+    assert ship.id in fleet
+    with mock.patch("armada.web.fleets._catalog", lambda: (flotilla,)):
+        with pytest.raises(ValueError, match=flotilla.faction):
+            auto_fleet(flotilla.faction, max(cfg.points_presets), rules)
+
+
+@pytest.mark.parametrize("ruleset", ["amg-1.6.0", "tournament-2025"])
+def test_a_bot_gets_a_legal_fleet_for_every_side(ruleset, cfg):
+    rules = fleet_rules(ruleset)
+    assert set(rules.factions) == {c.faction for c in catalog()}
+    for faction in rules.factions:
+        for limit in cfg.points_presets:
+            assert check_fleet(auto_fleet(faction, limit, rules), faction, limit, rules) == []
 
 @pytest.mark.parametrize("value", ['-1', 'true', '"2"'])
 def test_bad_flotilla_limit_refused(tmp_path, value):

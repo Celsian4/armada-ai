@@ -219,7 +219,9 @@ def build_fleet(seat: Seat, side: int) -> None:
     page = seat.page
     expect(page.get_by_role("heading", name="Build your fleet")).to_be_visible(timeout=STEP_MS)
     page.get_by_role("group", name="Your side").get_by_role("button").nth(side).click()
-    first = page.get_by_role("list", name=re.compile("^Ships of")).get_by_role("listitem").first
+    catalog = page.get_by_role("list", name=re.compile("^Ships of"))
+    # A card's row: a list item with no list of its own (the others are the hulls its cards are grouped under).
+    first = catalog.get_by_role("listitem").filter(has_not=page.get_by_role("list")).first
     for count in range(1, FLEET_SHIPS + 1):
         first.get_by_role("button", name=re.compile("^Add .* to fleet$")).click()
         expect(first).to_contain_text(f"{count} in your fleet", timeout=STEP_MS)

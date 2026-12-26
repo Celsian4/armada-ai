@@ -345,6 +345,18 @@ describe('logSentence (the battle log: view.log)', () => {
     expect(line({ kind: 'damage_totaled', attacker: 3, defender: 0, damage: 1, was: 3 })).toMatch(/deals 1 damage to .* \(3 before the defense tokens\)\.$/)
   })
 
+  it('says a salvo fires back, in the log and in the headings of its decisions', () => {
+    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'rear', defender: 0, defending_zone: 'left', range: 'long', obstructed: false, attack_kind: 'salvo' }
+    expect(line(declared)).toBe(`${N2} fires back at your Victory II-class Star Destroyer 1 (salvo): rear hull zone against left hull zone, at long range.`)
+    const pending = gameDefenseToken.view.scene.pending as PendingDecision
+    const attack = gameDefenseToken.view.scene.attack!
+    const wording: Wording = { scene: { ...gameDefenseToken.view.scene, attack: { ...attack, kind: 'salvo' } }, who: { you: 1, names: ['Ada', 'You'] } }
+    const usual = decisionTitle(pending, { ...wording, scene: gameDefenseToken.view.scene })
+    expect(usual).not.toContain('salvo')
+    const fires = `${sentence(shipOf(wording, attack.attacker))} fires back at ${shipOf(wording, attack.defender)} (salvo)`
+    expect(decisionTitle(pending, wording)).toBe(`${fires}. ${usual}`)
+  })
+
   it('words the end of an attack: the damage it did, and whether the defender was destroyed', () => {
     const ended = { kind: 'attack_ended', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', damage: 3, destroyed: false }
     expect(line(ended)).toBe(`${N2} finished its attack on your Victory II-class Star Destroyer 1: 3 damage.`)

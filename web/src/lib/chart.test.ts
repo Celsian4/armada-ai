@@ -12,7 +12,7 @@ describe('seriesLooks', () => {
     expect(second).toEqual({ colour: colour(CHART_COLOURS.rebels), marker: 'disc', dashed: false })
   })
 
-  it.each([['empire'], ['rebels'], ['plain']] as const)(
+  it.each([['empire'], ['rebels'], ['republic'], ['separatists'], ['plain']] as const)(
     'two players on the same side (%s) never share a colour: the second takes another, a dashed line and its own mark',
     (tone) => {
       const [first, second] = seriesLooks([tone, tone])
@@ -25,8 +25,9 @@ describe('seriesLooks', () => {
   )
 
   it('the spare colour is no side\'s', () => {
-    const sides = [CHART_COLOURS.empire, CHART_COLOURS.rebels].map(colour)
-    for (const tone of ['empire', 'rebels', 'plain'] as const) expect(sides).not.toContain(seriesLooks([tone, tone])[1].colour)
+    const sides = [CHART_COLOURS.empire, CHART_COLOURS.rebels, CHART_COLOURS.republic, CHART_COLOURS.separatists].map(colour)
+    expect(new Set(sides).size).toBe(sides.length)
+    for (const tone of ['empire', 'rebels', 'republic', 'separatists', 'plain'] as const) expect(sides).not.toContain(seriesLooks([tone, tone])[1].colour)
   })
 })
 

@@ -38,4 +38,12 @@
   .tone-rebels {
     --tone: var(--color-rebels);
   }
+
+  .tone-republic {
+    --tone: var(--color-republic);
+  }
+
+  .tone-separatists {
+    --tone: var(--color-separatists);
+  }
 </style>

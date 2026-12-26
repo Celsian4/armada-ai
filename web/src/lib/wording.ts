@@ -246,10 +246,19 @@ const TITLES: Record<string, (decision: PendingDecision, wording: Wording) => st
   use_effect: (decision) => `Resolve next: ${plain(decision.prompt).replace(': ', ' ')}`,
 }
 
-/** The heading of a decision. */
+/** The kind of attack (`scene.attack.kind`, a log line's `attack_kind`) a defender answers with. */
+export const SALVO = 'salvo'
+
+/** A salvo attack in words: who fires back at whom. */
+const firesBack = (attacker: string, defender: string) => `${attacker} fires back at ${defender} (salvo)`
+
+/** The heading of a decision; while a salvo is being resolved, it says so first. */
 export function decisionTitle(decision: PendingDecision, wording: Wording): string {
   const worded = Object.hasOwn(TITLES, decision.kind) ? TITLES[decision.kind](decision, wording) : null
-  return worded ?? sentence(tidied(decision.prompt))
+  const title = worded ?? sentence(tidied(decision.prompt))
+  const attack = wording.scene.attack
+  if (attack?.kind !== SALVO) return title
+  return `${firesBack(sentence(shipOf(wording, attack.attacker)), shipOf(wording, attack.defender))}. ${title}`
 }
 
 /** Context keys that name a ship by its id. */
@@ -392,8 +401,10 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
   attack_declared: (entry, w) =>
     said(
       [shipAt(w, entry.attacker), shipIn(w, entry.defender), zoneOf(entry.attacking_zone), zoneOf(entry.defending_zone), textOf(entry.range)],
-      (attacker, defender, from, at, range) =>
-        `${attacker} attacked ${defender}: ${from} against ${at}, at ${plain(range)} range${entry.obstructed === true ? ', obstructed' : ''}.`,
+      (attacker, defender, from, at, range) => {
+        const who = entry.attack_kind === SALVO ? firesBack(attacker, defender) : `${attacker} attacked ${defender}`
+        return `${who}: ${from} against ${at}, at ${plain(range)} range${entry.obstructed === true ? ', obstructed' : ''}.`
+      },
     ),
   dice_rolled: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker} rolled ${dice}.`),
   dice_changed: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker}: the dice are now ${dice}.`),

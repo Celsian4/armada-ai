@@ -6,7 +6,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
 
-  type Tone = 'plain' | 'accent' | 'empire' | 'rebels' | 'alert'
+  import type { Tone as SideTone } from '../table'
+
+  type Tone = SideTone | 'accent' | 'alert'
 
   interface Props {
     title?: string
@@ -44,6 +46,14 @@
 
   .tone-rebels {
     --edge: var(--color-rebels);
+  }
+
+  .tone-republic {
+    --edge: var(--color-republic);
+  }
+
+  .tone-separatists {
+    --edge: var(--color-separatists);
   }
 
   .tone-alert {

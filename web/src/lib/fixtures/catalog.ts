@@ -138,8 +138,8 @@ const fixture: Catalog = {
     }
   ],
   "fleet_rules": {
-    "amg-1.6.0": {"one_faction": true, "factions": ["Galactic Empire", "Rebel Alliance"]},
-    "tournament-2025": {"one_faction": true, "factions": ["Galactic Empire", "Rebel Alliance"]}
+    "amg-1.6.0": {"one_faction": true, "factions": ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"], "max_flotillas": 0},
+    "tournament-2025": {"one_faction": true, "factions": ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"], "max_flotillas": 2}
   }
 }
 

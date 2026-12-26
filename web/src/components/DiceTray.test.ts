@@ -69,4 +69,11 @@ describe('DiceTray', () => {
     expect(text(tray())).toContain('No dice left.')
     expect(text(tray())).not.toContain('not been rolled')
   })
+
+  it('says a salvo is a salvo, firing back', () => {
+    const view = gameAttack.view
+    trayOf({ ...view, scene: { ...view.scene, attack: { ...view.scene.attack!, kind: 'salvo' } } })
+    expect(text(within(tray()).getByRole('heading'))).toBe('Salvo attack')
+    expect(text(tray())).toContain('left hull zone fires back at Grace')
+  })
 })

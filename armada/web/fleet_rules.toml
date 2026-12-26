@@ -1,11 +1,13 @@
 # Fleet-building rules for the player website, keyed by ruleset id.
 # They live here and not inside the rulesets: a new file in a builtin ruleset would change its
 # content hash and invalidate saved game records.
+# Whether a fleet of only flotillas may be built is not set here: it follows the ruleset's scoring.
 # [default] applies to every ruleset; a table named after a ruleset id overrides the settings it names.
 
 [default]
 one_faction = true                  # every card in a fleet belongs to the side the player chose
-factions = ["Galactic Empire", "Rebel Alliance"]  # the sides a player can choose, as the cards name them
+# the sides a player can choose, as the cards name them
+factions = ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"]
 max_flotillas = 0                   # the most flotillas a fleet may hold; 0: no limit
 
 [tournament-2025]

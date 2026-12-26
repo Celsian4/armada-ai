@@ -45,6 +45,8 @@ const TEXT_COLOURS = [
   '--color-accent-bright',
   '--color-empire',
   '--color-rebels',
+  '--color-republic',
+  '--color-separatists',
   '--color-maneuver',
   '--color-alert',
 ]

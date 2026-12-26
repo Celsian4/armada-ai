@@ -136,6 +136,8 @@ export interface CardInfo {
 export interface FleetRules {
   one_faction: boolean
   factions: string[]
+  /** The most flotillas a fleet may hold; 0: no limit. */
+  max_flotillas: number
 }
 
 /** `GET /api/catalog`. */

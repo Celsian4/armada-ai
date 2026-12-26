@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SEND_PENDING_MS } from '../config'
+import { SEND_PENDING_MS, SIDE_TONES, sideColour } from '../config'
 import { catalog as CATALOG, lobbyFleets, options as OPTIONS } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
-import type { CardInfo, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
+import type { CardInfo, Catalog, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Fleets from './Fleets.svelte'
 
@@ -45,8 +45,8 @@ const say = async (state: LobbyState) => {
   await settle()
 }
 
-async function fleets(state: LobbyState, { open = true, options = OPTIONS }: { open?: boolean; options?: Options } = {}) {
-  installFakeApi({ '/catalog': { status: 200, body: CATALOG }, '/options': { status: 200, body: options } })
+async function fleets(state: LobbyState, { open = true, options = OPTIONS, catalog = CATALOG }: { open?: boolean; options?: Options; catalog?: Catalog } = {}) {
+  installFakeApi({ '/catalog': { status: 200, body: catalog }, '/options': { status: 200, body: options } })
   enter(SEAT)
   render(Fleets, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -106,12 +106,64 @@ describe('Fleets', () => {
   it('offers only the chosen side\'s cards, with their points', async () => {
     await fleets(asHost(mine(REBELS, [])))
     const offered = within(screen.getByRole('list', { name: `Ships of the ${REBELS}` }))
-    expect(offered.getAllByRole('listitem').length).toBe(of(REBELS).length)
+    expect(offered.getAllByRole('button', { name: /to fleet$/ }).length).toBe(of(REBELS).length)
     for (const card of of(REBELS)) {
       expect(offered.getByRole('button', { name: new RegExp(`^${card.name}`) })).toBeTruthy()
       expect(offered.getAllByText(new RegExp(`${card.points} points`)).length).toBeGreaterThan(0)
     }
     for (const card of of(EMPIRE)) expect(screen.queryByText(card.name)).toBeNull()
+  })
+
+  const card = (id: string, faction: string, hull: string, more: Partial<CardInfo> = {}): CardInfo =>
+    ({ ...CORVETTE, id, name: id, faction, hull_id: hull, art: hull, ...more })
+  const REPUBLIC = 'Galactic Republic'
+  const HULLS = [
+    card('alpha one', REPUBLIC, 'alpha'),
+    card('beta one', REPUBLIC, 'beta', { flotilla: true }),
+    card('alpha two', REPUBLIC, 'alpha'),
+    card('beta two', REPUBLIC, 'beta', { flotilla: true }),
+    card('gamma one', EMPIRE, 'gamma'),
+  ]
+  const FOUR: Catalog = {
+    cards: HULLS,
+    fleet_rules: { [RULESET]: { one_faction: true, factions: [EMPIRE, REBELS, REPUBLIC, 'Separatist Alliance'], max_flotillas: 2 } },
+  }
+
+  it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {
+    await fleets(asHost(mine(REPUBLIC, [])), { catalog: FOUR })
+    const list = screen.getByRole('list', { name: `Ships of the ${REPUBLIC}` })
+    const groups = [...list.querySelectorAll<HTMLElement>('[data-hull]')]
+    expect(groups.map((group) => group.dataset.hull)).toEqual(['alpha', 'beta'])
+    for (const group of groups) {
+      expect(group.querySelectorAll('.silhouette').length).toBe(1) // one drawing for the hull
+      const names = within(group).getAllByRole('button', { name: /to fleet$/ }).map((add) => add.textContent?.replace(/\s+/g, ' ').trim())
+      expect(names).toEqual([`Add ${group.dataset.hull} one to fleet`, `Add ${group.dataset.hull} two to fleet`])
+    }
+    expect(screen.queryByText('gamma one')).toBeNull()
+    for (const one of HULLS.filter((held) => held.faction === REPUBLIC)) {
+      await add(one)
+      expect(sent().at(-1).cards).toContain(one.id)
+    }
+  })
+
+  it('marks a flotilla with the word and says the flotilla limit', async () => {
+    await fleets(asHost(mine(REPUBLIC, [])), { catalog: FOUR })
+    const about = (name: string) => button(new RegExp(`^${name}`)).textContent
+    expect(about('beta one')).toContain('Flotilla')
+    expect(about('alpha one')).not.toContain('Flotilla')
+    expect(screen.getByText(/at most 2 flotillas/)).toBeTruthy()
+  })
+
+  it('says no flotilla limit when the rules have none', async () => {
+    await fleets(asHost(mine(REBELS, [])))
+    expect(screen.queryByText(/at most \d+ flotillas/)).toBeNull()
+  })
+
+  it('each of the four sides has a colour of its own', async () => {
+    await fleets(asHost(mine(REPUBLIC, [])), { catalog: FOUR })
+    const factions = FOUR.fleet_rules[RULESET].factions
+    expect(new Set(factions.map(sideColour)).size).toBe(factions.length)
+    for (const faction of factions) expect(SIDE_TONES[faction]).toBeTruthy()
   })
 
   it('opens the card of the ship that is picked', async () => {

@@ -77,6 +77,19 @@ describe('DefenseTokens (spend_accuracy, spend_defense_token)', () => {
     expect(answer).toHaveBeenLastCalledWith(optionsOf(gameAttack.view).at(-1)!.index)
   })
 
+  it('draws an icon, not an initial, for the salvo, scatter and contain tokens', () => {
+    const { scene } = gameDefenseToken.view
+    const defender = scene.attack!.defender
+    const types = ['salvo', 'scatter', 'contain']
+    const ships = scene.ships.map((ship) => (ship.uid === defender ? { ...ship, tokens: types.map((type) => [type, 'ready'] as [string, string]) } : ship))
+    render(DefenseTokens, propsFor({ ...gameDefenseToken.view, scene: { ...scene, ships } }))
+    expect(tokens().map((item) => item.getAttribute('data-token'))).toEqual(types)
+    for (const item of tokens()) {
+      expect(item.querySelector('path.icon'), item.getAttribute('data-token')!).toBeTruthy()
+      expect(item.querySelector('.initial')).toBeNull()
+    }
+  })
+
   it('says why a token cannot be spent: locked by an accuracy', () => {
     render(DefenseTokens, propsFor(gameDefenseToken.view)) // you defend: your evade is locked, the braces are offered
     const [evade, ...braces] = tokens()

@@ -91,6 +91,14 @@
     --tone: var(--color-rebels);
   }
 
+  .tone-republic {
+    --tone: var(--color-republic);
+  }
+
+  .tone-separatists {
+    --tone: var(--color-separatists);
+  }
+
   .ghost {
     --tone: var(--color-maneuver);
   }

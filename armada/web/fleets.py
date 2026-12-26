@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from armada.data.cards import BATTERY_COLORS, load_ship_card
 from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
+from armada.rules.compiler import load_ruleset
+from armada.rulesets.loader import BUILTIN_DIR
 
 RULES_FILE = Path(__file__).with_name("fleet_rules.toml")
 DEFAULT_RULES = "default"  # the table every ruleset starts from
+FROM_SCORING = "flotillas_hold_fleet"  # the field of FleetRules the rules file does not set
 
 
 @dataclass(frozen=True)
@@ -98,9 +101,11 @@ class FleetRules:
     one_faction: bool  # every card belongs to the side the player chose
     factions: tuple[str, ...]  # the sides a player can choose
     max_flotillas: int  # the most flotillas a fleet may hold; 0: no limit
+    # From the ruleset's scoring, not from the rules file: False when a fleet of only flotillas is destroyed.
+    flotillas_hold_fleet: bool = True
 
     def to_json(self) -> dict[str, Any]:
-        return {"one_faction": self.one_faction, "factions": list(self.factions)}
+        return {"one_faction": self.one_faction, "factions": list(self.factions), "max_flotillas": self.max_flotillas}
 
 
 def _rules_from(table: dict[str, Any], name: str) -> FleetRules:
@@ -123,7 +128,7 @@ def load_fleet_rules(path: Path | None = None) -> dict[str, FleetRules]:
     """
     with (path or RULES_FILE).open("rb") as f:
         raw = tomllib.load(f)
-    names = {f.name for f in fields(FleetRules)}
+    names = {f.name for f in fields(FleetRules)} - {FROM_SCORING}
     for name, table in raw.items():
         unknown = sorted(set(table) - names) if isinstance(table, dict) else [name]
         if unknown:
@@ -140,9 +145,13 @@ def _packaged_rules() -> dict[str, FleetRules]:
 
 
 def fleet_rules(ruleset_id: str) -> FleetRules:
-    """The fleet rules of a ruleset: its own table when it has one, otherwise the default."""
+    """The fleet rules of a ruleset: its own table when it has one, otherwise the default; for a builtin ruleset,
+    also what its scoring says about a fleet of only flotillas."""
     tables = _packaged_rules()
-    return tables.get(ruleset_id, tables[DEFAULT_RULES])
+    rules = tables.get(ruleset_id, tables[DEFAULT_RULES])
+    if not (BUILTIN_DIR / ruleset_id).is_dir():
+        return rules
+    return replace(rules, flotillas_hold_fleet=load_ruleset(ruleset_id).scoring.flotillas_hold_fleet)
 
 
 def check_fleet(card_ids: Sequence[str], faction: str, points_limit: int, rules: FleetRules) -> list[str]:
@@ -156,6 +165,8 @@ def check_fleet(card_ids: Sequence[str], faction: str, points_limit: int, rules:
         problems.append(f"{unknown!r} is not a card you can play.")
     if not any(card.kind == "ship" for card in cards):
         problems.append("A fleet needs at least one ship.")
+    elif not rules.flotillas_hold_fleet and all(card.flotilla for card in cards if card.kind == "ship"):
+        problems.append("A fleet needs at least one ship that is not a flotilla.")
     if rules.one_faction and faction in rules.factions:
         for card in dict.fromkeys(c for c in cards if c.faction != faction):
             problems.append(f"{card.name} belongs to the {card.faction}, not the {faction}.")
@@ -172,11 +183,13 @@ def auto_fleet(faction: str, points_limit: int, rules: FleetRules) -> tuple[str,
     """A legal fleet for a bot seat, the same one every time.
 
     Takes the faction's cards most expensive first (ties by id), adding copies of each while the
-    fleet stays legal. Raises ``ValueError`` when not even one ship fits.
+    fleet stays legal. Where flotillas alone are no fleet, they are taken after the other cards.
+    Raises ``ValueError`` when no legal fleet fits.
     """
     fleet: list[str] = []
     costed = (c for c in _catalog() if c.faction == faction and c.points > 0)  # a free card would never stop fitting
-    for card in sorted(costed, key=lambda c: (-c.points, c.id)):
+    late = lambda c: c.flotilla and not rules.flotillas_hold_fleet
+    for card in sorted(costed, key=lambda c: (late(c), -c.points, c.id)):
         while not check_fleet([*fleet, card.id], faction, points_limit, rules):
             fleet.append(card.id)
     if not fleet:
