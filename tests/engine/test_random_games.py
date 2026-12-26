@@ -1,4 +1,9 @@
-"""Whole-game invariants: random scenarios, random seats, every invariant checked after every answer."""
+"""Whole-game invariants: random scenarios, random seats, every invariant checked after every answer.
+
+The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
+``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
+features added for them off, and replay each game's record.
+"""
 
 import dataclasses
 import random
@@ -7,10 +12,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from armada.data.config import PlayArea, load_measurements
+from armada.data.config import PlayArea, load_measurements, playable_ship_ids
+from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import load_ruleset
+from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
@@ -23,6 +30,10 @@ FLEETS = tuple(tuple(p.card_id for p in f) for f in BASE.fleets)
 KINDS = tuple(o[0] for o in BASE.obstacles)
 PA = PlayArea.from_preset(load_measurements(), "core")
 TOKEN_STATES = ("ready", "exhausted", "discarded")
+# The switches added with the larger catalog: off, its ships play without their new tokens and flotilla rules.
+NEW_FEATURES = ("scatter_token", "contain_token", "salvo_token", "flotillas")
+RULESETS = {"all_on": {f.name: True for f in list_features(RS)}}
+RULESETS["new_off"] = RULESETS["all_on"] | dict.fromkeys(NEW_FEATURES, False)
 FAST = settings(max_examples=20, deadline=None, derandomize=True)
 SLOW = settings(max_examples=200, deadline=None, derandomize=True)
 
@@ -32,6 +43,15 @@ def snapshot(g):
     s = g.state
     fields = {f.name: getattr(s, f.name) for f in dataclasses.fields(s) if f.name != "rng"}
     fields["rng"] = s.rng.getstate()
+    return fields
+
+
+def end_state(g):
+    """``snapshot`` for two games built apart. A replay is fed the recorded dice and deals, so its rng is left
+    where it started; obstacles are new objects that compare by identity, so they are compared as written."""
+    fields = snapshot(g)
+    del fields["rng"]
+    fields["obstacles"] = repr(fields["obstacles"])
     return fields
 
 
@@ -89,9 +109,11 @@ class ActivationTracker:
         pending = {uid for uid in set(self.starts) - flagged if not s.ships[uid].destroyed}
         assert len(pending) <= 1, pending
 
-def play_checked(seed):
-    s = random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
-    g = new_game(RULESET, s, seed, auto_single=False)  # every answer reaches the tracker
+def play_checked(seed, scenario=None, ruleset=RULESET):
+    """A whole random-seat game, checked after every answer: of ``scenario``, or of a random one of the three
+    ships."""
+    scenario = scenario or random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
+    g = new_game(ruleset, scenario, seed, auto_single=False)  # every answer reaches the tracker
     seats = (RandomSeat(seed), RandomSeat(seed + 1))
     tracker = ActivationTracker()
     check_state(g, g.ctx, tracker)
@@ -115,6 +137,43 @@ def play_checked(seed):
     assert r.winner in (0, 1)
     assert g.state.round <= ctx.ruleset.rules.rounds
     return g
+
+
+def deal_fleets(seed=0):
+    """Every playable card once, shuffled and dealt out as pairs of two-ship fleets, one pair per game."""
+    cards = playable_ship_ids()
+    random.Random(seed).shuffle(cards)
+    per_side = 2
+    per_game = 2 * per_side
+    cards += cards[:-len(cards) % per_game]  # the last game is filled up from the start of the deck
+    return tuple((tuple(cards[i:i + per_side]), tuple(cards[i + per_side:i + per_game]))
+                 for i in range(0, len(cards), per_game))
+
+
+DEALT = deal_fleets()
+
+
+def test_dealt_fleets_hold_every_playable_card():
+    assert {card for game in DEALT for fleet in game for card in fleet} == set(playable_ship_ids())
+
+
+def test_new_off_switches_off_exactly_the_new_features():
+    assert set(NEW_FEATURES) <= set(RULESETS["all_on"])
+    ruleset = load_ruleset(RS, features=RULESETS["new_off"])
+    assert {name for name, on in ruleset.raw.features if not on} == set(NEW_FEATURES)
+
+
+@pytest.mark.parametrize("switches", RULESETS)
+@pytest.mark.parametrize("game", range(len(DEALT)))
+def test_every_card_plays_and_replays(game, switches):
+    ruleset = load_ruleset(RS, features=RULESETS[switches])
+    scenario = random_scenario(RS, DEALT[game], PA, random.Random(game), KINDS)
+    played = play_checked(game, scenario, ruleset)
+    assert played.is_over()
+    record = make_record(played, ruleset, INLINE_SCENARIO, game)
+    again = replay(GameRecord.from_json(record.to_json()), scenario)
+    assert again.result() == record.result
+    assert end_state(again) == end_state(played)
 
 
 @given(st.integers(0, 2**32))
