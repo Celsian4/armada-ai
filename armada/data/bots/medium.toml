@@ -10,7 +10,7 @@ rely_on_navigate_token = false    # measured with hard, 2026-12-26: see hard.tom
 samples = 1
 course_cap = 400
 time_cap_s = 4.0
-evaluator = "material"
+evaluator = "material_capped"
 
 [planner.weights]
 damage = 1.0

@@ -9,7 +9,7 @@ from dataclasses import replace
 import pytest
 
 import armada.bots.planner as planner_module
-from armada.bots.evaluate import material_rating, threat
+from armada.bots.evaluate import material_capped_rating, material_rating, threat
 from armada.bots.habits import habit_choice, nearest_enemy_distance
 from armada.bots.planner import PlannerSeat, closing_distance, drive_applies, longest_range, position_score
 from armada.bots.profiles import DRIVE_WHEN, load_planner_profile, load_profile
@@ -290,17 +290,35 @@ def test_score_subtracts_the_closing_distance_only_with_the_drive(ruleset):
     assert position_score(g, 1, cfg, material_rating, drive=True) == pytest.approx(difference - 0.25 * beyond)
 
 
-@pytest.mark.parametrize("uid", (1, 2))
-def test_with_the_drive_a_destroyed_enemy_scores_above_one_at_its_last_hull_point(ruleset, uid):
+def crippled_and_destroyed(ruleset, uid, near, evaluator, drive):
+    """The Victory's score with enemy ``uid`` in front of it at its last hull point, and with it destroyed; the other
+    enemy is in range too (``near``) or far away."""
     g = start(ruleset)
     victory, target, other = g.state.ships[0], g.state.ships[uid], g.state.ships[3 - uid]
     victory.pose = Pose(900.0, 300.0, math.pi / 2)
-    target.pose, other.pose = Pose(900.0, 480.0, -math.pi / 2), Pose(1100.0, 500.0, -math.pi / 2)
+    target.pose = Pose(900.0, 480.0, -math.pi / 2)
+    other.pose = Pose(1100.0, 500.0, -math.pi / 2) if near else Pose(100.0, 850.0, -math.pi / 2)
     target.shields = {zone: 0 for zone in target.shields}
     target.facedown = ["structural_damage"] * (g.ctx.cards[target.card_id].hull - 1)
-    crippled = position_score(g, 0, HARD.planner, material_rating, drive=True)
+    crippled = position_score(g, 0, HARD.planner, evaluator, drive)
     target.destroyed = True
-    assert position_score(g, 0, HARD.planner, material_rating, drive=True) > crippled
+    return crippled, position_score(g, 0, HARD.planner, evaluator, drive)
+
+
+@pytest.mark.parametrize("drive", (True, False))
+@pytest.mark.parametrize("near", (True, False))
+@pytest.mark.parametrize("uid", (1, 2))
+def test_a_destroyed_enemy_scores_above_one_at_its_last_hull_point(ruleset, uid, near, drive):
+    crippled, destroyed = crippled_and_destroyed(ruleset, uid, near, material_capped_rating, drive)
+    assert destroyed > crippled
+    # Without the cap that holds only while the other enemy is there to be threatened instead.
+    crippled, destroyed = crippled_and_destroyed(ruleset, uid, near, material_rating, drive)
+    assert (destroyed > crippled) == near
+
+
+def test_the_seat_rates_with_the_evaluator_of_its_profile():
+    assert PlannerSeat(0, HARD).evaluator is material_capped_rating
+    assert PlannerSeat(0, with_settings(evaluator="material")).evaluator is material_rating
 
 
 def test_the_drive_is_decided_before_any_option_is_tried(ruleset, monkeypatch):

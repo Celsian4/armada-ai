@@ -202,7 +202,7 @@ def _copy_planner(tmp_path, old="", new=""):
 def test_planner_profiles_load(name):
     profile, beginner = load_planner_profile(name), load_profile("beginner")
     assert profile.habits == load_habits()
-    assert profile.planner.evaluator == beginner.search.evaluator
+    assert (profile.planner.evaluator, beginner.search.evaluator) == ("material_capped", "material")
     assert profile.planner.weights == beginner.search.weights
     assert profile.planner.drive_when == "not_ahead"
     assert profile.planner.rely_on_navigate_token is False

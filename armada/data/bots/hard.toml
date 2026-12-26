@@ -16,7 +16,11 @@ samples = 1                       # rolls of the dice averaged for each option
 course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice
 time_cap_s = 4.0                  # once a decision has taken this many seconds no further option is tried (leave it out
                                   # for no cap). The check of the table edge inside a playout is not cut short
-evaluator = "material"
+evaluator = "material_capped"     # "material", the beginner's, with each threatened attack counted for no more than its
+                                  # target has left: a crippled enemy was worth more alive than destroyed. Measured
+                                  # 2026-12-26, 40 core games each, capped and not: against habit 36 wins (+67.8) and 34
+                                  # (+60.7), against beginner 29 (+16.1) and 30 (+18.2): no difference beyond chance.
+                                  # Capped against not capped: 17 wins (-4.7), the same as capped against itself
 
 [planner.weights]                 # evaluator weights; those of beginner.toml
 damage = 1.0
