@@ -40,11 +40,12 @@ crew_panic_discard_when_shields_below = 2
 
 [table_safety]  # removes the options that doom a ship to leave the table (armada/bots/table_safety.py)
 enabled = true                    # false: bots choose from every option, as before the check
-node_budget = 90000               # ship positions the check may look at in one decision, over all its options; an option
-                                  # not graded by then counts as worse than any way found and better than doomed.
-                                  # About 20 times the most a decision needed: 4629 over 45 different games of the mixed
-                                  # test set (2026-12-26; the longest check took 0.5 s with 4 games at once). No
-                                  # measured decision came near it; made to use it all, one took 2.5 to 34 s
+node_budget = 11000               # ship positions the check may look at in one decision, over all its options and the fleet
+                                  # mates it looks at. The bound protects the website's response time: when it runs out,
+                                  # what is not graded yet counts as unknown, better than doomed and worse than any way
+                                  # found. About twice the most a decision needed: 5540 in core games, 4634 on the mixed
+                                  # test set, 2525 in 900 habit games (2026-12-26; the longest check on the mixed set
+                                  # took 0.5 s with 4 games at once). Made to use it all, 68 decisions took 0.2 to 6.7 s
 fragile_courses = 4               # a ship does not end its move where it takes every way out of a fleet mate still to
                                   # move, if that mate has at most this many safe courses left (0: not looked at). 4 is
                                   # the most ways out seen on a mate that really was lost by it, in 1170 habit games of

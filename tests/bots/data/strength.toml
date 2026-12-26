@@ -32,9 +32,9 @@ jobs = 4
 pairs = [["beginner", "habit"], ["habit", "habit"], ["beginner@hyperaggressive", "beginner"]]
 
 [beginner_vs_habit]   # on the test set of [mixed]. Carter's rule: the beginner need only match the habit bot
-# Measured 2026-12-26: paired margin +77.1, standard error 29.3, ahead in 6 of 9 match-ups, 13 of 18 games won. The
+# Measured 2026-12-26: paired margin +79.7, standard error 28.6, ahead in 6 of 9 match-ups, 13 of 18 games won. The
 # deficit allowed is twice the standard error. Until then this was 8 games on core_learn (2026-12-02: 5-3, +37.5).
-max_deficit = 58.6
+max_deficit = 57.2
 
 [beginner_mirror]   # the neutral beginner against itself
 # Measured 2026-12-26: these 4 games, mean damage dealt 3.25 + 2.75 = 6.0; 20 games (seed 0): 4.0 + 3.2 = 7.2, half of
