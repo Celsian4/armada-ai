@@ -40,8 +40,9 @@ def test_all_features_off_hash_equals_plain_ruleset(tmp_path):
 
 
 def test_builtin_hash_unchanged_with_all_features_off():
-    # amg-1.6.0 content_hash on main before the features work (recorded from main, commit 328c9c7).
-    expected = "c156e57160aab19a055d07e09c2f5ee8f71ee57aaa91aa86bfcf9ff60887de74"
+    # Recorded when game.toml gained the ``attack_kinds`` table (until then: the hash from before the features work,
+    # main at 328c9c7). Adding a feature must not move it.
+    expected = "47aaee4d26890b719a0e6478ab0c5b3e9e4df1908ea1178514e857ce6daaf7cc"
     off = {f.name: False for f in list_features("amg-1.6.0")}
     assert load_raw_ruleset("amg-1.6.0", features=off).content_hash == expected
 
@@ -113,7 +114,7 @@ def test_list_features_builtin():
     assert FeatureInfo("damage_effects", "Damage card effects", desc, True, ()) in infos
 
 
-@pytest.mark.parametrize("token", ["scatter", "contain"])
+@pytest.mark.parametrize("token", ["scatter", "contain", "salvo"])
 def test_builtin_token_features(token):
     name = f"{token}_token"
     assert {f.name: f.default for f in list_features("amg-1.6.0")}[name] is True

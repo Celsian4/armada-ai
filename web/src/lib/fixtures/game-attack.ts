@@ -753,6 +753,7 @@ const fixture: ServerMessageOf<'game'> = {
         "defending_zone": "rear",
         "range": "medium",
         "obstructed": false,
+        "kind": "ship",
         "pool": [
           {
             "color": "red",

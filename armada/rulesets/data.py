@@ -15,6 +15,11 @@ ICON_NAMES = ("hit", "crit", "accuracy")
 
 
 @dataclass(frozen=True)
+class AttackKind:
+    add_dice: bool  # whether effects can add dice to an attack of this kind
+
+
+@dataclass(frozen=True)
 class GameRules:
     rounds: int
     attacks_per_activation: int
@@ -25,6 +30,7 @@ class GameRules:
     first_player_pass_token_reduction: int  # pass tokens the first player loses when they have fewer ships
     commands: tuple[str, ...]  # the commands a dial can be set to, in Rules Reference order
     overlap_damage_cards: int  # face-down cards dealt to a ship that overlapped another, and to the closest one
+    attack_kinds: dict[str, AttackKind]  # by name, the ``kind`` of an attack
 
 
 @dataclass(frozen=True)
@@ -104,6 +110,12 @@ class _Fields:
             raise self.err(f"{key} must be a string, got {v!r}", key)
         return v
 
+    def boolean(self, key: str) -> bool:
+        v = self.get(key)
+        if not isinstance(v, bool):
+            raise self.err(f"{key} must be true or false, got {v!r}", key)
+        return v
+
     def strs(self, key: str) -> tuple[str, ...]:
         v = self.get(key)
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
@@ -123,11 +135,18 @@ def _count(value: object, f: _Fields, field: str) -> int:
     return value
 
 
+def _attack_kinds(raw: RawRuleset) -> dict[str, AttackKind]:
+    f = _Fields(_table(raw, "attack_kinds", "game.toml"), "game.toml", "attack_kinds")
+    return {name: AttackKind(_Fields(f.table_of(name), "game.toml", f"attack_kinds.{name}").boolean("add_dice"))
+            for name in sorted(f.table)}
+
+
 def game_rules(raw: RawRuleset) -> GameRules:
     f = _Fields(_table(raw, "game", "game.toml"), "game.toml", "game")
     return GameRules(f.integer("rounds"), f.integer("attacks_per_activation"), f.string("max_command_tokens"),
                      f.strs("size_classes"), f.strs("hull_zones"), f.integer("min_speed"),
-                     f.integer("first_player_pass_token_reduction"), f.strs("commands"), f.integer("overlap_damage_cards"))
+                     f.integer("first_player_pass_token_reduction"), f.strs("commands"), f.integer("overlap_damage_cards"),
+                     _attack_kinds(raw))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:

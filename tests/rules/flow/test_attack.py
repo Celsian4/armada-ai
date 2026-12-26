@@ -784,5 +784,5 @@ def test_both_fleets_destroyed_higher_score_then_tie_winner(flow, first_player):
 def test_defense_token_entries(flow):
     g = start(facing(CR90, CR90, "close"))
     entries = g.ctx.ruleset.entries
-    for t in ("brace", "redirect", "evade", "scatter", "contain"):
+    for t in ("brace", "redirect", "evade", "scatter", "contain", "salvo"):
         assert entries[f"defense_token.{t}"].when == "attack.spend_defense_tokens"

@@ -325,7 +325,7 @@ describe('logSentence (the battle log: view.log)', () => {
   })
 
   it('words an attack from its declaration to the damage', () => {
-    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', range: 'long', obstructed: false }
+    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', range: 'long', obstructed: false, attack_kind: 'ship' }
     expect(line(declared)).toBe(`${N2} attacked your Victory II-class Star Destroyer 1: front hull zone against left hull zone, at long range.`)
     expect(line({ ...declared, obstructed: true })).toMatch(/at long range, obstructed\.$/)
     const pool = [{ color: 'red', face: 'hit_hit' }, { color: 'red', face: 'blank' }, { color: 'blue', face: 'crit' }]

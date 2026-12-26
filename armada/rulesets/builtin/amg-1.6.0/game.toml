@@ -11,3 +11,7 @@ commands = ["navigate", "squadron", "concentrate_fire", "repair"]  # command dia
 # Overlapping (RRG p.14): after a ship's move overlaps another ship, it and the closest ship it overlapped are each
 # dealt this many face-down damage cards.
 overlap_damage_cards = 1
+
+# The kinds of attack, and whether dice can be added to one.
+[attack_kinds.ship]
+add_dice = true

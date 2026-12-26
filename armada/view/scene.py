@@ -152,7 +152,7 @@ def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
     icons = ctx.ruleset.dice.icons
     return {
         "attacker": a.attacker, "attacking_zone": a.attacking_zone, "defender": a.defender,
-        "defending_zone": a.defending_zone, "range": a.range, "obstructed": a.obstructed,
+        "defending_zone": a.defending_zone, "range": a.range, "obstructed": a.obstructed, "kind": a.kind,
         "pool": [{"color": color, "face": face, "icons": dict(icons[face]), "spent": i in a.spent_dice,
                   "locked": i in a.locked} for i, (color, face) in enumerate(a.pool)],
         "spent_dice": list(a.spent_dice), "locked": list(a.locked), "locked_tokens": list(a.locked_tokens),

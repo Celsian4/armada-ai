@@ -1,0 +1,7 @@
+# Salvo (RRG Defense Tokens; feature salvo_token): after this attack the defender attacks the attacking hull zone with its
+# printed rear battery. Not during a salvo attack, and only when the salvo would roll at least one die.
+
+[defense_token.salvo]
+when  = "attack.spend_defense_tokens"
+if    = { all = [ { not = { attack_kind = "salvo" } }, { can_salvo = "rear" } ] }
+steps = [ { salvo = { battery = "rear" } } ]

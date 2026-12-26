@@ -1,0 +1,3 @@
+# The salvo attack (RRG Defense Tokens; feature salvo_token): dice cannot be added to it.
+[attack_kinds.salvo]
+add_dice = false

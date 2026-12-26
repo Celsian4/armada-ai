@@ -391,6 +391,8 @@ export interface Attack {
   /** The attack range band: `close`, `medium`, `long`. */
   range: string
   obstructed: boolean
+  /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+  kind: string
   /** Empty until the dice are rolled. */
   pool: PoolDie[]
   spent_dice: number[]
@@ -502,6 +504,8 @@ export type LogEntry = LogStamp &
         defending_zone: string
         range: string
         obstructed: boolean
+        /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+        attack_kind: string
       }
     /** `dice_changed`: a die was added, rerolled or removed; `pool` is the whole pool after it. */
     | { kind: 'dice_rolled' | 'dice_changed'; attacker: number; pool: { color: string; face: string }[] }

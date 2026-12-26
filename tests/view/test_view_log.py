@@ -11,6 +11,11 @@ from armada.engine.observation import observe
 from armada.rules.attack import ATTACK
 from armada.rules.flow.end import OVER
 from armada.view.log import ENTRY_FIELDS, PublicLog, changes
+from tests.rules.conftest import scratch_registry  # noqa: F401  (a fixture ``flow`` uses)
+from tests.rules.flow.test_attack import (  # noqa: F401  (flow is a fixture)
+    CR90, DONE, _doomed, activate, best_face, declare, facing, flow, start,
+)
+from tests.rules.flow.test_salvo import CARRIER
 
 RS = "amg-1.6.0"
 SCEN = "core_learn"
@@ -90,6 +95,7 @@ def test_the_log_agrees_with_the_game():
         assert [(e["attacker"], e["attacking_zone"], e["defender"], e["defending_zone"], e["range"], e["obstructed"])
                 for e in declared] == [(a.attacker, a.attacking_zone, a.defender, a.defending_zone, a.range,
                                         a.obstructed) for a in attacks]
+        assert [e["attack_kind"] for e in declared] == [a.kind for a in attacks]
         rolled = [[(d["color"], d["face"]) for d in e["pool"]] for e in by_kind["dice_rolled"]]
         assert rolled == [list(p) for p in pools]
 
@@ -233,3 +239,49 @@ def test_a_fault_while_telling_a_step_leaves_the_log_going(monkeypatch, caplog):
         s.advance()
         log.advance(s.game)
     assert log.entries(0, len(opening)) == log.entries(0)[len(opening):]
+
+
+def test_a_salvo_is_told_after_the_attack_it_answers(flow):  # noqa: F811
+    """The step that ends the first attack declares the salvo: each attack's damage is told as its own."""
+    g = start(facing(CR90, CARRIER, "close"))
+    defender, attacker = _doomed(g, 1), g.state.ships[0]
+    activate(g)
+    declare(g)
+    log = PublicLog(g)
+
+    def step(payload=None):
+        g.resolve_chance(payload) if g.current().kind == "roll" else g.apply(payload)
+        g.current()
+        return log.advance(g)[0]
+
+    def told(lines, *kinds):
+        return [e for e in lines if e["kind"] in kinds]
+
+    def best():
+        return tuple(best_face(g, c) for c in g.state.stack[-1].colors)
+
+    step(best())
+    while g.current().kind != "spend_defense_token":
+        step(DONE)
+    step(("token", next(i for i, (t, _) in enumerate(defender.tokens) if t == "salvo")))
+    lines = step(DONE)
+    ended, declared = told(lines, "attack_ended", "attack_declared")
+    assert (ended["kind"], ended["attacker"], ended["defender"], ended["destroyed"]) == ("attack_ended", 0, 1, False)
+    hull = told(lines, "hull_damaged")
+    assert [(e["ship"], e["attack"], e["zone"]) for e in hull] == [(1, True, "front")]
+    assert ended["damage"] == hull[0]["amount"] > 0  # the defender had no shields there
+    assert (declared["kind"], declared["attack_kind"]) == ("attack_declared", "salvo")
+    assert (declared["attacker"], declared["attacking_zone"], declared["defender"], declared["defending_zone"]) == (
+        1, "rear", 0, "front")
+    assert not told(lines, "ship_destroyed")
+
+    shields = sum(attacker.shields.values())
+    lines = step(best())
+    while g.current() is not None:
+        lines = step(DONE)
+    (ended,) = told(lines, "attack_ended")
+    lost = shields - sum(attacker.shields.values()) + len(attacker.faceup) + len(attacker.facedown)
+    assert (ended["attacker"], ended["defender"], ended["damage"], ended["destroyed"]) == (1, 0, lost, False)
+    assert [e["ship"] for e in told(lines, "ship_destroyed")] == [1]
+    kinds = [(e["kind"], e.get("attack_kind")) for e in told(log.entries(0), "attack_declared", "attack_ended")]
+    assert kinds == [("attack_ended", None), ("attack_declared", "salvo"), ("attack_ended", None)]

@@ -128,7 +128,6 @@ def test_playable_card_is_complete(ship_id):
     assert card.defense_tokens
 
 
-@pytest.mark.xfail(strict=True, reason="contain, salvo and scatter get their rules in Tasks 6 and 7")
 def test_every_defense_token_has_a_rule():
     every_feature = {f.name: True for f in list_features(RULESET)}
     entries = load_ruleset(RULESET, features=every_feature).entries

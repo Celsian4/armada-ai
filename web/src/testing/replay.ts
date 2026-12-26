@@ -7322,6 +7322,7 @@ const fixture: Replay = {
           "defending_zone": "rear",
           "range": "medium",
           "obstructed": false,
+          "kind": "ship",
           "pool": [
             {"color": "red", "face": "accuracy", "icons": {"hit": 0, "crit": 0, "accuracy": 1}, "spent": false, "locked": false},
             {"color": "blue", "face": "accuracy", "icons": {"hit": 0, "crit": 0, "accuracy": 1}, "spent": false, "locked": false}
@@ -8008,6 +8009,7 @@ const fixture: Replay = {
           "defending_zone": "rear",
           "range": "medium",
           "obstructed": false,
+          "kind": "ship",
           "pool": [
             {"color": "red", "face": "accuracy", "icons": {"hit": 0, "crit": 0, "accuracy": 1}, "spent": false, "locked": false},
             {"color": "blue", "face": "accuracy", "icons": {"hit": 0, "crit": 0, "accuracy": 1}, "spent": false, "locked": false}

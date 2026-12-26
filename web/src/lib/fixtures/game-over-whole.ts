@@ -839,7 +839,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 2,
         "defending_zone": "left",
         "range": "close",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -938,7 +939,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 4,
         "defending_zone": "left",
         "range": "long",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -1055,7 +1057,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 1,
         "defending_zone": "front",
         "range": "close",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -1126,7 +1129,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 4,
         "defending_zone": "left",
         "range": "long",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -1174,7 +1178,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 2,
         "defending_zone": "left",
         "range": "close",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -1258,7 +1263,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 1,
         "defending_zone": "front",
         "range": "long",
-        "obstructed": true
+        "obstructed": true,
+        "attack_kind": "ship"
       },
       {
         "kind": "attack_ended",
@@ -1294,7 +1300,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 2,
         "defending_zone": "left",
         "range": "long",
-        "obstructed": false
+        "obstructed": false,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",
@@ -1442,7 +1449,8 @@ const fixture: ServerMessageOf<'game'> = {
         "defender": 2,
         "defending_zone": "rear",
         "range": "long",
-        "obstructed": true
+        "obstructed": true,
+        "attack_kind": "ship"
       },
       {
         "kind": "dice_rolled",

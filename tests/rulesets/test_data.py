@@ -110,3 +110,18 @@ def test_damage_deck_entries_checked(raw, tmp_path):
     with pytest.raises(RulesetError) as e:
         damage_deck_spec(_with(raw, "damage_deck", source=str(bad)))
     assert (e.value.file, e.value.field) == ("damage_deck.toml", "source")
+
+
+def test_attack_kinds():
+    raw = load_raw_ruleset("amg-1.6.0")
+    assert {k: v.add_dice for k, v in game_rules(raw).attack_kinds.items()} == {"ship": True, "salvo": False}
+    off = load_raw_ruleset("amg-1.6.0", features={"salvo_token": False})
+    assert set(game_rules(off).attack_kinds) == {"ship"}
+
+
+@pytest.mark.parametrize("kind", [{}, {"add_dice": "no"}, 1])
+def test_a_bad_attack_kind_is_an_error(kind):
+    raw = load_raw_ruleset("amg-1.6.0")
+    with pytest.raises(RulesetError) as e:
+        game_rules(dataclasses.replace(raw, data={**raw.data, "attack_kinds": {"ship": kind}}))
+    assert "attack_kinds" in e.value.entry
