@@ -7,10 +7,13 @@ real time, so the few tests of the task itself leave it a few hundredths of a se
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
 import random
+import signal
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -18,7 +21,7 @@ import pytest
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.web.clock import MoveClock
 from armada.web.config import load_web_config
-from armada.web.hub import SERVER_FAULT, TIMEOUT_FAULT, Hub
+from armada.web.hub import SERVER_FAULT, TIMEOUT_END_FAULT, TIMEOUT_FAULT, Hub
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
 from armada.web.room import ALREADY_ANSWERED, GameRoom
 from armada.web.store import LOBBY_FILE, TIMEOUTS_FILE, Store
@@ -31,6 +34,8 @@ SECONDS = 60
 A_DAY = 86400.0
 SHORT = 0.02  # a real wait, in seconds
 JUST_BEFORE = 0.01
+PLACINGS = 10  # more ships than either fleet here has
+BLOCKED = 5.0  # real seconds: far more than anything here takes
 
 
 @pytest.fixture
@@ -109,6 +114,36 @@ async def tasks() -> int:
     """How many tasks there are beside the test's own, once those just cancelled have ended."""
     await settled()
     return len(asyncio.all_tasks()) - 1
+
+
+@contextlib.contextmanager
+def never_blocking() -> Iterator[None]:
+    """Fail when what is inside takes ``BLOCKED`` seconds, also when it keeps the event loop from running (which
+    ``asyncio.timeout`` cannot end)."""
+    def fail(*_) -> None:
+        pytest.fail("the event loop is blocked")
+
+    before = signal.signal(signal.SIGALRM, fail)
+    signal.setitimer(signal.ITIMER_REAL, BLOCKED)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+class Held(Client):
+    """A client whose browser takes no more messages of one kind until it is let ``go_on``: whoever sends it one has the
+    lobby's lock meanwhile."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__()
+        self.kind, self.go_on = kind, asyncio.Event()
+
+    async def send(self, message: dict) -> None:
+        if message["type"] == self.kind:
+            await self.go_on.wait()
+        await super().send(message)
 
 
 def timed(cfg) -> dict:
@@ -252,6 +287,15 @@ def goes_on_to_the_other(room: GameRoom) -> bool:
     copy = GameRoom.from_record(room.record(), room.scenario_text)
     copy.answer(room.waiting_on, 0, room.answered)
     return copy.waiting_on == 1 - room.waiting_on
+
+
+def ends_with_the_next_answer(room: GameRoom) -> bool:
+    """Whether the game is over once the pending decision is answered with its first option."""
+    if room.game.state.round < room.game.ctx.ruleset.rules.rounds:
+        return False
+    copy = GameRoom.from_record(room.record(), room.scenario_text)
+    copy.answer(room.waiting_on, 0, room.answered)
+    return copy.over
 
 
 @pytest.mark.parametrize("answer_first", [True, False])
@@ -442,6 +486,127 @@ def test_leaving_while_a_bot_thinks_does_not_touch_the_room(cfg, tmp_path, monke
             asyncio.run(go(executor))
         finally:
             go_on.set()  # never leave the worker thread waiting
+
+
+def test_leaving_and_coming_back_while_a_bot_thinks(cfg, tmp_path, monkeypatch):
+    """However long the bot takes, the person's clock is as it was when the bot was asked, and it runs again as soon as
+    the bot has moved. Done whenever the bot is asked, until both kinds were seen: a bot that has one answer to give
+    before the person is asked again in the same turn, and one that thinks on after the person is back."""
+    thinking, go_on = threading.Event(), threading.Event()
+    bot_move = GameRoom.bot_move
+
+    def slow(room: GameRoom) -> None:
+        thinking.set()
+        assert go_on.wait(timeout=10)
+        bot_move(room)
+
+    async def go(executor):
+        clock, pick = Clock(), random.Random(SEED)
+        hub = new_hub(cfg, tmp_path, executor, clock=clock)
+        passcode, token, client = await person_and_bot(hub, cfg, settings_=timed(cfg))
+        room = hub.room(passcode)
+        await hub.idle()
+        monkeypatch.setattr(GameRoom, "bot_move", slow)
+        one_answer_in_the_turn = thinks_on = False
+        while not (one_answer_in_the_turn and thinks_on):
+            assert room.waiting_on == HOST_SEAT, "the game is over"
+            thinking.clear()
+            go_on.clear()
+            clock.now += 1
+            await answer(hub, passcode, [token], pick.randrange(len(room.game.current().options)))
+            if not room.bot_to_move:
+                continue
+            while not thinking.is_set():
+                await asyncio.sleep(0.001)
+            left, turn, before = client.last("game")["clock"]["left"][HOST_SEAT], room.turn, room.answered
+            hub.disconnect(passcode, client.connection)
+            clock.now += A_DAY
+            client = Client()
+            coming = asyncio.ensure_future(hub.connect(passcode, token, client.send))
+            await settled()
+            clock.now += A_DAY
+            assert not coming.done() and room.answered == before
+            go_on.set()
+            client.connection = await coming
+            await hub.idle()
+            assert room.waiting_on == HOST_SEAT and room.timeouts == () and await tasks() == 1
+            shown = [left if room.turn == turn else SECONDS, None]
+            assert client.last("game")["clock"] == {"seconds": SECONDS, "left": shown, "running": HOST_SEAT}
+            once = len(client.of("game")) == 1
+            one_answer_in_the_turn |= once and room.turn == turn and left < SECONDS
+            thinks_on |= not once
+        clock.now += due(cfg)
+        await hub.check_clock(passcode)
+        assert told(client) == [HOST_SEAT]
+
+    with ThreadPoolExecutor(1) as executor:
+        try:
+            asyncio.run(go(executor))
+        finally:
+            go_on.set()  # never leave the worker thread waiting
+
+
+def test_the_last_connection_lost_while_a_check_waits_for_the_lock(cfg, tmp_path, pool):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await two_people_playing(hub, cfg, timed(cfg))
+        room, held = hub.room(passcode), Held("error")
+        held.connection = await hub.connect(passcode, tokens[0], held.send)
+        me, before = room.waiting_on, room.answered
+        clock.now += due(cfg)
+        refused = asyncio.ensure_future(hub.handle(passcode, tokens[0], {}, connection=held.connection))
+        assert await tasks() == 2  # the message has the lock, and the check waits for it
+        for client in (*clients, held):
+            hub.disconnect(passcode, client.connection)
+        assert await tasks() == 2  # a sleeping task would be gone: this one no longer sleeps
+        held.go_on.set()
+        await refused
+        assert await tasks() == 0 and room.answered == before and room.timeouts == ()
+        back = await connected(hub, passcode, tokens[0])
+        await settled()
+        assert room.timeouts == (before,) and told(back) == [me]  # the time that had run out is still out
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_a_rematch_while_a_check_waits_for_the_lock(cfg, tmp_path, pool, started):
+    """The check was for the game before: it leaves the lobby alone, and the new game if that has already
+    ``started``."""
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await two_people_playing(hub, cfg, timed(cfg))
+        room, held = hub.room(passcode), Held("error")
+        held.connection = await hub.connect(passcode, tokens[0], held.send)
+        while not ends_with_the_next_answer(room):
+            await answer(hub, passcode, tokens)
+        clock.now += due(cfg)
+        waiting = [(tokens[0], {}),  # refused: has the lock until the browser has taken that
+                   (tokens[room.waiting_on], {"type": "answer", "option": 0, "answered": room.answered}),
+                   (tokens[0], {"type": "rematch"})]
+        if started:
+            waiting += [(token, {"type": "ready", "ready": True}) for token in tokens]
+            waiting += [(token, {"type": "auto_place"}) for _ in range(PLACINGS) for token in tokens]
+        handled = [asyncio.ensure_future(hub.handle(passcode, token, message, connection=held.connection))
+                   for token, message in waiting]
+        assert await tasks() == len(handled) + 1  # the check waits for the lock behind them all
+        assert not room.over
+        held.go_on.set()
+        await asyncio.gather(*handled)
+        await settled()
+        assert room.over and room.timeouts == ()
+        new = hub.room(passcode)
+        if started:
+            assert new is not room and new.timeouts == () and await tasks() == 1
+            assert clients[0].last("game")["clock"] == {"seconds": SECONDS, "left": [SECONDS] * 2,
+                                                        "running": new.waiting_on}
+        else:
+            assert new is None and await tasks() == 0 and clients[0].messages[-1]["type"] == "lobby"
+            assert clients[0].last("lobby")["lobby"]["stage"] == Stage.FLEETS
+
+    asyncio.run(go())
 
 
 @pytest.mark.parametrize("against_a_bot", [False, True])
@@ -648,6 +813,39 @@ def test_shutdown_lets_a_move_being_made_for_a_person_end(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
+def test_shutdown_just_after_the_last_player_has_left(cfg, tmp_path, pool):
+    """The clock's task has ended, but the event loop has not yet told the hub so."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool, clock=Clock())
+        passcode, _, clients = await two_people_playing(hub, cfg, timed(cfg))
+        await settled()
+        for client in clients:
+            hub.disconnect(passcode, client.connection)
+        await asyncio.sleep(0)
+        with never_blocking():
+            await hub.shutdown()
+        assert await tasks() == 0
+
+    asyncio.run(go())
+
+
+def test_waiting_for_a_bot_that_has_just_moved(cfg, tmp_path, pool):
+    """``idle`` too, which ``shutdown`` waits with: the bot's task has ended, but the hub has not yet been told."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        with never_blocking():
+            while True:
+                while len(asyncio.all_tasks()) > 1:
+                    await asyncio.sleep(0)
+                await hub.idle()
+                if client.of("thinking"):
+                    return
+                await answer(hub, passcode, [token])
+
+    asyncio.run(go())
+
+
 def test_a_fault_in_the_forced_move_is_told_and_tried_again_only_after_a_full_clock(cfg, tmp_path, pool, monkeypatch,
                                                                                    caplog):
     asked: list[int] = []
@@ -679,6 +877,91 @@ def test_a_fault_in_the_forced_move_is_told_and_tried_again_only_after_a_full_cl
 
     asyncio.run(go())
     assert is_sentence(TIMEOUT_FAULT) and TIMEOUT_FAULT != SERVER_FAULT
+
+
+def several_at_once(room: GameRoom) -> bool:
+    """Whether running out of time now would answer more than one decision of the person asked."""
+    copy = GameRoom.from_record(room.record(), room.scenario_text)
+    player, turn = copy.waiting_on, copy.turn
+    copy.answer(player, 0, copy.answered)
+    return copy.waiting_on == player and copy.turn == turn
+
+
+@pytest.mark.parametrize("disk_full", [False, True])
+def test_what_was_answered_before_a_fault_in_the_forced_move_is_saved(cfg, tmp_path, pool, monkeypatch, caplog,
+                                                                      disk_full):
+    """Time runs out with several decisions to answer, and only the first can be: what is shown is saved too."""
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await two_people_playing(hub, cfg, timed(cfg))
+        room, apply = hub.room(passcode), GameRoom._answer
+        while not several_at_once(room):
+            await answer(hub, passcode, tokens)
+        me, before, stored = room.waiting_on, room.answered, saved_game(tmp_path).record()
+
+        def only_the_first(room: GameRoom, payload) -> None:
+            if room.answered > before:
+                raise RuntimeError("no answer was found")
+            apply(room, payload)
+
+        def full(*args) -> None:
+            raise OSError("no space left on device")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(GameRoom, "_answer", only_the_first)
+            if disk_full:
+                patch.setattr(Store, "save_game", full)
+            clock.now += due(cfg)
+            await hub.check_clock(passcode)
+        assert room.answered > before and room.waiting_on == me and "no answer was found" in caplog.text
+        assert ("no space left on device" in caplog.text) == disk_full
+        assert saved_game(tmp_path).record() == (stored if disk_full else room.record())
+        assert saved_game(tmp_path).timeouts == (() if disk_full else (before,))
+        for client in clients:
+            assert [message["message"] for message in client.of("error")] == [TIMEOUT_FAULT]
+            assert client.last("game")["view"]["answered"] == room.answered
+            assert client.last("game")["clock"] == {"seconds": SECONDS, "left": [SECONDS] * 2, "running": me}
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("unsaved", ["save_game", "save_summary"])
+def test_a_game_whose_end_by_a_timeout_could_not_be_saved_is_finished_on_a_reload(cfg, tmp_path, pool, monkeypatch,
+                                                                                  unsaved):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await two_people_playing(hub, cfg, timed(cfg))
+        room, save = hub.room(passcode), getattr(Store, unsaved)
+        faults = [OSError("no space left on device")]
+
+        def disk_full_once(store, *args):
+            if room.over and faults:
+                raise faults.pop()
+            save(store, *args)
+
+        monkeypatch.setattr(Store, unsaved, disk_full_once)
+        while not room.over:
+            clock.now += due(cfg)
+            await hub.check_clock(passcode)
+        assert not faults
+        for client in clients:  # they are not promised clocks that start again
+            assert [message["message"] for message in client.of("error")] == [TIMEOUT_END_FAULT]
+            assert client.last("game")["view"]["answered"] == room.answered and client.last("game")["clock"] is None
+            assert not client.of("summary")
+        assert await tasks() == 0
+
+        back = await connected(hub, passcode, tokens[0])
+        for client in (*clients, back):
+            assert [message["type"] for message in client.messages[-3:]] == ["lobby", "game", "summary"]
+            assert client.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+        saved = Store(tmp_path / "data").load_all()[0][0]
+        assert saved.lobby.stage is Stage.FINISHED and saved.summary == back.last("summary")["summary"]
+        assert saved.room.record() == room.record() and saved.room.timeouts == room.timeouts
+
+    asyncio.run(go())
+    assert is_sentence(TIMEOUT_END_FAULT)
 
 
 def test_a_forced_move_that_could_not_be_saved_is_still_shown(cfg, tmp_path, pool, monkeypatch, caplog):

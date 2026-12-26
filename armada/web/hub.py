@@ -31,7 +31,8 @@ gets ``error`` in its place and the others get theirs.
 
 The summary of a game is worked out once, when the game finishes, and saved before the lobby is saved as
 finished; after a restart the saved one is shown. A game found over while its lobby still says it is being
-played (the server stopped in between, or a save failed) is finished when the hub starts or a player connects.
+played (the server stopped in between, or a save failed) is finished when the hub starts or a player connects; for
+the player the game itself is saved again first, since its last save may be the one that failed.
 
 The move timer. A game made with ``move_seconds`` in its settings has a ``MoveClock`` while the hub holds it: each
 person's time for the current turn of the room, not saved, so it is full again after a restart. It runs only while
@@ -42,8 +43,10 @@ per lobby sleeps until it will be ``move_timer_grace_seconds`` past zero and the
 by the hub's own time: too early, and the task is made anew; else the person's decisions are answered by the room
 (``GameRoom.time_out``) until the game asks someone else or a new turn starts, and that is saved, sent, and followed by
 the bot like any answer. A person asked again in the turn in which their time ran out is due at once, so they are
-answered for at once. If answering or saving fails, that is logged, the players are told and sent the state again,
-and both clocks are full again: what is still to be answered is tried again when they have run out, not at once.
+answered for at once. If answering fails, what was answered before the fault is saved all the same. If answering or
+saving fails, that is logged, the players are told and sent the state again, and both clocks are full again: what is
+still to be answered is tried again when they have run out, not at once. In a game that is over no clock starts again,
+and the players are told something else: if its end could not be saved, it is finished when a player connects (above).
 
 Errors. A message that is refused (malformed, not allowed now, not legal) is answered with ``error {message}``
 to its sender only: the connection named in ``handle`` when it is one of the sender's own, or else all of that
@@ -144,6 +147,8 @@ AFTER_BOT_FAULT = "Something went wrong on the server after the bot moved; this 
 ALREADY_STARTED = "the hub has already started"  # for the programmer, not a player
 NOT_A_MESSAGE = "That is not a message the game understands."
 TIMEOUT_FAULT = "Something went wrong on the server when a player's time ran out, so the clocks start again."
+TIMEOUT_END_FAULT = ("Something went wrong on the server when a player's time ran out and the game ended; if its "
+                     "summary does not show, reload the page.")
 BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
 NOT_IN_SETUP = "No ships are being placed right now."
 NOT_PLAYING = "No game is being played right now."
@@ -254,6 +259,14 @@ def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, st
     executor: a long game's is megabytes before it is compressed."""
     return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode(), mtime=GZIP_MTIME)
                  for made in replays(record, scenario_text, names=names, timeouts=timeouts))
+
+
+async def _ended(tasks: set[asyncio.Task[None]]) -> None:
+    """Wait until every task in ``tasks`` has ended, those added meanwhile included. A task leaves the set only in the
+    event loop's pass after it has ended, and waiting for one that has ended does not let that pass come: only those
+    that have not are waited for."""
+    while running := [task for task in tasks if not task.done()]:
+        await asyncio.gather(*running, return_exceptions=True)
 
 
 def _pass_on(target: asyncio.Future[Any], done: asyncio.Future[Any]) -> None:
@@ -372,8 +385,7 @@ class Hub:
 
     async def idle(self) -> None:
         """Wait until no bot is thinking or about to (for tests; a server stops with ``shutdown()``)."""
-        while self._bot_tasks:
-            await asyncio.gather(*self._bot_tasks, return_exceptions=True)
+        await _ended(self._bot_tasks)
 
     async def shutdown(self) -> None:
         """Stop the bots and the clocks: from now on no bot turn starts and nobody's time runs out, and this waits
@@ -385,8 +397,7 @@ class Hub:
         for entry in self._entries.values():
             self._stop_clock(entry)
         await self.idle()
-        while self._clock_tasks:
-            await asyncio.gather(*self._clock_tasks, return_exceptions=True)
+        await _ended(self._clock_tasks)
 
     def room(self, passcode: str) -> GameRoom | None:
         """The true game of a lobby, hidden information and all, if it has one. NOT for anything that answers a
@@ -592,8 +603,11 @@ class Hub:
             held = _Connection(seat, send)
             stage, had_summary = entry.lobby.stage, entry.summary is not None
             try:
-                try:
-                    self._finish_if_over(entry)  # left over by a failed save: tried again for whoever comes back
+                try:  # left over by a failed save: tried again for whoever comes back
+                    if stage is Stage.PLAYING and entry.room is not None and entry.room.over:
+                        self._game_changed(entry)  # the game too: its own save may be the one that failed
+                    else:
+                        self._finish_if_over(entry)
                 except Exception:
                     log.exception("game %s: its end could not be saved", entry.lobby.passcode)
                 self._update_clock(entry, arriving=True)
@@ -994,17 +1008,25 @@ class Hub:
             player = None if clock is None else clock.running
             if clock is None or room is None or player is None or self._until_due(clock, player, self._clock()) > 0:
                 return
-            fault = False
+            fault, before = False, room.answered
             try:
                 room.time_out(player, self._cfg.timeout_dial)
-                self._game_changed(entry)
             except Exception:
                 log.exception("game %s: the move of a player out of time failed", entry.lobby.passcode)
-                fault, entry.clock = True, self._full_clock(entry)  # so that it is not tried again at once, for ever
+                fault = True
+            if room.answered > before:  # after a fault too: what was answered before it is shown, so it is saved
+                try:
+                    self._game_changed(entry)
+                except Exception:
+                    log.exception("game %s: the move of a player out of time could not be saved", entry.lobby.passcode)
+                    fault = True
+            if fault:
+                entry.clock = self._full_clock(entry)  # so that it is not tried again at once, for ever
             try:
                 self._update_clock(entry)
                 if fault:
-                    await self._send_all(entry, {"type": "error", "message": TIMEOUT_FAULT})
+                    await self._send_all(entry, {"type": "error",
+                                                 "message": TIMEOUT_END_FAULT if room.over else TIMEOUT_FAULT})
                 await self._publish(entry, stage_changed=fault or entry.lobby.stage is not Stage.PLAYING)
             except Exception:
                 log.exception("game %s: sending the state failed", entry.lobby.passcode)
