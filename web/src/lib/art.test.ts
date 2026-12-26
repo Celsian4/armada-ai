@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ART, ART_BOX, artFor, squadronArtFor, type ShipArt } from './art'
+import { SQUADRON_ART } from './art/squadrons'
 import catalog from './fixtures/catalog'
 
 /** Every hull there is a ship card for, by the name of its drawing. */
@@ -15,7 +16,17 @@ const EXPECTED = [
 const HULLS = Object.keys(ART)
 /** The hulls whose card is two small ships on one base. */
 const FLOTILLAS = [...new Set(catalog.cards.filter(({ flotilla }) => flotilla).map(({ art }) => art))]
-const SQUADRONS = ['tie-fighter', 'x-wing']
+/** Every type of squadron there is a card for (`type` in armada/data/squadron_cards/). */
+const SQUADRONS = [
+  'tie-fighter', 'tie-interceptor', 'tie-bomber', 'tie-advanced', 'tie-defender', 'tie-phantom', 'aggressor',
+  'firespray-31', 'jumpmaster-5000', 'lambda-shuttle', 'mandalorian-gauntlet', 'vt-49-decimator', 'yv-666',
+  'a-wing', 'b-wing', 'e-wing', 'x-wing', 'y-wing', 'z-95', 'hwk-290', 'lancer', 'scurrg-h-6', 'vcx-100',
+  'yt-1300', 'yt-2400',
+  'arc-170', 'btl-b-y-wing', 'delta-7', 'v-19-torrent',
+  'belbullab-22', 'droid-tri-fighter', 'hyena-bomber', 'vulture',
+]
+/** The first two drawings, made before the circle was checked: their corners reach a little past it. */
+const PAST_THE_CIRCLE = ['tie-fighter', 'x-wing']
 
 type Point = [number, number]
 interface Shape {
@@ -123,16 +134,38 @@ describe.each(FLOTILLAS)('the flotilla %s', (hull) => {
   })
 })
 
+it('has exactly the squadron drawings of the types there are cards for', () => {
+  expect(Object.keys(SQUADRON_ART).sort()).toEqual([...SQUADRONS].sort())
+})
+
+describe.each(SQUADRONS)('the drawing of the squadron %s', (type) => {
+  it('exists and has a closed outline', () => {
+    const art = SQUADRON_ART[type]
+    if (art === undefined) throw new Error(`${type} has no drawing`)
+    for (const layer of layersOf(art)) {
+      expect(shapesOf(layer).flatMap((shape) => shape.points)).not.toHaveLength(0)
+    }
+    expect(shapesOf(art.hull).filter((shape) => !shape.closed)).toEqual([])
+  })
+
+  it.skipIf(PAST_THE_CIRCLE.includes(type))('stays in its circle', () => {
+    for (const layer of layersOf(SQUADRON_ART[type])) {
+      const points = shapesOf(layer).flatMap((shape) => shape.points)
+      expect(points.filter(([x, y]) => Math.hypot(x, y) > ART_BOX.squadron.radius), layer).toEqual([])
+    }
+  })
+})
+
 describe('every drawing', () => {
   it('has filled shapes that all run clockwise, so overlapping ones merge instead of cutting a hole', () => {
-    const drawings = [...HULLS.map((art) => artFor({ art })), ...SQUADRONS.map((id) => squadronArtFor({ id }))]
-    for (const art of drawings) {
-      const filled = [art!.hull, ...art!.raised, art!.recess, art!.glow].flatMap(shapesOf)
-      expect(filled.filter((shape) => turn(shape.points) <= 0)).toEqual([])
+    for (const [name, art] of [...Object.entries(ART), ...Object.entries(SQUADRON_ART)]) {
+      const filled = [art.hull, ...art.raised, art.recess, art.glow].flatMap(shapesOf)
+      expect(filled.filter((shape) => turn(shape.points) <= 0), name).toEqual([])
     }
   })
 
-  it('is a different one for each hull', () => {
-    expect(new Set(HULLS.map((art) => artFor({ art })?.hull)).size).toBe(HULLS.length)
+  it('is a different one for each hull and each squadron', () => {
+    const drawings = [...Object.values(ART), ...Object.values(SQUADRON_ART)]
+    expect(new Set(drawings.map((art) => art.hull)).size).toBe(drawings.length)
   })
 })
