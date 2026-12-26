@@ -106,8 +106,14 @@ How the beginner is made to fight:
 - **Every other decision** by the habits, as the habit bot does.
 
 Score of a position for the player: the existing `material` evaluator with the profile's weights. When the drive
-applies (5.2) it adds `drive.fight` times both sides' `earned` total and subtracts `drive.close` times the summed
-distance from each of its ships to the nearest enemy (each distance capped at `drive.distance_cap_mm`).
+applies (5.2) it subtracts `drive.close` times the summed closing distance of the player's surviving ships: for
+each, the distance to the nearest enemy beyond that ship's own longest attack range (never below 0, capped at
+`drive.distance_cap_mm`). So the drive only pulls ships into range; once a ship can shoot, the term is 0 and the
+evaluator judges the rest.
+
+(Changed during the build, 2026-12-26. The lab's formula also credited both sides' earned total. Review showed
+that it rates destroying an enemy below leaving it alive, and the build found the lab's 37 to 3 for it came from
+how ties were broken, not from the drive. The fight credit was removed.)
 
 Dice: a playout uses one roll of the dice from a random stream seeded per decision, the same stream for every
 option of that decision (common random numbers, so options are compared on equal luck). `samples` in the profile
@@ -122,7 +128,9 @@ best option found so far is played; the habits' choice is tried first so there i
 
 ### 5.2 The drive
 
-When does the drive apply? One setting, `drive.when`, with three values:
+When does the drive apply? It is decided once for each decision, from the position before any option is tried, so
+an option cannot switch its own drive off. One setting, `drive.when`, with these values (plus `"never"`, the plain
+planner, for measuring):
 
 - `"not_ahead"`: whenever the player is not ahead on points. At 0-0 both sides press.
 - `"losing"`: only when the engine's result for the position, were the game to end now, is not a win for the
@@ -141,7 +149,7 @@ and stand-off shares for each, so Carter can switch with the numbers in hand.
   and weights, `[drive]`, `plan_share`, `samples`, `course_cap`, `time_cap_s`). The profile loader gains the
   planner kind beside the search kind; unknown keys are refused as today.
 - `armada/seats/seats.toml`: `medium` and `hard` seats (factories in `armada/bots/seats.py`), no play styles.
-- Starting values: the lab's (`fight = 0.5`, `close = 0.02` per mm, cap 2000 mm, `course_cap = 400`,
+- Starting values: the lab's (`close = 0.02` per mm, cap 2000 mm, `course_cap = 400`,
   `samples = 1`, beginner's weights). The builder re-measures them on the mixed set after the build, because the
   lab ran without step 1's final table rule.
 - `plan_share` for medium is set by measurement: the value at which medium's paired margin against the beginner
