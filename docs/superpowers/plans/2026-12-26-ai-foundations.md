@@ -19,7 +19,7 @@
 - The safety rule is a filter before scoring, never a penalty or weight. It never grades a position `SAFE` that is not.
 - `random` seat and human players are not filtered.
 - Follow the repository's style: 120 columns, module docstrings, `from __future__ import annotations`, values read through the existing loaders (`load_performance`, `build_habits`, `build_search`).
-- Routine test run is `pytest -q` (excludes slow, styles, parity, e2e, and the new benchmark marker). Never skip or weaken an existing test to get green, except as spec 5.6 directs for checks that lose their meaning (expected-failure with measured numbers).
+- Routine test run is `pytest -q` (excludes slow, styles, parity, e2e, and the new mixed marker). Never skip or weaken an existing test to get green, except as spec 5.6 directs for checks that lose their meaning (expected-failure with measured numbers).
 - Commit after each task with a message ending in the two trailer lines the dispatcher gives you.
 
 ## Review Focus
@@ -167,22 +167,22 @@ Behaviour: both seats determinize once for the filter, call `safe_options`, answ
 ### Task 8: Re-measure the checks, add the off-table checks
 
 **Files:**
-- Modify: `tests/bots/data/strength.toml`, `tests/bots/test_strength.py`, `tests/bots/test_styles.py` if thresholds live there, `pyproject.toml` (marker `benchmark: the paired mixed-set checks; run with -m benchmark before merging a change to the bots (about 30 minutes on 4 cores, compiled geometry)`; exclude it from the default run the same way `slow` is), `armada/data/benchmark_targets.toml`, `armada/data/bots/benchmarks.toml` (resize `mixed` to the time budget), `armada/data/bots/beginner.toml` comments
+- Modify: `tests/bots/data/strength.toml`, `tests/bots/test_strength.py`, `tests/bots/test_styles.py` if thresholds live there, `pyproject.toml` (marker `mixed: the paired mixed-set checks; run with -m mixed before merging a change to the bots (about 30 minutes on 4 cores, compiled geometry)`; exclude it from the default run the same way `slow` is), `armada/data/benchmark_targets.toml`, `armada/data/bots/benchmarks.toml` (resize `mixed` to the time budget), `armada/data/bots/beginner.toml` comments
 - Test: the files above
 
 **Interfaces:**
 - Consumes: everything before.
 
-- [ ] **Step 1: Add the off-table checks** (data in `strength.toml`, new tables `off_table_core` and `off_table_mixed` with seat lists and game counts): slow test: `habit` mirror, `beginner` mirror and each style against neutral on `core_learn` with damage effects on assert `result.off_table == (0.0, 0.0)`; benchmark test: `habit` and `beginner` on `mixed` the same. On a non-zero result the assertion message prints `forced_off_table` and the seeds.
-- [ ] **Step 2: Replace `beginner_vs_habit`** with a benchmark-marked check on `mixed`: `paired_margin >= -max_deficit`, where `max_deficit` in the TOML is set to twice the measured `paired_se`, with the measurement in the comment.
-- [ ] **Step 3: Run and re-pin**: `pytest -m slow tests/bots -q`, `pytest -m styles -q`, `pytest -m benchmark -q` (compiled geometry; these take long, run them in the background and wait). For each existing threshold apply spec 5.6: ordering still holds → new numbers and comment with the date 2026-12-26; no longer separates → `pytest.mark.xfail(strict=False, reason="…measured numbers…, repaired in step 2 of the AI redesign")` and an entry in `docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md` (create; list every number measured, every check re-pinned and every check set to expected failure). The 9.5 vs 10 style step is handled the same way.
+- [ ] **Step 1: Add the off-table checks** (data in `strength.toml`, new tables `off_table_core` and `off_table_mixed` with seat lists and game counts): slow test: `habit` mirror, `beginner` mirror and each style against neutral on `core_learn` with damage effects on assert `result.off_table == (0.0, 0.0)`; mixed-set test: `habit` and `beginner` on `mixed` the same. On a non-zero result the assertion message prints `forced_off_table` and the seeds.
+- [ ] **Step 2: Replace `beginner_vs_habit`** with a mixed-marked check on `mixed`: `paired_margin >= -max_deficit`, where `max_deficit` in the TOML is set to twice the measured `paired_se`, with the measurement in the comment.
+- [ ] **Step 3: Run and re-pin**: `pytest -m slow tests/bots -q`, `pytest -m styles -q`, `pytest -m mixed -q` (compiled geometry; these take long, run them in the background and wait). For each existing threshold apply spec 5.6: ordering still holds → new numbers and comment with the date 2026-12-26; no longer separates → `pytest.mark.xfail(strict=False, reason="…measured numbers…, repaired in step 2 of the AI redesign")` and an entry in `docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md` (create; list every number measured, every check re-pinned and every check set to expected failure). The 9.5 vs 10 style step is handled the same way.
 - [ ] **Step 4: Speed target**: run the bot benchmarks, lower `beginner` targets in `benchmark_targets.toml` to the new measurement, and confirm the 1.5x goal against the Task 4 "before" timing with the safety rule on; write both numbers in the notes file. If below 1.5x, profile (`python -m cProfile`) and report in the notes what dominates; do not weaken the goal silently.
-- [ ] **Step 5: Run** `pytest -q` (PASS) and commit "Re-measure bot checks; add off-table checks and the benchmark marker".
+- [ ] **Step 5: Run** `pytest -q` (PASS) and commit "Re-measure bot checks; add off-table checks and the mixed marker".
 
 ### Task 9: Deploy switch and docs
 
 **Files:**
-- Modify: `deploy/deploy.sh`, `deploy/site.example.toml` (`compile_geometry = false` with a comment), the site-file reader used by the deploy (follow how `python_extras` is read and validated), `deploy/README.md`, `README.md` (bots section: the safety rule, its switch, `--benchmark`, the `benchmark` marker)
+- Modify: `deploy/deploy.sh`, `deploy/site.example.toml` (`compile_geometry = false` with a comment), the site-file reader used by the deploy (follow how `python_extras` is read and validated), `deploy/README.md`, `README.md` (bots section: the safety rule, its switch, `--benchmark`, the `mixed` marker)
 - Test: the deploy's existing test harness (find with `ls tests/deploy* deploy/tests* 2>/dev/null; grep -rn "deploy.sh" tests`), add cases there
 
 **Interfaces:**
@@ -193,3 +193,8 @@ Behaviour: both seats determinize once for the filter, call `safe_options`, answ
 - [ ] **Step 3: Implement**, `shellcheck deploy/deploy.sh` if available.
 - [ ] **Step 4: Run** the deploy tests and `pytest -q`.
 - [ ] **Step 5: Commit** "Deploy can compile the fast geometry; document the safety rule and the benchmark".
+
+## Note on the marker name
+
+The mixed-set checks use the pytest marker `mixed` (the spec's first draft said `benchmark`, which the
+pytest-benchmark plugin already owns). Add `and not mixed` to `addopts` in `pyproject.toml`.

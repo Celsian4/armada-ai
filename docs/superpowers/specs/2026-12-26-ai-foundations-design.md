@@ -235,7 +235,7 @@ is tuning, which belongs to step 2. The rule for this step:
   the same way.
 
 The mixed-set checks are too slow for the routine slow run (one 400 point beginner game on the standard table
-took about five minutes in the lab before the speed fixes). They get their own marker, `benchmark`, run before
+took about five minutes in the lab before the speed fixes). They get their own marker, `mixed`, run before
 merging a change to the bots, with a target of about 30 minutes on 4 cores with compiled geometry; the builder
 sizes the set to that. The beginner-against-habit check changes meaning: with neither side
 flying off, the lab found them level (16 wins to 24, margin -2.3 over 40 games), so that check becomes "not worse
@@ -261,7 +261,7 @@ beginner need only match the habit bot.
 - Filter tests per decision kind, including "all options doomed returns all options" and `enabled = false`
   returning every decision unchanged.
 - Whole-game checks (marked slow): habit mirror, beginner mirror and each play style against neutral on the core
-  scenario, with damage card effects on, and habit and beginner on the mixed set (under the `benchmark` marker):
+  scenario, with damage card effects on, and habit and beginner on the mixed set (under the `mixed` marker):
   **0 ships lost off the table**, counted absolutely. If a run shows one, the builder does not change the seed:
   a loss the seat counted as forced is reported with its game record so Carter can see it, and any other loss
   is a bug in the rule. The game counts live in the test data file.
@@ -293,7 +293,7 @@ the README and deploy notes.
 - Checks that stop meaning anything once ships stay on the table are marked as expected failures, not re-pinned
   (5.6). The beginner will be safe but often passive against itself until step 2.
 - The safety rule models navigate exactly, and playouts inside the search are not filtered (5.1, 5.2).
-- The mixed-set checks run under their own `benchmark` marker, about 30 minutes, outside the routine run (5.6).
+- The mixed-set checks run under their own `mixed` marker, about 30 minutes, outside the routine run (5.6).
 - The website compiles geometry only when its site file says so (5.4.4), default off.
 - The beginner-against-habit check becomes "not clearly worse" on the mixed set (5.6).
 - The safety rule has an off switch in the habits file (5.2), on by default.
