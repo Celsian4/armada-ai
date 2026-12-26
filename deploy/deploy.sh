@@ -333,9 +333,15 @@ offline_in_release() { (cd "$building" && as_build_offline "$@"); }
 # Compile the geometry in the release, if the site file says to (compile_geometry). It is a speed-up only, so a
 # step that fails does not stop the deploy: whatever was built is removed (as the build user, whose folder this
 # still is) and the release runs the pure Python geometry. The test extra has the parity check's tools.
+# Ctrl-C or a kill is no failed step: it stops the deploy, as in the steps around this one (finish_build cleans
+# up). It needs the traps because the steps here are conditions, which "set -e" does not see, and because their
+# status does not tell: pip and pytest catch Ctrl-C and exit like any failure. Bash runs a trap once the command
+# it waits for has ended.
 compile_geometry_in_release() {
     local failed=""
     [ "$compile_geometry" = true ] || return 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     say "Compiling the geometry ..."
     if ! in_release .venv/bin/pip install --quiet --disable-pip-version-check --editable ".[$python_extras,fast,test]"
     then
@@ -348,9 +354,13 @@ compile_geometry_in_release() {
             || ! offline_in_release .venv/bin/python -m pytest -m parity -q -p no:cacheprovider; then
         failed="the parity check"
     fi
-    [ -n "$failed" ] || return 0
-    offline_in_release .venv/bin/python -m armada.build_fast --clean
-    say "The geometry is not compiled ($failed failed, see above): the site will run the pure Python geometry."
+    if [ -n "$failed" ]; then
+        # What a failed step left must never go live, so if it cannot be removed the deploy does stop.
+        offline_in_release .venv/bin/python -m armada.build_fast --clean \
+            || fail "$failed failed and what was compiled could not be removed, so the deploy stops"
+        say "The geometry is not compiled ($failed failed, see above): the site will run the pure Python geometry."
+    fi
+    trap - INT TERM
 }
 
 # Prints the first path under a folder that has an ACL (kept in these extended attributes); nothing if none has.

@@ -150,14 +150,17 @@ def test_offline_commands_reach_only_their_own_loopback():
     assert done.returncode == 0 and done.stdout == "refused\n", done.stdout + done.stderr
 
 
-def _compile_step(tmp_path: Path, switch: str, failing: str = "") -> tuple[subprocess.CompletedProcess, list[str], Path]:
+def _compile_step(tmp_path: Path, switch: str, failing: str = "",
+                  clean_fails: bool = False) -> tuple[subprocess.CompletedProcess, list[str], Path]:
     """``compile_geometry_in_release`` with stand-ins for the commands run in the release: each is logged, the
-    build and ``--clean`` make and remove the build folder, and the command holding ``failing`` fails."""
+    build and ``--clean`` make and remove the build folder, and the command holding ``failing`` fails (with
+    ``clean_fails``, so does ``--clean``)."""
     release, log = tmp_path / "release", tmp_path / "commands.log"
     (release / "armada" / "geometry").mkdir(parents=True)
     log.touch()
     script = f'''set -euo pipefail
 say() {{ printf '%s\\n' "$*"; }}
+{_function("deploy.sh", "fail")}
 python_extras=web,test
 compile_geometry="$1"
 in_release() {{ run download "$@"; }}
@@ -166,7 +169,7 @@ run() {{
     local where="$1"; shift
     printf '%s %s\\n' "$where" "$*" >>{log}
     case "$*" in
-        *"build_fast --clean") rm -rf {release}/armada/geometry/_build ;;
+        *"build_fast --clean") [ -z "$CLEAN_FAILS" ] || return 1; rm -rf {release}/armada/geometry/_build ;;
         *build_fast) mkdir -p {release}/armada/geometry/_build ;;
     esac
     if [ -n "$FAILING" ] && [[ "$*" != *--clean && "$*" == *"$FAILING"* ]]; then return 1; fi
@@ -176,7 +179,7 @@ compile_geometry_in_release
 echo went on
 '''
     done = subprocess.run(["bash", "-c", script, "compile", switch], capture_output=True, text=True,
-                          env={**os.environ, "FAILING": failing})
+                          env={**os.environ, "FAILING": failing, "CLEAN_FAILS": "yes" if clean_fails else ""})
     return done, log.read_text(encoding="utf-8").splitlines(), release / "armada" / "geometry"
 
 
@@ -209,6 +212,15 @@ def test_a_failed_compile_step_is_said_and_the_deploy_goes_on_pure(tmp_path, fai
     said = [line for line in done.stdout.splitlines() if "pure Python" in line]
     assert len(said) == 1 and step in said[0], done.stdout
     assert not (geometry / "_build").exists()
+
+
+def test_a_failed_build_that_cannot_be_removed_stops_the_deploy(tmp_path):
+    """What is left of it must never go live."""
+    done, commands, _ = _compile_step(tmp_path, "true", "-m parity", clean_fails=True)
+    assert done.returncode != 0 and "went on" not in done.stdout and "pure Python" not in done.stdout, done.stdout
+    assert commands[-1].endswith("build_fast --clean")
+    said = done.stderr.splitlines()
+    assert len(said) == 1 and "could not be removed" in said[0] and "the deploy stops" in said[0], done.stderr
 
 
 def test_the_geometry_is_compiled_between_the_install_and_the_tests():
