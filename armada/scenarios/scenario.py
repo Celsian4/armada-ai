@@ -34,8 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from armada.data.cards import load_ship_card, ship_ids
-from armada.data.config import PlayArea, load_measurements, load_obstacles
+from armada.data.cards import load_ship_card
+from armada.data.config import PlayArea, load_measurements, load_obstacles, playable_ship_ids
 from armada.geometry.primitives import Pose
 from armada.rulesets.loader import RulesetError
 
@@ -135,8 +135,8 @@ class _Reader:
     def ship(self, value: Any, field: str) -> ShipPlacement:
         t = self.table(value, field, SHIP_KEYS, SHIP_KEYS - HEADING_KEYS)
         card_id = t["card"]
-        if card_id not in ship_ids():
-            raise self.err(f"unknown ship card {card_id!r}", f"{field}.card")
+        if card_id not in playable_ship_ids():
+            raise self.err(f"unknown ship card {card_id!r}: no hull lists it", f"{field}.card")
         speed = self.integer(t["speed"], f"{field}.speed")
         chart = load_ship_card(card_id).speed_chart
         if speed not in chart:
