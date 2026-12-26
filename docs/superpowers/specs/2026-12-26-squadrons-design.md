@@ -1,13 +1,11 @@
 # Squadrons: design
 
-Date: 2026-12-26. Status: awaiting Carter's approval; nothing is built. A fresh reader has checked it
-against the code and the Rules Reference. Size: a project (full design).
+Date: 2026-12-26. Status: approved by Carter on 2026-12-26 ("I approve the squadron design; write the build plan");
+nothing is built yet. A fresh reader has checked it against the code and the Rules Reference. Size: a project (full
+design). Build plan: `docs/superpowers/plans/2026-12-26-squadrons.md`.
 
-**For Carter to settle here:** which squadrons come first. This design is written for *all regular squadrons first,
-aces later* (43 cards, section 5). That is a working choice made for you, not your answer. The other two ways: all
-106 cards at once (63 aces with abilities of their own, each needing its own rule and tests, before anything is
-playable), or only the core set's TIE fighters and X-wings (quickest, but most keywords and two factions wait).
-Changing it changes sections 5 and 13, not the rest.
+**Which squadrons come first:** all regular squadrons, aces later (43 cards, section 5), approved with this design. The
+63 aces with abilities of their own are the second batch.
 
 ## 1. Intent
 
@@ -74,10 +72,23 @@ Anti-goals:
   Python; a subagent-driven build with each step reviewed.
 - The engine stays seat-agnostic and replays exactly. Bots see only their observation.
 - Two other builds touch the same files: AI levels (habits, evaluator, profiles; approved, in progress) and ship names,
-  move timer and damage card hover (fleets, scene, ship panel; design proposed to Carter). **This build starts from main
-  after both are merged.** As proposed, the timer only counts and never answers for a player, so no squadron decision
-  needs a timed-out answer; if that changes, an open decision's default is its first suggestion. The hover text that
-  says Point-Defense Failure does nothing goes away here.
+  move timer and damage card hover (fleets, scene, ship panel; approved, in progress). **This build starts from main
+  after both are merged.** The hover text that says Point-Defense Failure does nothing goes away here.
+- Changed after this design was written: Carter decided on 2026-12-26 that the move timer covers a whole activation and,
+  at zero, moves for the player, doing as little as the rules allow (`2026-12-26-names-timer-card-text-design.md`,
+  section 5.2). For squadrons that means:
+
+  | Decision | Answer when time has run out |
+  |---|---|
+  | Squadron command: use it; which squadron | not now; no more |
+  | `activate_squadron` (Squadron phase; it cannot be declined) | the first one, which then does nothing |
+  | `squadron_action`, a further squadron target, keyword effects and rerolls, `clear_raid_tokens` | done, or not used |
+  | `squadron_move` | stay (always the first suggestion) |
+  | `overlapped_squadron`, `place_squadron` (they cannot be declined) | the first one; the first suggested spot |
+
+  A turn of the Squadron phase (up to two squadrons) refills the clocks as a ship's activation does. The dial set on a
+  timeout stays Squadron. It was picked because that command did nothing, which stops being true here, but no dial acts
+  by itself: using the command is always a separate choice, and a timeout answers it "not now".
 
 ## 5. Cards
 
@@ -329,9 +340,9 @@ may register extra bindings (names for the compiler, values from the gathered ob
 - **Controls** in `CONTROLS`: `activate_squadron` and `squadron_action` (buttons plus clicking the table),
   `squadron_move` and `place_squadron` (drag, click, or arrow keys, then confirm; suggested spots as faint dots). Every
   other new kind falls back to the option list, as today.
-- **Messages:** `place {x, y, answered}` answers an open decision; `preview_place {x, y}` returns legal or the reason,
+- **Messages:** `spot {x, y, answered}` answers an open decision; `preview_spot {x, y}` returns legal or the reason,
   whom the squadron would engage and what it could attack from there. They mirror `course` and `preview`; each refusal is a
-  whole sentence. The answer is checked by the engine again.
+  whole sentence. Setup places a squadron with `place_squadron {card, x, y}` beside the ships' `place`. The answer is checked by the engine again.
 - **Side panel:** squadrons grouped by type with hull and activated marks; the card view for squadrons.
 - **Battle log:** lines for activated, moved, placed, damaged, recovered and destroyed squadrons, and raid tokens. Attack
   lines name squadrons.
@@ -424,8 +435,8 @@ may register extra bindings (names for the compiler, values from the gathered ob
 
 The site gets nothing half done: one pull request, merged when all of it works. **Second batch, its own design:** the
 63 aces, as entries of a kind `squadron_card` gathered like keywords. Built here so that they fit: `keyword_value`
-(abilities that grant keywords), attack moments with squadrons bound, and "friendly squadron at distance 1" as a
-condition.
+(abilities that grant keywords), attack moments with squadrons bound, and one helper that finds the friendly squadrons
+at distance 1.
 
 ## 14. Calls made that Carter has not been asked about
 
