@@ -22,7 +22,7 @@ from armada.web.lobby import (GUEST_SEAT, Lobby, Settings, Stage, join, new_lobb
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState, auto_place, start_setup, to_scenario
 from armada.web.store import (FILE_MODE, FOLDER_MODE, LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE,
-                              SUMMARY_FILE, TEMP_SUFFIX, Loaded, Store)
+                              SUMMARY_FILE, TEMP_SUFFIX, TIMEOUTS_FILE, Loaded, Store)
 
 SEED = 3
 BOT = "random"
@@ -231,6 +231,40 @@ def test_saving_a_summary_again_replaces_it(cfg, store):
     assert _only(store).summary == newer
 
 
+def _timed_out_lobby(cfg, store) -> tuple[Lobby, GameRoom]:
+    """A game in play, saved, in which both people ran out of time setting their first dials."""
+    lobby, setup, room = _playing_lobby(cfg)
+    for _ in room.seats:
+        room.time_out(room.waiting_on, "squadron")
+    assert len(room.timeouts) == 2
+    store.save_lobby(lobby, setup)
+    store.save_game(lobby.passcode, room.record(), room.scenario_text, room.timeouts)
+    return lobby, room
+
+
+def test_a_game_with_timeouts_loads_with_them(cfg, store):
+    _, room = _timed_out_lobby(cfg, store)
+    back = _only(store).room
+    assert back.timeouts == room.timeouts and all(back.view(player) == room.view(player) for player in (0, 1))
+
+
+def test_a_game_saved_before_there_were_timeouts_loads_without_any(cfg, store):
+    lobby, room = _timed_out_lobby(cfg, store)
+    (_folder(store, lobby) / TIMEOUTS_FILE).unlink()
+    back = _only(store)
+    assert back.problem is None and back.room.timeouts == () and back.room.record() == room.record()
+
+
+@pytest.mark.parametrize("damaged", ["", "{", "{}", "null", "3", '"0"', '["0"]', "[true]", "[1.0]", "[null]", "[[0]]",
+                                     "[0, -1]", "[1000000]", "\ufffd\x00"])
+def test_a_game_whose_timeouts_cannot_be_read_loads_without_any(cfg, store, damaged):
+    lobby, room = _timed_out_lobby(cfg, store)
+    (_folder(store, lobby) / TIMEOUTS_FILE).write_text(damaged, encoding="utf-8")
+    back = _only(store)
+    assert back.problem is None and back.lobby.stage is Stage.PLAYING
+    assert back.room.timeouts == () and back.room.record() == room.record()
+
+
 def test_rematch_drops_the_old_game(cfg, store):
     """A stop between "the rematch's lobby saved as playing" and its first game save must not bring the
     previous game back as the new one's result."""
@@ -394,10 +428,10 @@ def test_a_save_leaves_only_the_named_files(cfg, store):
     lobby, setup, room = _playing_lobby(cfg)
     _save(store, lobby, setup, room)
     assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
-        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE])
+        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, TIMEOUTS_FILE])
     store.save_summary(lobby.passcode, SUMMARY)
     assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
-        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, SUMMARY_FILE])
+        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, TIMEOUTS_FILE, SUMMARY_FILE])
 
 
 # ---- only the server's user can read what is saved (lobby.json holds the seat tokens) ----
@@ -415,7 +449,7 @@ def test_saved_files_and_folders_are_owner_only(cfg, store):
     folder = _folder(store, lobby)
     assert stat.S_IMODE(folder.stat().st_mode) == FOLDER_MODE
     files = sorted(folder.iterdir())
-    assert len(files) == 5
+    assert len(files) == 6
     for path in files:
         assert stat.S_IMODE(path.stat().st_mode) == FILE_MODE, path.name
     for mode in (FOLDER_MODE, FILE_MODE):

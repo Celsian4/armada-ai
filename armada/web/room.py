@@ -18,6 +18,12 @@ takes the steps nobody chooses, as the display's ``Session`` does in live play: 
 own rng, and a decision with a single option is answered with it. So a room is always either over or waiting on a
 decision with more than one option, a person's (``waiting_on``) or a bot's (``bot_to_move``).
 
+Time: a room has no clock. It says when a turn starts (``turn``), and whoever keeps the time calls ``time_out`` for a
+person whose time is up: everything the game has for them in that turn is then answered with as little as the rules
+allow (``armada.web.inaction``). Those answers are ordinary answers of the record. The log's line that a player's
+time ran out is not in it, so the number of answers there were at each line is kept beside it (``timeouts``) and,
+like the names, given back when the room is made again from the record.
+
 Play only goes forward: there is no rewind. ``answered`` (the number of answers so far, forced ones and chance
 included) names the pending decision; an answer sent for another count is stale and refused, which is how a
 double click or a second tab is told from a real answer.
@@ -36,7 +42,7 @@ With that, ``bot_move`` (which may take long) is safe to call from a worker thre
 from __future__ import annotations
 
 import random
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from typing import Any
 
 from armada.engine.game import Game
@@ -46,12 +52,14 @@ from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
+from armada.rules.flow.ship_phase import ACTIVATE_SHIP
 from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
 from armada.view import moves
-from armada.view.log import PublicLog
+from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import CourseEntry, game_scene
+from armada.web.inaction import inaction
 
 # Every refusal is a whole sentence: the page shows it as it is.
 GAME_OVER = "The game is over."
@@ -81,10 +89,11 @@ class RoomError(Exception):
 
 class GameRoom:
     def __init__(self, compiled: CompiledRuleset, scenario: Scenario, scenario_text: str, seed: int,
-                 seats: Sequence[str], *, names: Mapping[int, str] | None = None,
+                 seats: Sequence[str], *, names: Mapping[int, str] | None = None, timeouts: Collection[int] = (),
                  _recorded: Sequence[Hashable] = ()) -> None:
         """A new game. ``scenario_text`` is ``scenario`` as scenario file text, kept beside the record; ``names``
-        are the named ships' names by uid."""
+        are the named ships' names by uid. ``timeouts`` are those of the game ``_recorded`` is the answers of; a
+        number that is not a decision's among them is ignored."""
         if len(seats) != len(scenario.fleets):
             raise ValueError(f"the scenario needs {len(scenario.fleets)} seats, got {len(seats)}")
         self._compiled = compiled
@@ -95,11 +104,19 @@ class GameRoom:
         self._game = new_game(compiled, scenario, seed, auto_single=False)
         self._game.current()  # run setup up to the first ask
         self._last_course: CourseEntry | None = None
+        self._turn = 0
+        self._turn_round: int | None = None  # the round of the last turn that started
+        self._out_of_time: set[int] = set()  # the players whose time ran out in this turn
+        self._timeouts: list[int] = []
         self._log = PublicLog(self._game)
         self._bots = self._build_bots()
+        self._note_turn()
         for answer in _recorded:
-            if self._game.current() is None:
+            asked = self._game.current()
+            if asked is None:
                 raise ValueError("the game is over before the record ends")
+            if self.answered in timeouts and isinstance(asked, Decision):
+                self._note_timeout(asked.player)
             self._apply(answer)
         if _recorded:
             self._game.state.rng.setstate(random.Random(f"{seed}:{len(_recorded)}").getstate())
@@ -107,10 +124,11 @@ class GameRoom:
 
     @classmethod
     def from_record(cls, record: GameRecord, scenario_text: str,
-                    names: Mapping[int, str] | None = None) -> GameRoom:
+                    names: Mapping[int, str] | None = None, timeouts: Collection[int] = ()) -> GameRoom:
         """The room of ``record``, ready to go on (see the module docstring for the dice after a reload).
 
-        ``scenario_text`` is the scenario kept beside the record, ``names`` the named ships' names by uid. ValueError
+        ``scenario_text`` is the scenario kept beside the record, ``names`` the named ships' names by uid and
+        ``timeouts`` the saved room's; one that is not the number of a decision in the record is ignored. ValueError
         when the ruleset or the ship data has changed since the record was made, when the record has no seats or when
         its answers do not fit the game.
         """
@@ -120,7 +138,7 @@ class GameRoom:
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
         check_record_data(record, scenario.card_ids())
         return cls(compiled, scenario, scenario_text, record.seed, record.seats, names=names,
-                   _recorded=record.answers)
+                   timeouts=timeouts, _recorded=record.answers)
 
     def _build_bots(self) -> tuple[Seat | None, ...]:
         bots = []
@@ -170,6 +188,18 @@ class GameRoom:
     def answered(self) -> int:
         """The number of answers so far; it names the pending decision."""
         return len(self._game.state.history)
+
+    @property
+    def turn(self) -> int:
+        """How many turns have started. One starts with every round, at its command phase, and one whenever a player
+        is asked which ship to activate, also when the room answers that itself because there is only one."""
+        return self._turn
+
+    @property
+    def timeouts(self) -> tuple[int, ...]:
+        """How many answers there were each time a player's time ran out: the index in the record of the first answer
+        given for them."""
+        return tuple(self._timeouts)
 
     def view(self, player: int, log_from: int = 0) -> dict[str, Any]:
         """What ``player`` may see, as plain JSON: nothing in it is hidden from them.
@@ -244,6 +274,36 @@ class GameRoom:
         assert seat is not None
         self._answer(seat.choose(self._game.observe(p.player), p))
 
+    # ---- time ----
+
+    def time_out(self, player: int, timeout_dial: str) -> None:
+        """``player``'s time is up: answer everything the game asks them now, one decision after another, until it
+        asks someone else or a new turn starts (``inaction`` says with what; ``timeout_dial`` is the command dial
+        they set). When the game comes back to them in the same turn, call this again: it answers, and the log,
+        which tells once a turn that their time ran out, gets no new line. RoomError when the game does not wait for
+        that person."""
+        self._decision_of(player, self.answered)
+        turn = self._turn
+        self._note_timeout(player)
+        while self._turn == turn and self.waiting_on == player:
+            self._answer(inaction(self._game, self._decision_of(player, self.answered), timeout_dial))
+
+    def _note_timeout(self, player: int) -> None:
+        """Tell that ``player``'s time ran out, once a turn."""
+        if player not in self._out_of_time:
+            self._out_of_time.add(player)
+            self._timeouts.append(self.answered)
+            self._log.note({"kind": TIME_RAN_OUT, "player": player})
+
+    def _note_turn(self) -> None:
+        """Count the turns that the step just taken, or the start of the game, has started."""
+        asked, now = self._game.current(), self._game.state.round
+        started = (now != self._turn_round) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        if started:
+            self._turn += started
+            self._turn_round = now
+            self._out_of_time.clear()
+
     # ---- parts ----
 
     def _check_player(self, player: Any) -> None:
@@ -278,7 +338,7 @@ class GameRoom:
         p = g.current()
         if isinstance(p, Chance):
             g.resolve_chance(payload)
-            self._log.advance(g)
+            self._stepped()
             return
         moved = None  # the ship a course moves and where it stood, read before the answer changes it
         if isinstance(p, Decision) and p.kind == COURSE:
@@ -289,7 +349,12 @@ class GameRoom:
         if moved is not None:
             _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
             self._last_course = CourseEntry(step, *moved, clicks, side)
-        self._log.advance(g)
+        self._stepped()
+
+    def _stepped(self) -> None:
+        """A step was taken: tell the log and count the turn it may have started."""
+        self._log.advance(self._game)
+        self._note_turn()
 
     def _settle(self) -> None:
         """Take every step nobody chooses: chance, and decisions with a single option."""

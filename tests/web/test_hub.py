@@ -1257,6 +1257,24 @@ def test_names_reach_the_summary_the_replay_and_the_rematch(cfg, tmp_path, pool)
     asyncio.run(go())
 
 
+def test_timeouts_reach_the_saved_game_and_the_replay(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, _ = await two_people_playing(hub, cfg)
+        room, pick = hub.room(passcode), random.Random(SEED)
+        room.time_out(room.waiting_on, "squadron")
+        while not room.over:
+            option = pick.randrange(len(room.game.current().options))
+            await hub.handle(passcode, tokens[room.waiting_on],
+                             {"type": "answer", "option": option, "answered": room.answered})
+        assert len(room.timeouts) == 1
+        assert Store(tmp_path / "data").load_all()[0][0].room.timeouts == room.timeouts
+        steps = json.loads(gzip.decompress(await hub.replay(passcode, tokens[HOST_SEAT])))["steps"]
+        assert [line for step in steps for line in step["log"]] == room.view(HOST_SEAT)["log"]
+
+    asyncio.run(go())
+
+
 def test_a_game_made_with_a_switch_off_is_played_recorded_replayed_and_rematched_with_it_off(cfg, tmp_path, pool):
     """The host's choice of the rules' switches reaches the game, its record, its replay and the next game."""
     feature = next(f for f in list_features(cfg.default_ruleset) if f.default)  # one that is on unless switched off

@@ -421,11 +421,14 @@ describe('logSentence (the battle log: view.log)', () => {
     expect(line({ kind: 'ship_destroyed', ship: 3 })).toBe(`${N2} was destroyed.`)
   })
 
-  it('words passes, the score and the deck, for you and for the other player', () => {
+  it('words passes, the score, a timeout and the deck, for you and for the other player', () => {
     expect(line({ kind: 'pass_token_spent', player: 0 })).toBe('You passed, spending a pass token.')
     expect(line({ kind: 'pass_token_spent', player: 1 })).toBe('Grace passed, spending a pass token.')
     expect(line({ kind: 'score_changed', player: 0, score: 57, was: 0 })).toBe('Your score is now 57 (was 0).')
     expect(line({ kind: 'score_changed', player: 1, score: 9, was: 4 })).toBe("Grace's score is now 9 (was 4).")
+    expect(line({ kind: 'time_ran_out', player: 0 })).toBe('Your time ran out.')
+    expect(line({ kind: 'time_ran_out', player: 1 })).toBe("Grace's time ran out.")
+    expect(line({ kind: 'time_ran_out' })).toBe('Time ran out.')
     expect(line({ kind: 'deck_reshuffled', deck: 0 })).toBe('The damage deck was reshuffled.')
     expect(line({ kind: 'event', event: 'squadron_scrambled', data: [1] })).toBe('Squadron scrambled.')
   })

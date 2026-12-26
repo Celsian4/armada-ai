@@ -578,6 +578,8 @@ export type LogEntry = LogStamp &
       }
     | { kind: 'pass_token_spent'; player: PlayerIndex }
     | { kind: 'score_changed'; player: PlayerIndex; score: number; was: number }
+    /** The player's time ran out: what follows was answered for them. Told once per player and turn. */
+    | { kind: 'time_ran_out'; player: PlayerIndex }
     | { kind: 'deck_reshuffled'; deck: number }
     /** An event of the engine the log has no fields for. */
     | { kind: 'event'; event: string; data: unknown }

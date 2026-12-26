@@ -472,6 +472,8 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
       [typeof entry.player === 'number' ? sentence(ownedBy(w.who, entry.player, 'score')) : null, num(entry.score), num(entry.was)],
       (score) => `${score} is now ${entry.score} (was ${entry.was}).`,
     ),
+  time_ran_out: (entry, w) =>
+    said([typeof entry.player === 'number' ? sentence(ownedBy(w.who, entry.player, 'time')) : null], (time) => `${time} ran out.`),
   deck_reshuffled: () => 'The damage deck was reshuffled.',
   // An engine event the log has no fields for: named by the engine's word.
   event: (entry) => said([textOf(entry.event)], (event) => `${sentence(plain(event))}.`),

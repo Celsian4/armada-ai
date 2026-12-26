@@ -227,11 +227,12 @@ def _fleet_names(lobby: Lobby) -> list[tuple[str, ...]]:
     return [seat.names for seat in lobby.seats]
 
 
-def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, str]) -> tuple[bytes, ...]:
+def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, str],
+                  timeouts: tuple[int, ...]) -> tuple[bytes, ...]:
     """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
     executor: a long game's is megabytes before it is compressed."""
     return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode(), mtime=GZIP_MTIME)
-                 for made in replays(record, scenario_text, names=names))
+                 for made in replays(record, scenario_text, names=names, timeouts=timeouts))
 
 
 def _pass_on(target: asyncio.Future[Any], done: asyncio.Future[Any]) -> None:
@@ -454,17 +455,17 @@ class Hub:
             if room is None:
                 raise HubError(REPLAY_GONE)
             built, start = self._replay_of(entry.lobby.passcode, room)
-            record, scenario_text, names = None, "", room.names
+            record, scenario_text, names, timeouts = None, "", room.names, room.timeouts
             if start:
                 try:
                     record, scenario_text = room.record(), room.scenario_text
                 except Exception as failed:  # whoever waits for this build is told, below
                     built.texts.set_exception(failed)
                     start = False
-        if start:  # outside the lock: the build reads only the record, the scenario text and the names
+        if start:  # outside the lock: the build reads only what was taken from the room above
             try:
                 building = asyncio.get_running_loop().run_in_executor(
-                    self._executor, _replay_texts, record, scenario_text, names)
+                    self._executor, _replay_texts, record, scenario_text, names, timeouts)
             except Exception as refused:  # the executor is shut down: whoever waits is told
                 built.texts.set_exception(refused)
             else:
@@ -749,7 +750,7 @@ class Hub:
         compiled = load_ruleset(lobby.settings.ruleset, features=lobby.settings.switches)
         room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats],
                         names=lobbies.ship_names(lobby))
-        self._store.save_game(lobby.passcode, room.record(), text)
+        self._store.save_game(lobby.passcode, room.record(), text, room.timeouts)
         entry.room, entry.setup, entry.summary = room, None, None
         lobby.stage = Stage.PLAYING
 
@@ -757,7 +758,7 @@ class Hub:
         """Save the game after an answer; a game that is over finishes its lobby."""
         room = entry.room
         assert room is not None
-        self._store.save_game(entry.lobby.passcode, room.record(), room.scenario_text)
+        self._store.save_game(entry.lobby.passcode, room.record(), room.scenario_text, room.timeouts)
         self._finish_if_over(entry)
 
     def _finish_if_over(self, entry: _Entry) -> None:

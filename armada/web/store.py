@@ -2,7 +2,8 @@
 
 Each lobby has a folder named by its passcode, ``<root>/<passcode>/``, holding ``lobby.json``
 (``Lobby.to_storage()``, seat tokens included), ``setup.json`` (``SetupState.to_storage()``), once the game
-has started ``scenario.toml`` and ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game),
+has started ``scenario.toml``, ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game) and
+``timeouts.json`` (``GameRoom.timeouts``: at which of those answers a player's time ran out, for the battle log),
 and once it has finished ``summary.json`` (the summary the players were shown). The hub saves after every
 change, so a restart or a deploy loses nothing but the answer being made. A lobby saved back before setup (a
 rematch) has the files of its last game removed, so they are never taken for the next game's.
@@ -16,7 +17,8 @@ reported. A setup table that cannot be read sends its lobby back to fleet buildi
 be rebuilt (the rules changed under it in a deploy, or its files are damaged) is marked ended by an update; that
 stage is saved, so it stays ended. A finished game that cannot be rebuilt stays finished when its summary was
 saved: the players keep their result, though the game can no longer be replayed. A summary that cannot be read
-counts as not saved. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
+counts as not saved. Timeouts that cannot be read, or that were never saved, count as none: the game is whole without
+them. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
 A game's ships take their names from its lobby; a lobby saved before ships could be named has none. A lobby saved
 before its settings held the rules' feature switches takes those of its game's record when it has a game that can be
 rebuilt, and the rules' defaults otherwise.
@@ -33,7 +35,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,7 @@ LOBBY_FILE = "lobby.json"
 SETUP_FILE = "setup.json"
 SCENARIO_FILE = "scenario.toml"
 RECORD_FILE = "record.json"
+TIMEOUTS_FILE = "timeouts.json"
 SUMMARY_FILE = "summary.json"
 TEMP_SUFFIX = ".tmp"  # a file being written; one left behind by a crash is removed on load
 ENCODING = "utf-8"
@@ -55,7 +58,8 @@ FILE_MODE = 0o600  # a saved file: the server's user only (``lobby.json`` holds 
 
 _BEFORE_SETUP = (Stage.LOBBY, Stage.FLEETS)  # no setup table yet (or no longer, after a rematch)
 _WITH_GAME = (Stage.PLAYING, Stage.FINISHED)  # the game's files are read back
-_GAME_FILES = (RECORD_FILE, SCENARIO_FILE, SUMMARY_FILE)  # of one game; the next game must not find them
+# Of one game; the next game must not find them.
+_GAME_FILES = (RECORD_FILE, SCENARIO_FILE, TIMEOUTS_FILE, SUMMARY_FILE)
 _ENDED = (Stage.FINISHED, Stage.ENDED_BY_UPDATE)  # games ``prune_finished`` may delete
 
 
@@ -118,6 +122,17 @@ def _read_summary(folder: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _read_timeouts(folder: Path) -> tuple[int, ...]:
+    """The timeouts saved in ``folder``; none when they were never saved or are not a list of answer indexes."""
+    try:
+        data: Any = json.loads(_read(folder / TIMEOUTS_FILE))
+    except Exception:  # missing, or damaged in whatever way
+        return ()
+    if not isinstance(data, list) or not all(type(index) is int and index >= 0 for index in data):
+        return ()
+    return tuple(data)
+
+
 def _remove_game_files(folder: Path) -> None:
     for name in _GAME_FILES:
         (folder / name).unlink(missing_ok=True)
@@ -161,7 +176,8 @@ class Store:
         """Save the lobby and, when given, its setup table.
 
         While the lobby is back before setup (a rematch), what was saved of its last game is removed: the
-        table (unless one is given), the record, the scenario and the summary. From setup on they are kept.
+        table (unless one is given), the record, the scenario, the timeouts and the summary. From setup on they are
+        kept.
         The lobby is written first, so a stop in between leaves files nobody reads, which the next load removes.
         """
         folder = self._made_folder(lobby.passcode)
@@ -173,10 +189,14 @@ class Store:
                 (folder / SETUP_FILE).unlink(missing_ok=True)
             _remove_game_files(folder)
 
-    def save_game(self, passcode: str, record: GameRecord, scenario_text: str) -> None:
-        """Save a game as it stands: its record, and the scenario the record is played on."""
+    def save_game(self, passcode: str, record: GameRecord, scenario_text: str, timeouts: Sequence[int] = ()) -> None:
+        """Save a game as it stands: its record, the scenario the record is played on, and the room's ``timeouts``.
+
+        The record is written last: after a stop in between, the timeouts may name an answer the record does not
+        have, which a room made from them ignores."""
         folder = self._made_folder(passcode)
         _write(folder / SCENARIO_FILE, scenario_text)
+        _write(folder / TIMEOUTS_FILE, json.dumps(list(timeouts)))
         _write(folder / RECORD_FILE, record.to_json())
 
     def save_summary(self, passcode: str, summary: dict[str, Any]) -> None:
@@ -234,7 +254,8 @@ class Store:
         elif stage in _WITH_GAME:
             try:
                 record = GameRecord.from_json(_read(folder / RECORD_FILE))
-                room = GameRoom.from_record(record, _read(folder / SCENARIO_FILE), names=ship_names(lobby))
+                room = GameRoom.from_record(record, _read(folder / SCENARIO_FILE), names=ship_names(lobby),
+                                            timeouts=_read_timeouts(folder))
             except Exception as error:  # changed rules or answers that no longer fit (ValueError), damaged files
                 summary = _read_summary(folder) if stage is Stage.FINISHED else None
                 if summary is not None:  # the players keep their result

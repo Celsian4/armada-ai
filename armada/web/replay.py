@@ -3,8 +3,8 @@
 ``replays(record, scenario_text)`` (one seat's: ``replay_steps(record, scenario_text, seat)``) plays the record
 again one answer at a time and takes the scene at the start and after each answer, so a record of N answers
 gives N + 1 steps (the answers are the record's own: decisions with a single option and chance outcomes
-included). The names players gave their ships are not in the record; they are given beside it. The result is
-plain JSON::
+included). The names players gave their ships and the times a player's time ran out are not in the record; they are
+given beside it. The result is plain JSON::
 
     {"you": seat, "seats": [...], "steps": [{"scene": {...}, "open": {...}, "answer": 3, "log": [...]}, ...]}
 
@@ -24,7 +24,8 @@ plain JSON::
   drawn), whose pending has no options.
 - ``log`` holds the lines of the battle log (``armada.view.log``) that step added, for the seat who asked: the
   very lines the live table gave that player for the same step (the first step's are the game's opening lines),
-  so the replay tells the battle in the table's words.
+  so the replay tells the battle in the table's words. That a player's time ran out is told in the step of the
+  first answer given for them, before what that answer did.
 - ``you`` is the seat of the player who asked: the page turns the table their way round. ``you``, ``scene`` and
   the ``log`` lines depend on who asks; ``replays`` makes every seat's at once, from one run through the record.
 
@@ -34,22 +35,24 @@ text it took while it held the lobby's lock.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from armada.engine.records import GameRecord, apply_answers, check_record_data, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Decision
 from armada.scenarios.scenario import scenario_from_text
-from armada.view.log import PublicLog
+from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import ALL, View, game_scene
 
 SCENARIO_NAME = "the replay's scenario"  # names the scenario text in errors about it
 
 
-def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | None = None) -> list[dict[str, Any]]:
+def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | None = None,
+            timeouts: Collection[int] = ()) -> list[dict[str, Any]]:
     """The replay of ``record``'s game for each of its seats, in seat order (see the module docstring); the
-    ``open`` scenes are the same objects in all of them. ``names`` are the named ships' names by uid.
+    ``open`` scenes are the same objects in all of them. ``names`` are the named ships' names by uid and
+    ``timeouts`` the room's (``GameRoom.timeouts``); one that is not the index of a decision's answer is ignored.
 
     ValueError when the record is not of a finished game (its position would hold what one player may not know),
     when the ruleset or the ship data has changed since the record was made, or when the answers do not fit the
@@ -80,15 +83,18 @@ def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | N
             steps[seat].append({"scene": scene_of(seat), "open": everything, "answer": answer, "log": lines[seat]})
 
     take(None, [log.entries(seat) for seat in seats])
-    for asked, answer in apply_answers(game, record.answers):
+    for index, (asked, answer) in enumerate(apply_answers(game, record.answers)):
         chosen = None
+        noted: list[list[dict[str, Any]]] = [[] for _ in seats]
         if isinstance(asked, Decision):
             chosen = next(n for n, option in enumerate(asked.options) if option.payload == answer)
-        take(chosen, log.advance(game))
+            if index in timeouts:  # told before the answer, whose own lines the log has not been asked for yet
+                noted = log.note({"kind": TIME_RAN_OUT, "player": asked.player})
+        take(chosen, [first + rest for first, rest in zip(noted, log.advance(game))])
     return [{"you": seat, "seats": list(record.seats or ()), "steps": steps[seat]} for seat in seats]
 
 
 def replay_steps(record: GameRecord, scenario_text: str, seat: int,
-                 names: Mapping[int, str] | None = None) -> dict[str, Any]:
+                 names: Mapping[int, str] | None = None, timeouts: Collection[int] = ()) -> dict[str, Any]:
     """The replay of ``record``'s game as ``seat`` asked for it (see ``replays``)."""
-    return replays(record, scenario_text, names=names)[seat]
+    return replays(record, scenario_text, names=names, timeouts=timeouts)[seat]
