@@ -108,7 +108,7 @@ describe('Fleets', () => {
     const offered = within(screen.getByRole('list', { name: `Ships of the ${REBELS}` }))
     expect(offered.getAllByRole('button', { name: /to fleet$/ }).length).toBe(of(REBELS).length)
     for (const card of of(REBELS)) {
-      expect(offered.getByRole('button', { name: new RegExp(`^${card.name}`) })).toBeTruthy()
+      expect(offered.getByRole('button', { name: new RegExp(`^${card.name} ?${card.size} ship`, 'i') })).toBeTruthy() // "Mark I" is not "Mark II"
       expect(offered.getAllByText(new RegExp(`${card.points} points`)).length).toBeGreaterThan(0)
     }
     for (const card of of(EMPIRE)) expect(screen.queryByText(card.name)).toBeNull()

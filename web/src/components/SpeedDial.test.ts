@@ -13,7 +13,7 @@ const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('b
 const radio = (name: string | RegExp) => screen.getByRole<HTMLInputElement>('radio', { name })
 
 describe('SpeedDial (change_speed)', () => {
-  const VIEW = gameSpeed.view // the real server's: a navigate command lets your Victory 2 (speed 1) go 0, 1 or 2
+  const VIEW = gameSpeed.view // the real server's: a navigate command lets your Nebulon-B 3 (speed 1) go 0, 1 or 2
   const ship = VIEW.scene.ships.find((one) => one.uid === (VIEW.scene.pending as PendingDecision).ship)!
 
   it('has a speed on the dial for every option, starting at the ship\'s speed now', () => {
@@ -69,10 +69,12 @@ describe('DefenseTokens (spend_accuracy, spend_defense_token)', () => {
 
   it('shows every token of the defender, and offers the ones the engine lets the attacker lock', async () => {
     const answer = vi.fn()
-    render(DefenseTokens, propsFor(gameAttack.view, { answer })) // you attack Grace's Nebulon-B 2: evade, brace, brace
-    expect(tokens().map((item) => item.getAttribute('data-token'))).toEqual(['evade', 'brace', 'brace'])
-    await fireEvent.click(button('Lock the evade token'))
+    render(DefenseTokens, propsFor(gameAttack.view, { answer })) // you attack Ada's Victory 2: brace, redirect, redirect
+    expect(tokens().map((item) => item.getAttribute('data-token'))).toEqual(['brace', 'redirect', 'redirect'])
+    await fireEvent.click(button('Lock the brace token'))
     expect(answer).toHaveBeenCalledWith(0)
+    await fireEvent.click(button('Lock the redirect token (2)'))
+    expect(answer).toHaveBeenLastCalledWith(2)
     await fireEvent.click(button(/Lock no token/))
     expect(answer).toHaveBeenLastCalledWith(optionsOf(gameAttack.view).at(-1)!.index)
   })
@@ -91,12 +93,12 @@ describe('DefenseTokens (spend_accuracy, spend_defense_token)', () => {
   })
 
   it('says why a token cannot be spent: locked by an accuracy', () => {
-    render(DefenseTokens, propsFor(gameDefenseToken.view)) // you defend: your evade is locked, the braces are offered
-    const [evade, ...braces] = tokens()
-    expect(evade.textContent).toContain('locked by accuracy')
-    expect(evade.querySelector('button')).toBeNull()
-    expect(braces.map((item) => item.querySelector('button')!.getAttribute('aria-label'))).toEqual([
-      'Spend the brace token (1)', 'Spend the brace token (2)',
+    render(DefenseTokens, propsFor(gameDefenseToken.view)) // you defend: your first redirect is locked, the others are offered
+    const [brace, locked, redirect] = tokens()
+    expect(locked.textContent).toContain('locked by accuracy')
+    expect(locked.querySelector('button')).toBeNull()
+    expect([brace, redirect].map((item) => item.querySelector('button')!.getAttribute('aria-label'))).toEqual([
+      'Spend the brace token', 'Spend the redirect token',
     ])
     expect(button('Spend no token')).toBeTruthy()
   })
@@ -104,9 +106,9 @@ describe('DefenseTokens (spend_accuracy, spend_defense_token)', () => {
   it('points at the defender\'s hull zone while a token is under the pointer', async () => {
     const highlight = vi.fn()
     render(DefenseTokens, propsFor(gameAttack.view, { highlight }))
-    await fireEvent.pointerEnter(button('Lock the evade token'))
-    expect(highlight).toHaveBeenLastCalledWith({ ship: 3, zone: 'rear' })
-    await fireEvent.pointerLeave(button('Lock the evade token'))
+    await fireEvent.pointerEnter(button('Lock the brace token'))
+    expect(highlight).toHaveBeenLastCalledWith({ ship: 1, zone: 'front' })
+    await fireEvent.pointerLeave(button('Lock the brace token'))
     expect(highlight).toHaveBeenLastCalledWith(null)
   })
 

@@ -770,28 +770,28 @@ describe('what a decision points at', () => {
   })
 
   it('spending accuracy against the defender\'s tokens shows the defender (the real attack of the fixture)', async () => {
-    const view = gameAttack.view // you are Ada: your Victory 1 attacks Grace's Nebulon-B 2 from the left, at its rear
-    await table(view, { lobby: lobbyOf(0) })
-    expect(panelShip()).toBe(3)
-    expect(showing()).toBe("Showing the defender: Grace's Nebulon-B Escort Frigate 2.")
+    const view = gameAttack.view // you are Grace: your Nebulon-B 3 attacks Ada's Victory 2 from the front, at its front
+    await table(view, { lobby: lobbyOf(1) })
+    expect(panelShip()).toBe(1)
+    expect(showing()).toBe("Showing the defender: Ada's Victory II-class Star Destroyer 2.")
     expect(within(shipPanel()).getByRole('list', { name: 'Defense tokens' })).toBeTruthy()
     // With no option pointed at, the two hull zones of the attack are marked.
-    expect(zones().sort()).toEqual(['0:left', '3:rear'])
-    await hover('Lock the evade token')
-    expect(outlined()).toEqual([3])
-    expect(zones()).toEqual(['3:rear'])
+    expect(zones().sort()).toEqual(['1:front', '4:front'])
+    await hover('Lock the brace token')
+    expect(outlined()).toEqual([1])
+    expect(zones()).toEqual(['1:front'])
   })
 
   it('summarises the attack being resolved above the options: who, where, the dice, the damage', async () => {
     const view = gameAttack.view
     const attack = view.scene.attack!
-    await table(view, { lobby: lobbyOf(0) })
+    await table(view, { lobby: lobbyOf(1) })
     const summary = screen.getByRole('region', { name: 'Attack being resolved' })
     const text = summary.textContent!.replace(/\s+/g, ' ')
-    expect(text).toContain('Your Victory II-class Star Destroyer 1, left hull zone attacks Grace\'s Nebulon-B Escort Frigate 2, rear hull zone')
-    expect(text).toContain('At medium range.')
+    expect(text).toContain('Your Nebulon-B Escort Frigate 3, front hull zone attacks Ada\'s Victory II-class Star Destroyer 2, front hull zone')
+    expect(text).toContain('At long range.')
     const dice = within(within(summary).getByRole('list', { name: 'Attack dice' })).getAllByRole('listitem')
-    expect(dice.map((die) => die.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Red: hit + hit', 'Red: accuracy', 'Blue: crit'])
+    expect(dice.map((die) => die.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Red: hit + hit', 'Red: accuracy', 'Red: blank'])
     expect(dice.map((die) => die.querySelector('[data-color]')!.getAttribute('data-color'))).toEqual(attack.pool.map((die) => die.color))
     expect(text).toContain(`Damage so far ${attack.pool_damage}`)
     expect(within(summary).queryAllByRole('button')).toHaveLength(0)
@@ -802,18 +802,18 @@ describe('what a decision points at', () => {
   })
 
   it('the summary says which dice and tokens are spent or locked, and the final damage once the engine has totaled it', async () => {
-    await table(gameDefenseToken.view, { lobby: lobbyOf(1) }) // you are Grace, defending: one die spent, your evade locked
+    await table(gameDefenseToken.view, { lobby: lobbyOf(0) }) // you are Ada, defending: one die spent, a redirect locked
     let text = screen.getByRole('region', { name: 'Attack being resolved' }).textContent!.replace(/\s+/g, ' ')
     expect(text).toContain('Red: accuracy (spent)')
-    expect(text).toContain('Defense tokens locked by accuracy: evade.')
-    expect(panelShip()).toBe(3) // your own ship: the defender
+    expect(text).toContain('Defense tokens locked by accuracy: redirect.')
+    expect(panelShip()).toBe(1) // your own ship: the defender
     leave()
     document.body.innerHTML = ''
     await table(gameAttackDamage.view, { lobby: lobbyOf(0) })
     text = screen.getByRole('region', { name: 'Attack being resolved' }).textContent!.replace(/\s+/g, ' ')
     expect(text).toContain(`Damage ${gameAttackDamage.view.scene.attack!.damage}`)
     expect(text).not.toContain('Damage so far')
-    expect(text).toContain('Defense tokens spent: redirect, brace.')
+    expect(text).toContain('Defense tokens spent: brace, redirect.')
     expect(text).toContain('Critical effect: standard.')
   })
 
@@ -952,8 +952,8 @@ describe('the table as a control, and what is drawn on it', () => {
 
   it('the defender spends a token on the token itself', async () => {
     const view = gameDefenseToken.view
-    await table(view, { lobby: lobbyOf(1) })
-    await press('Spend the brace token (2)')
+    await table(view, { lobby: lobbyOf(0) })
+    await press('Spend the redirect token')
     expect(sent()).toEqual([{ type: 'answer', option: pendingOf(view).options![1].index, answered: view.answered }])
   })
 })

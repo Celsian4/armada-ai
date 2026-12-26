@@ -14,7 +14,7 @@ const EXPECTED = [
 ]
 const HULLS = Object.keys(ART)
 /** The hulls whose card is two small ships on one base. */
-const FLOTILLAS = ['gozanti', 'gr-75']
+const FLOTILLAS = [...new Set(catalog.cards.filter(({ flotilla }) => flotilla).map(({ art }) => art))]
 const SQUADRONS = ['tie-fighter', 'x-wing']
 
 type Point = [number, number]
@@ -79,10 +79,10 @@ describe('artFor', () => {
     expect(squadronArtFor({ id: 'nope' })).toBeNull()
   })
 
-  it('has a drawing for every ship in the catalog', () => {
+  it('has a drawing for every art name the catalog uses, and the catalog uses every drawing', () => {
     const ships = catalog.cards.filter(({ kind }) => kind === 'ship')
-    expect(ships).not.toHaveLength(0)
-    for (const card of ships) expect(artFor(card), card.id).not.toBeNull()
+    for (const card of ships) expect(artFor(card), `${card.id} (${card.art})`).not.toBeNull()
+    expect([...new Set(ships.map(({ art }) => art))].sort()).toEqual([...HULLS].sort())
   })
 
   it('has exactly the drawings of the expected hulls', () => {
@@ -104,6 +104,8 @@ describe.each(HULLS)('the drawing of %s', (hull) => {
     expect(shapesOf(art.hull).filter((shape) => !shape.closed)).toEqual([])
   })
 })
+
+it('the catalog has flotillas', () => expect(FLOTILLAS).not.toHaveLength(0))
 
 describe.each(FLOTILLAS)('the flotilla %s', (hull) => {
   it('is drawn as two ships of one kind, one on each side of the centre line', () => {
