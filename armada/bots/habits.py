@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from armada.data.cards import BATTERY_COLORS
 from armada.geometry.ranges import component_distance, distance_band_of
+from armada.rules import checks
 from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import (
     CHOOSE_NONE,
@@ -38,6 +39,8 @@ if TYPE_CHECKING:
     from armada.engine.steps import Decision
 
 Rule = Callable[["Game", "Decision", "HabitConfig", random.Random], Hashable]
+
+CONTAIN = "contain"  # the defense token type ``contain_only_against_critical`` is about
 
 
 # ---- public helpers (movement and attack rules reuse these) ----
@@ -119,9 +122,15 @@ def _attack_damage(game: Game, a: AttackState) -> int:
     return sum(_die_damage(game, face) for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice)
 
 
+def _critical_coming(game: Game, a: AttackState) -> bool:
+    """An unspent die shows a critical icon and the attacker's standing rules let it resolve a critical effect."""
+    icons = game.ctx.ruleset.dice.icons
+    shown = any(icons[face].get("crit", 0) for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice)
+    return shown and checks.may_resolve_critical(game.state, game.ctx, ship_by_uid(game, a.attacker))
+
+
 def _first(decision: Decision) -> Hashable:
     return decision.options[0].payload
-
 
 
 # ---- movement ----
@@ -185,14 +194,19 @@ def use_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Ra
 
 
 def spend_defense_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    damage = _attack_damage(game, _attack(game))
-    defender = ship_by_uid(game, _attack(game).defender)
+    """The first token of ``token_order`` worth spending: any once the damage reaches the threshold, an eager one for
+    any damage, and none when no damage is coming (scatter has cancelled the dice)."""
+    a = _attack(game)
+    damage = _attack_damage(game, a)
+    defender = ship_by_uid(game, a.defender)
     by_name: dict[str, Hashable] = {}
     for o in decision.options:  # a token option's payload is ("token", index into the defender's tokens)
         if o.payload != DONE:
             by_name.setdefault(defender.tokens[o.payload[1]][0], o.payload)  # the first of equal types
+    if cfg.contain_only_against_critical and CONTAIN in by_name and not _critical_coming(game, a):
+        del by_name[CONTAIN]
     for name in cfg.token_order:
-        if name in by_name and (damage >= cfg.brace_damage_threshold or (damage > 0 and name in cfg.eager_tokens)):
+        if name in by_name and damage > 0 and (damage >= cfg.brace_damage_threshold or name in cfg.eager_tokens):
             return by_name[name]
     return DONE if any(o.payload == DONE for o in decision.options) else _first(decision)
 
