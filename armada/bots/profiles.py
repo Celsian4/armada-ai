@@ -20,6 +20,8 @@ CUTOFFS = ("round_end", "game_end")
 
 DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
 DAMAGE_CARD_KEYS = {"injured_crew_token_order", "projector_tie_zone_order", "crew_panic_discard_when_shields_below"}
+TABLE_SAFETY = "table_safety"  # the habits.toml table of the table safety check
+TABLE_SAFETY_KEYS = {"enabled", "node_budget"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,8 @@ class HabitConfig:
     injured_crew_token_order: tuple[str, ...]  # Injured Crew: defense token types to discard first, in order
     projector_tie_zone_order: tuple[str, ...]  # Projector Misaligned: which of tied zones loses its shields first
     crew_panic_discard_when_shields_below: int  # Crew Panic: discard the dial once no zone holds this many shields
+    table_safety_enabled: bool  # remove options that doom a ship to leave the table (armada/bots/table_safety.py)
+    table_safety_node_budget: int  # positions one pass of the check looks at before it gives up
 
 
 @dataclass(frozen=True)
@@ -121,7 +125,8 @@ def load_habits(path: Path | None = None) -> HabitConfig:
 def build_habits(raw: dict, path: Path) -> HabitConfig:
     """Validate a raw habits table (``path`` only names it in errors) and build the config."""
     cards = DAMAGE_CARD_KEYS
-    fields = {f for f in HabitConfig.__dataclass_fields__} - cards | {DAMAGE_CARDS}
+    safety = {f"{TABLE_SAFETY}_{k}" for k in TABLE_SAFETY_KEYS}
+    fields = {f for f in HabitConfig.__dataclass_fields__} - cards - safety | {DAMAGE_CARDS, TABLE_SAFETY}
     _check_keys(raw, path, "", fields)
     if not isinstance(raw[DAMAGE_CARDS], dict):
         raise ValueError(f"{path}: key {DAMAGE_CARDS!r} must be a table")
@@ -131,6 +136,13 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     _typed(raw[DAMAGE_CARDS], path, "crew_panic_discard_when_shields_below", int, f"{DAMAGE_CARDS}.")
     if raw[DAMAGE_CARDS]["crew_panic_discard_when_shields_below"] < 1:
         raise ValueError(f"{path}: key '{DAMAGE_CARDS}.crew_panic_discard_when_shields_below' must be >= 1")
+    if not isinstance(raw[TABLE_SAFETY], dict):
+        raise ValueError(f"{path}: key {TABLE_SAFETY!r} must be a table")
+    _check_keys(raw[TABLE_SAFETY], path, f"{TABLE_SAFETY}.", TABLE_SAFETY_KEYS)
+    _typed(raw[TABLE_SAFETY], path, "enabled", bool, f"{TABLE_SAFETY}.")
+    _typed(raw[TABLE_SAFETY], path, "node_budget", int, f"{TABLE_SAFETY}.")
+    if raw[TABLE_SAFETY]["node_budget"] < 1:
+        raise ValueError(f"{path}: key '{TABLE_SAFETY}.node_budget' must be >= 1")
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
@@ -168,6 +180,8 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         injured_crew_token_order=_strings(raw[DAMAGE_CARDS], path, "injured_crew_token_order", f"{DAMAGE_CARDS}."),
         projector_tie_zone_order=_strings(raw[DAMAGE_CARDS], path, "projector_tie_zone_order", f"{DAMAGE_CARDS}."),
         crew_panic_discard_when_shields_below=raw[DAMAGE_CARDS]["crew_panic_discard_when_shields_below"],
+        table_safety_enabled=raw[TABLE_SAFETY]["enabled"],
+        table_safety_node_budget=raw[TABLE_SAFETY]["node_budget"],
     )
 
 

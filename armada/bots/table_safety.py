@@ -1,0 +1,460 @@
+"""The table safety check: can a ship still stay on the table to the end of the game (design 5.1, 5.2)?
+
+``grade_ship`` answers for one ship: from its pose, at its speed, with its command dials and tokens, is there a legal
+maneuver for every round left that ends with the whole base on the table? ``safe_options`` grades each option of a
+decision that affects where a ship can go, and keeps the best graded ones.
+
+The search is depth first over rounds. A round's move is one of the courses the ship's yaw chart allows, taken from a
+table of end poses relative to the ship (built once per shape, speed and chart), and "on the table" is the engine's own
+``inside_play_area``. Navigate changes speed and adds yaw as the ruleset's ``command.navigate`` says.
+
+What the model leaves out can only hide a way out, never invent one, except that other ships and obstacles are ignored
+in rounds to come (design 8). Left out: keeping a navigate dial as a token when another token would have to go, yaw
+already added this round (``grade_ship`` only; ``safe_options`` counts it), and what opponents or cards not yet dealt
+may do. In the ship's own activation the coming move is the engine's own (``move_end``), ships in the way included, as
+they stand at the decision (an attack in between could still destroy one).
+"""
+
+from __future__ import annotations
+
+import enum
+import math
+from collections.abc import Hashable, Iterable, Iterator
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from typing import TYPE_CHECKING, NamedTuple
+
+from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_final
+from armada.geometry.overlap import inside_play_area
+from armada.geometry.primitives import Pose
+from armada.geometry.shapes import PlacedShip
+from armada.rules.blocks import CHANGE_SPEED, RunBlocks, resolve_seq
+from armada.rules.flow.activation import (
+    BOTH,
+    DIAL,
+    DIAL_OR_TOKEN,
+    TOKEN,
+    USE_COMMAND,
+    EndActivation,
+    RevealDial,
+    _token_cap,
+)
+from armada.rules.flow.command_phase import SET_DIAL
+from armada.rules.flow.maneuver import (
+    ADD_YAW,
+    COURSE,
+    NO_YAW,
+    SIDES,
+    ChooseCourse,
+    DetermineCourse,
+    Maneuver,
+    Move,
+    added_yaw,
+    move_end,
+    yaw_chart,
+)
+
+if TYPE_CHECKING:
+    from armada.bots.profiles import HabitConfig
+    from armada.data.config import ManeuverTool
+    from armada.engine.game import Game
+    from armada.engine.state import ShipState
+    from armada.engine.steps import Decision, Option
+    from armada.geometry.shapes import ShipShape
+
+NAVIGATE = "navigate"  # the command that changes speed and adds yaw
+NAVIGATE_ENTRY = f"command.{NAVIGATE}"
+BEFORE_MOVE = (Maneuver, DetermineCourse, ChooseCourse, Move)  # on the stack while the ship has still to move
+
+
+class Grade(enum.IntEnum):
+    """How sure a ship is to be able to stay on the table; higher is better."""
+
+    DOOMED = 0  # no way to stay on
+    UNKNOWN = 1  # the node budget ran out first
+    NEEDS_NAVIGATE = 2  # only if a dial not yet set is navigate
+    SAFE = 3  # with the dials and tokens it has
+
+
+class Course(NamedTuple):
+    offset: Pose  # the end pose in the frame of the ship before the move
+    clicks: tuple[int, ...]
+    side: str
+
+
+class Turn(NamedTuple):
+    """One way to set up a round's move: the speed, the yaw added and the joints that may take it (None: no joint), and
+    whether a navigate token is still held after it."""
+
+    speed: int
+    yaw: int
+    joints: tuple[int | None, ...]
+    token: bool
+
+
+Path = tuple[Course, ...]  # the course of each round to come; it ends early if the ship stops (speed 0)
+
+
+@lru_cache(maxsize=None)  # one entry per ship shape, speed and yaw limits met: a small, fixed set
+def _courses(shape: ShipShape, chart: tuple[int, ...], tool: ManeuverTool, eps: float) -> tuple[Course, ...]:
+    """The courses a ship of ``shape`` has at speed ``len(chart)`` with these yaw limits, less those that would end on
+    the tool, or all of them if every one does (as ``course_options`` offers them)."""
+    origin = PlacedShip(shape, Pose(0.0, 0.0, 0.0))
+    speed = len(chart)
+    every = tuple(Course(final_pose(origin, speed, clicks, side, tool), clicks, side)
+                  for clicks in legal_clicks({speed: chart}, speed) for side in SIDES)
+    return tuple(c for c in every if not tool_overlaps_final(origin, speed, c.clicks, c.side, tool, eps)) or every
+
+
+def _on_stack(game: Game, uid: int, *steps: type) -> bool:
+    return any(isinstance(s, steps) and s.ship == uid for s in game.state.stack)
+
+
+def has_moved(game: Game, ship: ShipState) -> bool:
+    """Whether the ship's maneuver of the current round is behind it: it has activated, or it is activating and none
+    of the steps up to its move is left on the stack. Before its activation (and in the command phase) it is not."""
+    return ship.activated or (_on_stack(game, ship.uid, EndActivation) and not _on_stack(game, ship.uid, *BEFORE_MOVE))
+
+
+def _dial_revealed(game: Game, ship: ShipState) -> bool:
+    """The ship is activating and past revealing its dial."""
+    return _on_stack(game, ship.uid, EndActivation) and not _on_stack(game, ship.uid, RevealDial)
+
+
+class _OutOfBudget(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class _Start:
+    """What a check starts from. ``rounds`` moves are left, revealing ``dials`` in order. With ``turns``, one more
+    move comes first, set up in one of those ways, by ``mover`` in its own activation."""
+
+    pose: Pose
+    speed: int
+    token: bool
+    dials: tuple[str, ...]
+    rounds: int
+    turns: tuple[Turn, ...] = ()
+    mover: ShipState | None = None
+
+
+class _Planner:
+    """Finds ways to stay on the table for one ship; positions found hopeless are remembered across its checks."""
+
+    def __init__(self, game: Game, ship: ShipState, budget: int) -> None:
+        self.g, self.ctx, self.ship, self.budget = game.state, game.ctx, ship, budget
+        self.nodes = 0  # positions looked at in the current pass
+        self.shape = self.ctx.shapes[ship.card_id]
+        self.eps = self.ctx.measurements.epsilon_mm
+        self.top = max(self.ctx.cards[ship.card_id].speed_chart)
+        entry = self.ctx.ruleset.entries.get(NAVIGATE_ENTRY)
+        # (speed change, added yaw) of each half of navigate
+        self.halves = {h: self._effect(getattr(entry, h) if entry else ()) for h in (DIAL, TOKEN)}
+        others = sum(t != NAVIGATE for t in ship.command_tokens)
+        self.may_bank = others < _token_cap(self.g, self.ctx, ship)
+        self.dead: set[tuple] = set()
+        self._graded: dict[tuple, Grade] = {}
+        self._turns_of: dict[tuple, tuple[Turn, ...]] = {}
+        self._courses_of: dict[tuple, tuple[Course, ...]] = {}
+
+    # ---- navigate ----
+
+    @staticmethod
+    def _effect(blocks: Iterable) -> tuple[int, int]:
+        blocks = tuple(blocks)
+        return (sum(b.args.get("by") for b in blocks if b.name == CHANGE_SPEED),
+                sum(b.args.get("by") for b in blocks if b.name == ADD_YAW))
+
+    def turns(self, speed: int, by: int, yaw: int, token: bool) -> list[Turn]:
+        """A turn for each speed within ``by`` of ``speed``, slowest first, the yaw going to any joint or none."""
+        low = max(self.ctx.ruleset.rules.min_speed, speed - by)
+        return [Turn(v, yaw, (None, *range(v)) if yaw else (None,), token)
+                for v in range(low, min(self.top, speed + by) + 1)]
+
+    def spend(self, speed: int, token: bool, halves: tuple[str, ...], extra_yaw: int = 0) -> list[Turn]:
+        """The turns that spending these halves of navigate (none: ()) leaves, holding a navigate token or not."""
+        by = sum(self.halves[h][0] for h in halves)
+        yaw = extra_yaw + sum(self.halves[h][1] for h in halves)
+        return self.turns(speed, by, yaw, token and TOKEN not in halves)
+
+    def ways(self, speed: int, token: bool, dial: bool) -> tuple[Turn, ...]:
+        """Every turn open to a ship that may resolve navigate now with its revealed dial and/or its held token,
+        slowest first, less each one another turn covers."""
+        halves = [()] + [(TOKEN,)] * token + [(DIAL,)] * dial + [(DIAL, TOKEN)] * (token and dial)
+        return self._best(t for h in halves for t in self.spend(speed, token, h))
+
+    @staticmethod
+    def _best(turns: Iterable[Turn]) -> tuple[Turn, ...]:
+        """Drop a turn when another at its speed adds at least its yaw and keeps at least its token."""
+        found = sorted(set(turns), key=lambda t: (t.speed, -t.yaw, -t.token))
+        kept: list[Turn] = []
+        for t in found:
+            if not any(k.speed == t.speed and k.yaw >= t.yaw and k.token >= t.token for k in kept):
+                kept.append(t)
+        return tuple(kept)
+
+    def round_turns(self, speed: int, token: bool, dial: bool) -> tuple[Turn, ...]:
+        """The turns of a round to come, whose dial (navigate if ``dial``) may also be kept as a token."""
+        key = (speed, token, dial)
+        found = self._turns_of.get(key)
+        if found is None:
+            found = self.ways(speed, token, dial)
+            if dial and not token and self.may_bank:
+                found = self._best(found + self.ways(speed, True, False))
+            self._turns_of[key] = found
+        return found
+
+    # ---- moves ----
+
+    def on_table(self, pose: Pose) -> bool:
+        return inside_play_area(PlacedShip(self.shape, pose), self.ctx.play_area, self.eps)
+
+    def courses(self, turn: Turn) -> tuple[Course, ...]:
+        key = turn[:3]
+        found = self._courses_of.get(key)
+        if found is None:
+            at_speed = replace(self.ship, speed=turn.speed)  # yaw limits depend on the ship's speed
+            by_move: dict[tuple, Course] = {}
+            for joint in turn.joints:
+                chart = yaw_chart(self.g, self.ctx, at_speed, joint, turn.yaw)[turn.speed]
+                for c in _courses(self.shape, chart, self.ctx.measurements.tool, self.eps):
+                    by_move.setdefault(c[1:], c)
+            found = self._courses_of[key] = tuple(by_move.values())
+        return found
+
+    def ends(self, pose: Pose, turn: Turn) -> list[tuple[float, Pose, Course]]:
+        """Each course with its end pose, the ones ending farthest from every edge first."""
+        area = self.ctx.play_area
+        width, depth = area.width_mm, area.depth_mm
+        x0, y0, h0 = pose
+        cos, sin = math.cos(h0), math.sin(h0)
+        out = []
+        for course in self.courses(turn):
+            dx, dy, dh = course.offset
+            x, y = x0 + cos * dx - sin * dy, y0 + sin * dx + cos * dy
+            out.append((min(x, y, width - x, depth - y), Pose(x, y, h0 + dh), course))
+        out.sort(key=lambda e: e[0], reverse=True)
+        return out
+
+    def moves(self, pose: Pose, turn: Turn) -> Iterator[tuple[Pose, Course]]:
+        """The moves of a round to come that end on the table."""
+        for _, end, course in self.ends(pose, turn):
+            if self.on_table(end):
+                yield end, course
+
+    def moves_now(self, mover: ShipState, turn: Turn) -> Iterator[tuple[Pose, Course]]:
+        """The moves of a ship in its own activation that end on the table, shortened by ships in the way. Courses
+        whose full move leaves the table come last: they count only if a ship stops them on it."""
+        off = []
+        for _, end, course in self.ends(mover.pose, turn):
+            if self.on_table(end):
+                real = move_end(self.g, self.ctx, mover, course.clicks, course.side)[0]
+                if self.on_table(real):
+                    yield real, course
+            else:
+                off.append(course)
+        for course in off:
+            real = move_end(self.g, self.ctx, mover, course.clicks, course.side)[0]
+            if self.on_table(real):
+                yield real, course
+
+    # ---- the search ----
+
+    def _step(self, pose: Pose, turns: Iterable[Turn], later: tuple[bool, ...], mover: ShipState | None) -> Path | None:
+        """A path through one round set up by any of ``turns``, then the ``later`` rounds."""
+        self.nodes += 1
+        if self.nodes > self.budget:
+            raise _OutOfBudget
+        for turn in turns:
+            if turn.speed == 0:
+                return ()
+            moves = self.moves(pose, turn) if mover is None else self.moves_now(mover, turn)
+            for end, course in moves:
+                rest = self._stay(end, turn.speed, turn.token, later)
+                if rest is not None:
+                    return (course, *rest)
+        return None
+
+    def _stay(self, pose: Pose, speed: int, token: bool, rounds: tuple[bool, ...]) -> Path | None:
+        """A path through ``rounds`` (whether each one's dial is navigate) from a pose on the table, or None."""
+        if not rounds or speed == 0:
+            return ()
+        # Rounded to the measurements' tolerance, so the same place reached two ways is one position.
+        key = (*(round(v / self.eps) for v in pose), speed, token, rounds)
+        if key in self.dead:
+            return None
+        path = self._step(pose, self.round_turns(speed, token, rounds[0]), rounds[1:], None)
+        if path is None:
+            self.dead.add(key)
+        return path
+
+    def path(self, start: _Start, unset_navigate: bool) -> Path | None:
+        """Courses that keep the ship on the table to the end, or None if there are none; each dial not yet set counts
+        as navigate or as another command. Raises ``_OutOfBudget``."""
+        self.nodes = 0
+        if not self.on_table(start.pose):
+            return None
+        rounds = self._rounds(start, unset_navigate)
+        if start.turns:
+            return self._step(start.pose, start.turns, rounds, start.mover)
+        return self._stay(start.pose, start.speed, start.token, rounds)
+
+    @staticmethod
+    def _rounds(start: _Start, unset_navigate: bool) -> tuple[bool, ...]:
+        known = tuple(d == NAVIGATE for d in start.dials[:start.rounds])
+        return known + (unset_navigate,) * (start.rounds - len(known))
+
+    def grade(self, start: _Start) -> Grade:
+        """The grade of ``start``; options that leave the ship the same ways (two commands that are not navigate) are
+        checked once."""
+        key = (start.pose, start.speed, start.token, start.turns, self._rounds(start, False), self._rounds(start, True))
+        if key not in self._graded:
+            self._graded[key] = self._grade(start)
+        return self._graded[key]
+
+    def _grade(self, start: _Start) -> Grade:
+        """Two passes, each with the whole node budget: unset dials as another command, then as navigate."""
+        ran_out = False
+        try:
+            if self.path(start, False) is not None:
+                return Grade.SAFE
+        except _OutOfBudget:
+            ran_out = True
+        if len(start.dials) >= start.rounds:  # no unset dial: the second pass would be the first again
+            return Grade.UNKNOWN if ran_out else Grade.DOOMED
+        try:
+            return Grade.DOOMED if self.path(start, True) is None else Grade.NEEDS_NAVIGATE
+        except _OutOfBudget:
+            return Grade.UNKNOWN
+
+
+def _ship(game: Game, uid: Hashable) -> ShipState | None:
+    return next((s for s in game.state.ships if s.uid == uid), None)
+
+
+def _rounds_after(game: Game) -> int:
+    return game.ctx.ruleset.rules.rounds - game.state.round
+
+
+def _start(game: Game, planner: _Planner, *, pose: Pose | None, speed: int | None, moved_this_round: bool,
+           dials: tuple[str, ...] | None, navigate_token: bool | None) -> _Start:
+    """The start of a ``grade_ship`` check."""
+    ship = planner.ship
+    pose = ship.pose if pose is None else pose
+    speed = ship.speed if speed is None else speed
+    token = NAVIGATE in ship.command_tokens if navigate_token is None else navigate_token
+    queue = tuple(ship.dials) if dials is None else dials
+    if moved_this_round or dials is not None or not _dial_revealed(game, ship):
+        return _Start(pose, speed, token, queue, _rounds_after(game) + (not moved_this_round))
+    if NAVIGATE in ship.resolved_commands:
+        turns = tuple(planner.spend(speed, token, ()))
+    else:
+        turns = planner.ways(speed, token, ship.revealed_dial == NAVIGATE)
+    return _Start(pose, speed, token, queue, _rounds_after(game), turns, replace(ship, pose=pose))
+
+
+def grade_ship(game: Game, uid: int, *, pose: Pose | None = None, speed: int | None = None, moved_this_round: bool,
+               dials: tuple[str, ...] | None = None, navigate_token: bool | None = None, budget: int) -> Grade:
+    """Can ship ``uid`` stay on the table from ``pose`` at ``speed`` (default: its own) to the end of the game?
+
+    ``moved_this_round`` says whether this round's move is already made (``has_moved`` tells it for the ship as it
+    stands). ``dials`` are the dials left to reveal, in order, the first for the next move to come. By default they are
+    the ship's own; a ship that has already revealed this round's dial then moves with what it has in hand. ``budget``
+    bounds the positions looked at in each of the check's two passes. A destroyed ship, or one off the table, is
+    ``DOOMED``.
+    """
+    ship = _ship(game, uid)
+    if ship is None:
+        raise ValueError(f"no ship {uid}")
+    if game.ctx.play_area is None:
+        raise ValueError("the engine context has no play area to check the ship against")
+    if ship.destroyed:
+        return Grade.DOOMED
+    planner = _Planner(game, ship, budget)
+    return planner.grade(_start(game, planner, pose=pose, speed=speed, moved_this_round=moved_this_round, dials=dials,
+                                navigate_token=navigate_token))
+
+
+# ---- the option filter: the start of the check for each option ----
+
+def _after_course(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    _, clicks, side = payload  # type: ignore[misc]
+    pose, _ = move_end(game.state, game.ctx, p.ship, clicks, side)
+    return _Start(pose, p.ship.speed, NAVIGATE in p.ship.command_tokens, tuple(p.ship.dials), _rounds_after(game))
+
+
+def _before_move(game: Game, p: _Planner, turns: Iterable[Turn]) -> _Start:
+    ship = p.ship
+    return _Start(ship.pose, ship.speed, False, tuple(ship.dials), _rounds_after(game), tuple(turns), ship)
+
+
+def _after_add_yaw(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    joint = None if payload == NO_YAW else payload[1]  # type: ignore[index]
+    yaw = added_yaw(game.state, p.ship.uid)
+    return _before_move(game, p, [Turn(p.ship.speed, yaw, (joint,), NAVIGATE in p.ship.command_tokens)])
+
+
+def _after_change_speed(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    """The speed chosen, then what is still to run of the navigate being resolved: the asking step's later blocks and
+    the other half's."""
+    asking = game.state.stack[-1]
+    blocks = [b for s in game.state.stack
+              if isinstance(s, RunBlocks) and s.entry_id == NAVIGATE_ENTRY and dict(s.bindings)["ship"] == p.ship.uid
+              for b in resolve_seq(game.ctx.ruleset.entries[s.entry_id], s.seq)[s.pc + (s is asking):]]
+    by, yaw = p._effect(blocks)
+    token = NAVIGATE in p.ship.command_tokens
+    return _before_move(game, p, p.turns(payload, by, yaw + added_yaw(game.state, p.ship.uid), token))  # type: ignore
+
+
+def _after_use_command(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    halves = {DIAL: (DIAL,), TOKEN: (TOKEN,), BOTH: (DIAL, TOKEN)}.get(payload, ())  # type: ignore[call-overload]
+    token = NAVIGATE in p.ship.command_tokens
+    return _before_move(game, p, p.spend(p.ship.speed, token, halves, added_yaw(game.state, p.ship.uid)))
+
+
+def _after_dial_or_token(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    """Keep the dial for this move, or hold a token instead (not counted on if the ship has no room for it)."""
+    if payload == TOKEN:
+        return _before_move(game, p, p.ways(p.ship.speed, p.may_bank, False))
+    return _before_move(game, p, p.ways(p.ship.speed, NAVIGATE in p.ship.command_tokens, True))
+
+
+def _after_set_dial(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    ship = p.ship  # a new dial goes to the back of the queue: it is revealed after those already set
+    return _Start(ship.pose, ship.speed, NAVIGATE in ship.command_tokens, (*ship.dials, str(payload)),
+                  _rounds_after(game) + (not has_moved(game, ship)))
+
+
+GRADED = {
+    COURSE: _after_course,
+    ADD_YAW: _after_add_yaw,
+    CHANGE_SPEED: _after_change_speed,
+    USE_COMMAND: _after_use_command,
+    DIAL_OR_TOKEN: _after_dial_or_token,
+    SET_DIAL: _after_set_dial,
+}
+COMMAND_KINDS = (USE_COMMAND, DIAL_OR_TOKEN)  # their prompt names the command
+
+
+def _graded_ship(game: Game, decision: Decision, cfg: HabitConfig) -> ShipState | None:
+    """The ship whose way this decision affects, if the deciding player's own; None: the decision is not filtered."""
+    if not cfg.table_safety_enabled or decision.kind not in GRADED or game.ctx.play_area is None:
+        return None
+    if decision.kind in COMMAND_KINDS and decision.prompt != NAVIGATE:
+        return None
+    ship = _ship(game, dict(decision.context).get("ship"))
+    return None if ship is None or ship.destroyed or ship.owner != decision.player else ship
+
+
+def safe_options(game: Game, decision: Decision, cfg: HabitConfig) -> tuple[tuple[Option, ...], bool]:
+    """The options to choose from: those with the best grade present (all of them if they grade equal), and whether
+    this was a forced loss (every option ``DOOMED``). Decisions the check does not cover come back unchanged."""
+    ship = _graded_ship(game, decision, cfg)
+    if ship is None:
+        return decision.options, False
+    planner = _Planner(game, ship, cfg.table_safety_node_budget)
+    start_of = GRADED[decision.kind]
+    each = [planner.grade(start_of(game, planner, o.payload)) for o in decision.options]
+    best = max(each)
+    return tuple(o for o, g in zip(decision.options, each) if g == best), best == Grade.DOOMED

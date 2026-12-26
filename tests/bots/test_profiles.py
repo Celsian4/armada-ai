@@ -125,3 +125,35 @@ def test_aggression_out_of_range_rejected(tmp_path, key, value):
 def test_extreme_aggression_allowed(tmp_path, value):
     bad = _copy_profile(tmp_path, lambda t: re.sub(r"^aggression = \S+", f"aggression = {value}", t, flags=re.M))
     assert load_profile(bad).search.aggression == value
+
+
+def test_table_safety_settings_are_read(tmp_path):
+    habits = load_habits()
+    assert habits.table_safety_enabled is True and habits.table_safety_node_budget >= 1
+    path = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    path.write_text(re.sub(r"^enabled = true", "enabled = false", good, flags=re.M))
+    assert load_habits(path).table_safety_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("line", "new", "key"),
+    [
+        ("enabled", "", "table_safety.*enabled"),
+        ("node_budget", "", "table_safety.*node_budget"),
+        ("enabled", "enabled = 1", "table_safety.*enabled"),
+        ("node_budget", "node_budget = 0", "table_safety.*node_budget"),
+        ("node_budget", "node_budget = 2.5", "table_safety.*node_budget"),
+        ("node_budget", "node_budget = 5\nnode_bugdet = 5", "table_safety.*node_bugdet"),
+        (r"\[table_safety\]", "table_safety = 3", "table_safety"),
+        (r"\[table_safety\]", "", "table_safety|enabled"),
+    ],
+)
+def test_bad_table_safety_settings_rejected(tmp_path, line, new, key):
+    path = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad = re.sub(rf"^{line}.*$", new, good, flags=re.M)
+    assert bad != good
+    path.write_text(bad)
+    with pytest.raises(ValueError, match=key):
+        load_habits(path)
