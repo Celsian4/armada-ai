@@ -46,6 +46,10 @@ ONE_RED_SEED = 4  # has an attack whose roll is one red die
 ROUND_END_SEED = 5  # a ship is destroyed by the last maneuver of a round, which ends before the next question
 OBSTACLE_SEED = 0  # ships take damage outside attacks (obstacles)
 LAST_SPEND_SEED = 41  # has an attack whose last answer is the defender's only spend, a brace, on 2 or more damage
+SALVO_SEED = 3  # in SALVO_SCENARIO: the first salvo in which the first attacker's tokens stop damage
+# The learning game with a ship that has a salvo token in place of player 0's.
+SALVO_SCENARIO = dataclasses.replace(SCENARIO, fleets=(
+    (dataclasses.replace(SCENARIO.fleets[0][0], card_id="providence-class-carrier"),), SCENARIO.fleets[1]))
 
 
 @lru_cache(maxsize=None)
@@ -426,6 +430,49 @@ def test_unfinished_attack_stops_nothing_yet():
     attack = next(a for a in attacks(record) if a.spent == (BRACE,) and a.at_tokens > 1)
     was, now = between(record, attack.start, attack.end - 1, "damage_stopped")
     assert was == now
+
+
+def salvos(record: GameRecord) -> Iterator[tuple[int, int, int, int]]:
+    """Each finished salvo of a SALVO_SCENARIO record: the answers given before it and when it is over, the
+    ship it shoots at (the first attacker), and the damage that ship's tokens stopped (0 when it spent none)."""
+    game = new_game(COMPILED, SALVO_SCENARIO, record.seed, auto_single=False)
+    start = showing = None
+    spent = False
+    for i, answer in enumerate(record.answers):
+        asked = game.current()
+        attack = game.state.bindings.get(ATTACK)
+        if attack is not None and attack.kind == "salvo":
+            if start is None:
+                start, was = i, (shields(game), len(game.state.events))
+            if isinstance(asked, Decision) and asked.kind == SPEND_DEFENSE_TOKEN:
+                if showing is None:
+                    showing = pool_damage(d for j, d in enumerate(attack.pool) if j not in attack.spent_dice)
+                spent = spent or answer != DONE
+            defender = attack.defender
+        if isinstance(asked, Chance):
+            game.resolve_chance(answer)
+        else:
+            game.apply(answer)
+        game.current()
+        if start is not None and game.state.bindings.get(ATTACK) is None:
+            taken = was[0][defender] - shields(game)[defender] + sum(
+                e.kind == DAMAGE_CARD_DEALT and e.data[0] == defender for e in game.state.events[was[1]:])
+            yield start, i + 1, defender, max(0, showing - taken) if spent else 0
+            start = showing = None
+            spent = False
+
+
+def test_damage_stopped_in_a_salvo_is_counted_for_the_first_attacker():
+    """A salvo follows the attack it answers with no question in between, and is an attack of its own."""
+    room = GameRoom(COMPILED, SALVO_SCENARIO, scenario_to_toml(SALVO_SCENARIO), SALVO_SEED, (BOT, BOT))
+    while not room.over:
+        room.bot_move()
+    record = room.record()
+    start, stop, uid, stopped = next(s for s in salvos(record) if s[3])  # what the seed was picked for
+    was, now = (summary(cut(record, n), SALVO_SCENARIO)["damage_stopped"] for n in (start, stop))
+    owner = int(uid >= len(SALVO_SCENARIO.fleets[0]))  # uids go in fleet order
+    assert now[owner] - was[owner] == stopped > 0
+    assert now[1 - owner] == was[1 - owner]
 
 
 # ---- dice ----

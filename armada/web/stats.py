@@ -141,14 +141,16 @@ def _pool_damage(game: Game, dice: Dice) -> int:
 
 
 def _attacks(all_moves: Sequence[Move]) -> list[list[Move]]:
-    """The moves of each finished attack: those answered while it was in progress. Between two attacks there is
-    always a question with no attack in progress (which hull zone attacks next), so runs do not merge."""
+    """The moves of each finished attack: those answered while it was in progress. An attack is over when the
+    move leaves no attack in progress, or another one: a salvo follows the attack it answers with no question in
+    between, and differs from it in kind."""
     out: list[list[Move]] = []
     run: list[Move] = []
     for move in all_moves:
-        if move.before.attack is not None:
+        now, then = move.before.attack, move.after.attack
+        if now is not None:
             run.append(move)
-            if move.after.attack is None:
+            if then is None or (then.kind, then.attacker) != (now.kind, now.attacker):
                 out.append(run)
                 run = []
     return out

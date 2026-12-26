@@ -240,6 +240,36 @@ def test_the_salvo_uses_up_nobodys_attack(flow):
     assert n > 1 and zones and ("zone", "front") not in zones
 
 
+def test_a_salvo_answering_the_second_attack_leads_on_to_the_maneuver():
+    """With the real maneuver module (no ``flow`` stub), the activating ship surviving the salvo."""
+    beside = place(CR90, X + gap(CR90, CR90, "close"), Y, UP)  # the first attack's target, in the right arc
+    g = start(facing(CR90, CARRIER, "close", extra1=(beside,)))
+    opened = []
+
+    def record(state, ctx, moment, bindings):
+        opened.append(moment)
+        return entries_for(state, ctx, moment, bindings)
+
+    g.ctx = replace(g.ctx, entries_for=record)
+    activate(g)
+    declare(g, defender=2, zone="right", defending_zone="left")
+    roll(g, lambda c: best_face(g, c))
+    while g.current().kind != "attack_zone":
+        g.apply(DONE)
+    declare(g)
+    roll(g, lambda c: best_face(g, c))
+    to_tokens(g)
+    fire(g)
+    roll(g, lambda c: best_face(g, c))
+    while (g.current(), g.state.bindings.get(ATTACK))[1] is not None:
+        g.apply(DONE)
+    assert not _find(g.state, 0).destroyed
+    answer(g, "use_command", "not_now")  # the navigate dial: the maneuver has begun
+    assert ask(g, "course").player == 0
+    assert any(m.startswith("maneuver.") for m in opened)
+    assert not [k for k in g.state.bindings if k == ATTACK or (isinstance(k, tuple) and k[0] == HOLD)]
+
+
 # ---- destruction ----
 
 def test_a_destroyed_last_ship_still_fires_then_the_game_ends(flow):
