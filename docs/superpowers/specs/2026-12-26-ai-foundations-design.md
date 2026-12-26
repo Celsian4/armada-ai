@@ -278,6 +278,12 @@ beginner need only match the habit bot.
   graded `SAFE` and then have its move shortened; a shortened move never carries it further toward the edge than
   the planned one along the same course, but it can leave it facing differently than planned.
 - The bot does not know the opponent's hidden dials; this rule does not need them.
+- Face-up damage cards that make a way out cost damage (Thruster Fissure when changing speed, Crew Panic when
+  keeping a dial, and cards like them) are not priced into later rounds. A ship one damage card from destruction
+  can therefore be graded `SAFE` on a path it would not survive taking. Such a ship is lost on every branch
+  (to its own card or to the edge), so the grade changes no outcome; found in review, accepted as a limit.
+- Review also extended the filter beyond the table in 5.2: discarding a command token, and Crew Panic's choice
+  to discard the dial, are graded too, because either can throw away the navigate a `SAFE` grade relied on.
 
 ## 9. Left to the builder
 
