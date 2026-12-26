@@ -25,8 +25,6 @@ const SQUADRONS = [
   'arc-170', 'btl-b-y-wing', 'delta-7', 'v-19-torrent',
   'belbullab-22', 'droid-tri-fighter', 'hyena-bomber', 'vulture',
 ]
-/** The first two drawings, made before the circle was checked: their corners reach a little past it. */
-const PAST_THE_CIRCLE = ['tie-fighter', 'x-wing']
 
 type Point = [number, number]
 interface Shape {
@@ -139,20 +137,15 @@ it('has exactly the squadron drawings of the types there are cards for', () => {
 })
 
 describe.each(SQUADRONS)('the drawing of the squadron %s', (type) => {
-  it('exists and has a closed outline', () => {
+  it('exists, stays in its circle and has a closed outline', () => {
     const art = SQUADRON_ART[type]
     if (art === undefined) throw new Error(`${type} has no drawing`)
     for (const layer of layersOf(art)) {
-      expect(shapesOf(layer).flatMap((shape) => shape.points)).not.toHaveLength(0)
-    }
-    expect(shapesOf(art.hull).filter((shape) => !shape.closed)).toEqual([])
-  })
-
-  it.skipIf(PAST_THE_CIRCLE.includes(type))('stays in its circle', () => {
-    for (const layer of layersOf(SQUADRON_ART[type])) {
       const points = shapesOf(layer).flatMap((shape) => shape.points)
+      expect(points).not.toHaveLength(0)
       expect(points.filter(([x, y]) => Math.hypot(x, y) > ART_BOX.squadron.radius), layer).toEqual([])
     }
+    expect(shapesOf(art.hull).filter((shape) => !shape.closed)).toEqual([])
   })
 })
 

@@ -9,17 +9,20 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
   /** TIE fighter: a ball cockpit between two flat panels seen edge on, joined by short pylons. */
   'tie-fighter': {
     hull: [
-      pair([[12.6, -13.5], [15.6, -13.5], [15.6, 13.5], [12.6, 13.5]]), // the panels
-      pair([[4.6, -2.1], [12.6, -3.8], [12.6, 3.8], [4.6, 2.1]]), // the pylons
-      ellipse(0, 0, 5.8, 5.8),
+      pair([[10.6, -11], [13.2, -11], [13.2, 11], [10.6, 11]]), // the panels
+      pair([[4, -1.8], [10.6, -3.2], [10.6, 3.2], [4, 1.8]]), // the pylons
+      ellipse(0, 0, 5.2, 5.2),
     ].join(' '),
-    raised: [ellipse(0, 0, 4.2, 4.2), pair([[15.6, -3.4], [16.6, -2.6], [16.6, 2.6], [15.6, 3.4]])],
+    raised: [
+      ellipse(0, 0, 3.8, 3.8),
+      pair([[10.6, -3.2], [13.2, -2.4], [13.2, 2.4], [10.6, 3.2]]), // the pylons' caps, on the panels
+    ],
     recess: [
-      path([[-2.9, -4.3], [-1.9, -5.4], [1.9, -5.4], [2.9, -4.3], [2.3, -3.4], [-2.3, -3.4]]), // the viewport
-      ellipse(0, 0.9, 1.5, 1.5), // the hatch
+      path([[-2.6, -3.9], [-1.7, -4.8], [1.7, -4.8], [2.6, -3.9], [2.1, -3], [-2.1, -3]]), // the viewport
+      ellipse(0, 0.8, 1.4, 1.4), // the hatch
     ].join(' '),
-    lines: each([-7, 0, 7], (y) => linePair([12.6, y], [15.6, y])), // the panels' ribs
-    glow: pair([[0.6, 5.4], [1.9, 5.1], [1.9, 6.5], [0.6, 6.8]]),
+    lines: each([-5.8, 0, 5.8], (y) => linePair([10.6, y], [13.2, y])), // the panels' ribs
+    glow: pair([[0.5, 4.8], [1.7, 4.5], [1.7, 5.9], [0.5, 6.2]]),
   },
 
   /** TIE interceptor: four panels cut to dagger points that reach far ahead of the ball, bent in over it. */
@@ -115,26 +118,26 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
     glow: each([-8.4, 8.4], (x) => nozzle(x, 2.8, 0.8, 1.8, -0.2)),
   },
 
-  /** TIE Phantom: three broad wings swept back from behind the ball, each with a long cannon at its root. */
+  /** TIE Phantom: three wings swept forward from an engine block behind the ball, the side ones ending in cannons. */
   'tie-phantom': {
     hull: [
-      ellipse(0, -7.4, 5, 5),
-      sym([[3.4, -5], [3.8, 7], [2.2, 14], [1.1, 14], [1, 17.6]]), // the body
-      pair([[3.4, -2.4], [8, -2.4], [16.2, 1.4], [17.2, 6.4], [13, 13.4], [9, 13.4], [3.4, 6.6]]), // the side wings
-      pair([[6.6, -13.4], [7.6, -13.4], [8, -2.4], [8.2, 2], [6, 2], [6.2, -2.4]]), // the cannons
+      ellipse(0, 0.6, 5, 5),
+      sym([[3.4, 4], [5, 6.6], [5, 13], [3.4, 15]]), // the engine block
+      pair([[9, -11.4], [10.8, -11.4], [16.4, 6], [15.4, 10], [12, 13.6], [4.6, 13], [4.6, 8], [8.4, 5]]), // the wings
+      pair([[9.4, -15.6], [10.2, -15.6], [10.4, -11], [9.2, -11]]), // their cannons
     ].join(' '),
     raised: [
-      ellipse(0, -7.4, 3.6, 3.6),
-      sym([[0.8, -2.8], [1.5, 3], [1, 17.6]]), // the back wing, edge on
+      ellipse(0, 0.6, 3.6, 3.6),
+      sym([[0.6, 4], [1.5, 7], [1.2, 15]]), // the wing over the block, edge on
     ],
     recess: [
-      path([[-2.6, -11.2], [-1.8, -12], [1.8, -12], [2.6, -11.2], [2.1, -10.2], [-2.1, -10.2]]), // the viewport
-      ellipse(0, -6.6, 1.4, 1.4), // the hatch
-      pair([[8.8, -0.6], [11.6, 0.8], [11.6, 12], [9.6, 12], [8.8, 10.8]]), // the wings' cells
-      pair([[12.8, 1.4], [15.1, 2.4], [15.8, 6.2], [12.8, 11.4]]),
+      path([[-2.6, -3.2], [-1.8, -4], [1.8, -4], [2.6, -3.2], [2.1, -2.2], [-2.1, -2.2]]), // the viewport
+      ellipse(0, 1.4, 1.4, 1.4), // the hatch
+      pair([[10, -7.4], [12.5, 0.2], [9.4, 0.2]]), // the wings' panels
+      pair([[9.3, 1.8], [13, 1.8], [14.6, 6.4], [13.8, 9.4], [11.4, 11.8], [8.6, 11.6], [9.6, 6]]),
     ].join(' '),
-    lines: linePair([3.7, -2.4], [3.7, 6.6]),
-    glow: each([-2.2, 2.2], (x) => nozzle(x, 12.6, 0.8, 1.8, 0)),
+    lines: line([-5, 9], [5, 9]),
+    glow: each([-2.8, 2.8], (x) => nozzle(x, 14.6, 1.1, 1.8, -0.2)),
   },
 
   /** Aggressor: a round engine block with two long prongs running forward past a short needle of a body. */
@@ -226,27 +229,29 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
     glow: pair([[1.4, 12], [3.6, 12], [3.4, 13.6], [1.4, 13.6]]),
   },
 
-  /** Mandalorian Gauntlet: a slim body between two broad curved wings whose tips reach forward like claws. */
+  /** Mandalorian Gauntlet: thin wing blades, long ones swept back and short ones forward, and a tail of feathers. */
   'mandalorian-gauntlet': {
     hull: [
-      sym([[1.2, -13.4], [2.8, -10], [3.4, -3], [3.2, 11], [1.8, 15.4]]), // the body
+      sym([
+        [1.6, -10], [3.2, -8], [4, -3], [4.8, 3], [5, 9.4], [3.6, 7.6], [2.8, 12], [1.2, 9.6], [0, 14.4],
+      ]), // the body and its feathers
       pair([
-        [3.2, -3], [7, -2.8], [10, -5], [11.6, -9], [12, -14.6], [15.2, -10.4], [17.4, -3.4], [17.2, 3], [14.6, 8.6],
-        [12.6, 13.2], [10.6, 9.6], [7, 8.4], [3.2, 9],
-      ]), // the wings
+        [3.6, -4.4], [6.4, -5.8], [9.2, -5.8], [14.8, -10.6], [12.2, -2.6], [12.6, 2], [14.2, 12.4], [9.6, 3.4],
+        [7.4, 0.6], [3.6, 0.8],
+      ]), // the shoulders and their blades
     ].join(' '),
     raised: [
-      sym([[1.2, -7.6], [1.8, -1], [1.6, 12]]),
-      pair([
-        [5.2, -1.4], [8, -1.4], [11.6, -4.2], [13.2, -9.6], [15.4, -3], [15.2, 2.6], [12.6, 8], [8, 6.8], [5.2, 7],
-      ]),
+      ellipse(0, -6.4, 2.5, 2.9), // the bubble cockpit
+      sym([[1.4, -2.4], [2.6, 1], [2.6, 6], [0, 12]]), // the feathers, one over the other
+      sym([[0.8, 0], [1.3, 4], [0, 9.4]]),
+      pair([[7.4, -4.4], [9.8, -4.2], [11, -1.6], [11.4, 3], [12.8, 9], [9.6, 1.6], [7.4, -1]]),
     ],
     recess: [
-      sym([[0.7, -12.2], [1.7, -10.2], [2, -8.2], [1, -8.8]]), // the cockpit
-      pair([[4, -2.8], [4.8, -2.8], [4.8, 8.4], [4, 8.6]]), // where the wings turn
+      sym([[1, -8.6], [1.8, -7.2], [1.8, -5.6], [1, -4.6]]), // its window
+      pair([[4.4, -3.8], [5.1, -4.1], [5.1, 0], [4.4, 0]]), // where the wings turn
     ].join(' '),
-    lines: [linePair([8, -1.4], [8, 6.8]), linePair([11.6, -4.2], [15.2, 2.6])].join(' '),
-    glow: each([-1.9, 1.9], (x) => nozzle(x, 13.4, 1, 2.2, -0.2)),
+    lines: linePair([9.2, -5.8], [12.2, -2.6]),
+    glow: each([-6, 6], (x) => nozzle(x, 0.7, 0.9, 1.8, -0.2)),
   },
 
   /** VT-49 Decimator: a broad heavy wedge, its bow split in two by a long slot, with a wide tower at the back. */
@@ -375,21 +380,23 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
   'x-wing': {
     hull: [
       sym([[0.7, -18.4], [2.2, -6], [2.9, 2], [2.9, 12], [1.9, 13.6]]), // the fuselage
-      pair([[2.9, 3.4], [16.2, 6.2], [16.2, 10.6], [2.9, 11.6]]), // the wings
-      pair([[3.6, 0.4], [6.9, 0.4], [6.9, 12.6], [3.6, 12.6]]), // the engines
-      pair([[15.8, -11.6], [16.8, -11.6], [17, 4], [17.5, 5], [17.5, 11.4], [15.5, 11.4], [15.5, 5], [15.9, 4]]), // the cannons
+      pair([[2.9, 3], [15, 5.4], [15, 9], [2.9, 10.8]]), // the wings
+      pair([[3.6, 0.4], [6.7, 0.4], [6.7, 12.2], [3.6, 12.2]]), // the engines
+      pair([
+        [14.3, -10.4], [15.2, -10.4], [15.4, 3], [15.9, 4], [15.9, 9.6], [14, 9.6], [14, 4], [14.4, 3],
+      ]), // the cannons
     ].join(' '),
     raised: [
       sym([[0.4, -17.4], [1.3, -6]]), // the nose's top
       sym([[1.9, 2.6], [1.9, 12]]), // the rear deck
-      pair([[4.1, 0.9], [6.4, 0.9], [6.4, 4.4], [4.1, 4.4]]), // the intakes
+      pair([[4.1, 0.9], [6.2, 0.9], [6.2, 4.4], [4.1, 4.4]]), // the intakes
     ],
     recess: [
       sym([[1.4, -5.4], [1.8, 0.6]]), // the canopy
       ellipse(0, 3.6, 1, 1), // the astromech
     ].join(' '),
-    lines: linePair([6.9, 7.2], [15.5, 8.6]), // where the wing splits in two
-    glow: pair([[3.9, 12.6], [6.6, 12.6], [6.2, 14.6], [4.3, 14.6]]),
+    lines: linePair([6.7, 6.6], [14, 7.6]), // where the wing splits in two
+    glow: pair([[3.9, 12.2], [6.4, 12.2], [6, 14.2], [4.3, 14.2]]),
   },
 
   /** Y-wing: a cockpit pod on a long bare neck, and two thin nacelles that end in open rings held by struts. */
@@ -461,26 +468,39 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
     glow: each([-4.2, 4.2], (x) => nozzle(x, 16.8, 1, 1.4, -0.2)),
   },
 
-  /** Lancer-class pursuit craft: a flat open ring, crossed from end to end by a slim hull with a turret. */
+  /** Lancer: a solid disc with a slim cockpit ahead, curved armour plates round its front and a pod out each side. */
   lancer: {
     hull: [
+      ellipse(0, 2, 9.6, 9.6), // the disc
+      sym([[1, -17.6], [2.3, -15.4], [2.6, -6]]), // the cockpit
       pair([
-        [1.6, -12], [7.4, -12.2], [13, -8.4], [16.4, -1.4], [15.6, 6.4], [10.6, 12.6], [3, 15], [2, 10.4], [7.6, 8.4],
-        [11, 4], [11.4, -1], [9.2, -5.4], [5.6, -7.6], [1.6, -7.8],
-      ]), // the ring
-      sym([[1.2, -18.2], [2.6, -15.6], [3.2, -8], [2.7, 2], [3.6, 9], [3, 15.4]]), // the hull
+        [3.9, -11.6], [7.9, -9.8], [11.2, -6.7], [13.3, -2.9], [14.2, 1.5], [10.8, 1.6], [10.1, -1.7], [8.5, -4.6],
+        [6, -7], [3.4, -8.4],
+      ]), // the plates
+      pair([[8, 1], [13.4, 1], [13.4, 7], [8, 7]]), // the arms
+      pair([
+        [13.2, -2.6], [15.8, -2.6], [16.8, -1], [16.8, 7], [15.8, 8.8], [13.2, 8.8], [12.4, 7], [12.4, -1],
+      ]), // the pods
     ].join(' '),
     raised: [
-      pair([[7, -10.4], [11.8, -7], [14.6, -0.8], [14, 5.6], [9.6, 11], [12.6, 4.4], [12.8, -1.4], [10.4, -6.6]]),
-      sym([[1.2, -14], [1.8, -7], [1.4, 2], [2, 13]]),
-      ellipse(0, 1.6, 2.6, 2.6), // the turret
+      ellipse(0, 2, 6.6, 6.6),
+      sym([[0.8, -14], [1.5, -8], [1.7, 2], [1.3, 7]]), // the spine
+      pair([[13.6, -0.6], [15.6, -0.6], [15.6, 6.6], [13.6, 6.6]]),
     ],
     recess: [
-      sym([[0.9, -17], [1.9, -15.2], [2.1, -13.2], [1, -13.8]]), // the cockpit
-      ellipse(0, 1.6, 1.2, 1.2),
+      sym([[0.8, -16.4], [1.6, -15], [1.8, -12.6], [0.9, -13.2]]), // the cockpit windows
+      ellipse(0, 3.4, 1.4, 1.4), // the turret
+      pair([[13.5, -2.2], [15.5, -2.2], [16, -1.2], [13, -1.2]]), // the pods' muzzles
     ].join(' '),
-    lines: [linePair([11.4, -1], [16.4, -1]), linePair([7.6, 8.4], [10.6, 12.6])].join(' '),
-    glow: each([-6.8, 0, 6.8], (x) => nozzle(x, x ? 13 : 15.4, 1.6, 1.8, -0.3)),
+    lines: [
+      linePair([7.9, -9.8], [6, -7]),
+      linePair([13.3, -2.9], [10.1, -1.7]),
+      linePair([4.7, 6.7], [6.8, 8.8]),
+    ].join(' '),
+    glow: [
+      path([[-5.4, 10], [0, 11.6], [5.4, 10], [4.4, 11.8], [0, 13.2], [-4.4, 11.8]]), // along the disc's rear edge
+      each([-14.6, 14.6], (x) => nozzle(x, 8.8, 1.3, 1.4, -0.4)),
+    ].join(' '),
   },
 
   /** Scurrg H-6: a stout round-nosed bomber hunched between two heavy arms that curve forward round it. */
@@ -665,25 +685,26 @@ export const SQUADRON_ART: Record<string, ShipArt> = {
     glow: each([-3.2, 3.2], (x) => nozzle(x, 14, 1.2, 1.8, -0.2)),
   },
 
-  /** V-19 Torrent: a long pod between two broad wings that fold at the root and end in guns pointing forward. */
+  /** V-19 Torrent: a stubby fork-nosed body with a big bubble cockpit, and a fat engine pod partway out each wing. */
   'v-19-torrent': {
     hull: [
-      sym([[1.2, -16.4], [2.8, -14], [3.6, -7], [3.6, 7], [2.4, 11.4], [0.7, 11.4], [0.7, 15.4]]), // the pod
-      sym([[5, 0], [5, 7.6]]), // the hinges
-      pair([[4.6, -0.6], [8.4, -1], [13.8, -7], [15.8, -7], [17, -1], [16.4, 8.6], [4.6, 8.6]]), // the wings
-      pair([[14.2, -12.2], [14.9, -11.6], [15.6, -6], [13.6, -6]]), // the guns
+      sym([[0, -9], [1.2, -9.4], [1.6, -13.6], [3, -13.6], [4.4, -8.4], [5.2, -2], [4.6, 5], [2.6, 8.4]]), // the body
+      pair([[4.3, -12], [5, -12], [5.4, -4], [4.2, -4]]), // the nose guns
+      pair([[4.8, -1.6], [9, -1], [13.2, 0.4], [17, 5], [17, 6.4], [13.2, 5], [9, 3.6], [4.6, 3.6]]), // the wings
+      pair([[8.2, -7.6], [13.2, -7.6], [13.4, 3], [12.6, 7.4], [8.8, 7.4], [8, 3]]), // the pods
+      pair([[16.4, -2.4], [17, -2.4], [17.4, 4], [17.4, 7], [16.2, 7], [16.2, 4]]), // the tip guns
     ].join(' '),
     raised: [
-      sym([[1.2, -7], [2, -3], [1.8, 9.6]]),
-      pair([[6.2, 1], [9.4, 0.6], [14.4, -4.8], [15.2, -0.8], [14.8, 7], [6.2, 7]]),
-      sym([[0.7, 1.6], [0.7, 15.4]]), // the fin, edge on
+      ellipse(0, -2.8, 3.9, 4.7), // the bubble
+      pair([[9.2, -5], [12.2, -5], [12.2, 5.6], [9.2, 5.6]]),
+      sym([[1.6, 3], [2, 5], [1.4, 7.6]]),
     ],
     recess: [
-      sym([[0.9, -14.8], [2, -13], [2.5, -9.4], [1.2, -8.4]]), // the canopy
-      pair([[3.7, 0], [4.5, 0], [4.5, 7.6], [3.7, 7.6]]), // where the wings fold
+      ellipse(0, -3.2, 2.7, 3.4), // its glass
+      pair([[8.7, -7.2], [12.7, -7.2], [12.7, -5.8], [8.7, -5.8]]), // the pods' open muzzles
     ].join(' '),
-    lines: linePair([9.4, 0.6], [11.4, 7]),
-    glow: each([-1.9, 1.9], (x) => nozzle(x, 10.6, 1, 2, -0.2)),
+    lines: [linePair([13.4, 3], [16.2, 5.4]), linePair([5, 1], [8, 1.2])].join(' '),
+    glow: each([-10.7, 10.7], (x) => nozzle(x, 7.4, 2.1, 2.6, -0.5)),
   },
 
   // ---- Separatist Alliance ----
