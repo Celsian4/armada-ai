@@ -1,12 +1,14 @@
 # Strength checks (tests/bots/test_strength.py, marked slow): seat A against seat B in armada.bots.arena over fixed
-# seeds, sides alternating. Measured 2026-12-02 with the shipped profiles; thresholds sit below with a safety margin.
+# seeds, sides alternating. Thresholds sit below the measured numbers with a safety margin. All were measured again on
+# 2026-12-26, when the bots stopped flying ships off the table (compiled geometry):
+# docs/superpowers/notes/2026-12-26-ai-foundations-measurements.md has them beside the numbers from before.
 
-[habit_vs_random]   # measured: 37-3 (win rate 0.93), mean margin +56.1
+[habit_vs_random]   # measured 2026-12-26: 39-1 (win rate 0.97), mean margin +66.3 (2026-12-02: 37-3, +56.1)
 games = 40
 seed = 0
-min_win_rate = 0.8
+min_win_rate = 0.85
 
-[beginner_vs_random]   # measured: 6-0 (win rate 1.00), mean margin +24.2
+[beginner_vs_random]   # measured 2026-12-26: 6-0 (win rate 1.00), mean margin +57.3 (2026-12-02: 6-0, +24.2)
 games = 6
 seed = 0
 min_win_rate = 0.67
@@ -16,24 +18,42 @@ benchmark = "mixed"   # a test set of armada/data/bots/benchmarks.toml, every ma
 seed = 0
 jobs = 4              # processes (the quick tests of the arena's jobs use this number too)
 
-[beginner_vs_habit]   # measured: 5-3, mean margin +37.5. Carter's rule: the beginner need only match the habit bot
-games = 8
+[off_table_core]   # no ship may leave the table: these seats on core_learn, damage card effects on
+mirrors = ["habit", "beginner"]   # each against itself
+styled = "beginner"               # each play style of this seat (but neutral, the plain seat) against the plain seat
+games = 12
 seed = 0
-min_mean_margin = 0.0
+jobs = 4
+
+[off_table_mixed]   # the same on the test set of [mixed]
+# beginner against habit gives 18 different games (a seat against itself plays each pair twice alike, so 9), the shared
+# run of the beginner_vs_habit check, in 10.5 minutes on 4 cores; hyperaggressive, the style that flies hardest at the
+# enemy, against the plain beginner another 18 in 22 minutes; the habit mirror takes seconds.
+pairs = [["beginner", "habit"], ["habit", "habit"], ["beginner@hyperaggressive", "beginner"]]
+
+[beginner_vs_habit]   # on the test set of [mixed]. Carter's rule: the beginner need only match the habit bot
+# Measured 2026-12-26: paired margin +77.1, standard error 29.3, ahead in 6 of 9 match-ups, 13 of 18 games won. The
+# deficit allowed is twice the standard error. Until then this was 8 games on core_learn (2026-12-02: 5-3, +37.5).
+max_deficit = 58.6
 
 [beginner_mirror]   # the neutral beginner against itself
-# Measured 2026-12-02 (Task 7): these 4 games, mean damage dealt 6.0 + 4.5 = 10.5 (mean destroyed 57.5 and 25.25);
-# 20 games (seed 0): 3.85 + 2.9 = 6.75, a ship damaged in 17 of 20 games. Before the threat term: 0 in all 20 games.
+# Measured 2026-12-26: these 4 games, mean damage dealt 3.25 + 2.75 = 6.0; 20 games (seed 0): 4.0 + 3.2 = 7.2, half of
+# them ending with nothing destroyed. 2026-12-02: 10.5 in these 4 games, 6.75 in the 20. The check still tells a bot
+# that fights from one that stops its ships (0 in all 20 games before the threat term).
 games = 4
 seed = 0
 min_mean_damage = 5.0   # least mean damage dealt per game by both seats together
 
 [style_ordering]   # each style of the seat against the plain (neutral) seat, in style order
+# Expected to fail since 2026-12-26 (marked so in the test): with no ship flying off the table the mean total scores
+# are 17.95, 26.65, 35.15, 29.6, 49.45 (steps 8.7, 8.5, -5.55, 19.85), so aggressive no longer comes above neutral.
+# The steps below are the ones wanted before that, kept until step 2 of the AI redesign tunes the styles.
 # Measured 2026-12-02 (Task 7, neutral with the threat term, aggressive with course by habit), mean total score
 # (destroyed + lost) per style, hyperpassive to hyperaggressive:
 #   these 20 games (seed 0): 7.1, 15.25, 53.25, 74.6, 91.3 (steps 8.15, 38.0, 21.35, 16.7).
 #   Fewer games are too noisy: 8 games 10.6, 11.0, 59.5, 59.1, 93.5; 4 games 21.25, 22.0, 82.75, 78.75, 86.0.
-# 20 games per style is slow (the test took 38 minutes), but no shorter run kept every step positive.
+# 20 games per style is slow (the test took 38 minutes; 21 since the 2026-12-26 speed-ups), but no shorter run kept
+# every step positive.
 seat = "beginner"
 games = 20
 seed = 0

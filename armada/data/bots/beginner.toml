@@ -2,12 +2,17 @@
 # Tuned 2026-12-02 with armada.bots.arena (20-game matchups on core_learn) and the speed benchmark; values not
 # mentioned in the comments below are the first guesses, unchanged. The iterations, temperature and habit_only
 # measurements predate the threat weight (added 2026-12-02, Task 7, by Carter's choice to make neutral engage).
+# All of them predate the table safety check (habits.toml, 2026-12-26). With it, on the mixed test set against the habit
+# bot: paired margin +77.1 (standard error 29.3), ahead in 6 of 9 match-ups; against itself on core_learn half the games
+# end with nothing destroyed.
 
 habits = "habits"                 # habits file, resolved like a profile name
 
 [search]
-iterations = 60                   # search iterations per searched decision; measured 0.25 s mean, 0.59 s max per
-                                  # searched decision on one core (target about 0.5 s). 110 iterations scored within
+iterations = 60                   # search iterations per searched decision; measured 2026-12-26: 0.12 s mean per
+                                  # searched decision of a core game on one core, compiled geometry (2026-12-02: 0.25 s
+                                  # mean, 0.59 s max; target about 0.5 s); about 0.6 s in 400 point games with 4 games
+                                  # running at once. Before the speed-ups 110 iterations scored within
                                   # 20-game noise of 60 against the habit bot (16-4, +59; 13-7, +41) at about twice the time
 exploration = 0.7                 # UCB exploration constant
 temperature = 0.0                 # root choice temperature; 0 picks the most visited option. Any temperature above 0
