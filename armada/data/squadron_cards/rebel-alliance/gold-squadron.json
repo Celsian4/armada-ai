@@ -1,0 +1,15 @@
+{
+  "name": "Gold Squadron",
+  "faction": "Rebel Alliance",
+  "type": "y-wing",
+  "unique": true,
+  "irregular": false,
+  "speed": 3,
+  "hull": 6,
+  "anti_squadron": [0, 2, 0],
+  "battery": [0, 2, 0],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1},
+  "points": 12,
+  "text": ""
+}

@@ -1,0 +1,135 @@
+# The squadron keywords (Rules Reference 1.6.0, p.19), by the name the card files use.
+#   title    = as players see it; a numbered keyword's number follows it
+#   numbered = whether it is printed with a number, "the number" in the help text
+#   help     = what it does, in our own words (never the Rules Reference's or a card's)
+#   works    = false while it has no effect in this game; the help text says why
+
+[adept]
+title = "Adept"
+numbered = true
+help = "On each of its attacks, some of its dice may be rolled a second time. The number is the most it can pick."
+works = true
+
+[ai_battery]
+title = "AI: Battery"
+numbered = true
+help = """\
+    When a ship's Squadron command activated it, its attacks on ships can get as many extra dice as the number. They \
+    must match colors it is rolling already."""
+works = true
+
+[ai_anti_squadron]
+title = "AI: Anti-Squadron"
+numbered = true
+help = """\
+    When a ship's Squadron command activated it, its attacks on squadrons can get as many extra dice as the number. \
+    They must match colors it is rolling already."""
+works = true
+
+[assault]
+title = "Assault"
+numbered = false
+help = """\
+    Against a ship, it can give up one die that shows a hit. The ship then gets a raid token, which blocks a command \
+    that the attacker picks."""
+works = true
+
+[bomber]
+title = "Bomber"
+numbered = false
+help = "Its critical icons also count as damage against ships, and it can set off a critical effect."
+works = true
+
+[cloak]
+title = "Cloak"
+numbered = false
+help = """\
+    When the Squadron phase ends, it can make a short extra move that stays within distance 1. Being engaged does \
+    not hold it back."""
+works = true
+
+[counter]
+title = "Counter"
+numbered = true
+help = """\
+    It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that \
+    attack destroyed it. A counter attack itself is never countered."""
+works = true
+
+[dodge]
+title = "Dodge"
+numbered = true
+help = """\
+    When a squadron attacks it, it can make the attacker roll some dice again. It picks which ones, and the number \
+    says how many."""
+works = true
+
+[escort]
+title = "Escort"
+numbered = false
+help = """\
+    It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. \
+    Counter attacks are free of this."""
+works = true
+
+[grit]
+title = "Grit"
+numbered = false
+help = "It can still move away when just one squadron is engaged with it."
+works = true
+
+[heavy]
+title = "Heavy"
+numbered = false
+help = "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships."
+works = true
+
+[intel]
+title = "Intel"
+numbered = false
+help = "Friendly squadrons within distance 1 of it have Grit, so a single enemy squadron cannot hold them in place."
+works = true
+
+[relay]
+title = "Relay"
+numbered = true
+help = """\
+    If a ship's Squadron command can reach it, that command can also reach squadrons within distance 3 of it. The \
+    number says how many of them."""
+works = true
+
+[rogue]
+title = "Rogue"
+numbered = false
+help = """\
+    In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the \
+    two."""
+works = true
+
+[screen]
+title = "Screen"
+numbered = false
+help = """\
+    When a squadron attacks it, its friends engaged with that attacker each give it Dodge 1. At most three of them \
+    count, and none that has Screen too."""
+works = true
+
+[snipe]
+title = "Snipe"
+numbered = true
+help = """\
+    It can shoot at a squadron at distance 2, rolling as many blue dice as the number. The target cannot answer with \
+    Counter."""
+works = true
+
+[strategic]
+title = "Strategic"
+numbered = false
+help = "It can shift an objective token near the spot where its move ends. It does nothing until there are objectives."
+works = false
+
+[swarm]
+title = "Swarm"
+numbered = false
+help = "Against a squadron that is also engaged with somebody else, it can roll one of its dice again."
+works = true

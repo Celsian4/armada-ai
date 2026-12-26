@@ -1,0 +1,15 @@
+{
+  "name": "Gamma Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-bomber",
+  "unique": true,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 0, 1],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "grit": 1},
+  "points": 10,
+  "text": ""
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Tempest Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-advanced",
+  "unique": true,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "escort": 1},
+  "points": 13,
+  "text": ""
+}

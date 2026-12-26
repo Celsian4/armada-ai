@@ -1,0 +1,15 @@
+{
+  "name": "Dagger Squadron",
+  "faction": "Rebel Alliance",
+  "type": "b-wing",
+  "unique": true,
+  "irregular": false,
+  "speed": 2,
+  "hull": 5,
+  "anti_squadron": [0, 2, 1],
+  "battery": [0, 1, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "swarm": 1},
+  "points": 15,
+  "text": ""
+}

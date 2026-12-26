@@ -1,0 +1,15 @@
+{
+  "name": "E-wing Squadron",
+  "faction": "Rebel Alliance",
+  "type": "e-wing",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 4, 0],
+  "battery": [1, 0, 0],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "snipe": 3},
+  "points": 14,
+  "text": ""
+}

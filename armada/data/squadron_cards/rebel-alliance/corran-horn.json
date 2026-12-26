@@ -1,0 +1,15 @@
+{
+  "name": "Corran Horn",
+  "faction": "Rebel Alliance",
+  "type": "e-wing",
+  "unique": true,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 4, 0],
+  "battery": [1, 0, 0],
+  "defense_tokens": ["brace", "brace"],
+  "keywords": {"bomber": 1, "rogue": 1, "snipe": 4},
+  "points": 22,
+  "text": ""
+}

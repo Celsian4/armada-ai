@@ -1,0 +1,15 @@
+{
+  "name": "YV-666",
+  "faction": "Galactic Empire",
+  "type": "yv-666",
+  "unique": false,
+  "irregular": true,
+  "speed": 2,
+  "hull": 7,
+  "anti_squadron": [0, 2, 2],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"grit": 1, "heavy": 1, "rogue": 1},
+  "points": 15,
+  "text": ""
+}

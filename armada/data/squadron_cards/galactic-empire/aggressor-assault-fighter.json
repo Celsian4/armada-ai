@@ -1,0 +1,15 @@
+{
+  "name": "Aggressor Assault Fighter",
+  "faction": "Galactic Empire",
+  "type": "aggressor",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 5,
+  "anti_squadron": [0, 4, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"counter": 1, "rogue": 1},
+  "points": 15,
+  "text": ""
+}

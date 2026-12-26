@@ -1,0 +1,15 @@
+{
+  "name": "A-wing Squadron",
+  "faction": "Rebel Alliance",
+  "type": "a-wing",
+  "unique": false,
+  "irregular": false,
+  "speed": 5,
+  "hull": 4,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"counter": 2},
+  "points": 11,
+  "text": ""
+}

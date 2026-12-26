@@ -1,0 +1,15 @@
+{
+  "name": "TIE Defender Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-defender",
+  "unique": false,
+  "irregular": false,
+  "speed": 5,
+  "hull": 6,
+  "anti_squadron": [0, 2, 2],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1},
+  "points": 16,
+  "text": ""
+}

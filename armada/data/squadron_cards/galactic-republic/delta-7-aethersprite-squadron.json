@@ -1,0 +1,15 @@
+{
+  "name": "Delta-7 Aethersprite Squadron",
+  "faction": "Galactic Republic",
+  "type": "delta-7",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 4,
+  "anti_squadron": [0, 3, 1],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"adept": 1, "counter": 2, "dodge": 1},
+  "points": 17,
+  "text": ""
+}

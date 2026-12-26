@@ -1,0 +1,15 @@
+{
+  "name": "Belbullab-22 Starfighter Squadron",
+  "faction": "Separatist Alliance",
+  "type": "belbullab-22",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 2, 2],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"relay": 1, "screen": 1},
+  "points": 15,
+  "text": ""
+}
