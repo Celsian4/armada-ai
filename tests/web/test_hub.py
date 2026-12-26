@@ -40,6 +40,10 @@ NOT_MESSAGES = [
     {"type": "fleet", "faction": "Rebel Alliance", "cards": "cr90-corvette-a"},
     {"type": "fleet", "faction": "Rebel Alliance", "cards": [["cr90-corvette-a"]]},
     {"type": "fleet", "faction": ["Rebel Alliance"], "cards": []},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": None},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": "Tantive IV"},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": [["Tantive IV"]]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": []},
     {"type": "set_bot", "seat": "1", "bot": BOT, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": {"name": BOT}, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT},
@@ -144,10 +148,12 @@ def factions(cfg) -> tuple[str, ...]:
     return fleet_rules(cfg.default_ruleset).factions
 
 
-def fleet_message(cfg, seat: int) -> dict:
+def fleet_message(cfg, seat: int, first_name: str | None = None) -> dict:
+    """The seat's automatic fleet; with ``first_name``, its first ship has that name and the others none."""
     faction = factions(cfg)[seat]
     cards = auto_fleet(faction, cfg.points_presets[0], fleet_rules(cfg.default_ruleset))
-    return {"type": "fleet", "faction": faction, "cards": list(cards)}
+    message = {"type": "fleet", "faction": faction, "cards": list(cards)}
+    return message if first_name is None else {**message, "names": [first_name, *[""] * (len(cards) - 1)]}
 
 
 async def connected(hub: Hub, passcode: str, token: str) -> Client:
@@ -1163,6 +1169,68 @@ def test_rematch(cfg, tmp_path, pool):
         await hub.idle()
         assert client.last("lobby")["lobby"]["stage"] == Stage.PLAYING and not hub.room(passcode).over
         assert client.last("game")["view"]["answered"] == hub.room(passcode).answered
+
+    asyncio.run(go())
+
+
+def _titles(scene: dict) -> dict[int, str]:
+    return {ship["uid"]: ship["title"] for ship in scene["ships"]}
+
+
+def test_names_show_to_both_players_from_setup_on(cfg, tmp_path, pool):
+    """A name is its owner's alone while fleets are built; from setup on both players see it, also after a restart."""
+    names = ("Relentless", '"><b>x</b> \N{ROCKET}')
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat, names[seat]))
+        for seat, client in enumerate(clients):
+            seats = client.last("lobby")["lobby"]["seats"]
+            assert seats[seat]["names"][0] == names[seat] and "names" not in seats[1 - seat]
+            assert not any(json.dumps(names[1 - seat]) in json.dumps(message) for message in client.sent)
+        for token in tokens:
+            await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        for client in clients:
+            assert [seat["names"][0] for seat in client.last("lobby")["lobby"]["seats"]] == list(names)
+        shown = clients[0].last("setup")["setup"]
+        assert [fleet[0] for fleet in shown["unplaced_names"]] == list(names)
+        assert shown["next"]["given_name"] == names[shown["to_place"]]
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        table = {ship["owner"]: ship["given_name"] for ship in reversed(clients[1].last("setup")["setup"]["ships"])}
+        assert table == dict(enumerate(names))  # each side's first ship
+        return passcode, tokens, [_titles(client.last("game")["view"]["scene"]) for client in clients]
+
+    passcode, tokens, titles = asyncio.run(go())
+    assert titles[0] == titles[1] and set(names) < set(titles[0].values())
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        for token, before in zip(tokens, titles):
+            client = await connected(hub, passcode, token)
+            assert _titles(client.last("game")["view"]["scene"]) == before
+
+    asyncio.run(restarted())
+
+
+def test_names_reach_the_summary_the_replay_and_the_rematch(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        await hub.handle(passcode, token, fleet_message(cfg, HOST_SEAT, "Relentless"))
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await person_plays(hub, passcode, token)
+        assert client.last("summary")["summary"]["damage_by_unit"][0]["name"] == "Relentless"
+        steps = json.loads(gzip.decompress(await hub.replay(passcode, token)))["steps"]
+        assert all(step[scene]["ships"][0]["title"] == "Relentless" for step in steps for scene in ("scene", "open"))
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert client.last("lobby")["lobby"]["seats"][HOST_SEAT]["names"][0] == "Relentless"
+        assert Store(tmp_path / "data").load_all()[0][0].lobby.seats[HOST_SEAT].names[0] == "Relentless"
 
     asyncio.run(go())
 

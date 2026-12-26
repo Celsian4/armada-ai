@@ -18,7 +18,7 @@ from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, fleet_rules
 from armada.web.lobby import (GUEST_SEAT, Lobby, Settings, Stage, join, new_lobby, play_area, set_bot, set_fleet,
-                              set_ready)
+                              set_ready, ship_names)
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState, auto_place, start_setup, to_scenario
 from armada.web.store import (FILE_MODE, FOLDER_MODE, LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE,
@@ -842,3 +842,26 @@ def test_lobby_saved_before_switches_were_settings_takes_the_rules_defaults(cfg,
     _without_switches(store, lobby)
     back = _only(store)
     assert back.lobby.settings.switches == {f.name: f.default for f in list_features(cfg.default_ruleset)}
+
+
+def test_a_reloaded_game_has_the_names_of_its_lobby(cfg, store):
+    lobby, _, room = _playing_lobby(cfg)
+    lobby.seats[GUEST_SEAT].names = ("Tantive IV", *lobby.seats[GUEST_SEAT].names[1:])
+    _save(store, lobby, None, room)
+    back = _only(store)
+    assert back.lobby == lobby and back.problem is None
+    assert back.room.names == ship_names(lobby) == {len(lobby.seats[0].fleet): "Tantive IV"}
+
+
+def test_a_game_saved_before_ships_had_names_loads_and_plays_on(cfg, store):
+    lobby, _, room = _playing_lobby(cfg)
+    _save(store, lobby, None, room)
+    path = _folder(store, lobby) / LOBBY_FILE
+    data = json.loads(path.read_text())
+    for seat in data["seats"]:
+        del seat["names"]
+    path.write_text(json.dumps(data))
+    back = _only(store)
+    assert back.problem is None and back.room.names == {}
+    _step(back.room, random.Random(SEED))
+    assert back.room.answered > room.answered

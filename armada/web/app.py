@@ -175,6 +175,7 @@ def options(cfg: WebConfig) -> dict[str, Any]:
         },
         "bots": _bots(cfg),
         "name_max_chars": cfg.name_max_chars,
+        "ship_name_max_chars": cfg.ship_name_max_chars,
         "passcode_length": cfg.passcode_length,
         "passcode_alphabet": cfg.passcode_alphabet,
     }

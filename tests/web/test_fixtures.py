@@ -64,6 +64,9 @@ SEED = 20261220  # of the hub (passcodes, game seeds) and of the answers the peo
 BOT = "random"
 # By seat, in place of an automatic fleet: the front end's tests name these ships, so more cards must not change them.
 FLEETS = (("victory-ii-class-star-destroyer",) * 2, ("nebulon-b-escort-frigate",) * 3)
+# The names of those ships by seat, in the games of the examples with named ships (``_game_that_cannot_start`` and
+# ``_face_up_card``); in every other game no ship has one: the front end's tests call the ships by their classes.
+SHIP_NAMES = (("", "Relentless"), ("", "", "Redemption"))
 PLAYERS = (HOST_SEAT, GUEST_SEAT)
 NAMES = ("Ada", "Grace")
 LINE_CHARS = 110  # a list or object that fits in this many characters is written on one line
@@ -81,6 +84,7 @@ TYPES = {
     "lobby-finished": "ServerMessageOf<'lobby'>",
     "lobby-ended-by-update": "ServerMessageOf<'lobby'>",
     "setup": "ServerMessageOf<'setup'>",
+    "setup-named": "ServerMessageOf<'setup'>",  # ships with names, among them the one to place next
     "setup-done": "ServerMessageOf<'setup'>",  # every ship placed, but the game could not be started
     "game-decision": "ServerMessageOf<'game'>",  # your own, about one ship
     "game-fleet-decision": "ServerMessageOf<'game'>",  # your own, about no ship in particular
@@ -122,8 +126,11 @@ NULLABLE = {
     "setup: setup.obstacles[].circle",
     "setup: setup.to_place",
     "setup: setup.next",
+    "setup: setup.next.given_name",
+    "setup: setup.ships[].given_name",
     "game: view.scene.result",
     "game: view.scene.obstacles[].circle",
+    "game: view.scene.ships[].given_name",
     "game: view.scene.ships[].dials",
     "game: view.scene.ships[].revealed_dial",
     "game: view.scene.pending",
@@ -461,8 +468,9 @@ async def _removed(play: Play) -> None:
     play.made["ended"] = guest.last("ended")
 
 
-async def _two_people_ready(play: Play) -> tuple[str, list[str], list[Browser]]:
-    """Two people with legal fleets, both ready: the table is laid and no ship is placed."""
+async def _two_people_ready(play: Play, *, named: bool = False) -> tuple[str, list[str], list[Browser]]:
+    """Two people with legal fleets, both ready: the table is laid and no ship is placed. With ``named`` the ships
+    have their ``SHIP_NAMES``."""
     hub, cfg = play.hub, play.cfg
     seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
     passcode = seat["passcode"]
@@ -470,7 +478,8 @@ async def _two_people_ready(play: Play) -> tuple[str, list[str], list[Browser]]:
     play.tokens.update(held)
     browsers = [await play.connected(passcode, token) for token in held]
     for player in PLAYERS:
-        await hub.handle(passcode, held[player], _fleet(cfg, player))
+        names = {"names": list(SHIP_NAMES[player])} if named else {}
+        await hub.handle(passcode, held[player], {**_fleet(cfg, player), **names})
         await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
     return passcode, held, browsers
 
@@ -479,12 +488,12 @@ FACE_UP_GAMES = 8  # games played, at most, until a damage card is dealt face up
 
 
 async def _face_up_card(play: Play) -> None:
-    """More games, played until a ship has a face-up damage card. The players answer at random, except that
+    """More games, some of whose ships have names, played until a ship has a face-up damage card. The players answer at random, except that
     an attacker always takes the standard critical effect (the first damage card face up)."""
     hub = play.hub
     pick = random.Random(SEED)
     for _ in range(FACE_UP_GAMES):
-        passcode, held, browsers = await _two_people_ready(play)
+        passcode, held, browsers = await _two_people_ready(play, named=True)
         while (room := hub.room(passcode)) is None:
             await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
         while not room.over:
@@ -582,13 +591,16 @@ async def _damage_choice(play: Play) -> None:
 
 
 async def _game_that_cannot_start(play: Play) -> None:
-    """The last ship goes down, but the game cannot be saved (the disk is full, say): the players are told
-    something went wrong and are sent the table again, with every ship on it and nobody to place."""
+    """Some of the ships have names, the last one placed among them (``setup-named``: the table just before). It goes
+    down, but the game cannot be saved (the disk is full, say): the players are told something went wrong and are
+    sent the table again, with every ship on it and nobody to place."""
     hub = play.hub
-    passcode, held, browsers = await _two_people_ready(play)
+    passcode, held, browsers = await _two_people_ready(play, named=True)
     table = lambda: browsers[HOST_SEAT].last("setup")["setup"]  # noqa: E731
     while sum(len(cards) for cards in table()["unplaced"]) > 1:
         await hub.handle(passcode, held[table()["to_place"]], {"type": "auto_place"})
+    play.made["setup-named"] = browsers[HOST_SEAT].last("setup")
+    assert table()["next"]["given_name"] == SHIP_NAMES[GUEST_SEAT][-1]
 
     def disk_full(*args: Any) -> None:
         raise OSError("no space left on device")

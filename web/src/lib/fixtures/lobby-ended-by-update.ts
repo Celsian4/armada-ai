@@ -31,7 +31,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "ready": true,
         "ships": 2,
         "points": 170,
-        "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"]
+        "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
+        "names": ["", ""]
       },
       {
         "taken": true,
@@ -44,7 +45,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "ready": true,
         "ships": 2,
         "points": 174,
-        "fleet": ["starhawk-class-battleship-mark-ii", "gr-75-combat-retrofits"]
+        "fleet": ["starhawk-class-battleship-mark-ii", "gr-75-combat-retrofits"],
+        "names": ["", ""]
       }
     ],
     "is_host": true,

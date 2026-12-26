@@ -8,9 +8,11 @@ face-down cards under an extra ``facedown`` key.
 
 Asked for ``table``, the scene also says what the website's game table needs to draw and word it without a
 catalog of its own: the ruleset's rounds, phases and hull zones (``rules``), the range ruler, distance bands and
-maneuver tool (``measures``: millimetres and degrees, as ``armada/data/measurements.toml`` names them), each
-ship's card values, the attack being resolved (``attack``: the engine's ``AttackState``, which is public to both
-players) and, for every option of a decision the viewer may see, the engine's payload and what it refers to.
+maneuver tool (``measures``: millimetres and degrees, as ``armada/data/measurements.toml`` names them), what each
+ship is called (``title``: the name its player gave it, ``given_name``, or else its ``class_title``, the card's name
+with a number where the fleet needs one) and its card values, the attack being resolved (``attack``: the engine's
+``AttackState``, which is public to both players) and, for every option of a decision the viewer may see, the
+engine's payload and what it refers to.
 
 Coordinates are millimetres in the world frame (y up, headings in radians anticlockwise from +x); polygons are
 lists of ``[x, y]``. Tuples become lists (the records' encoding), so the result goes straight to ``json.dumps``.
@@ -52,12 +54,14 @@ View = int | Literal["all"]
 ALL: Literal["all"] = "all"
 
 
-def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, table: bool = False) -> dict[str, Any]:
+def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, table: bool = False,
+               names: Mapping[int, str] | None = None) -> dict[str, Any]:
     """``game``'s position as ``view`` sees it; ``course`` is the last course answered, drawn as the trace.
 
     With ``table`` the scene also holds what the website's game table reads (see the module docstring): ``rules``,
-    ``measures``, ``attack``, each ship's card values, and each option's payload and fields. Without it the scene
-    is exactly what the dev display has always been sent."""
+    ``measures``, ``attack``, each ship's titles and card values, and each option's payload and fields; ``names``
+    are the names players gave their ships, by uid (public, like the ships). Without ``table`` the scene is exactly
+    what the dev display has always been sent, and ``names`` are not in it."""
     players = len(game.state.players)
     if view != ALL and (isinstance(view, bool) or not isinstance(view, int) or not 0 <= view < players):
         raise ValueError(f"view must be a player index below {players} or {ALL!r}, got {view!r}")
@@ -93,7 +97,7 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
         "round": facts.round, "phase": facts.phase, "first_player": facts.first_player,
         "turn_player": facts.turn_player,
         "players": [{"index": i, "score": score, "pass_tokens": tokens} for i, score, tokens in player_rows],
-        "ships": [_ship(ctx, v, facedown, numbers) for v, facedown in ships],
+        "ships": [_ship(ctx, v, facedown, numbers, names or {}) for v, facedown in ships],
         "pending": _pending(ctx, pending, view, table),
         "events": [{"kind": e.kind, "data": _encode(e.data)} for e in events],
         "trace": None if course is None else _trace(ctx, course, by_uid[course.ship]),
@@ -133,7 +137,7 @@ def _measures(ctx: EngineContext) -> dict[str, Any]:
 
 
 def _numbers(ctx: EngineContext, ships: list[ShipView]) -> dict[int, tuple[int, str]]:
-    """Each ship's number within its owner's fleet (from 1, in uid order) and its title: its card's name, with
+    """Each ship's number within its owner's fleet (from 1, in uid order) and its class title: its card's name, with
     a number when the fleet holds several ships of that card (counted among those, from 1)."""
     out = {}
     for v in ships:
@@ -163,7 +167,7 @@ def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
 
 
 def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None,
-          numbers: Mapping[int, tuple[int, str]] | None) -> dict[str, Any]:
+          numbers: Mapping[int, tuple[int, str]] | None, names: Mapping[int, str]) -> dict[str, Any]:
     placed = PlacedShip(ctx.shapes[v.card_id], v.pose)
     card = ctx.cards[v.card_id]
     out = {
@@ -178,8 +182,10 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None,
     if facedown is not None:
         out["facedown"] = facedown
     if numbers is not None:
-        number, title = numbers[v.uid]
-        out.update(title=title, number=number, hull=card.hull, command=card.command,
+        number, class_title = numbers[v.uid]
+        given = names.get(v.uid)
+        out.update(title=given or class_title, class_title=class_title, given_name=given, number=number,
+                   hull=card.hull, command=card.command,
                    max_shields=[[zone, card.shields[zone]] for zone, _ in v.shields])
     return out
 

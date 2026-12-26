@@ -26,6 +26,7 @@ unfinished_games_idle_days = 14     # a lobby or game not yet over in which noth
 passcode_length = 6
 passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
 name_max_chars = 24                 # display names are trimmed to this
+ship_name_max_chars = 24            # and so are the names players give their ships
 fleet_max_cards = 40                # a longer fleet list is refused outright
 join_attempts_per_minute = 10       # per address: joining, asking for a replay, and sockets refused for an unknown
                                     # passcode or seat all count; guards passcode guessing

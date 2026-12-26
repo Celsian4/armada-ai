@@ -99,6 +99,8 @@ export interface Options {
   play_areas: { presets: PlayAreaPreset[]; custom: { min_in: number; max_in: number } }
   bots: BotOption[]
   name_max_chars: number
+  /** The longest name a ship can be given; the server cuts a longer one. */
+  ship_name_max_chars: number
   passcode_length: number
   passcode_alphabet: string
 }
@@ -194,6 +196,8 @@ export interface LobbySeat {
   points: number
   /** Card ids. Absent for the opponent's seat while fleets are being built. */
   fleet?: string[]
+  /** The ships' names, one for each card of `fleet`, empty for an unnamed ship. Absent when `fleet` is. */
+  names?: string[]
 }
 
 export interface Lobby {
@@ -237,7 +241,10 @@ export interface SetupShip extends ShipGeometry {
   card_id: string
   /** The hull whose drawing it uses. */
   art: string
+  /** The card's name. */
   name: string
+  /** The name its player gave it; null when it has none. */
+  given_name: string | null
   owner: PlayerIndex
   x: number
   y: number
@@ -253,7 +260,10 @@ export interface SetupNext {
   card_id: string
   /** The hull whose drawing it uses. */
   art: string
+  /** The card's name. */
   name: string
+  /** The name its player gave it; null when it has none. */
+  given_name: string | null
   base_size: string
   base_mm: { width_mm: number; length_mm: number }
   speeds: number[]
@@ -284,6 +294,8 @@ export interface SetupView {
   next: SetupNext | null
   /** Card ids still to place, per player. */
   unplaced: string[][]
+  /** The names of those ships, per player in the same order, empty for an unnamed ship. */
+  unplaced_names: string[][]
   done: boolean
 }
 
@@ -298,8 +310,12 @@ export interface SceneShip extends ShipGeometry {
   art: string
   /** The card's name. */
   name: string
-  /** What to call the ship: its card's name, numbered when its fleet holds several of that card. */
+  /** What to call the ship: the name its player gave it (`given_name`), or else its `class_title`. */
   title: string
+  /** Its card's name, numbered when its fleet holds several of that card. */
+  class_title: string
+  /** The name its player gave it; null when it has none. */
+  given_name: string | null
   /** Its place in its owner's fleet, from 1. */
   number: number
   /** From its card: the damage cards that destroy it, its command dials, each hull zone's most shields. */
@@ -672,6 +688,7 @@ export interface CoursePreview {
 export interface UnitDamage {
   player: PlayerIndex
   uid: number
+  /** The name its player gave it, or else its card's, numbered from the second ship of that card on. */
   name: string
   damage: number
 }
@@ -731,7 +748,8 @@ export type ServerMessageOf<T extends ServerMessage['type']> = Extract<ServerMes
 
 export type ClientMessage =
   | { type: 'set_bot'; seat: PlayerIndex; bot: string; faction: string }
-  | { type: 'fleet'; faction: string; cards: string[] }
+  /** `names`: one for each card, empty for an unnamed ship; left out, no ship has a name. */
+  | { type: 'fleet'; faction: string; cards: string[]; names?: string[] }
   | { type: 'ready'; ready: boolean }
   /** Host only. */
   | { type: 'remove_player'; seat: PlayerIndex }

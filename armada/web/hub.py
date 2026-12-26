@@ -8,10 +8,13 @@ message is ``room.view(player)`` and every ``lobby`` message is ``Lobby.to_json(
 
 Client messages (``type`` and its fields)::
 
-    set_bot {seat, bot, faction}   fleet {faction, cards}   ready {ready}   remove_player {seat}
+    set_bot {seat, bot, faction}   fleet {faction, cards, names?}   ready {ready}   remove_player {seat}
     place {x, y, heading_deg, speed}   auto_place {}
     answer {option, answered}   course {clicks, side, answered}   preview {clicks, side}
     rematch {}
+
+``names`` is one name for each card of the fleet ("" for an unnamed ship); left out, no ship has one. The names are
+the lobby's: the setup table, the game's room, its summary and its replay are given them.
 
 Server messages::
 
@@ -82,7 +85,7 @@ import logging
 import random
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import Any
@@ -176,7 +179,7 @@ def _is_side(value: object) -> bool:
 _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "set_bot": {"seat": (_is_whole, "a whole number"), "bot": (_is_text, "text"), "faction": (_is_text, "text")},
     "remove_player": {"seat": (_is_whole, "a whole number")},
-    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list")},
+    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list"), "names": (_is_list, "a list")},
     "ready": {"ready": (_is_yes_no, "true or false")},
     "place": {"x": (_is_number, "a number"), "y": (_is_number, "a number"), "heading_deg": (_is_number, "a number"),
               "speed": (_is_whole, "a whole number")},
@@ -187,6 +190,7 @@ _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "preview": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing")},
     "rematch": {},
 }
+_OPTIONAL = {("fleet", "names")}  # (type, field): what a message may leave out; every other field must be there
 _GAME_ANSWERS = ("answer", "course")  # they change the game, not the lobby
 _READ_ONLY = ("preview",)
 
@@ -209,6 +213,8 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     fields = {}
     for name, (fits, what) in _SHAPES[kind].items():
         if name not in message:
+            if (kind, name) in _OPTIONAL:
+                continue
             raise _BadMessage(f"A {kind} message needs {name}.")
         if not fits(message[name]):
             raise _BadMessage(f"In a {kind} message, {name} must be {what}.")
@@ -216,11 +222,11 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     return kind, fields
 
 
-def _replay_texts(record: GameRecord, scenario_text: str) -> tuple[bytes, ...]:
+def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, str]) -> tuple[bytes, ...]:
     """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
     executor: a long game's is megabytes before it is compressed."""
     return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode(), mtime=GZIP_MTIME)
-                 for made in replays(record, scenario_text))
+                 for made in replays(record, scenario_text, names=names))
 
 
 def _pass_on(target: asyncio.Future[Any], done: asyncio.Future[Any]) -> None:
@@ -443,17 +449,17 @@ class Hub:
             if room is None:
                 raise HubError(REPLAY_GONE)
             built, start = self._replay_of(entry.lobby.passcode, room)
-            record, scenario_text = None, ""
+            record, scenario_text, names = None, "", room.names
             if start:
                 try:
                     record, scenario_text = room.record(), room.scenario_text
                 except Exception as failed:  # whoever waits for this build is told, below
                     built.texts.set_exception(failed)
                     start = False
-        if start:  # outside the lock: the build reads only the record and the scenario text
+        if start:  # outside the lock: the build reads only the record, the scenario text and the names
             try:
                 building = asyncio.get_running_loop().run_in_executor(
-                    self._executor, _replay_texts, record, scenario_text)
+                    self._executor, _replay_texts, record, scenario_text, names)
             except Exception as refused:  # the executor is shut down: whoever waits is told
                 built.texts.set_exception(refused)
             else:
@@ -633,8 +639,9 @@ class Hub:
         lobbies.remove_player(entry.lobby, token, seat)
         entry.removed = [c for c, held in entry.connections.items() if held.seat == seat]
 
-    def _on_fleet(self, entry: _Entry, player: int, token: str, *, faction: str, cards: list[Any]) -> None:
-        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg)
+    def _on_fleet(self, entry: _Entry, player: int, token: str, *, faction: str, cards: list[Any],
+                  names: list[Any] | None = None) -> None:
+        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg, names=names)
 
     def _on_ready(self, entry: _Entry, player: int, token: str, *, ready: bool) -> None:
         lobbies.set_ready(entry.lobby, token, ready)
@@ -658,7 +665,8 @@ class Hub:
         return {"type": "preview", "clicks": clicks, "side": side, "result": result}
 
     def _on_rematch(self, entry: _Entry, player: int, token: str) -> None:
-        """Back to fleet building with the same settings, seats and fleets, and a new seed for the next game."""
+        """Back to fleet building with the same settings, seats, fleets and ship names, and a new seed for the
+        next game."""
         lobby = entry.lobby
         if lobby.stage not in _OVER:
             raise LobbyError(NO_REMATCH_YET)
@@ -732,7 +740,8 @@ class Hub:
         scenario = setup_stage.to_scenario(table)
         text = scenario_to_toml(scenario)
         compiled = load_ruleset(lobby.settings.ruleset, features=lobby.settings.switches)
-        room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats])
+        room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats],
+                        names=lobbies.ship_names(lobby))
         self._store.save_game(lobby.passcode, room.record(), text)
         entry.room, entry.setup, entry.summary = room, None, None
         lobby.stage = Stage.PLAYING
@@ -756,7 +765,7 @@ class Hub:
         if lobby.stage is Stage.FINISHED and entry.summary is not None:
             return
         if entry.summary is None:
-            made = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME))
+            made = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME), names=room.names)
             self._store.save_summary(lobby.passcode, made)
             entry.summary = made  # kept only once saved: a failed save is tried again
         if lobby.stage is Stage.PLAYING:
@@ -808,7 +817,7 @@ class Hub:
         if with_lobby or stage in _OPEN:
             out.append({"type": "lobby", "lobby": lobby.to_json(lobby.seats[seat].token)})
         if stage is Stage.SETUP and entry.setup is not None:
-            out.append({"type": "setup", "setup": entry.setup.to_json()})
+            out.append({"type": "setup", "setup": entry.setup.to_json(names=[one.names for one in lobby.seats])})
         elif stage in _WITH_GAME:
             room = entry.room
             if room is not None:  # a finished game that can no longer be replayed has only its summary

@@ -295,6 +295,30 @@ def test_to_json(cfg, pa):
     assert done["unplaced"] == [[], []]
 
 
+def test_to_json_names_the_ships_it_is_given_names_for(cfg, pa):
+    state = _start(cfg, pa)
+    first = state.first_player
+    names = [["", ""], ["", ""]]
+    names[first] = ["Tantive IV", ""]
+    names[1 - first] = ["", "Home One"]
+    assert state.to_json(names=names)["next"]["given_name"] == "Tantive IV"
+    data = json.loads(json.dumps(_place_next(state).to_json(names=names)))
+    assert [ship["given_name"] for ship in data["ships"]] == ["Tantive IV"]
+    assert data["ships"][0]["name"] == load_ship_card(state.fleets[first][0]).name  # its class, as before
+    assert data["next"]["given_name"] is None
+    assert data["unplaced_names"][first] == [""] and data["unplaced_names"][1 - first] == ["", "Home One"]
+    placed = _place_all(state).to_json(names=names)
+    assert {(s["owner"], s["given_name"]) for s in placed["ships"]} == {
+        (first, "Tantive IV"), (first, None), (1 - first, None), (1 - first, "Home One")}
+    assert placed["unplaced_names"] == [[], []]
+
+
+def test_to_json_without_names_has_only_unnamed_ships(cfg, pa):
+    data = _place_next(_start(cfg, pa)).to_json()
+    assert [ship["given_name"] for ship in data["ships"]] == [None] and data["next"]["given_name"] is None
+    assert data["unplaced_names"] == [[""] * len(cards) for cards in data["unplaced"]]
+
+
 def test_storage_round_trip(cfg, pa):
     state = _start(cfg, pa)
     state = auto_place(state, state.to_place, SEED)  # a jittered heading: no whole number of degrees

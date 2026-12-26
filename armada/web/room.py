@@ -10,6 +10,9 @@ a ``RoomError`` whose message is a whole sentence for the player, capital and fu
 shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
 of any type is either accepted or refused with a ``RoomError``.
 
+The names players gave their ships are the lobby's, by uid: the game and its record know nothing of them, so whoever
+makes a room gives it the names (``names``), also when it is made again from a record.
+
 The game runs with ``auto_single=False``, so its history is the record's answer list. After every answer the room
 takes the steps nobody chooses, as the display's ``Session`` does in live play: chance is sampled with the game's
 own rng, and a decision with a single option is answered with it. So a room is always either over or waiting on a
@@ -33,7 +36,7 @@ With that, ``bot_move`` (which may take long) is safe to call from a worker thre
 from __future__ import annotations
 
 import random
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from typing import Any
 
 from armada.engine.game import Game
@@ -78,14 +81,17 @@ class RoomError(Exception):
 
 class GameRoom:
     def __init__(self, compiled: CompiledRuleset, scenario: Scenario, scenario_text: str, seed: int,
-                 seats: Sequence[str], *, _recorded: Sequence[Hashable] = ()) -> None:
-        """A new game. ``scenario_text`` is ``scenario`` as scenario file text, kept beside the record."""
+                 seats: Sequence[str], *, names: Mapping[int, str] | None = None,
+                 _recorded: Sequence[Hashable] = ()) -> None:
+        """A new game. ``scenario_text`` is ``scenario`` as scenario file text, kept beside the record; ``names``
+        are the named ships' names by uid."""
         if len(seats) != len(scenario.fleets):
             raise ValueError(f"the scenario needs {len(scenario.fleets)} seats, got {len(seats)}")
         self._compiled = compiled
         self._scenario_text = scenario_text
         self._seed = seed
         self._seats: tuple[str, ...] = tuple(seats)
+        self._names = dict(names or {})
         self._game = new_game(compiled, scenario, seed, auto_single=False)
         self._game.current()  # run setup up to the first ask
         self._last_course: CourseEntry | None = None
@@ -100,18 +106,21 @@ class GameRoom:
         self._settle()
 
     @classmethod
-    def from_record(cls, record: GameRecord, scenario_text: str) -> GameRoom:
+    def from_record(cls, record: GameRecord, scenario_text: str,
+                    names: Mapping[int, str] | None = None) -> GameRoom:
         """The room of ``record``, ready to go on (see the module docstring for the dice after a reload).
 
-        ``scenario_text`` is the scenario kept beside the record. ValueError when the ruleset or the ship data has
-        changed since the record was made, when the record has no seats or when its answers do not fit the game.
+        ``scenario_text`` is the scenario kept beside the record, ``names`` the named ships' names by uid. ValueError
+        when the ruleset or the ship data has changed since the record was made, when the record has no seats or when
+        its answers do not fit the game.
         """
         compiled = record_ruleset(record)
         if record.seats is None:
             raise ValueError("the record does not say who played")
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
         check_record_data(record, scenario.card_ids())
-        return cls(compiled, scenario, scenario_text, record.seed, record.seats, _recorded=record.answers)
+        return cls(compiled, scenario, scenario_text, record.seed, record.seats, names=names,
+                   _recorded=record.answers)
 
     def _build_bots(self) -> tuple[Seat | None, ...]:
         bots = []
@@ -132,6 +141,11 @@ class GameRoom:
     @property
     def seats(self) -> tuple[str, ...]:
         return self._seats
+
+    @property
+    def names(self) -> Mapping[int, str]:
+        """The names players gave their ships, by uid; an unnamed ship is not in it."""
+        return self._names
 
     @property
     def scenario_text(self) -> str:
@@ -171,7 +185,7 @@ class GameRoom:
         if not _is_int(log_from) or not 0 <= log_from <= self._log.length(player):
             log_from = 0
         out: dict[str, Any] = {
-            "scene": game_scene(self._game, player, self._last_course, table=True),
+            "scene": game_scene(self._game, player, self._last_course, table=True, names=self._names),
             "log": self._log.entries(player, log_from), "log_from": log_from,
             "answered": self.answered, "seats": list(self._seats), "you": player,
         }

@@ -35,7 +35,8 @@ const fixture: ServerMessageOf<'lobby'> = {
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer"
-        ]
+        ],
+        "names": ["", "", ""]
       },
       {
         "taken": true,

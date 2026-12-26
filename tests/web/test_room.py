@@ -93,6 +93,21 @@ def test_view_shape():
         json.dumps(v)
 
 
+def test_both_players_views_call_a_named_ship_by_its_name():
+    names = {0: "Tantive IV", 2: '"><b>x</b>'}
+    plain, named = room(), GameRoom(COMPILED, SCENARIO, TEXT, SEED, (HUMAN, HUMAN), names=names)
+    assert named.names == names and plain.names == {}
+    for player in (0, 1):
+        for was, now in zip(plain.view(player)["scene"]["ships"], named.view(player)["scene"]["ships"]):
+            name = names.get(was["uid"])
+            assert was["given_name"] is None and was["title"] == was["class_title"]
+            assert now == {**was, "given_name": name, "title": name or was["class_title"]}
+        assert named.view(player)["log"] == plain.view(player)["log"]  # the log tells of ships by uid
+    back = GameRoom.from_record(named.record(), TEXT, names=names)
+    assert back.names == names and back.view(0)["scene"]["ships"] == named.view(0)["scene"]["ships"]
+    assert GameRoom.from_record(named.record(), TEXT).names == {}
+
+
 def test_view_sends_the_log_from_a_line_on():
     r = room((BOT, BOT))
     whole = r.view(0)["log"]

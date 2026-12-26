@@ -31,7 +31,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "ready": false,
         "ships": 0,
         "points": 0,
-        "fleet": []
+        "fleet": [],
+        "names": []
       },
       {
         "taken": true,

@@ -113,6 +113,7 @@ export const OPTIONS: Options = {
     },
   ],
   name_max_chars: 12,
+  ship_name_max_chars: 16,
   passcode_length: 6,
   passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
 }

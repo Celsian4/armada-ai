@@ -114,6 +114,7 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
                                  for style, label in styles]
     assert any(bot["styles"] for bot in options["bots"])
     assert options["name_max_chars"] == cfg.name_max_chars
+    assert options["ship_name_max_chars"] == cfg.ship_name_max_chars
     assert options["passcode_length"] == cfg.passcode_length
 
 

@@ -3,7 +3,8 @@
 ``replays(record, scenario_text)`` (one seat's: ``replay_steps(record, scenario_text, seat)``) plays the record
 again one answer at a time and takes the scene at the start and after each answer, so a record of N answers
 gives N + 1 steps (the answers are the record's own: decisions with a single option and chance outcomes
-included). The result is plain JSON::
+included). The names players gave their ships are not in the record; they are given beside it. The result is
+plain JSON::
 
     {"you": seat, "seats": [...], "steps": [{"scene": {...}, "open": {...}, "answer": 3, "log": [...]}, ...]}
 
@@ -33,6 +34,7 @@ text it took while it held the lobby's lock.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from armada.engine.records import GameRecord, apply_answers, check_record_data, record_ruleset
@@ -45,9 +47,9 @@ from armada.view.scene import ALL, View, game_scene
 SCENARIO_NAME = "the replay's scenario"  # names the scenario text in errors about it
 
 
-def replays(record: GameRecord, scenario_text: str) -> list[dict[str, Any]]:
+def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | None = None) -> list[dict[str, Any]]:
     """The replay of ``record``'s game for each of its seats, in seat order (see the module docstring); the
-    ``open`` scenes are the same objects in all of them.
+    ``open`` scenes are the same objects in all of them. ``names`` are the named ships' names by uid.
 
     ValueError when the record is not of a finished game (its position would hold what one player may not know),
     when the ruleset or the ship data has changed since the record was made, or when the answers do not fit the
@@ -67,7 +69,7 @@ def replays(record: GameRecord, scenario_text: str) -> list[dict[str, Any]]:
     logged = dict.fromkeys(views, 0)  # how many engine events each view's steps so far have told
 
     def scene_of(view: View) -> dict[str, Any]:
-        scene = game_scene(game, view, table=True)
+        scene = game_scene(game, view, table=True, names=names)
         scene["events"], logged[view] = scene["events"][logged[view]:], len(scene["events"])
         return scene
 
@@ -86,6 +88,7 @@ def replays(record: GameRecord, scenario_text: str) -> list[dict[str, Any]]:
     return [{"you": seat, "seats": list(record.seats or ()), "steps": steps[seat]} for seat in seats]
 
 
-def replay_steps(record: GameRecord, scenario_text: str, seat: int) -> dict[str, Any]:
+def replay_steps(record: GameRecord, scenario_text: str, seat: int,
+                 names: Mapping[int, str] | None = None) -> dict[str, Any]:
     """The replay of ``record``'s game as ``seat`` asked for it (see ``replays``)."""
-    return replays(record, scenario_text)[seat]
+    return replays(record, scenario_text, names=names)[seat]

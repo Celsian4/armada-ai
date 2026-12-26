@@ -34,7 +34,7 @@ What the numbers mean:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -156,16 +156,16 @@ def _attacks(all_moves: Sequence[Move]) -> list[list[Move]]:
     return out
 
 
-def unit_names(game: Game) -> dict[int, str]:
-    """Each ship's name (by uid): its card's, numbered from the second on when a player has the card several
-    times, in fleet order."""
+def unit_names(game: Game, given: Mapping[int, str]) -> dict[int, str]:
+    """What each ship (by uid) is called: the name its player gave it, or else its card's, numbered from the second
+    on when a player has the card several times, in fleet order (named ships counted)."""
     count: Counter[tuple[int, str]] = Counter()
     out = {}
     for ship in game.state.ships:
         count[ship.owner, ship.card_id] += 1
         n = count[ship.owner, ship.card_id]
         name = game.ctx.cards[ship.card_id].name
-        out[ship.uid] = name if n == 1 else f"{name} ({n})"
+        out[ship.uid] = given.get(ship.uid) or (name if n == 1 else f"{name} ({n})")
     return out
 
 
@@ -177,7 +177,8 @@ def points_by_round(game: Game, all_moves: Sequence[Move]) -> list[list[int]]:
             for p in range(len(game.state.players))]
 
 
-def damage_by_unit(game: Game, all_moves: Sequence[Move]) -> tuple[list[dict[str, Any]], list[int]]:
+def damage_by_unit(game: Game, all_moves: Sequence[Move],
+                   names: Mapping[int, str]) -> tuple[list[dict[str, Any]], list[int]]:
     """(``damage_by_unit``: every ship in fleet order with the damage its attacks did, ``other_damage``)."""
     owners = _owners(game)
     dealt: Counter[int] = Counter()
@@ -189,14 +190,13 @@ def damage_by_unit(game: Game, all_moves: Sequence[Move]) -> tuple[list[dict[str
                 dealt[attack.attacker] += damage
             else:
                 other[owners[uid]] += damage
-    names = unit_names(game)
     units = [{"player": s.owner, "uid": s.uid, "name": names[s.uid], "damage": dealt[s.uid]}
              for s in game.state.ships]
     return units, other
 
 
-def ships_lost(game: Game, all_moves: Sequence[Move]) -> list[dict[str, Any]]:
-    owners, names = _owners(game), unit_names(game)
+def ships_lost(game: Game, all_moves: Sequence[Move], names: Mapping[int, str]) -> list[dict[str, Any]]:
+    owners = _owners(game)
     return [{"player": owners[e.data[0]], "uid": e.data[0], "name": names[e.data[0]], "round": move.round}
             for move in all_moves for e in move.events if e.kind == SHIP_DESTROYED]
 
@@ -239,16 +239,18 @@ def dice(game: Game, all_moves: Sequence[Move]) -> list[dict[str, Any]]:
     return out
 
 
-def summary(record: GameRecord, scenario: Scenario) -> dict[str, Any]:
+def summary(record: GameRecord, scenario: Scenario, names: Mapping[int, str] | None = None) -> dict[str, Any]:
     """The statistics of ``record`` as plain JSON (see the module docstring for what each number means).
 
-    ``scenario`` is the one the record was played on. The record may be of an unfinished game: then
+    ``scenario`` is the one the record was played on; ``names`` are the names players gave their ships, by uid, which
+    the record does not hold. The record may be of an unfinished game: then
     ``finished`` is False, ``winner`` and ``margin`` are None and the rest covers the game so far.
     """
     game, all_moves = moves(record, scenario)
     finished = game.is_over()
     result = game.result() if finished else None
-    units, other = damage_by_unit(game, all_moves)
+    called = unit_names(game, names or {})
+    units, other = damage_by_unit(game, all_moves, called)
     return {
         "finished": finished,
         "scores": list(result.scores) if result else [p.score for p in game.state.players],
@@ -258,7 +260,7 @@ def summary(record: GameRecord, scenario: Scenario) -> dict[str, Any]:
         "points_by_round": points_by_round(game, all_moves),
         "damage_by_unit": units,
         "other_damage": other,
-        "ships_lost": ships_lost(game, all_moves),
+        "ships_lost": ships_lost(game, all_moves, called),
         "damage_stopped": damage_stopped(game, all_moves),
         "dice": dice(game, all_moves),
     }

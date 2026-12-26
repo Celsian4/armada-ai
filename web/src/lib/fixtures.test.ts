@@ -29,6 +29,7 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['lobbyFinished', fixtures.lobbyFinished, (c) => c.lobby, fixtures.lobbyFinished.lobby],
   ['lobbyEndedByUpdate', fixtures.lobbyEndedByUpdate, (c) => c.lobby, fixtures.lobbyEndedByUpdate.lobby],
   ['setup', fixtures.setup, (c) => c.setup, fixtures.setup.setup],
+  ['setupNamed', fixtures.setupNamed, (c) => c.setup, fixtures.setupNamed.setup],
   ['setupDone', fixtures.setupDone, (c) => c.setup, fixtures.setupDone.setup],
   ['gameDecision', fixtures.gameDecision, (c) => c.game, held(fixtures.gameDecision)],
   ['gameFleetDecision', fixtures.gameFleetDecision, (c) => c.game, held(fixtures.gameFleetDecision)],
@@ -131,6 +132,7 @@ describe('what the real server sends', () => {
     expect(fixtures.lobbyFinished.lobby.seats.every((seat) => 'fleet' in seat)).toBe(true) // fleets are open once play begins
     expect(fixtures.lobbyOpen.lobby.seats.map((seat) => seat.host)).toEqual([true, false])
     expect(fixtures.setup.setup.next?.local.zones.length).toBe(fixtures.setup.setup.ships[0].zones.length)
+    expect(fixtures.setupNamed.setup.next?.given_name).toBeTruthy()
     expect(fixtures.setupDone.setup).toMatchObject({ done: true, to_place: null, next: null })
     expect(fixtures.previewUndrawable.result).toMatchObject({ legal: false, planned: null, tool: [], actual: null })
 

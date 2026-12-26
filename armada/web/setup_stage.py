@@ -3,8 +3,9 @@
 Pure model, no networking. ``start_setup`` makes the table, ``place`` and ``auto_place`` each put one ship
 down for the player whose turn it is, and ``to_scenario`` turns the finished table into the engine's
 ``Scenario``. Players alternate from the first player; a player with no ships left is skipped, and a
-player's ships go down in fleet order. Every refusal is a ``LobbyError`` whose text is a whole sentence a
-player can read: the page shows it as it is.
+player's ships go down in fleet order. The state knows nothing of the names players give their ships; ``to_json``
+is given them. Every refusal is a ``LobbyError`` whose text is a whole sentence a player can read: the page shows
+it as it is.
 """
 
 from __future__ import annotations
@@ -73,8 +74,12 @@ class SetupState:
         player = self.to_place
         return None if player is None else (player, len(self.placed[player]))
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self, names: Sequence[Sequence[str]] | None = None) -> dict[str, Any]:
         """The table for the page. Nothing here is hidden: both players watch the same setup.
+
+        ``names`` is each player's ship names, one for each card of their fleet ("" for an unnamed ship); None
+        when no ship has one. A ship's ``given_name`` is its name or None, its ``name`` always its card's;
+        ``unplaced_names`` goes with ``unplaced``, as ``names`` spells them.
 
         Each placed ship carries ``base``, ``zones``, ``arcs`` and ``targeting`` exactly as the game scene sends
         them (``ship_geometry``), in table coordinates. ``next.local`` is the same four for the ship to place
@@ -84,19 +89,24 @@ class SetupState:
         m = load_measurements()
         pa = self.play_area
         nxt = self.next_card
+        if names is None:
+            names = [[""] * len(fleet) for fleet in self.fleets]
         return {
             "play_area": {"width_mm": pa.width_mm, "depth_mm": pa.depth_mm},
             "zones": [poly(_zone(pa, player, m)) for player in range(PLAYERS)],
             "obstacles": [obstacle_shape(o) for o in _placed_obstacles(self)],
             "ships": [{"card_id": p.card_id, "art": load_ship_geometry(p.card_id).art,
-                       "name": load_ship_card(p.card_id).name, "owner": owner,
+                       "name": load_ship_card(p.card_id).name, "given_name": names[owner][index] or None,
+                       "owner": owner,
                        "x": p.pose.x, "y": p.pose.y, "heading_deg": math.degrees(p.pose.heading), "speed": p.speed,
                        **ship_geometry(_placed_ship(p, m))}
-                      for owner, fleet in enumerate(self.placed) for p in fleet],
+                      for owner, fleet in enumerate(self.placed) for index, p in enumerate(fleet)],
             "first_player": self.first_player,
             "to_place": self.to_place,
-            "next": None if nxt is None else _next_json(self.fleets[nxt[0]][nxt[1]], nxt, m),
+            "next": None if nxt is None else {**_next_json(self.fleets[nxt[0]][nxt[1]], nxt, m),
+                                              "given_name": names[nxt[0]][nxt[1]] or None},
             "unplaced": [list(fleet[len(done):]) for fleet, done in zip(self.fleets, self.placed)],
+            "unplaced_names": [list(called[len(done):]) for called, done in zip(names, self.placed)],
             "done": nxt is None,
         }
 
