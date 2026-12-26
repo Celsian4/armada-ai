@@ -237,6 +237,9 @@ def hull_index() -> dict[str, str]:
     index: dict[str, str] = {}
     for path in sorted(SHIP_GEOMETRY_DIR.glob("*.toml")):
         raw = _read(path)
+        for key in ("hull", "cards"):
+            if key not in raw:
+                raise ValueError(f"{path.name}: {key} is missing")
         if raw["hull"] != path.stem:
             raise ValueError(f"{path.name}: hull = {raw['hull']!r} is not the file's name")
         if set(raw["inner_points"]) not in INNER_POINT_LAYOUTS:

@@ -19,7 +19,7 @@ tools = ["pillow>=10", "numpy>=1.26"]  # tools/measure_ship_geometry.py
 include = ["armada*"]
 
 [tool.setuptools.package-data]
-"armada.data" = ["*.toml", "ship_geometry/*.toml", "ship_cards/*/*.json", "bots/*.toml", "bots/styles/*.toml"]
+"armada.data" = ["*.toml", "ship_geometry/*.toml", "ship_cards/*.md", "ship_cards/*/*.json", "bots/*.toml", "bots/styles/*.toml"]
 "armada.rulesets" = ["builtin/*/*.toml"]
 "armada.scenarios" = ["*.toml"]
 "armada.seats" = ["*.toml"]

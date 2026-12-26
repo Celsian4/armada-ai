@@ -194,7 +194,10 @@ def auto_fleet(faction: str, points_limit: int, rules: FleetRules) -> tuple[str,
     """
     fleet: list[str] = []
     costed = (c for c in _catalog() if c.faction == faction and c.points > 0)  # a free card would never stop fitting
-    late = lambda c: c.flotilla and not rules.flotillas_hold_fleet
+
+    def late(c) -> bool:
+        return c.flotilla and not rules.flotillas_hold_fleet
+
     for card in sorted(costed, key=lambda c: (late(c), -c.points, c.id)):
         while not check_fleet([*fleet, card.id], faction, points_limit, rules):
             fleet.append(card.id)
