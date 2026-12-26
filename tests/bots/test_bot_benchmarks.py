@@ -8,11 +8,13 @@ from __future__ import annotations
 import os
 import random
 import tomllib
+from collections.abc import Callable
 from functools import cache
 
 import pytest
 
 from armada.bots.habits import habit_choice
+from armada.bots.planner import PlannerSeat
 from armada.bots.profiles import load_habits
 from armada.bots.seats import SearchSeat
 from armada.bots.styles import style_names
@@ -20,6 +22,7 @@ from armada.data.config import DATA_DIR
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import load_ruleset
+from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import load_scenario
 
 RS = "amg-1.6.0"
@@ -37,10 +40,8 @@ def check(benchmark, name, per=1):
     assert mean_us <= TARGETS["targets_us"][name] * TARGETS["tolerance"], f"{name}: {mean_us:.1f} us"
 
 
-@cache
-def _searched_positions(skip: tuple[str, ...]):
-    """(game, player, decision) at every EVERY-th decision a beginner whose ``habit_only`` is ``skip`` would search,
-    in three habit-vs-habit games."""
+def _positions(wanted: Callable[[str], bool], every: int):
+    """(game, player, decision) at every ``every``-th decision of a ``wanted`` kind, in three habit-vs-habit games."""
     ruleset, habits, positions = load_ruleset(RS, features={"damage_effects": False}), load_habits(), []
     for seed in SEEDS:
         game, rng, n = new_game(ruleset, load_scenario("core_learn"), seed), random.Random(seed), 0
@@ -48,12 +49,18 @@ def _searched_positions(skip: tuple[str, ...]):
             if isinstance(p, Chance):
                 game.resolve_chance()
                 continue
-            if p.kind not in skip:
-                if n % EVERY == 0:
+            if wanted(p.kind):
+                if n % every == 0:
                     positions.append((game.clone(), p.player, p))
                 n += 1
             game.apply(habit_choice(game, p, habits, rng))
     return positions
+
+
+@cache
+def _searched_positions(skip: tuple[str, ...]):
+    """The decisions a beginner whose ``habit_only`` is ``skip`` would search."""
+    return _positions(lambda kind: kind not in skip, EVERY)
 
 
 @pytest.mark.parametrize("style", style_names())
@@ -73,3 +80,23 @@ def test_beginner_decision_speed(benchmark, style):
 
     benchmark.pedantic(run, rounds=1, iterations=1)
     check(benchmark, "beginner_decision", per=len(positions))
+
+
+def test_hard_course_decision_speed(benchmark):
+    """Mean time of one planned course decision of hard (PlannerSeat.choose), over every course decision of three
+    seeded games (there are too few to time only every EVERY-th). Medium has no benchmark of its own: its planned
+    decisions run the same code with the same settings, and only ``plan_share``, how many activations are planned,
+    differs (test_profiles.py holds the two files to that)."""
+    positions = _positions(COURSE.__eq__, 1)
+    seats = []
+    for i, (game, player, _) in enumerate(positions):
+        seat = PlannerSeat(i, "hard")
+        seat.begin_game(game.ctx, player)
+        seats.append(seat)
+
+    def run():
+        for seat, (game, player, decision) in zip(seats, positions, strict=True):
+            seat.choose(game.observe(player), decision)
+
+    benchmark.pedantic(run, rounds=1, iterations=1)
+    check(benchmark, "hard_course_decision", per=len(positions))

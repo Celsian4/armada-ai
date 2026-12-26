@@ -32,6 +32,11 @@ threat = 2.0
 when = "not_ahead"                # whether it applies, decided before a decision's options are tried. "not_ahead":
                                   # unless ahead on points; "losing": only if the game would not be its win if it ended
                                   # now (a tie is the second player's win); "always"; "never"
+                                  # Measured 2026-12-26, mixed set, 18 games each, paired margin (standard error),
+                                  # against beginner and against habit: "not_ahead" +70.8 (33.3) and +105.4 (26.7);
+                                  # "losing" +59.1 (33.4) and +63.2 (26.8); "always" +63.7 (31.7) and +111.3 (23.9);
+                                  # "never" +12.1 (18.4) and +117.9 (39.0). None beat "not_ahead" by more than a
+                                  # standard error. See docs/superpowers/notes/2026-12-26-ai-levels-measurements.md
 close = 0.02                      # cost per mm from each of its ships to the nearest enemy, beyond the ship's longest
                                   # attack range
 distance_cap_mm = 2000.0          # an enemy farther away than this counts as this far

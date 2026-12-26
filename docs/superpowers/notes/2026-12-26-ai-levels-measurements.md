@@ -136,3 +136,76 @@ result may be luck.
    is to reopen a decision in the design. The design looked at giving the beginner the "drive" to close in that Hard
    will get, and decided against it, because it mixes two designs in the level meant to stay simple.
 2. Do we need five styles? In these measurements they behave more like three.
+
+## Part 2: the first strength test of Hard
+
+### In short
+
+- **Hard passed.** On the mixed set it finished on average 70.8 points ahead of the beginner per match-up. The standard
+  error is 33.3, so the rule (more than twice the standard error, here 66.6) is met. The build goes on.
+- **It passed narrowly.** The lead is 4.2 points more than the rule asks. There are only nine match-ups, and one of
+  them going differently could have failed it. Hard was ahead in 7 of the 9 and won 11 of the 18 games.
+- **No other setting of the drive did better than the shipped one** by more than the standard error.
+- **Medium may not fit in between with proof.** Two steps that each clear twice their standard error need a wider gap
+  than the one measured. The design says what to do then: order the three levels and say the middle step is not proven.
+- **Hard is fast enough**, but a few decisions run into its time limit of 4 seconds (see below).
+
+### How it was measured
+
+The mixed set is nine match-ups, each played twice with the sides swapped, so 18 games, with the set's default seeds
+(0 to 8). A match-up's margin is Hard's points minus the opponent's, averaged over its two games. The paired margin is
+the mean of the nine, and its standard error says how far chance alone can move it. "Ahead in" counts the match-ups
+with a margin above zero. "Nothing destroyed" is the share of games in which neither side scored. Four games ran at
+once on four cores. The setting measured is when the drive (the pull towards the enemy) applies: unless ahead on
+points (`not_ahead`, shipped), only if losing, always, or never.
+
+### Against the beginner
+
+| Drive | Margin (standard error) | Ahead in | Games won of 18 | Nothing destroyed | Hard's ships off the table | Mean / longest decision, seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| **not_ahead (shipped)** | **+70.8 (33.3)** | 7 of 9 | 11 | 0.00 | 0 | 0.136 / 4.19 |
+| losing | +59.1 (33.4) | 6 of 9 | 11 | 0.00 | 0 | 0.153 / 4.05 |
+| always | +63.7 (31.7) | 7 of 9 | 11 | 0.00 | 0 | 0.140 / 4.05 |
+| never | +12.1 (18.4) | 5 of 9 | 10 | 0.00 | 1 | 0.139 / 3.93 |
+
+The beginner lost no ship off the table in any of these games.
+
+### Against the habit bot
+
+| Drive | Margin (standard error) | Ahead in | Games won of 18 | Nothing destroyed | Ships off the table | Mean / longest decision, seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| **not_ahead (shipped)** | **+105.4 (26.7)** | 8 of 9 | 14 | 0.00 | 0 | 0.127 / 4.01 |
+| losing | +63.2 (26.8) | 6 of 9 | 13 | 0.00 | 0 | 0.136 / 4.00 |
+| always | +111.3 (23.9) | 9 of 9 | 15 | 0.00 | 0 | 0.129 / 4.00 |
+| never | +117.9 (39.0) | 6 of 9 | 14 | 0.00 | 0 | 0.133 / 4.01 |
+
+For comparison, the beginner against the habit bot on this set is +79.7 (standard error 28.6).
+
+### What the tables say about the drive
+
+- Against the beginner, the drive matters: without it (`never`) Hard's margin is 58.7 points lower. Compared match-up
+  by match-up, the standard error of that difference is 42.5, so this is not proven.
+- On the small table we had found no gain from the drive: there `never` did as well. The mixed set is the first place
+  where it seems to help.
+- Against the habit bot `never` and `always` are 12.5 and 5.8 points above `not_ahead`. Both are well inside chance.
+- `never` lost one ship off the table. It is not the shipped setting, but it shows that the table rule is not a
+  guarantee.
+
+### Hard against itself
+
+With the shipped drive, nothing was destroyed in 2 of 18 games (0.11), and no ship left the table. Each match-up's two
+games are identical here, because both sides are the same bot, so these are really nine games and 1 of the 9 ended with
+nothing destroyed. On the small table the same figure was 0.57.
+
+### Speed
+
+The bounds are a mean under 0.25 s and no decision over 5 s, on one core. Run one game at a time against the habit bot,
+Hard's mean was 0.133 s over 1001 decisions and its longest 4.01 s. The longest anywhere above was 4.19 s.
+
+The longest decisions are the ones the time limit of 4 seconds cut off. They come from two match-ups,
+separatists against empire and rebels against republic. In such a decision Hard plays the best of the options it had
+time to try, so on a slower or busier computer the same game can go differently.
+
+The speed check times one kind of decision, the choice of a course, on the small table: 32 ms on average, with a
+target of 48 ms. It covers Medium too, because Medium plans with the same code and settings and only plans fewer of its
+activations.
