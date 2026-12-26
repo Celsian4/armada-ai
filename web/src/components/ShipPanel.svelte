@@ -44,7 +44,7 @@
   /** The ship as `ShipSilhouette` draws one: its card's drawing on a base of the size the scene's outline has. */
   const drawn = $derived.by(() => {
     const size = baseSize(ship.base, poseOf(ship).headingDeg)
-    return { id: ship.card_id, name: ship.name, kind: 'ship' as const, faction, base_mm: [size.width, size.length] as [number, number] }
+    return { id: ship.card_id, art: ship.art, name: ship.name, kind: 'ship' as const, faction, base_mm: [size.width, size.length] as [number, number] }
   })
   /** Each hull zone's most shields, from the ship's card. */
   const most = $derived(new Map(ship.max_shields ?? []))

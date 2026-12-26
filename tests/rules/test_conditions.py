@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from armada.data.cards import load_ship_card
+from armada.data.cards import BATTERY_COLORS, load_ship_card
 from armada.engine.game import EngineContext
 from armada.engine.state import ShipState
 from armada.geometry.primitives import Pose
@@ -90,6 +90,25 @@ def test_attacker_size():
     assert eval_condition({"attacker_size": "same"}, g, ctx, b) is True
     with pytest.raises(RulesetError):
         eval_condition({"attacker_size": "huge"}, g, ctx, b)
+
+
+def test_attack_kind_and_can_salvo():
+    from tests.rules.test_blocks import attack
+
+    g, ctx = _world([(SMALL, _ship(1, SMALL)), (SMALL, _ship(2, SMALL))])
+    spec = COMPILED.dice.dice
+    counts = dict(zip(BATTERY_COLORS, SMALL.battery["rear"]))
+    for kind in COMPILED.rules.attack_kinds:
+        g.bindings["attack"] = replace(attack(), attacker=1, defender=2, kind=kind)
+        assert [k for k in COMPILED.rules.attack_kinds if eval_condition({"attack_kind": k}, g, ctx, {})] == [kind]
+    for band in conditions.RANGE_BANDS:
+        reaching = sum(n for c, n in counts.items() if conditions.RANGE_BANDS.index(spec[c].max_range)
+                       >= conditions.RANGE_BANDS.index(band))
+        for obstructed in (False, True):
+            g.bindings["attack"] = replace(attack(), attacker=1, defender=2, range=band, obstructed=obstructed)
+            assert eval_condition({"can_salvo": "rear"}, g, ctx, {}) is (reaching > obstructed), (band, obstructed)
+    with pytest.raises(RulesetError):
+        conditions.check_condition({"can_salvo": 1})
 
 
 def test_combinators_nested():

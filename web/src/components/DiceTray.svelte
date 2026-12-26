@@ -32,7 +32,7 @@
 
 <script lang="ts">
   import type { Attack, PoolDie } from '../lib/types'
-  import { type Wording, faceWords, plain, sentence, shipOf } from '../lib/wording'
+  import { SALVO, type Wording, faceWords, plain, sentence, shipOf } from '../lib/wording'
 
   interface Props {
     attack: Attack
@@ -72,10 +72,10 @@
 </script>
 
 <section class="tray chamfer" aria-label="Attack being resolved" data-attack>
-  <h2 class="label">Attack</h2>
+  <h2 class="label">{attack.kind === SALVO ? 'Salvo attack' : 'Attack'}</h2>
   <p class="who">
     <span data-attacker={attack.attacker}>{sentence(shipOf(wording, attack.attacker))}, {plain(attack.attacking_zone)} hull zone</span>
-    <span class="muted">attacks</span>
+    <span class="muted">{attack.kind === SALVO ? 'fires back at' : 'attacks'}</span>
     <span data-defender={attack.defender}>{shipOf(wording, attack.defender)}, {plain(attack.defending_zone)} hull zone</span>
   </p>
   <p class="small muted">At {plain(attack.range)} range{attack.obstructed ? ', obstructed' : ''}.</p>
@@ -109,6 +109,9 @@
     <p class="faces small" aria-hidden="true" data-faces>
       {#each faces as { colour, words } (colour)}<span><strong>{sentence(colour)}:</strong> {words}</span>{/each}
     </p>
+  {:else if attack.spent_types.length}
+    <!-- Tokens are spent after the roll, so an empty pool here was cancelled, not unrolled. -->
+    <p class="small muted">No dice left.</p>
   {:else}
     <p class="small muted">The dice have not been rolled yet.</p>
   {/if}

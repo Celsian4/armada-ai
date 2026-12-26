@@ -22,6 +22,7 @@ from collections.abc import Hashable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from armada.data.config import load_ship_geometry
 from armada.engine.game import EngineContext, Game
 from armada.engine.observation import ShipView, observe
 from armada.engine.records import _encode
@@ -151,11 +152,12 @@ def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
     icons = ctx.ruleset.dice.icons
     return {
         "attacker": a.attacker, "attacking_zone": a.attacking_zone, "defender": a.defender,
-        "defending_zone": a.defending_zone, "range": a.range, "obstructed": a.obstructed,
+        "defending_zone": a.defending_zone, "range": a.range, "obstructed": a.obstructed, "kind": a.kind,
         "pool": [{"color": color, "face": face, "icons": dict(icons[face]), "spent": i in a.spent_dice,
                   "locked": i in a.locked} for i, (color, face) in enumerate(a.pool)],
         "spent_dice": list(a.spent_dice), "locked": list(a.locked), "locked_tokens": list(a.locked_tokens),
         "spent_tokens": list(a.spent_tokens), "spent_types": list(a.spent_types), "critical": a.critical,
+        "prevented_criticals": list(a.prevented_criticals),
         "damage": a.damage, "pool_damage": pool_damage(ctx, a), "redirects": _encode(a.redirects),
     }
 
@@ -165,7 +167,8 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None,
     placed = PlacedShip(ctx.shapes[v.card_id], v.pose)
     card = ctx.cards[v.card_id]
     out = {
-        "uid": v.uid, "owner": v.owner, "card_id": v.card_id, "name": card.name,
+        "uid": v.uid, "owner": v.owner, "card_id": v.card_id, "art": load_ship_geometry(v.card_id).art,
+        "name": card.name,
         "pose": list(v.pose), "speed": v.speed, "shields": _encode(v.shields), "tokens": _encode(v.tokens),
         "dials": None if v.dials is None else list(v.dials), "dial_count": v.dial_count,
         "revealed_dial": v.revealed_dial, "command_tokens": list(v.command_tokens), "faceup": list(v.faceup),

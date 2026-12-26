@@ -71,8 +71,17 @@ def test_token_order_names_ruleset_tokens():
     names = {k.removeprefix("defense_token.") for k in entries if k.startswith("defense_token.")}
     habits = load_habits()
     assert names
-    assert set(habits.token_order) <= names
-    assert set(habits.accuracy_order) <= names
+    assert set(habits.token_order) == names  # every defense token of the ruleset has a habit
+    assert set(habits.accuracy_order) == names
+
+
+def test_contain_habit_is_read_and_checked(tmp_path):
+    assert isinstance(load_habits().contain_only_against_critical, bool)
+    bad = tmp_path / "habits.toml"
+    good = (BOTS_DIR / "habits.toml").read_text()
+    bad.write_text(re.sub(r"^contain_only_against_critical = \w+", "contain_only_against_critical = 3", good, flags=re.M))
+    with pytest.raises(ValueError, match="contain_only_against_critical"):
+        load_habits(bad)
 
 
 def test_dials_are_ruleset_commands():

@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from armada.rulesets.loader import RulesetError
+from armada.rulesets.loader import RulesetError, list_features
 from armada.rulesets.switches import resolve_switches
 from armada.scenarios import SCENARIO_DIR, load_scenario
 
@@ -32,11 +32,12 @@ def test_scenario_features_must_be_booleans(tmp_path):
 
 def test_resolve_switches_order():
     base = load_scenario("core_learn")
-    assert resolve_switches(RS) == {"damage_effects": True}
-    assert resolve_switches(RS, base, without=["damage_effects"]) == {"damage_effects": False}
+    defaults = {f.name: f.default for f in list_features(RS)}
+    assert resolve_switches(RS) == {**defaults, "damage_effects": True}
+    assert resolve_switches(RS, base, without=["damage_effects"]) == {**defaults, "damage_effects": False}
     pinned = replace(base, features={"damage_effects": False})
-    assert resolve_switches(RS, pinned) == {"damage_effects": False}
-    assert resolve_switches(RS, pinned, without=["damage_effects"]) == {"damage_effects": False}
+    assert resolve_switches(RS, pinned) == {**defaults, "damage_effects": False}
+    assert resolve_switches(RS, pinned, without=["damage_effects"]) == {**defaults, "damage_effects": False}
     with pytest.raises(ValueError, match="damage_effects"):
         resolve_switches(RS, pinned, with_=["damage_effects"])
     with pytest.raises(ValueError, match="damage_effects"):

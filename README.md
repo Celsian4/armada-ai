@@ -71,6 +71,57 @@ the values are in each file's comments. Adding a style is adding a file. The sty
 The habit bot has no styles (measured, they made no difference or the opposite one), so `habit@aggressive` is
 rejected.
 
+## Ships
+
+There are 60 ship cards on 28 hulls, for the Galactic Empire, the Rebel Alliance, the Galactic Republic and the
+Separatist Alliance; five of them are flotillas. A ship is data:
+
+- **Card:** `armada/data/ship_cards/<faction>/<card id>.json`, in the format of the vendored cards
+  (`vendor/star-wars-armada-data`, which is not edited), plus `"flotilla": true` on a flotilla. A file here replaces
+  the vendored card of the same id. Points are the official card values: some card pictures in the Vassal module show
+  the points of the fan-made Community Edition. See [armada/data/ship_cards/SOURCES.md](armada/data/ship_cards/SOURCES.md)
+  and [docs/reference/ship-card-check.md](docs/reference/ship-card-check.md).
+- **Hull:** `armada/data/ship_geometry/<hull>.toml` has the measured arcs and targeting points, and a `cards` line
+  naming every card that is this model. A card with a file but on no hull is not playable.
+- **Drawing:** our own top-down silhouette in `web/src/lib/art/` (not traced from the module's images), under the
+  hull's name, or under the name in the hull file's `art` when two hulls share one.
+
+To add a ship:
+
+1. Write its card file and check the values against the card. A card without a file of ours and already in the
+   vendored data needs none.
+2. Add its id to the hull's `cards`: in `tools/ship_geometry_sources.toml` and then rerun the measuring tool, which
+   writes the hull file. A new hull also needs its two images and its base size named in the sources file.
+3. For a new hull, add the drawing. Then remake the website's examples and check them:
+   `ARMADA_WRITE_FIXTURES=1 .venv/bin/pytest -q tests/web/test_fixtures.py`, then `npm --prefix web test` and
+   `npm --prefix web run check`. A test fails while a catalog card has no drawing.
+
+A new side also needs its name in `armada/web/fleet_rules.toml` and a colour on the website.
+
+The measuring tool reads the images of the Armada Vassal module. The images are only measured from: they, and the
+tool's previews, stay outside the repository and are never committed.
+
+```bash
+pip install -e ".[tools]"
+python tools/measure_ship_geometry.py --images DIR --build-file DIR/buildFile.xml --write --preview DIR
+```
+
+[tools/README.md](tools/README.md) says where to get the module, what to unpack into `DIR` and how to check a preview;
+`--hull NAME` measures one hull. A saved game keeps a hash of the data of its ships, so a change to a card, a hull or
+the measurements makes records of games with those ships refuse to replay.
+
+Four feature switches came with the larger catalog, all on by default (see *Feature switches* below):
+
+| Switch | On | Off |
+|---|---|---|
+| `scatter_token` | A defender may spend scatter to cancel all attack dice. | The token cannot be spent. |
+| `contain_token` | A defender may spend contain to prevent the standard critical effect. | The token cannot be spent. |
+| `salvo_token` | A defender may spend salvo to shoot back with its rear battery after the attack. | The token cannot be spent. |
+| `flotillas` | When a flotilla overlaps a ship or is overlapped, only flotillas are dealt damage. | Both ships are. |
+
+Under `tournament-2025` a fleet may also hold at most two flotillas, and a player whose ships are all flotillas has
+lost.
+
 ## Feature switches
 
 Optional rules (for example `damage_effects`, the printed effects of face-up damage cards) are switches that the

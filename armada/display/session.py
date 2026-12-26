@@ -24,7 +24,8 @@ from typing import Any
 
 from armada.display.config import DisplayConfig
 from armada.engine.game import EngineContext, Game
-from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, record_ruleset
+from armada.engine.records import (INLINE_SCENARIO, GameRecord, check_record_data, make_record,
+                                   record_ruleset)
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset, load_ruleset
@@ -90,6 +91,7 @@ class Session:
             if record.scenario == INLINE_SCENARIO:
                 raise ValueError("the record is of an inline scenario: pass it to from_record")
             scenario = load_scenario(record.scenario)
+        check_record_data(record, scenario.card_ids())
         names = seats if seats is not None else record.seats if record.seats is not None else (HUMAN, HUMAN)
         s = cls(compiled, scenario, record.scenario, record.seed, names, config, seat_factory)
         for answer in record.answers:

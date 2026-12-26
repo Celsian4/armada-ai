@@ -13,3 +13,28 @@ title = "Damage card effects"
 description = "Face-up damage cards apply their printed effects. Off: they only count as damage."
 default = true
 rules = ["damage_cards.toml"]
+
+[features.scatter_token]
+title = "Scatter defense token"
+description = "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent."
+default = true
+rules = ["scatter_token.toml"]
+
+[features.contain_token]
+title = "Contain defense token"
+description = "A defender may spend contain to prevent the standard critical effect. Off: the token cannot be spent."
+default = true
+rules = ["contain_token.toml"]
+
+[features.salvo_token]
+title = "Salvo defense token"
+description = "A defender may spend salvo to shoot back with its rear battery after the attack. Off: the token cannot be spent."
+default = true
+rules = ["salvo_token.toml"]
+data = ["salvo_attack.toml"]
+
+[features.flotillas]
+title = "Flotilla overlaps"
+description = "When a flotilla overlaps a ship or is overlapped, only flotillas are dealt damage. Off: both ships are."
+default = true
+data = ["flotillas.toml"]

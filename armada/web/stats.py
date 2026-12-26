@@ -40,7 +40,7 @@ from typing import Any
 
 from armada.engine.events import Event
 from armada.engine.game import Game
-from armada.engine.records import GameRecord, record_ruleset
+from armada.engine.records import GameRecord, check_record_data, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, AttackState, RollPool
@@ -92,9 +92,11 @@ def _snapshot(game: Game) -> Snapshot:
 def moves(record: GameRecord, scenario: Scenario) -> tuple[Game, list[Move]]:
     """The game of ``record`` as far as it goes, and its answers as moves.
 
-    ValueError when the ruleset has changed since the record was made or an answer does not fit the game.
+    ValueError when the ruleset or the ship data has changed since the record was made or an answer does not fit
+    the game.
     """
     compiled = record_ruleset(record)
+    check_record_data(record, scenario.card_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     out: list[Move] = []
     before = _snapshot(game)
@@ -139,14 +141,16 @@ def _pool_damage(game: Game, dice: Dice) -> int:
 
 
 def _attacks(all_moves: Sequence[Move]) -> list[list[Move]]:
-    """The moves of each finished attack: those answered while it was in progress. Between two attacks there is
-    always a question with no attack in progress (which hull zone attacks next), so runs do not merge."""
+    """The moves of each finished attack: those answered while it was in progress. An attack is over when the
+    move leaves no attack in progress, or another one: a salvo follows the attack it answers with no question in
+    between, and differs from it in kind."""
     out: list[list[Move]] = []
     run: list[Move] = []
     for move in all_moves:
-        if move.before.attack is not None:
+        now, then = move.before.attack, move.after.attack
+        if now is not None:
             run.append(move)
-            if move.after.attack is None:
+            if then is None or (then.kind, then.attacker) != (now.kind, now.attacker):
                 out.append(run)
                 run = []
     return out

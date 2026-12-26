@@ -12,7 +12,8 @@ One step is one answer or one chance outcome. What several rules change within a
 this order: the attack (declared, dice, accuracy, defense tokens, the damage total); defense tokens that changed
 otherwise (readied, or spent in the step that ended an attack); ships (activated, commands and command tokens,
 speed, moves, shields, damage cards discarded); the damage dealt and the engine's own events of the step; the end
-of an attack with what it did; pass tokens and scores; then the round and the phase that began.
+of an attack with what it did, and the salvo that answers it if there is one (declared); pass tokens and scores;
+then the round and the phase that began.
 
 The step that ends an attack (the engine drops the attack once its damage is suffered) is told from what is on
 the table after it: a token of the defender that went from ready to exhausted or exhausted to discarded in that
@@ -72,7 +73,9 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "command_token_discarded": (("ship", "command"), ()),  # over the ship's limit of tokens
     "speed_changed": (("ship", "speed", "was"), ()),
     "ship_moved": (("ship", "speed", "from", "to"), ()),  # poses: [x mm, y mm, heading radians]
-    "attack_declared": (("attacker", "attacking_zone", "defender", "defending_zone", "range", "obstructed"), ()),
+    # attack_kind: "ship", or "salvo" for the attack a defender answers with
+    "attack_declared": (("attacker", "attacking_zone", "defender", "defending_zone", "range", "obstructed",
+                         "attack_kind"), ()),
     "dice_rolled": (("attacker", "pool"), ()),  # pool: [{color, face}], the attack's pool as rolled
     "dice_changed": (("attacker", "pool"), ()),  # a die added, rerolled or removed: the whole pool after it
     "accuracy_spent": (("attacker", "defender", "token_index", "token_type"), ()),  # the defender's token it locks
@@ -151,15 +154,21 @@ def changes(ctx: EngineContext, before: Observation | None, after: Observation,
     if before is None:
         return [_stamped(after, line) for line in _begun(None, after)]
     ended = _ended_attack(before, after)
-    lines = [*_attack_lines(before, after), *_defense_token_lines(before, after, ended), *_ship_lines(before, after)]
+    now = _attack_of(after)
+    begins = _attack_lines(before, after)
+    answered = ended is not None and now is not None and not _same_attack(ended, now)  # by a salvo, declared after it
+    lines = [*([] if answered else begins), *_defense_token_lines(before, after, ended),
+             *_ship_lines(before, after, ended or now)]
     new_events = after.events[len(before.events):]
-    lines += _hull_lines(new_events, _attack_of(after) or _attack_of(before))
+    lines += _hull_lines(new_events, ended or now)
     lines += [_event_line(e) for e in new_events]
     if ended is not None:
         defender = next(v for v in after.ships if v.uid == ended.defender)
         lines.append({"kind": "attack_ended", "attacker": ended.attacker, "attacking_zone": ended.attacking_zone,
                       "defender": ended.defender, "defending_zone": ended.defending_zone,
                       "damage": attack_damage(lines, suffered), "destroyed": defender.destroyed})
+    if answered:
+        lines += begins
     lines += _player_lines(before, after)
     return [_stamped(before, line) for line in lines] + [_stamped(after, line) for line in _begun(before, after)]
 
@@ -208,8 +217,8 @@ def _ended_attack(before: Observation, after: Observation) -> AttackState | None
 
 
 def _same_attack(a: AttackState, b: AttackState) -> bool:
-    return (a.attacker, a.attacking_zone, a.defender, a.defending_zone) == (
-        b.attacker, b.attacking_zone, b.defender, b.defending_zone)
+    return (a.kind, a.attacker, a.attacking_zone, a.defender, a.defending_zone) == (
+        b.kind, b.attacker, b.attacking_zone, b.defender, b.defending_zone)
 
 
 def _pool(a: AttackState) -> list[dict[str, str]]:
@@ -225,7 +234,7 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
     if was is None or not _same_attack(was, a):
         out.append({"kind": "attack_declared", "attacker": a.attacker, "attacking_zone": a.attacking_zone,
                     "defender": a.defender, "defending_zone": a.defending_zone, "range": a.range,
-                    "obstructed": a.obstructed})
+                    "obstructed": a.obstructed, "attack_kind": a.kind})
         was = None
     old_pool = was.pool if was is not None else ()
     if a.pool != old_pool:
@@ -239,8 +248,12 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
         out.append({"kind": "accuracy_spent", "attacker": a.attacker, "defender": a.defender, "token_index": i,
                     "token_type": token(i)[0]})
     for i in a.spent_tokens[len(was.spent_tokens) if was is not None else 0:]:
-        out.append({"kind": "defense_token_spent", "ship": a.defender, "token_index": i, "token_type": token(i)[0],
-                    "state": token(i)[1]})
+        kind, state = token(i)
+        if not kind:  # the step ended the game, and the destroyed defender's tokens are gone
+            kind, old = next(v for v in before.ships if v.uid == a.defender).tokens[i]
+            state = SPENT[old]
+        out.append({"kind": "defense_token_spent", "ship": a.defender, "token_index": i, "token_type": kind,
+                    "state": state})
     old_damage = was.damage if was is not None else None
     if a.damage is not None and a.damage != old_damage:
         out.append({"kind": "damage_totaled", "attacker": a.attacker, "defender": a.defender, "damage": a.damage,
@@ -278,10 +291,10 @@ def _activating(obs: Observation) -> set[int]:
     return {step.ship for step in obs.stack if isinstance(step, EndActivation)}
 
 
-def _ship_lines(before: Observation, after: Observation) -> list[dict[str, Any]]:
+def _ship_lines(before: Observation, after: Observation, attack: AttackState | None) -> list[dict[str, Any]]:
+    """What changed on the ships; ``attack`` is the attack the step's damage belongs to, if any."""
     out: list[dict[str, Any]] = []
     started = _activating(after) - _activating(before)
-    attack = _attack_of(after) or _attack_of(before)
     asked = before.pending
     discarding = isinstance(asked, Decision) and asked.kind == DISCARD_COMMAND_TOKEN
     for was, now in zip(before.ships, after.ships):

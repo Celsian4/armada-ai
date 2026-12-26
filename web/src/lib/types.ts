@@ -125,12 +125,19 @@ export interface CardInfo {
   defense_tokens: string[]
   /** `[width, length]` of the base in millimetres. */
   base_mm: [number, number]
+  /** The model the card is, shared by the cards of one hull (`hull` is the card's hull points). */
+  hull_id: string
+  /** The hull whose drawing the card uses. */
+  art: string
+  flotilla: boolean
   dice_colors: string[]
 }
 
 export interface FleetRules {
   one_faction: boolean
   factions: string[]
+  /** The most flotillas a fleet may hold; 0: no limit. */
+  max_flotillas: number
 }
 
 /** `GET /api/catalog`. */
@@ -228,6 +235,8 @@ export interface ObstacleShape {
 
 export interface SetupShip extends ShipGeometry {
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   name: string
   owner: PlayerIndex
   x: number
@@ -242,6 +251,8 @@ export interface SetupNext {
   /** Its place in that player's fleet. */
   index: number
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   name: string
   base_size: string
   base_mm: { width_mm: number; length_mm: number }
@@ -281,8 +292,10 @@ export interface SetupView {
 export interface SceneShip extends ShipGeometry {
   uid: number
   owner: PlayerIndex
-  /** The ship's card: also what its art is looked up by. */
+  /** The ship's card. */
   card_id: string
+  /** The hull whose drawing it uses. */
+  art: string
   /** The card's name. */
   name: string
   /** What to call the ship: its card's name, numbered when its fleet holds several of that card. */
@@ -380,6 +393,8 @@ export interface Attack {
   /** The attack range band: `close`, `medium`, `long`. */
   range: string
   obstructed: boolean
+  /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+  kind: string
   /** Empty until the dice are rolled. */
   pool: PoolDie[]
   spent_dice: number[]
@@ -391,6 +406,8 @@ export interface Attack {
   spent_types: string[]
   /** The critical effect the attacker chose (`standard`); null before the choice and when none is taken. */
   critical: string | null
+  /** The critical effects the attacker cannot resolve in this attack (`standard`, after contain). */
+  prevented_criticals: string[]
   /** The engine's damage total, once it has totaled it (defense tokens then change it); null before. */
   damage: number | null
   /** What the engine would total from the pool as it lies now: the hits and criticals of the dice not spent. */
@@ -489,6 +506,8 @@ export type LogEntry = LogStamp &
         defending_zone: string
         range: string
         obstructed: boolean
+        /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+        attack_kind: string
       }
     /** `dice_changed`: a die was added, rerolled or removed; `pool` is the whole pool after it. */
     | { kind: 'dice_rolled' | 'dice_changed'; attacker: number; pool: { color: string; face: string }[] }

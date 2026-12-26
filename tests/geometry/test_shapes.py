@@ -1,4 +1,6 @@
 import math
+from dataclasses import fields, replace
+from itertools import combinations
 
 import pytest
 from shapely.geometry import Polygon as SPolygon
@@ -6,9 +8,9 @@ from shapely.ops import unary_union
 
 from armada.data.config import load_obstacles
 from armada.geometry.primitives import Pose, polygon_area, polygon_centroid
-from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ZONES
+from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ShipShape, ZONES
 
-from .conftest import STARTER_SHIPS
+from .conftest import LAYOUTS, STARTER_SHIPS, hand_made
 
 
 @pytest.mark.parametrize("sid", STARTER_SHIPS)
@@ -47,6 +49,45 @@ def test_zone_layout(shapes):
         assert all(
             (d[0] * (c[z][1] - o[1]) - d[1] * (c[z][0] - o[0])) >= 0 for o, d in s.arc_halfplanes[z]
         )
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_every_layout_tiles_the_token_with_convex_zones(layouts, layout):
+    s = layouts[layout]
+    zones = {z: SPolygon(s.zones[z]) for z in ZONES}
+    for z, polygon in zones.items():
+        assert polygon.is_valid, z
+        assert polygon_area(s.zones[z]) > 0, z  # counter-clockwise
+        assert polygon.convex_hull.area == pytest.approx(polygon.area, rel=1e-9), z
+    for a, b in combinations(ZONES, 2):
+        assert zones[a].intersection(zones[b]).area == pytest.approx(0, abs=1e-6), (a, b)
+    assert unary_union(list(zones.values())).symmetric_difference(SPolygon(s.token)).area == pytest.approx(0, abs=1e-6)
+
+
+def test_crosswise_zone_corners(layouts, m):
+    """The sides are wedges from their own inner point; front and rear share the line between the two."""
+    s = layouts["crosswise"]
+    size = m.bases[s.base_size]
+    half_gap = 0.1 * (size.width_mm - 2 * size.token_inset_mm)
+    left, right = (pytest.approx((0.0, y), abs=1e-9) for y in (half_gap, -half_gap))
+    for zone, corners in {"left": (True, False), "right": (False, True), "front": (True, True),
+                          "rear": (True, True)}.items():
+        assert tuple(any(p == corner for p in s.zones[zone]) for corner in (left, right)) == corners, zone
+
+
+def test_equal_inner_points_build_the_same_shape_in_either_layout(layouts):
+    a, b = layouts["one-point"], layouts["one-point-sides"]
+    for f in fields(ShipShape):
+        if f.name != "ship_id":
+            assert getattr(a, f.name) == getattr(b, f.name), f.name
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_the_order_of_the_inner_points_does_not_matter(layouts, m, layout):
+    g = hand_made(layout)
+    turned = ShipShape.build(replace(g, inner_points=dict(reversed(g.inner_points.items()))), m)
+    assert turned.zones == layouts[layout].zones
+    assert turned.arc_halfplanes == layouts[layout].arc_halfplanes
 
 
 def test_placed_ship_rotates(shapes):

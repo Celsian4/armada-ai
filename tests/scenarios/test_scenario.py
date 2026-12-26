@@ -3,8 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from armada.data.cards import load_ship_card
-from armada.data.config import PlayArea, load_measurements, load_obstacles
+from armada.data.cards import load_ship_card, ship_ids
+from armada.data.config import PlayArea, load_measurements, load_obstacles, playable_ship_ids
 from armada.engine.deck import RESHUFFLE, ReshuffleDeck, draw_card
 from armada.engine.setup import build_context, new_game, pass_tokens
 from armada.engine.state import DeckState
@@ -112,6 +112,14 @@ def test_scenario_errors_name_file_and_field(tmp_path, body, field):
     with pytest.raises(RulesetError) as e:
         load_scenario(path)
     assert (e.value.file, e.value.field) == (str(path), field)
+
+
+def test_a_card_no_hull_lists_is_refused_by_name(tmp_path):
+    unlisted = sorted(set(ship_ids()) - set(playable_ship_ids()))[0]  # a card file, but no geometry to place it with
+    path = write(tmp_path, HEAD + GOOD_FLEETS.replace("cr90-corvette-a", unlisted, 1))
+    with pytest.raises(RulesetError, match=unlisted) as e:
+        load_scenario(path)
+    assert e.value.field == "fleet[0].ships[0].card"
 
 
 def test_missing_scenario_names_file():

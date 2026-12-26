@@ -1,0 +1,287 @@
+# What tools/measure_ship_geometry.py measures: the images of each hull and how to read them.
+# Base and token sizes come from armada/data/measurements.toml.
+
+[settings]
+source = "vassal-4.16.1"   # written into each geometry file
+px_per_mm = 2.37           # both kinds of image; derivation in tools/README.md
+round_decimals = 3         # of the written fractions
+mirror_tolerance = 0.015   # largest left/right difference of the arc points, as a fraction of the token: a drawing
+                           # half a pixel off centre already differs by 0.011 across a small token
+# Arc lines (overlay image)
+alpha_min = 70             # out of 255; the range bands behind the lines have 51
+saturation_min = 0.4       # 0 grey to 1 pure colour
+hue_tolerance_deg = 25.0   # from the overlay's most common line colour; leaves out lines of another colour
+line_reach_mm = 100.0      # lines are followed this far beyond the base (they end at long range)
+line_pixels_min = 30       # fewest pixels a line is fitted to
+junction_clear_px = 3.0    # pixels this close to where lines meet are not used in a fit
+fit_trim_px = 1.0          # pixels further than this from the fitted line are dropped
+same_point_mm = 0.7        # front and rear inner points closer than this are one point
+
+[settings.dot_colour]      # yellow, also when it is drawn half transparent over the ship
+yellow_min = 60            # the lesser of red and green, less blue
+red_green_max = 40         # largest difference of red and green
+
+[settings.dot_size_px]     # width and height; the yellow square outline is far larger
+min = 3
+max = 6
+
+# base_image is the "yesFade" picture (ship half transparent): in the "noFade" one the ship hides most dots.
+# cards is every card that is this model; only those with a card file are written into the geometry file.
+
+[hull.victory]
+overlay = "arcs_v4_VSD.png"
+base_image = "ship_VSD yesFade.png"
+base_size = "medium"
+cards = [
+    "victory-i-class-star-destroyer",
+    "victory-ii-class-star-destroyer",
+    "victory-i-class-star-destroyer-republic",
+]
+
+[hull.cr90]
+overlay = "arcs_v4_CR90.png"
+base_image = "ship_CR90 yesFade.png"
+base_size = "small"
+cards = [
+    "cr90-corvette-a",
+    "cr90-corvette-b",
+]
+
+[hull.nebulon-b]
+overlay = "arcs_v4_Neb.png"
+base_image = "ship_NebB yesFade.png"
+base_size = "small"
+cards = [
+    "nebulon-b-escort-frigate",
+    "nebulon-b-support-refit",
+]
+
+[hull.imperial]
+overlay = "arcs_v4_ISD.png"
+base_image = "ship_ISD yesFade.png"
+base_size = "large"
+cards = [
+    "imperial-i-class-star-destroyer",
+    "imperial-ii-class-star-destroyer",
+    "imperial-star-destroyer-cymoon-1-refit",
+    "imperial-star-destroyer-kuat-refit",
+]
+
+[hull.arquitens]
+overlay = "arcs_v4_arquitens.png"
+base_image = "ship_arquitens-CL yesFade.png"
+base_size = "small"
+cards = [
+    "arquitens-class-command-cruiser",
+    "arquitens-class-light-cruiser",
+]
+
+[hull.gladiator]
+overlay = "arcs_v4_GSD.png"
+base_image = "ship_GSD yesFade.png"
+base_size = "small"
+cards = [
+    "gladiator-i-class-star-destroyer",
+    "gladiator-ii-class-star-destroyer",
+]
+
+[hull.gozanti]
+overlay = "arcs_v4_Gozanti.png"
+base_image = "ship_gozanti yesFade.png"
+base_size = "small"
+cards = [
+    "gozanti-class-cruisers",
+    "gozanti-class-assault-carriers",
+]
+
+[hull.gozanti-separatist]
+overlay = "arcs_v5_Gozanti_CIS.png"
+base_image = "ship_gozanti_cis yesFade.png"
+base_size = "small"
+art = "gozanti"
+cards = [
+    "gozanti-class-cruisers-separatist",
+]
+
+[hull.interdictor]
+overlay = "arcs_v4_Interdictor.png"
+base_image = "ship_interdictor yesFade.png"
+base_size = "medium"
+cards = [
+    "interdictor-combat-refit",
+    "interdictor-suppression-refit",
+]
+
+[hull.quasar-fire]
+overlay = "arcs_v4_Quasar.png"
+base_image = "ship_Quasar yesFade.png"
+base_size = "medium"
+cards = [
+    "quasar-fire-i-class-cruiser-carrier",
+    "quasar-fire-ii-class-cruiser-carrier",
+]
+
+[hull.raider]
+overlay = "arcs_v4_Raider.png"
+base_image = "ship_raider yesFade.png"
+base_size = "small"
+cards = [
+    "raider-i-class-corvette",
+    "raider-ii-class-corvette",
+]
+
+[hull.venator]
+overlay = "arcs_v5_venator.png"
+base_image = "ship_venator yesFade.png"
+base_size = "large"
+cards = [
+    "venator-i-class-star-destroyer",
+    "venator-ii-class-star-destroyer",
+    "venator-ii-class-star-destroyer-imperial",
+]
+
+[hull.assault-frigate]
+overlay = "arcs_v4_AF2.png"
+base_image = "ship_AF2 yesFade.png"
+base_size = "medium"
+cards = [
+    "assault-frigate-mark-ii-a",
+    "assault-frigate-mark-ii-b",
+]
+
+[hull.gr-75]
+overlay = "arcs_v4_GR-75.png"
+base_image = "ship_GR75 yesFade.png"
+base_size = "small"
+cards = [
+    "gr-75-combat-retrofits",
+    "gr-75-medium-transports",
+]
+
+[hull.hammerhead]
+overlay = "arcs_v4_hammerhead.png"
+base_image = "ship_hammerhead yesFade.png"
+base_size = "small"
+cards = [
+    "hammerhead-scout-corvette",
+    "hammerhead-torpedo-corvette",
+]
+
+[hull.mc30c]
+overlay = "arcs_v4_MC30.png"
+base_image = "ship_MC30 yesFade.png"
+base_size = "small"
+cards = [
+    "mc30c-scout-frigate",
+    "mc30c-torpedo-frigate",
+]
+
+[hull.mc75]
+overlay = "arcs_v4_MC75Prof.png"
+base_image = "ship_MC75_Prof yesFade.png"
+base_size = "large"
+cards = [
+    "mc75-armored-cruiser",
+    "mc75-ordnance-cruiser",
+]
+
+[hull.mc80-home-one]
+overlay = "arcs_v4_MC80H1.png"
+base_image = "ship_MC80 yesFade.png"
+base_size = "large"
+cards = [
+    "mc80-assault-cruiser",
+    "mc80-command-cruiser",
+]
+
+[hull.mc80-liberty]
+overlay = "arcs_v4_MC80Lib.png"
+base_image = "ship_MC80_Liberty yesFade.png"
+base_size = "large"
+cards = [
+    "mc80-battle-cruiser",
+    "mc80-star-cruiser",
+]
+
+[hull.pelta]
+overlay = "arcs_v4_Pelta.png"
+base_image = "ship_Pelta yesFade.png"
+base_size = "small"
+cards = [
+    "modified-pelta-class-assault-ship",
+    "modified-pelta-class-command-ship",
+]
+
+[hull.pelta-republic]
+overlay = "arcs_v4_Pelta.png"
+base_image = "ship_pelta-r yesFade.png"
+base_size = "small"
+art = "pelta"
+cards = [
+    "pelta-class-medical-frigate",
+    "pelta-class-transport-frigate",
+]
+
+[hull.starhawk]
+overlay = "arcs_v4_starhawk.png"
+base_image = "ship_starhawk yesFade.png"
+base_size = "large"
+cards = [
+    "starhawk-class-battleship-mark-i",
+    "starhawk-class-battleship-mark-ii",
+]
+
+[hull.providence]
+overlay = "arcs_v5_providence.png"
+base_image = "ship_providence yesFade.png"
+base_size = "large"
+cards = [
+    "providence-class-carrier",
+    "providence-class-dreadnought",
+    "providence-class-carrier-rebel",
+]
+
+[hull.acclamator]
+overlay = "arcs_v5_acclamator.png"
+base_image = "ship_acclamator yesFade.png"
+base_size = "medium"
+cards = [
+    "acclamator-i-class-assault-ship",
+    "acclamator-ii-class-assault-ship",
+]
+
+[hull.consular]
+overlay = "arcs_v5_consular.png"
+base_image = "ship_consular yesFade.png"
+base_size = "small"
+cards = [
+    "consular-class-armed-cruiser",
+    "consular-class-charger-c70",
+]
+
+[hull.munificent]
+overlay = "arcs_v5_munificent.png"
+base_image = "ship_munificent yesFade.png"
+base_size = "medium"
+cards = [
+    "munificent-class-comms-frigate",
+    "munificent-class-star-frigate",
+]
+
+[hull.hardcell]
+overlay = "arcs_v5_hardcell.png"
+base_image = "ship_hardcell yesFade.png"
+base_size = "small"
+cards = [
+    "hardcell-class-battle-refit",
+    "hardcell-class-transport",
+]
+
+[hull.recusant]
+overlay = "arcs_v5_recusant.png"
+base_image = "ship_recusant yesFade.png"
+base_size = "large"
+cards = [
+    "recusant-class-light-destroyer",
+    "recusant-class-support-destroyer",
+]

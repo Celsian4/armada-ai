@@ -13,7 +13,7 @@ from armada.seats.runner import play
 
 RS = "amg-1.6.0"
 SCENARIO = "core_learn"
-OFF = {"damage_effects": False}
+OFF = {f.name: False for f in list_features(RS)}  # every switch off: what a record without switches replays as
 
 
 def _record(features=None):
@@ -22,12 +22,12 @@ def _record(features=None):
 
 def test_record_keeps_switches_and_replays_with_them():
     record = _record(OFF)
-    assert record.features == (("damage_effects", False),)
+    assert record.features == tuple(sorted(OFF.items()))
     again = GameRecord.from_json(record.to_json())
     assert again == record
     assert json.loads(record.to_json())["features"] == OFF
     game = replay(again)
-    assert game.ctx.ruleset.raw.features == (("damage_effects", False),)
+    assert game.ctx.ruleset.raw.features == record.features
 
 
 def test_record_of_default_switches_replays_with_them():
@@ -55,7 +55,7 @@ def test_replay_uses_a_compiled_ruleset_as_given():
 def test_new_game_rejects_ruleset_against_pin():
     scenario = replace(load_scenario(SCENARIO), features=OFF)
     with pytest.raises(ValueError, match="damage_effects"):
-        new_game(load_ruleset(RS, features={"damage_effects": True}), scenario, 1)
+        new_game(load_ruleset(RS, features={**OFF, "damage_effects": True}), scenario, 1)
     new_game(load_ruleset(RS, features=OFF), scenario, 1)
 
 
@@ -71,7 +71,7 @@ def _overlay(folder, extra_feature: bool):
     return folder
 
 
-@pytest.mark.parametrize("features", [OFF, None], ids=["names_only_damage_effects", "no_features"])
+@pytest.mark.parametrize("features", [{"damage_effects": False}, None], ids=["names_only_damage_effects", "no_features"])
 def test_a_feature_added_after_the_record_replays_off(tmp_path, features):
     folder = _overlay(tmp_path / "overlay", extra_feature=False)
     record = play(str(folder), SCENARIO, [RandomSeat(1), RandomSeat(2)], 5, features=OFF)
@@ -79,7 +79,7 @@ def test_a_feature_added_after_the_record_replays_off(tmp_path, features):
     _overlay(folder, extra_feature=True)
     assert {f.name: f.default for f in list_features(str(folder))}["later"] is True
     assert load_ruleset(str(folder), features=OFF).raw.content_hash != record.ruleset_hash
-    assert record_switches(record, str(folder)) == {"damage_effects": False, "later": False}
+    assert record_switches(record, str(folder)) == {**OFF, "later": False}
     game = replay(record)
     assert game.result() == record.result
-    assert dict(game.ctx.ruleset.raw.features) == {"damage_effects": False, "later": False}
+    assert dict(game.ctx.ruleset.raw.features) == {**OFF, "later": False}

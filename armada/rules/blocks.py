@@ -465,8 +465,11 @@ def _color(ctx: EngineContext, name: str, env: Mapping[str, Any]) -> str:
 
 @block("add_dice", {"count": ParamType.INT, "color": ParamType.STR}, frozenset({"pool"}))
 class AddDice(BlockImpl):
+    """Roll dice into the pool; nothing in an attack of a kind that dice cannot be added to."""
+
     def do(self, r, g, ctx, args, env):
-        attack_state(g)
+        if not ctx.ruleset.rules.attack_kinds[attack_state(g).kind].add_dice:
+            return Outcome()
         color = _color(ctx, args.get("color"), env)
         return Outcome(steps=tuple(RollDie(color) for _ in range(args.get("count"))))
 
@@ -508,6 +511,39 @@ class CancelDie(BlockImpl):
         a = _unlocked(g, i)
         set_attack(g, replace(a, pool=a.pool[:i] + a.pool[i + 1:], locked=tuple(j - (j > i) for j in a.locked),
                               spent_dice=tuple(j - (j > i) for j in a.spent_dice)))
+        return Outcome()
+
+
+@block("cancel_all_dice", {}, frozenset({"pool"}))
+class CancelAllDice(BlockImpl):
+    """Empty the attack pool, locked dice included (such as scatter)."""
+
+    def do(self, r, g, ctx, args, env):
+        set_attack(g, replace(attack_state(g), pool=(), locked=(), spent_dice=()))
+        return Outcome()
+
+
+@block("prevent_critical", {"effect": ParamType.STR}, frozenset({"defender"}))
+class PreventCritical(BlockImpl):
+    """The attacker cannot resolve the critical effect ``effect`` in this attack (such as contain)."""
+
+    def do(self, r, g, ctx, args, env):
+        a = attack_state(g)
+        set_attack(g, replace(a, prevented_criticals=a.prevented_criticals + (args.get("effect"),)))
+        return Outcome()
+
+
+@block("salvo", {"battery": ParamType.STR}, frozenset({"defender"}))
+class Salvo(BlockImpl):
+    """Once this attack has ended the defender performs a salvo attack with the battery of hull zone ``battery``;
+    until then it is not destroyed."""
+
+    def do(self, r, g, ctx, args, env):
+        from armada.rules.flow.damage import hold_destruction  # the flow modules import this module
+
+        a = attack_state(g)
+        set_attack(g, replace(a, salvo=True, salvo_battery=args.get("battery")))
+        hold_destruction(g, a.defender)
         return Outcome()
 
 

@@ -1,0 +1,41 @@
+[
+  {
+    "name": "Providence-class Carrier",
+    "size": "large",
+    "faction": "Separatist Alliance",
+    "hull": 9,
+    "__comment": "dice array is [red, blue, black] counts",
+    "squadron-attack": [0, 0, 2],
+    "command": 3,
+    "squadron": 4,
+    "engineering": 4,
+    "attack": {
+      "front": [2, 1, 2],
+      "right": [2, 2, 2],
+      "left": [2, 2, 2],
+      "rear": [1, 1, 1]
+    },
+    "shield": {
+      "front": 5,
+      "right": 3,
+      "left": 3,
+      "rear": 2
+    },
+    "defense-tokens": ["Brace", "Redirect", "Contain", "Salvo"],
+    "speed-chart": {
+      "1": ["||"],
+      "2": ["|", "|"],
+      "3": ["|", "-", "-"]
+    },
+    "slots": [
+      "Officer",
+      "Defensive Retrofit",
+      "Fleet Command",
+      "Offensive Retrofit",
+      "Ordnance",
+      "Ion Cannons",
+      "Turbolasers"
+    ],
+    "points": 105
+  }
+]

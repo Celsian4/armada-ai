@@ -21,6 +21,7 @@ from armada.geometry.overlap import components_overlap, inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.ranges import component_distance
 from armada.geometry.shapes import PlacedShip
+from armada.rules.compiler import load_ruleset
 from armada.rules.entries import entries_for
 from armada.rules.flow import maneuver
 from armada.rules.flow.end import OVER, result
@@ -42,12 +43,12 @@ def place(card_id, pose, speed=None):
     return ShipPlacement(card_id, pose, min(load_ship_card(card_id).speed_chart) if speed is None else speed)
 
 
-def start(fleet0, fleet1, obstacles=(), dials=None, tokens=None, seed=1):
+def start(fleet0, fleet1, obstacles=(), dials=None, tokens=None, seed=1, ruleset=BASE):
     """A game at the first activate_ship decision. Ship ``uid``'s dials (top first) are ``dials[uid]`` (default:
     a dial that never asks during the maneuver) and its command tokens ``tokens[uid]``."""
     s = Scenario(BASE, PlayArea.from_preset(load_measurements(), "core"), (tuple(fleet0), tuple(fleet1)),
                  tuple(obstacles), 0)
-    g = new_game(BASE, s, seed, auto_single=False)
+    g = new_game(ruleset, s, seed, auto_single=False)
     dials = dials or {}
     while isinstance(p := g.current(), Decision) and p.kind == "set_dial":
         uid = dict(p.context)["ship"]
@@ -356,6 +357,35 @@ def test_overlap_opens_ship_overlaps_ship_after_the_cards():
     assert moments == ["maneuver.determine_course", "ship.overlaps_ship", "maneuver.executed"]
     assert opened[1][1] == {"ship": 0, "owner": 0, "other_ship": 1}
     assert opened[1][2] == g.ctx.ruleset.rules.overlap_damage_cards
+
+
+# ---- flotillas ----
+
+FLOTILLA = "gr-75-medium-transports"
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["flotillas_on", "flotillas_off"])
+@pytest.mark.parametrize("mover_id,other_id", [(FLOTILLA, CR90), (CR90, FLOTILLA), (FLOTILLA, FLOTILLA), (CR90, CR90)],
+                         ids=["flotilla_into_ship", "ship_into_flotilla", "flotilla_into_flotilla", "ship_into_ship"])
+def test_overlap_cards_spare_the_non_flotilla(mover_id, other_id, on):
+    """RRG Flotillas: of two overlapping ships, when either is a flotilla only the flotillas are dealt the card."""
+    speed = 2
+    ruleset = load_ruleset(BASE, features={"flotillas": on})
+    probe = start([place(mover_id, Pose(X, Y, UP), speed)], [place(other_id, FAR)], ruleset=ruleset)
+    end = destination(probe, 0, speed, (0,) * speed, "left")
+    g = start([place(mover_id, Pose(X, Y, UP), speed)], [place(other_id, end)], ruleset=ruleset)
+    mover, other = _find(g.state, 0), _find(g.state, 1)
+    assert overlaps(placed(g, mover_id, end), other.placed(g.ctx.shapes))
+    deck = g.state.decks[g.state.deck_of_player[0]]
+    before = len(deck.draw)
+    to_maneuver(g)
+    steer(g, (0,) * speed, "left")
+    g.current()
+    flotillas = [load_ship_card(c).flotilla for c in (mover_id, other_id)]
+    dealt = flotillas if on and any(flotillas) else [True, True]
+    n = g.ctx.ruleset.rules.overlap_damage_cards
+    assert [len(s.facedown) for s in (mover, other)] == [n if d else 0 for d in dealt]
+    assert len(deck.draw) == before - sum(dealt) * n
 
 
 # ---- obstacles ----

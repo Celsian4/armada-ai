@@ -461,6 +461,28 @@ def test_changed_ruleset_marks_game_ended(cfg, store):
     _assert_ended(store, lobby)
 
 
+def _drop_data_hash(store: Store, lobby: Lobby) -> None:
+    """The record as one made before records named their ship data."""
+    path = _folder(store, lobby) / RECORD_FILE
+    record = json.loads(path.read_text())
+    del record["data_hash"]
+    path.write_text(json.dumps(record))
+
+
+def test_game_in_play_whose_record_has_no_ship_data_hash_is_ended(cfg, store):
+    lobby, setup, room = _playing_lobby(cfg)
+    _play(room, until=lambda room: room.answered >= 6)
+    _save(store, lobby, setup, room)
+    _drop_data_hash(store, lobby)
+    assert "ship data" in _assert_ended(store, lobby).problem
+
+
+def test_finished_game_whose_record_has_no_ship_data_hash_keeps_its_summary(cfg, store):
+    lobby, _ = _finished_lobby(cfg, store)
+    _drop_data_hash(store, lobby)
+    _assert_kept_finished(store, lobby)
+
+
 def test_answers_that_no_longer_fit_mark_game_ended(cfg, store):
     lobby, setup, room = _playing_lobby(cfg)
     _play(room, until=lambda room: room.answered >= 6)

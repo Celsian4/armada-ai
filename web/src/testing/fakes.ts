@@ -120,8 +120,8 @@ export const OPTIONS: Options = {
 export const CATALOG: Catalog = {
   cards: [],
   fleet_rules: {
-    'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'] },
-    'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'] },
+    'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
+    'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
   },
 }
 

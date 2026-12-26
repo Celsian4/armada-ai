@@ -9,23 +9,81 @@ const fixture: Options = {
   ],
   "default_ruleset": "amg-1.6.0",
   "factions": {
-    "amg-1.6.0": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}],
-    "tournament-2025": [{"id": "Galactic Empire", "name": "Galactic Empire"}, {"id": "Rebel Alliance", "name": "Rebel Alliance"}]
+    "amg-1.6.0": [
+      {"id": "Galactic Empire", "name": "Galactic Empire"},
+      {"id": "Rebel Alliance", "name": "Rebel Alliance"},
+      {"id": "Galactic Republic", "name": "Galactic Republic"},
+      {"id": "Separatist Alliance", "name": "Separatist Alliance"}
+    ],
+    "tournament-2025": [
+      {"id": "Galactic Empire", "name": "Galactic Empire"},
+      {"id": "Rebel Alliance", "name": "Rebel Alliance"},
+      {"id": "Galactic Republic", "name": "Galactic Republic"},
+      {"id": "Separatist Alliance", "name": "Separatist Alliance"}
+    ]
   },
   "features": {
     "amg-1.6.0": [
+      {
+        "name": "contain_token",
+        "title": "Contain defense token",
+        "description": "A defender may spend contain to prevent the standard critical effect. Off: the token cannot be spent.",
+        "default": true
+      },
       {
         "name": "damage_effects",
         "title": "Damage card effects",
         "description": "Face-up damage cards apply their printed effects. Off: they only count as damage.",
         "default": true
+      },
+      {
+        "name": "flotillas",
+        "title": "Flotilla overlaps",
+        "description": "When a flotilla overlaps a ship or is overlapped, only flotillas are dealt damage. Off: both ships are.",
+        "default": true
+      },
+      {
+        "name": "salvo_token",
+        "title": "Salvo defense token",
+        "description": "A defender may spend salvo to shoot back with its rear battery after the attack. Off: the token cannot be spent.",
+        "default": true
+      },
+      {
+        "name": "scatter_token",
+        "title": "Scatter defense token",
+        "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
+        "default": true
       }
     ],
     "tournament-2025": [
       {
+        "name": "contain_token",
+        "title": "Contain defense token",
+        "description": "A defender may spend contain to prevent the standard critical effect. Off: the token cannot be spent.",
+        "default": true
+      },
+      {
         "name": "damage_effects",
         "title": "Damage card effects",
         "description": "Face-up damage cards apply their printed effects. Off: they only count as damage.",
+        "default": true
+      },
+      {
+        "name": "flotillas",
+        "title": "Flotilla overlaps",
+        "description": "When a flotilla overlaps a ship or is overlapped, only flotillas are dealt damage. Off: both ships are.",
+        "default": true
+      },
+      {
+        "name": "salvo_token",
+        "title": "Salvo defense token",
+        "description": "A defender may spend salvo to shoot back with its rear battery after the attack. Off: the token cannot be spent.",
+        "default": true
+      },
+      {
+        "name": "scatter_token",
+        "title": "Scatter defense token",
+        "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
         "default": true
       }
     ]

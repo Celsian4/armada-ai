@@ -1,0 +1,30 @@
+# Ship token geometry, one file per hull; a new card of the hull is one more name in ``cards``.
+# Points are fractions of the printed token:
+#   fx = 0 at the rear edge, 1 at the front edge; fy = 0 at the right edge, 1 at the left edge.
+# Arc lines run from an inner point (front or rear) out to a point on the token edge.
+# Written by tools/measure_ship_geometry.py: change tools/ship_geometry_sources.toml and run it again.
+# ``confirmed`` stays false: these are measured from fan-made images, not from the real token.
+hull = "pelta"
+cards = [
+    "modified-pelta-class-assault-ship",
+    "modified-pelta-class-command-ship",
+]
+source = "vassal-4.16.1"
+base_size = "small"
+confirmed = false
+
+[inner_points]
+front = [0.394, 0.501]
+rear = [0.394, 0.501]
+
+[arc_points]
+front_left = [0.719, 1.0]
+front_right = [0.718, 0.0]
+rear_left = [0.0, 0.966]
+rear_right = [0.0, 0.036]
+
+[targeting_points]
+front = [0.916, 0.5]
+left = [0.393, 0.792]
+right = [0.393, 0.208]
+rear = [0.091, 0.5]

@@ -39,10 +39,12 @@ def test_all_features_off_hash_equals_plain_ruleset(tmp_path):
     assert off.content_hash == load_raw_ruleset("plain", search=[tmp_path]).content_hash
 
 
-def test_builtin_hash_unchanged_with_damage_effects_off():
-    # amg-1.6.0 content_hash on main before the features work (recorded from main, commit 328c9c7).
-    expected = "c156e57160aab19a055d07e09c2f5ee8f71ee57aaa91aa86bfcf9ff60887de74"
-    assert load_raw_ruleset("amg-1.6.0", features={"damage_effects": False}).content_hash == expected
+def test_builtin_hash_unchanged_with_all_features_off():
+    # Recorded when game.toml gained ``overlap_spares_non_flotillas`` and scoring.toml ``flotillas_hold_fleet``
+    # (before that: the ``attack_kinds`` table; first, main at 328c9c7). Adding a feature must not move it.
+    expected = "f6baaa9341cc742835de149efa03766db536fd7e451850da664b2fc851422a0e"
+    off = {f.name: False for f in list_features("amg-1.6.0")}
+    assert load_raw_ruleset("amg-1.6.0", features=off).content_hash == expected
 
 
 def test_unknown_feature_name_raises(tmp_path):
@@ -110,6 +112,20 @@ def test_list_features_builtin():
     infos = list_features("amg-1.6.0")
     desc = "Face-up damage cards apply their printed effects. Off: they only count as damage."
     assert FeatureInfo("damage_effects", "Damage card effects", desc, True, ()) in infos
+
+
+@pytest.mark.parametrize("token", ["scatter", "contain", "salvo"])
+def test_builtin_token_features(token):
+    name = f"{token}_token"
+    assert {f.name: f.default for f in list_features("amg-1.6.0")}[name] is True
+    assert token in load_raw_ruleset("amg-1.6.0").rules["defense_token"]
+    assert token not in load_raw_ruleset("amg-1.6.0", features={name: False}).rules["defense_token"]
+
+
+def test_builtin_flotillas_feature():
+    assert {f.name: f.default for f in list_features("amg-1.6.0")}["flotillas"] is True
+    assert load_ruleset("amg-1.6.0").rules.overlap_spares_non_flotillas is True
+    assert load_ruleset("amg-1.6.0", features={"flotillas": False}).rules.overlap_spares_non_flotillas is False
 
 
 def test_raw_ruleset_is_hashable():

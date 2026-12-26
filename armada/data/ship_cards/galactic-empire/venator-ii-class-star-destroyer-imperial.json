@@ -1,0 +1,40 @@
+[
+  {
+    "name": "Venator II-class Star Destroyer",
+    "size": "large",
+    "faction": "Galactic Empire",
+    "hull": 9,
+    "__comment": "dice array is [red, blue, black] counts",
+    "squadron-attack": [0, 1, 1],
+    "command": 3,
+    "squadron": 3,
+    "engineering": 4,
+    "attack": {
+      "front": [2, 2, 2],
+      "right": [2, 2, 0],
+      "left": [2, 2, 0],
+      "rear": [1, 1, 1]
+    },
+    "shield": {
+      "front": 4,
+      "right": 3,
+      "left": 3,
+      "rear": 2
+    },
+    "defense-tokens": ["Brace", "Redirect", "Contain", "Salvo"],
+    "speed-chart": {
+      "1": ["|"],
+      "2": ["|", "|"],
+      "3": ["-", "|", "-"]
+    },
+    "slots": [
+      "Officer",
+      "Weapons Team",
+      "Defensive Retrofit",
+      "Ordnance",
+      "Ordnance",
+      "Turbolasers"
+    ],
+    "points": 100
+  }
+]

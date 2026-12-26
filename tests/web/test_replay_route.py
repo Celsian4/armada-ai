@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
@@ -35,6 +36,7 @@ from armada.view.scene import ALL, game_scene
 from armada.web import hub as hub_module
 from armada.web.app import make_app
 from armada.web.config import load_web_config
+from armada.web.fleets import FleetRules
 from armada.web.hub import (REPLAY_GONE, REPLAY_NOT_FOUND, REPLAY_NOT_OVER, TOO_MANY_ATTEMPTS, Hub, HubError,
                              NotFound, RateLimited)
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
@@ -69,13 +71,22 @@ class Played:
     scenario_text: str
 
 
+# In place of automatic fleets: the page's tests name these ships, so more cards must not change the example.
+FLEETS = {"Galactic Empire": ("victory-ii-class-star-destroyer",) * 2, "Rebel Alliance": ("nebulon-b-escort-frigate",) * 3}
+
+
+def _fleet(faction: str, points_limit: int, rules: FleetRules) -> tuple[str, ...]:
+    return FLEETS[faction]
+
+
 def _play(cfg, folder: Path, until=lambda room: room.over) -> Played:
     """A game of a person (answering at random) against the bot, played by a hub over ``folder``'s data dir
     until ``until`` holds, and left saved there."""
     async def go() -> Played:
         with ThreadPoolExecutor(1) as pool:
             hub = new_hub(cfg, folder, pool)
-            passcode, token, _ = await person_and_bot(hub, cfg)
+            with patch("armada.web.lobby.auto_fleet", _fleet), patch("tests.web.test_hub.auto_fleet", _fleet):
+                passcode, token, _ = await person_and_bot(hub, cfg)
             await person_plays(hub, passcode, token, until)
             room = hub.room(passcode)
             return Played(folder, passcode, token, room.record(), room.scenario_text)

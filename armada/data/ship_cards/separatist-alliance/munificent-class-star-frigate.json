@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Munificent-class Star Frigate",
+    "size": "medium",
+    "faction": "Separatist Alliance",
+    "hull": 6,
+    "__comment": "dice array is [red, blue, black] counts",
+    "squadron-attack": [1, 0, 1],
+    "command": 2,
+    "squadron": 2,
+    "engineering": 4,
+    "attack": {
+      "front": [2, 2, 0],
+      "right": [3, 0, 0],
+      "left": [3, 0, 0],
+      "rear": [2, 0, 0]
+    },
+    "shield": {
+      "front": 4,
+      "right": 3,
+      "left": 3,
+      "rear": 2
+    },
+    "defense-tokens": ["Brace", "Redirect", "Salvo"],
+    "speed-chart": {
+      "1": ["|"],
+      "2": ["|", "||"]
+    },
+    "slots": [
+      "Officer",
+      "Support Team",
+      "Defensive Retrofit",
+      "Ion Cannons",
+      "Turbolasers"
+    ],
+    "points": 73
+  }
+]

@@ -71,8 +71,9 @@ describe('ship names', () => {
 })
 
 describe('optionLabel', () => {
-  const ATTACK = gameAttack.view.scene // Ada's Victory 1 attacks Grace's Nebulon-B 2 (evade, brace, brace)
-  const inAttack: Wording = { scene: ATTACK, who: { you: 0, names: ['You', 'Grace'] } }
+  const ATTACK = gameAttack.view.scene // Grace's Nebulon-B 3 attacks Ada's Victory 2 (brace, redirect, redirect)
+  const inAttack: Wording = { scene: ATTACK, who: { you: 1, names: ['Ada', 'You'] } }
+  const inTotaledAttack: Wording = { ...inAttack, scene: gameAttackDamage.view.scene } // a red hit and a blue crit
 
   it('words commands', () => {
     expect(label('set_dial', 'concentrate_fire', { kind: 'command', command: 'concentrate_fire' })).toBe('Concentrate fire')
@@ -129,11 +130,11 @@ describe('optionLabel', () => {
 
   it('words dice and defense tokens from the attack being resolved', () => {
     expect(label('block_choice', 'red hit_hit', { kind: 'pool_die', die_index: 0 }, inAttack)).toBe('Red die: hit + hit')
-    expect(label('block_choice', 'blue crit', { kind: 'pool_die', die_index: 2 }, inAttack)).toBe('Blue die: crit')
+    expect(label('block_choice', 'blue crit', { kind: 'pool_die', die_index: 1 }, inTotaledAttack)).toBe('Blue die: crit')
     expect(label('remove_obstructed_die', 'blue', { kind: 'die', color: 'blue' })).toBe('Blue die')
     expect(label('block_choice', 'red', { kind: 'color', color: 'red' })).toBe('Red dice')
-    expect(label('spend_accuracy', 'lock evade', { kind: 'token', token_index: 0 }, inAttack)).toBe('Lock the evade token')
-    expect(label('spend_defense_token', 'brace', { kind: 'token', token_index: 1 }, inAttack)).toBe('Brace token')
+    expect(label('spend_accuracy', 'lock brace', { kind: 'token', token_index: 0 }, inAttack)).toBe('Lock the brace token')
+    expect(label('spend_defense_token', 'redirect', { kind: 'token', token_index: 1 }, inAttack)).toBe('Redirect token')
     // No attack in the scene (or a die that is not there): the engine's own words.
     expect(label('block_choice', 'red hit_hit', { kind: 'pool_die', die_index: 0 })).toBe('Red hit hit')
     expect(label('spend_defense_token', 'brace', { kind: 'token', token_index: 9 }, inAttack)).toBe('Brace')
@@ -160,11 +161,11 @@ describe('optionLabel', () => {
     expect(label('toString', 'x', { kind: 'toString' } as unknown as OptionFields)).toBe('X')
   })
 
-  it('tells options apart that would read alike (two brace tokens), by their place', () => {
-    const pending = gameDefenseToken.view.scene.pending as PendingDecision
-    const wording: Wording = { scene: gameDefenseToken.view.scene, who: { you: 1, names: ['Ada', 'You'] } }
-    expect(pending.options!.map((one) => one.label)).toEqual(['brace', 'brace', 'done'])
-    expect(optionLabels(pending, wording)).toEqual(['Brace token (1)', 'Brace token (2)', 'Done'])
+  it('tells options apart that would read alike (two redirect tokens), by their place', () => {
+    const pending = gameAttack.view.scene.pending as PendingDecision
+    const wording: Wording = { scene: gameAttack.view.scene, who: { you: 1, names: ['Ada', 'You'] } }
+    expect(pending.options!.map((one) => one.label)).toEqual(['lock brace', 'lock redirect', 'lock redirect', 'done'])
+    expect(optionLabels(pending, wording)).toEqual(['Lock the brace token', 'Lock the redirect token (1)', 'Lock the redirect token (2)', 'Done'])
     expect(optionLabels({ kind: 'x', options: null }, wording)).toEqual([])
   })
 
@@ -325,7 +326,7 @@ describe('logSentence (the battle log: view.log)', () => {
   })
 
   it('words an attack from its declaration to the damage', () => {
-    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', range: 'long', obstructed: false }
+    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'front', defender: 0, defending_zone: 'left', range: 'long', obstructed: false, attack_kind: 'ship' }
     expect(line(declared)).toBe(`${N2} attacked your Victory II-class Star Destroyer 1: front hull zone against left hull zone, at long range.`)
     expect(line({ ...declared, obstructed: true })).toMatch(/at long range, obstructed\.$/)
     const pool = [{ color: 'red', face: 'hit_hit' }, { color: 'red', face: 'blank' }, { color: 'blue', face: 'crit' }]
@@ -343,6 +344,18 @@ describe('logSentence (the battle log: view.log)', () => {
     )
     expect(line({ kind: 'damage_totaled', attacker: 3, defender: 0, damage: 2 })).toBe(`${N2} deals 2 damage to your Victory II-class Star Destroyer 1.`)
     expect(line({ kind: 'damage_totaled', attacker: 3, defender: 0, damage: 1, was: 3 })).toMatch(/deals 1 damage to .* \(3 before the defense tokens\)\.$/)
+  })
+
+  it('says a salvo fires back, in the log and in the headings of its decisions', () => {
+    const declared = { kind: 'attack_declared', attacker: 3, attacking_zone: 'rear', defender: 0, defending_zone: 'left', range: 'long', obstructed: false, attack_kind: 'salvo' }
+    expect(line(declared)).toBe(`${N2} fires back at your Victory II-class Star Destroyer 1 (salvo): rear hull zone against left hull zone, at long range.`)
+    const pending = gameDefenseToken.view.scene.pending as PendingDecision
+    const attack = gameDefenseToken.view.scene.attack!
+    const wording: Wording = { scene: { ...gameDefenseToken.view.scene, attack: { ...attack, kind: 'salvo' } }, who: { you: 0, names: ['You', 'Grace'] } }
+    const usual = decisionTitle(pending, { ...wording, scene: gameDefenseToken.view.scene })
+    expect(usual).not.toContain('salvo')
+    const fires = `${sentence(shipOf(wording, attack.attacker))} fires back at ${shipOf(wording, attack.defender)} (salvo)`
+    expect(decisionTitle(pending, wording)).toBe(`${fires}. ${usual}`)
   })
 
   it('words the end of an attack: the damage it did, and whether the defender was destroyed', () => {

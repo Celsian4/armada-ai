@@ -28,6 +28,7 @@ ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool 
 ATTACK = "attack"  # g.bindings key of the current AttackState
 DAMAGE_CARD_DEALT = "damage_card_dealt"  # event kind
 FACEUP, FACEDOWN = "faceup", "facedown"
+SHIP_ATTACK, SALVO_ATTACK = "ship", "salvo"  # attack kinds (``AttackState.kind``; the ruleset's ``attack_kinds``)
 DEALT_FACEUP = "damage_card.dealt_faceup"  # moment: a card was just dealt face up (binds ship, owner, card)
 
 
@@ -53,6 +54,10 @@ class AttackState:
     spent_tokens: tuple[int, ...] = ()  # defender token indexes spent this attack, in order
     critical: str | None = None  # the critical effect the attacker resolves, if any
     to_roll: tuple[str, ...] = ()  # the dice gathered to roll, one color each (dice may be removed before the roll)
+    prevented_criticals: tuple[str, ...] = ()  # critical effects the attacker cannot resolve in this attack
+    kind: str = SHIP_ATTACK
+    salvo: bool = False  # the defender performs a salvo attack once this attack has ended
+    salvo_battery: str | None = None  # ... with the battery of this hull zone
 
 
 def remove_die_to_roll(a: AttackState, color: str) -> AttackState:

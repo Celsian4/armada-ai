@@ -1,0 +1,6 @@
+# Contain (RRG Defense Tokens; feature contain_token): the attacker cannot resolve the standard critical effect
+# in this attack.
+
+[defense_token.contain]
+when  = "attack.spend_defense_tokens"
+steps = [ { prevent_critical = { effect = "standard" } } ]

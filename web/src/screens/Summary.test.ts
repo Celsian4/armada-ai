@@ -141,15 +141,15 @@ describe('the figures', () => {
   it('names the ships lost as the table does, with the round, in the order they were lost', async () => {
     await summary()
     const lines = [...tile('Ships lost').querySelectorAll('p')].map((line) => line.textContent)
-    // The server calls them "Nebulon-B Escort Frigate (2)" and "Nebulon-B Escort Frigate"; the table numbers all three.
-    expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
+    // The server calls them "Nebulon-B Escort Frigate (2)", "(3)" and, with no number, the first; the table numbers all three.
+    expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 3.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
   })
 
   it('finds each lost ship by its uid, not by its name', async () => {
     const renamed = { ...STATS, ships_lost: STATS.ships_lost.map((ship) => ({ ...ship, name: 'A ship' })) }
     await summary({ stats: renamed })
     const lines = [...tile('Ships lost').querySelectorAll('p')].map((line) => line.textContent)
-    expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
+    expect(lines).toEqual(["Round 2: Grace's Nebulon-B Escort Frigate 2.", "Round 4: Grace's Nebulon-B Escort Frigate 3.", "Round 4: Grace's Nebulon-B Escort Frigate 1."])
   })
 
   it('without the game, ships keep the names the summary gives them', async () => {
@@ -215,13 +215,13 @@ describe('the score chart', () => {
     await fireEvent.pointerLeave(chart('score').querySelector('.plot > svg')!)
     expect(chart('score').querySelector('[data-tooltip]')).toBeNull()
 
-    rounds[3].focus()
+    rounds[2].focus()
     await settle()
+    expect(words(note())).toContain('Round 3')
+    await fireEvent.keyDown(rounds[2], { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(rounds[3])
     expect(words(note())).toContain('Round 4')
-    await fireEvent.keyDown(rounds[3], { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(rounds[4])
-    expect(words(note())).toContain('Round 5')
-    await fireEvent.keyDown(rounds[4], { key: 'Home' })
+    await fireEvent.keyDown(rounds[3], { key: 'Home' })
     expect(document.activeElement).toBe(rounds[0])
     await fireEvent.keyDown(rounds[0], { key: 'Escape' })
     expect(chart('score').querySelector('[data-tooltip]')).toBeNull()
@@ -258,7 +258,7 @@ describe('the damage chart', () => {
     const shown = rows().map((row) => [row.querySelector('.name')!.textContent, words(row.querySelector('.value')).replace(/^damage:\s*/, '')])
     expect(shown).toEqual([
       ['Victory II-class Star Destroyer 1', '3'], ['Victory II-class Star Destroyer 2', '1'],
-      ['Nebulon-B Escort Frigate 1', '0'], ['Nebulon-B Escort Frigate 2', '0'], ['Nebulon-B Escort Frigate 3', '3'],
+      ['Nebulon-B Escort Frigate 1', '1'], ['Nebulon-B Escort Frigate 2', '0'], ['Nebulon-B Escort Frigate 3', '0'],
       ['To your ships', String(STATS.other_damage[0])], ["To Grace's ships", String(STATS.other_damage[1])],
     ])
     expect(shown.slice(0, 5).map(([, value]) => Number(value))).toEqual(STATS.damage_by_unit.map((unit) => unit.damage))
@@ -283,6 +283,13 @@ describe('the damage chart', () => {
     expect(words(tile('Damage dealt by ships'))).toContain('Damage from obstacles and collisions is counted in the chart below.')
   })
 
+  it('says so when obstacles and collisions did one side no damage', async () => {
+    await summary({ stats: { ...STATS, other_damage: [5, 0] } })
+    const last = rows().at(-1)!
+    await fireEvent.pointerEnter(last)
+    expect(words(last.querySelector('[data-tooltip]'))).toContain("did 0 damage to Grace's ships.")
+  })
+
   it('leaves the group out when all damage came from attacks', async () => {
     await summary({ stats: { ...STATS, other_damage: [0, 0] } })
     expect(within(chart('damage')).getAllByRole('group')).toHaveLength(2)
@@ -305,7 +312,7 @@ describe('the damage chart', () => {
     await fireEvent.keyDown(all[1], { key: 'End' })
     expect(document.activeElement).toBe(all.at(-1))
     await settle()
-    expect(words(all.at(-1)!.querySelector('[data-tooltip]'))).toContain("Obstacles and collisions did 0 damage to Grace's ships.")
+    expect(words(all.at(-1)!.querySelector('[data-tooltip]'))).toContain("Obstacles and collisions did 2 damage to Grace's ships.")
     expect(chart('damage').querySelectorAll('[data-tooltip]')).toHaveLength(1)
   })
 

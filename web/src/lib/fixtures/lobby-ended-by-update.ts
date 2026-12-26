@@ -7,7 +7,18 @@ const fixture: ServerMessageOf<'lobby'> = {
   "lobby": {
     "passcode": "UKHVNW",
     "stage": "ended_by_update",
-    "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core", "features": {"damage_effects": true}},
+    "settings": {
+      "ruleset": "amg-1.6.0",
+      "points_limit": 180,
+      "play_area": "core",
+      "features": {
+        "contain_token": true,
+        "damage_effects": true,
+        "flotillas": true,
+        "salvo_token": true,
+        "scatter_token": true
+      }
+    },
     "seats": [
       {
         "taken": true,
@@ -31,9 +42,9 @@ const fixture: ServerMessageOf<'lobby'> = {
         "bot": "random",
         "faction": "Rebel Alliance",
         "ready": true,
-        "ships": 3,
-        "points": 171,
-        "fleet": ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate", "nebulon-b-escort-frigate"]
+        "ships": 2,
+        "points": 174,
+        "fleet": ["starhawk-class-battleship-mark-ii", "gr-75-combat-retrofits"]
       }
     ],
     "is_host": true,

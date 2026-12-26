@@ -8,6 +8,7 @@ import pytest
 
 from armada.bots.habits import (
     RULES,
+    _attack_damage,
     _useful_commands,
     expected_damage,
     habit_choice,
@@ -20,8 +21,9 @@ from armada.geometry.ranges import distance_band_of
 from armada.rules.attack import ATTACK
 from armada.rules.blocks import BLOCK_CHOICE, CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
-from armada.rules.flow.attack import NO_CRITICAL, STANDARD
+from armada.rules.flow.attack import NO_CRITICAL, STANDARD, SpendDefenseToken
 from armada.rules.flow.ship_phase import PASS
+from armada.rules.registry import TOKEN_OPTION
 from armada.rules.windows import DONE
 
 CFG = load_habits()
@@ -428,7 +430,7 @@ def test_attack_zone_picks_most_dice(game_at):
 
 
 def test_attack_target_fewest_hull_then_lowest_uid(game_at):
-    g, d = game_at("attack_target", seed=0)
+    g, d = game_at("attack_target", seed=1)
     uids = [o.payload[1] for o in d.options]
     left = {u: g.ctx.cards[ship_by(g, u).card_id].hull - len(ship_by(g, u).faceup) - len(ship_by(g, u).facedown)
             for u in uids}
@@ -562,4 +564,85 @@ def test_damage_card_habits_are_named_in_the_ruleset(ruleset):
     assert set(CFG.projector_tie_zone_order) == zones
     assert CFG.crew_panic_discard_when_shields_below > 0
     tokens = {k.removeprefix("defense_token.") for k in ruleset.entries if k.startswith("defense_token.")}
-    assert set(CFG.injured_crew_token_order) <= tokens
+    assert set(CFG.injured_crew_token_order) == tokens
+
+
+# ---- defense tokens of the larger catalog ----
+
+def defense(game_at, *tokens):
+    """A live spend_defense_token decision whose defender holds exactly ``tokens``, all ready and all offered
+    (built, so that each token's own condition does not depend on the position)."""
+    g, d = game_at("spend_defense_token", seed=0)
+    defender = ship_by(g, g.state.bindings[ATTACK].defender)
+    defender.tokens = [(t, "ready") for t in tokens]
+    options = tuple(Option((TOKEN_OPTION, i), t) for i, t in enumerate(tokens)) + (Option(DONE, "done"),)
+    return g, replace(d, options=options)
+
+
+def spent(d, answer):
+    return next(o.label for o in d.options if o.payload == answer)
+
+
+def test_scatter_is_spent_before_brace_and_ends_the_spending(game_at):
+    g, d = game_at("spend_defense_token", seed=0)
+    defender = ship_by(g, g.state.bindings[ATTACK].defender)
+    defender.tokens = [("brace", "ready"), ("scatter", "ready")]
+    pool_of(g, *([faces_with(g.ctx, 1)] * CFG.brace_damage_threshold))
+    g.state.bindings[ATTACK] = replace(g.state.bindings[ATTACK], locked_tokens=())
+    g.state.stack.append(SpendDefenseToken())  # ask again, for the changed tokens
+    g._pending = None
+    d = g.current()
+    answer = ask(g, d)
+    assert spent(d, answer) == "scatter"
+    g.apply(answer)
+    d = g.current()
+    assert d.kind == "spend_defense_token"  # brace is still on offer
+    assert ask(g, d) == DONE
+
+
+def test_scatter_waits_for_the_brace_threshold(game_at):
+    g, d = defense(game_at, "scatter")
+    pool_of(g, *([faces_with(g.ctx, 1)] * (CFG.brace_damage_threshold - 1)))
+    assert ask(g, d) == DONE
+
+
+def test_salvo_is_spent_whenever_damage_is_coming(game_at):
+    g, d = defense(game_at, "salvo")
+    pool_of(g, faces_with(g.ctx, 1))
+    assert spent(d, ask(g, d)) == "salvo"
+    pool_of(g, ("black", "blank"))
+    assert ask(g, d) == DONE
+
+
+def test_no_token_is_spent_without_damage_even_at_a_zero_threshold(game_at):
+    g, d = defense(game_at, *CFG.token_order)
+    pool_of(g)
+    assert habit_choice(g, d, replace(CFG, brace_damage_threshold=0), random.Random(0)) == DONE
+
+
+def test_contain_is_spent_only_against_a_critical_icon(game_at):
+    g, d = defense(game_at, "contain")
+    hit, crit = faces_with(g.ctx, 1), faces_with(g.ctx, 0, 1)
+    pool_of(g, *([hit] * CFG.brace_damage_threshold))
+    assert ask(g, d) == DONE
+    pool_of(g, crit, *([hit] * CFG.brace_damage_threshold))
+    assert spent(d, ask(g, d)) == "contain"
+    g.state.bindings[ATTACK] = replace(g.state.bindings[ATTACK], spent_dice=(0,))  # the critical icon is spent
+    assert ask(g, d) == DONE
+    pool_of(g, *([hit] * CFG.brace_damage_threshold))
+    any_pool = replace(CFG, contain_only_against_critical=False)
+    assert spent(d, habit_choice(g, d, any_pool, random.Random(0))) == "contain"
+
+
+def test_contain_is_spent_on_a_single_critical_die_below_the_brace_threshold(game_at):
+    g, d = defense(game_at, "contain")
+    pool_of(g, faces_with(g.ctx, 0, 1))  # one critical die: damage 1, below the brace threshold
+    assert _attack_damage(g, g.state.bindings[ATTACK]) == 1 < CFG.brace_damage_threshold
+    assert spent(d, ask(g, d)) == "contain"
+
+
+def test_contain_is_kept_when_the_attacker_cannot_resolve_a_critical(game_at, monkeypatch):
+    g, d = defense(game_at, "contain")
+    pool_of(g, *([faces_with(g.ctx, 0, 1)] * CFG.brace_damage_threshold))
+    monkeypatch.setattr("armada.rules.checks.may_resolve_critical", lambda *a: False)
+    assert ask(g, d) == DONE

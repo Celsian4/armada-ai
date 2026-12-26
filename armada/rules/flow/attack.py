@@ -16,6 +16,9 @@ is suffered (redirected shields first, then the damage module); end.
 The attack lives in ``g.bindings["attack"]`` while it runs; ``EndAttack`` removes it and clears the
 ``once_per_attack`` limits. An attack with no dice left, or on a defender that is destroyed, drops its
 remaining steps down to ``EndAttack``.
+
+A defender that spent a salvo token then performs a ``SalvoAttack``: the same steps again, from its own battery
+against the hull zone that attacked it, at the first attack's range and obstruction. Its destruction waits for that.
 """
 
 from __future__ import annotations
@@ -30,10 +33,13 @@ from armada.geometry.arcs import in_arc
 from armada.geometry.ranges import attack_range
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks, registry
-from armada.rules.attack import ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack
+from armada.rules.attack import (
+    ATTACK, SALVO_ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack,
+)
 from armada.rules.blocks import RunBlocks, holds, run_deferred
 from armada.rules.conditions import RANGE_BANDS, _ship
 from armada.rules.flow import enter
+from armada.rules.flow.damage import ReleaseDestruction
 from armada.rules.windows import DONE, OpenMoment, clear_limit
 
 if TYPE_CHECKING:
@@ -82,6 +88,16 @@ def _dice_at(ctx: EngineContext, dice: tuple[str, ...], band: str) -> tuple[str,
     """The dice usable at attack range ``band``: those whose maximum range is no nearer."""
     spec = ctx.ruleset.dice.dice
     return tuple(c for c in dice if _rank(spec[c].max_range) >= _rank(band))
+
+
+def salvo_dice(g: GameState, ctx: EngineContext, ship: ShipState, battery: str, band: str,
+               obstructed: bool) -> tuple[str, ...]:
+    """The dice ``ship`` gathers for a salvo from hull zone ``battery`` at attack range ``band``; none if its standing
+    rules forbid such an attack, or if the die an obstructed attack loses is the only one."""
+    if not checks.may_attack_at(g, ctx, ship, band) or not checks.may_target(g, ctx, ship, obstructed):
+        return ()
+    dice = _dice_at(ctx, _battery(ctx, ship, battery), band)
+    return () if obstructed and len(dice) == 1 else dice
 
 
 def targets(g: GameState, ctx: EngineContext, uid: int, zone: str) -> tuple[Target, ...]:
@@ -137,6 +153,28 @@ def _drop_attack(g: GameState) -> None:
     """Drop the rest of the current attack's steps, down to (not including) its EndAttack."""
     while g.stack and not isinstance(g.stack[-1], EndAttack):
         g.stack.pop()
+
+
+def attack_steps(obstructed: bool) -> list[Step]:
+    """The steps of a declared attack, first one first; ``EndAttack`` goes beneath them."""
+    return [
+        AttackMoment("attack.declared"),
+        AttackMoment("attack.before_roll"),
+        *((RemoveObstructedDie(),) if obstructed else ()),
+        RollGathered(),
+        AttackMoment("attack.dice_rolled"),
+        AttackMoment("attack.resolve_attack_effects"),
+        SpendAccuracy(),
+        AttackMoment("attack.spend_defense_tokens"),
+        SpendDefenseToken(),
+        CriticalEffect(),
+        AttackMoment("attack.resolve_damage"),
+        TotalDamage(),
+        AttackMoment("attack.damage_totaled"),
+        AttackMoment("attack.apply_damage"),
+        SufferAttackDamage(),
+        AttackMoment("attack.end"),
+    ]
 
 
 # ---- declaring ----
@@ -208,25 +246,7 @@ class ChooseDefendingZone(Step):
             deferred=(), to_roll=_dice_at(ctx, _battery(ctx, _ship(g, self.ship), self.zone), t.range)))
         key = (checks.SHIP_ATTACKS, self.ship)  # an attack on a ship is declared
         g.bindings[key] = g.bindings.get(key, 0) + 1
-        steps = [
-            AttackMoment("attack.declared"),
-            AttackMoment("attack.before_roll"),
-            *((RemoveObstructedDie(),) if t.obstructed else ()),
-            RollGathered(),
-            AttackMoment("attack.dice_rolled"),
-            AttackMoment("attack.resolve_attack_effects"),
-            SpendAccuracy(),
-            AttackMoment("attack.spend_defense_tokens"),
-            SpendDefenseToken(),
-            CriticalEffect(),
-            AttackMoment("attack.resolve_damage"),
-            TotalDamage(),
-            AttackMoment("attack.damage_totaled"),
-            AttackMoment("attack.apply_damage"),
-            SufferAttackDamage(),
-            AttackMoment("attack.end"),
-        ]
-        g.stack.extend(reversed(steps))
+        g.stack.extend(reversed(attack_steps(t.obstructed)))
 
 
 @dataclass(frozen=True)
@@ -349,11 +369,12 @@ class SpendDefenseToken(Step):
 @dataclass(frozen=True)
 class CriticalEffect(Step):
     """With a critical icon in the pool, the attacker may resolve the standard critical effect (unless its standing
-    rules say it cannot)."""
+    rules say it cannot, or the effect is prevented in this attack)."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        if not _icons(ctx, a, "crit") or not checks.may_resolve_critical(g, ctx, _ship(g, a.attacker)):
+        if (STANDARD in a.prevented_criticals or not _icons(ctx, a, "crit")
+                or not checks.may_resolve_critical(g, ctx, _ship(g, a.attacker))):
             return None
         options = (Option(STANDARD, "standard: the first damage card face up"), Option(NO_CRITICAL, "none"))
         return Decision(_ship(g, a.attacker).owner, CRITICAL_EFFECT, "critical effect", options,
@@ -404,11 +425,42 @@ class DefenderCheck(Step):
 
 @dataclass(frozen=True)
 class EndAttack(Step):
-    """Forget the attack and the uses of entries limited to once per attack."""
+    """Forget the attack and the uses of entries limited to once per attack; then the defender's salvo, if it spent
+    the token, and after it the defender's destruction, held until now."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
-        g.bindings.pop(ATTACK, None)
+        a = g.bindings.pop(ATTACK, None)
         clear_limit(g, ONCE_PER_ATTACK)
+        if a is not None and a.salvo:
+            g.stack.extend([ReleaseDestruction(a.defender),
+                            SalvoAttack(a.defender, a.attacker, a.salvo_battery, a.attacking_zone, a.range,
+                                        a.obstructed)])
+        return None
+
+
+@dataclass(frozen=True)
+class SalvoAttack(Step):
+    """The salvo of ship ``attacker`` with hull zone ``battery``'s dice against the hull zone that attacked it, at that
+    attack's range and obstruction; arcs are ignored. Nothing if the target is destroyed or there is no die to roll.
+
+    It is no attack of an activation and does not count toward the ship's attacks this round."""
+
+    attacker: int
+    defender: int
+    battery: str
+    defending_zone: str
+    range: str
+    obstructed: bool
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        dice = salvo_dice(g, ctx, _ship(g, self.attacker), self.battery, self.range, self.obstructed)
+        if _ship(g, self.defender).destroyed or not dice:
+            return None
+        set_attack(g, AttackState(
+            attacker=self.attacker, defender=self.defender, attacking_zone=self.battery,
+            defending_zone=self.defending_zone, range=self.range, obstructed=self.obstructed, pool=(), locked=(),
+            spent_types=(), damage=None, redirects=(), deferred=(), to_roll=dice, kind=SALVO_ATTACK))
+        g.stack.extend([EndAttack(), *reversed(attack_steps(self.obstructed))])
         return None
 
 

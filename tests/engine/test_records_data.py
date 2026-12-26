@@ -1,0 +1,161 @@
+"""A record names the ship data it was made with, and replaying it under other data is refused."""
+
+import json
+import shutil
+import tomllib
+from dataclasses import replace
+
+import pytest
+
+from armada.data import cards, config
+from armada.display.config import load_display_config
+from armada.display.session import Session
+from armada.engine.records import GameRecord, check_record_data, replay, ship_data_hash
+from armada.scenarios.scenario import load_scenario, scenario_to_toml
+from armada.seats.random_seat import RandomSeat
+from armada.seats.runner import play
+from armada.web import stats
+from armada.web.replay import replays
+from armada.web.room import GameRoom
+
+RS = "amg-1.6.0"
+SCENARIO = "core_learn"
+REFUSED = "ship data"
+OTHER = "0" * 64
+
+
+def _clear():
+    for cached in (cards._ship_index, cards.load_ship_card, config.hull_index, config.load_ship_geometry):
+        cached.cache_clear()
+
+
+@pytest.fixture(scope="module")
+def record() -> GameRecord:
+    return play(RS, SCENARIO, [RandomSeat(1), RandomSeat(2)], 5)
+
+
+@pytest.fixture
+def card_ids() -> tuple[str, ...]:
+    return load_scenario(SCENARIO).card_ids()
+
+
+@pytest.fixture
+def data_copy(tmp_path, monkeypatch):
+    """Copies of the hull geometry, our card folder and the measurements, which a test may change."""
+    geometry, own, data = tmp_path / "geometry", tmp_path / "cards", tmp_path / "data"
+    shutil.copytree(config.SHIP_GEOMETRY_DIR, geometry)
+    shutil.copytree(cards.OWN_CARD_DIR, own)
+    data.mkdir()
+    for table in config.DATA_DIR.glob("*.toml"):
+        shutil.copy(table, data)
+    monkeypatch.setattr(config, "SHIP_GEOMETRY_DIR", geometry)
+    monkeypatch.setattr(cards, "OWN_CARD_DIR", own)
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    _clear()
+    yield geometry, own, data
+    _clear()
+
+
+def test_a_record_names_the_data_of_its_ships_and_replays(record, card_ids):
+    assert record.data_hash == ship_data_hash(card_ids)
+    assert json.loads(record.to_json())["data_hash"] == record.data_hash
+    again = GameRecord.from_json(record.to_json())
+    assert again == record
+    check_record_data(again, card_ids)
+    assert replay(again).result() == record.result
+
+
+def test_a_record_from_before_the_hash_reads_as_having_none(record):
+    d = json.loads(record.to_json())
+    del d["data_hash"]
+    assert GameRecord.from_json(json.dumps(d)).data_hash is None
+
+
+@pytest.mark.parametrize("data_hash", [None, OTHER], ids=["missing", "other"])
+def test_every_replay_refuses_other_ship_data(record, data_hash):
+    stale = replace(record, data_hash=data_hash)
+    scenario = load_scenario(SCENARIO)
+    text = scenario_to_toml(scenario)
+    seated = replace(stale, seats=("random", "random"))
+    for replayed in (lambda: replay(stale),
+                     lambda: GameRoom.from_record(seated, text),
+                     lambda: replays(seated, text),
+                     lambda: stats.moves(stale, scenario),
+                     lambda: Session.from_record(seated, load_display_config())):
+        with pytest.raises(ValueError, match=REFUSED):
+            replayed()
+
+
+def test_hash_ignores_order_and_repetition(card_ids):
+    assert len(set(card_ids)) > 1
+    assert ship_data_hash(card_ids) == ship_data_hash([*reversed(card_ids), *card_ids])
+    assert ship_data_hash(card_ids) != ship_data_hash(card_ids[:1])
+
+
+def test_hash_changes_with_a_point_of_a_hull(data_copy, card_ids):
+    geometry = data_copy[0]
+    before = ship_data_hash(card_ids)
+    path = geometry / f"{config.load_ship_geometry(card_ids[0]).hull}.toml"
+    raw = tomllib.loads(path.read_text())
+    name, (x, y) = next(iter(raw["arc_points"].items()))
+    head, table = path.read_text().split("[arc_points]")
+    lines = table.split("\n")
+    at = next(i for i, line in enumerate(lines) if line.split("=")[0].strip() == name)
+    lines[at] = f"{name} = [{x + 0.001}, {y}]"
+    path.write_text(head + "[arc_points]" + "\n".join(lines))
+    _clear()
+    assert ship_data_hash(card_ids) != before
+
+
+def test_hash_changes_with_a_cards_points(data_copy, card_ids):
+    own = data_copy[1]
+    before = ship_data_hash(card_ids)
+    source = cards.card_sources()[card_ids[0]]
+    raw = json.loads(source.read_text())
+    card = raw[0] if isinstance(raw, list) else raw
+    card["points"] = int(card["points"]) + 1
+    target = source if source.is_relative_to(own) else own / source.name
+    target.write_text(json.dumps(raw))
+    _clear()
+    assert ship_data_hash(card_ids) != before
+
+
+def test_hash_changes_with_a_measurement(data_copy, card_ids):
+    path = data_copy[2] / "measurements.toml"
+    before = ship_data_hash(card_ids)
+    path.write_text(path.read_text() + "\n[added_table]\nvalue = 1\n")
+    assert ship_data_hash(card_ids) != before
+
+
+def _rewrite_card(own, card_id, change):
+    """Change the file of ``card_id`` in our (copied) card folder, or put a changed copy of the vendored one there."""
+    source = cards.card_sources()[card_id]
+    raw = json.loads(source.read_text())
+    change(raw[0] if isinstance(raw, list) else raw)
+    (source if source.is_relative_to(own) else own / source.name).write_text(json.dumps(raw))
+    _clear()
+
+
+@pytest.mark.parametrize("key, value", [("name", "Another name"), ("slots", ["Turbolasers", "Title"])])
+def test_hash_ignores_a_cards_display_fields(data_copy, card_ids, key, value):
+    before = ship_data_hash(card_ids)
+    _rewrite_card(data_copy[1], card_ids[0], lambda card: card.update({key: value}))
+    assert getattr(cards.load_ship_card(card_ids[0]), key) == (tuple(value) if key == "slots" else value)
+    assert ship_data_hash(card_ids) == before
+
+
+def test_hash_ignores_the_drawing_a_hull_uses(data_copy, card_ids):
+    before = ship_data_hash(card_ids)
+    hull = config.load_ship_geometry(card_ids[0]).hull
+    path = data_copy[0] / f"{hull}.toml"
+    lines = [line for line in path.read_text().split("\n") if not line.startswith("art =")]
+    path.write_text("\n".join(['art = "another"', *lines]))
+    _clear()
+    assert config.load_ship_geometry(card_ids[0]).art == "another"
+    assert ship_data_hash(card_ids) == before
+
+
+def test_hash_changes_with_a_cards_hull_points(data_copy, card_ids):
+    before = ship_data_hash(card_ids)
+    _rewrite_card(data_copy[1], card_ids[0], lambda card: card.update(hull=int(card["hull"]) + 1))
+    assert ship_data_hash(card_ids) != before

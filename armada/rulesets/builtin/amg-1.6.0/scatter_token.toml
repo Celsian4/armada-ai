@@ -1,0 +1,5 @@
+# Scatter (RRG Defense Tokens; feature scatter_token): the defender cancels all attack dice.
+
+[defense_token.scatter]
+when  = "attack.spend_defense_tokens"
+steps = [ { cancel_all_dice = {} } ]

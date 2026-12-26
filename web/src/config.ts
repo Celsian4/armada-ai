@@ -5,6 +5,7 @@
  * `api.options()` and is not repeated here. Everything that is drawn (colours, fonts, sizes,
  * spacing, durations) lives in theme.css.
  */
+import type { Tone } from './lib/table'
 
 /** Where the server answers, relative to the page's own address. */
 export const API_PATH = '/api'
@@ -50,13 +51,21 @@ export const SEND_PENDING_MS = 5000
  * The edge colour (a `Panel` tone) that goes with each side's name, as the cards spell the sides.
  * A side this page does not know gets the plain tone; the side's name is always written out.
  */
-export const SIDE_TONES: Readonly<Record<string, 'empire' | 'rebels'>> = {
+export const SIDE_TONES: Readonly<Record<string, Exclude<Tone, 'plain'>>> = {
   'Galactic Empire': 'empire',
   'Rebel Alliance': 'rebels',
+  'Galactic Republic': 'republic',
+  'Separatist Alliance': 'separatists',
 }
 
 /** The theme colour of each tone a side can have; `plain` (a side this page does not know) is the interface's own. */
-const TONE_COLOURS = { empire: '--color-empire', rebels: '--color-rebels', plain: '--color-accent' } as const
+const TONE_COLOURS = {
+  empire: '--color-empire',
+  rebels: '--color-rebels',
+  republic: '--color-republic',
+  separatists: '--color-separatists',
+  plain: '--color-accent',
+} as const
 
 /** A side's colour as a CSS value, for drawing in it (a ship's hull, the chosen side's button). */
 export function sideColour(faction: string): string {
@@ -205,6 +214,8 @@ export const SPEED_GAUGE = {
 export const CHART_COLOURS = {
   empire: '--color-empire',
   rebels: '--color-rebels',
+  republic: '--color-republic',
+  separatists: '--color-separatists',
   plain: '--color-chart-other',
   other: '--color-chart-other',
   last: '--color-text-muted',

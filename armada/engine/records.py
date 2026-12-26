@@ -7,17 +7,24 @@ the single-option decisions the engine answers itself. Replay feeds them back to
 JSON encoding (``to_json`` / ``from_json``): payloads are ints, strs, bools, None, floats and nested tuples.
 JSON has only lists, so every tuple is written as a list and every list is read back as a tuple (payloads are
 hashable, so a list never occurs in one); the round trip is exact.
+
+Ship cards, hull geometry and measurements are not part of the ruleset hash, so a record also keeps a hash of
+them (``ship_data_hash``): every replay refuses a record made with other data, or before records kept the hash.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Hashable, Iterator, Sequence
-from dataclasses import dataclass
+import tomllib
+from collections.abc import Hashable, Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from armada import __version__
+from armada.data import config
+from armada.data.cards import load_ship_card
 from armada.engine.game import Game
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
@@ -46,6 +53,8 @@ class GameRecord:
     # The feature switches the ruleset was loaded with, by name; None in records made before switches existed,
     # which replay with every feature off.
     features: tuple[tuple[str, bool], ...] | None = None
+    # ``ship_data_hash`` of the game's ships; None in records made before it was kept, which cannot be replayed.
+    data_hash: str | None = None
 
     def to_json(self) -> str:
         res = self.result
@@ -58,6 +67,7 @@ class GameRecord:
                 "tournament_points": None if res.tournament_points is None else list(res.tournament_points)},
             "seats": None if self.seats is None else list(self.seats),
             "features": None if self.features is None else dict(self.features),
+            "data_hash": self.data_hash,
         })
 
     @classmethod
@@ -72,7 +82,7 @@ class GameRecord:
         return cls(d["ruleset_id"], d["ruleset_hash"], d["scenario"], d["seed"], d["engine_version"],
                    _decode(d["answers"]), result, d.get("ruleset_ref"),
                    None if seats is None else tuple(seats),
-                   None if features is None else tuple(sorted(features.items())))
+                   None if features is None else tuple(sorted(features.items())), d.get("data_hash"))
 
 
 def _encode(v: Any) -> Any:
@@ -83,12 +93,44 @@ def _decode(v: Any) -> Any:
     return tuple(_decode(x) for x in v) if isinstance(v, list) else v
 
 
+# Left out of the ship data hash: the fields of a card and of its geometry that only the display reads. Every other
+# field, also one added later, is hashed. (``slots``: the engine has no upgrades.)
+UNHASHED_CARD_FIELDS = frozenset({"name", "slots"})
+UNHASHED_GEOMETRY_FIELDS = frozenset({"hull", "art"})
+
+
+def _hashed(data: Any, unhashed: frozenset[str]) -> dict[str, Any]:
+    return {name: value for name, value in asdict(data).items() if name not in unhashed}
+
+
+def ship_data_hash(card_ids: Iterable[str]) -> str:
+    """A sha256 (hex) of the card and geometry of each distinct card in ``card_ids``, and of the measurements:
+    the ship data outside the ruleset that decides how a game goes. Neither the order nor the number of times a
+    card is named changes it, and only the files' content does, not their layout or comments. Display-only fields
+    (``UNHASHED_CARD_FIELDS``, ``UNHASHED_GEOMETRY_FIELDS``) do not change it either."""
+    with (config.DATA_DIR / "measurements.toml").open("rb") as f:
+        measurements = tomllib.load(f)
+    ships = [[_hashed(load_ship_card(i), UNHASHED_CARD_FIELDS),
+              _hashed(config.load_ship_geometry(i), UNHASHED_GEOMETRY_FIELDS)] for i in sorted(set(card_ids))]
+    text = json.dumps({"ships": ships, "measurements": measurements}, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed: int,
                 seats: Sequence[str] | None = None) -> GameRecord:
     """The record of ``game`` so far; its result is None while the game is not over."""
     return GameRecord(compiled.raw.id, compiled.raw.content_hash, scenario_name, seed, __version__,
                       tuple(game.state.history), game.result() if game.is_over() else None,
-                      compiled.raw.ref or None, None if seats is None else tuple(seats), compiled.raw.features)
+                      compiled.raw.ref or None, None if seats is None else tuple(seats), compiled.raw.features,
+                      ship_data_hash(ship.card_id for ship in game.state.ships))
+
+
+def check_record_data(record: GameRecord, card_ids: Iterable[str]) -> None:
+    """ValueError when the ship data of ``card_ids`` (the cards of the record's scenario) is not what ``record``
+    was made with, or the record does not say: its answers may no longer lead to the same game."""
+    now = ship_data_hash(card_ids)
+    if record.data_hash != now:
+        raise ValueError(f"the ship data has changed since the record was made (hash {now} != {record.data_hash})")
 
 
 def record_switches(record: GameRecord, ref: str | Path) -> dict[str, bool]:
@@ -149,6 +191,7 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
         if record.scenario == INLINE_SCENARIO:
             raise ValueError("the record is of an inline scenario: pass it to replay")
         scenario = load_scenario(record.scenario)
+    check_record_data(record, scenario.card_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     for _ in apply_answers(game, record.answers, partial=partial):
         pass

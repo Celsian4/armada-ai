@@ -9,7 +9,7 @@ import SpeedDial from '../components/SpeedDial.svelte'
 import YawControl from '../components/YawControl.svelte'
 import { option } from '../testing/decisions'
 import { controlFor, decisionShip, hasOwnControl, optionAt, optionTarget } from './decisions'
-import { gameAttack, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
+import { gameAttack, gameAttackDamage, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
 import type { Point, PendingDecision, Polygon } from './types'
 
 describe('controlFor', () => {
@@ -42,7 +42,7 @@ describe('what a decision points at on the table', () => {
     type: 'decision', player: 0, kind, prompt: kind, context, options: [], hidden: false, is_course: false, ship,
   })
   const NO_ATTACK = { attack: null }
-  const ATTACK = gameAttack.view.scene // ship 0 attacks ship 3's rear
+  const ATTACK = gameAttack.view.scene // ship 4 attacks ship 1's front
 
   it('an option that is a ship points at that ship, whatever its label says', () => {
     const target = asked('attack_target', [['attacker', 0], ['attacking_zone', 'left']])
@@ -61,15 +61,17 @@ describe('what a decision points at on the table', () => {
 
   it('a defense token is the defender\'s, in the zone attacked; everything else points at nothing', () => {
     const accuracy = pendingOf(gameAttack.view)
-    expect(optionTarget(accuracy, accuracy.options![0], ATTACK)).toEqual({ ship: 3, zone: 'rear' })
+    expect(optionTarget(accuracy, accuracy.options![0], ATTACK)).toEqual({ ship: 1, zone: 'front' })
     expect(optionTarget(accuracy, accuracy.options!.at(-1)!, ATTACK)).toBeNull() // "done"
+    // An attack from one zone on another (ship 2's left on ship 1's front): it is the defender's.
+    expect(optionTarget(accuracy, accuracy.options![0], gameAttackDamage.view.scene)).toEqual({ ship: 1, zone: 'front' })
     const dial = pendingOf(gameDecision.view)
     expect(optionTarget(dial, dial.options![0], NO_ATTACK)).toBeNull()
   })
 
   it('an attack is decided looking at the defender, whoever decides', () => {
-    expect(decisionShip(pendingOf(gameAttack.view))).toEqual({ ship: 3, role: 'defender' }) // the attacker spends accuracy
-    expect(decisionShip(pendingOf(gameDefenseToken.view))).toEqual({ ship: 3, role: 'defender' }) // the defender spends tokens
+    expect(decisionShip(pendingOf(gameAttack.view))).toEqual({ ship: 1, role: 'defender' }) // the attacker spends accuracy
+    expect(decisionShip(pendingOf(gameDefenseToken.view))).toEqual({ ship: 1, role: 'defender' }) // the defender spends tokens
     expect(decisionShip(asked('defending_zone', [['attacker', 0], ['defender', 4]]))).toEqual({ ship: 4, role: 'defender' })
   })
 

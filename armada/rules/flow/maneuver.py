@@ -18,7 +18,8 @@ A ship's maneuver, in order:
    each other: only the final position matters. The dial's speed does not change.
 4. If it overlapped ships: it and the closest of them (``component_distance`` from its final pose, among every ship
    it overlapped on the way down; ties are the owner's choice, ``overlap_closest``) are each dealt the ruleset's
-   ``overlap_damage_cards`` face-down cards, through the damage module, the moving ship first. Then
+   ``overlap_damage_cards`` face-down cards, through the damage module, the moving ship first; with
+   ``overlap_spares_non_flotillas``, when either of the two is a flotilla only the flotillas are dealt them. Then
    ``ship.overlaps_ship`` opens.
 5. ``maneuver.executed`` opens.
 6. Each obstacle the final base overlaps resolves at ``ship.overlaps_obstacle`` (``obstacle`` bound to its index in
@@ -176,7 +177,8 @@ class Move(Step):
 
 @dataclass(frozen=True)
 class ShipOverlap(Step):
-    """Deal the overlap cards to the moving ship and the closest ship it overlapped (ties: the owner's choice)."""
+    """Deal the overlap cards to the moving ship and the closest ship it overlapped (ties: the owner's choice);
+    a flotilla among the two may take them alone (``overlap_spares_non_flotillas``)."""
 
     ship: int
     overlapped: tuple[int, ...]  # uids, sorted
@@ -208,8 +210,10 @@ class ShipOverlap(Step):
 
     def _deal(self, g: GameState, ctx: EngineContext, other: int) -> None:
         n = ctx.ruleset.rules.overlap_damage_cards
-        g.stack.extend(reversed([enter(ctx, "damage", ship=self.ship, amount=n),
-                                 enter(ctx, "damage", ship=other, amount=n),
+        dealt = (self.ship, other)
+        if ctx.ruleset.rules.overlap_spares_non_flotillas:
+            dealt = tuple(u for u in dealt if ctx.cards[_ship(g, u).card_id].flotilla) or dealt
+        g.stack.extend(reversed([*(enter(ctx, "damage", ship=u, amount=n) for u in dealt),
                                  OpenOverlapsShip(self.ship, other)]))
 
 

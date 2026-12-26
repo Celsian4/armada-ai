@@ -1,7 +1,8 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``has_token``, ``saved``) or a combinator (``all``, ``any``, ``not``). A value is a
+``attacker_size``, ``has_token``, ``saved``, ``attack_kind``, ``can_salvo``)
+or a combinator (``all``, ``any``, ``not``). A value is a
 number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
 are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
 the only entry points the compiler and blocks need.
@@ -139,6 +140,24 @@ def _saved(g, ctx, bindings, arg) -> bool:
     """Whether the name ``arg["name"]`` (bound by an earlier ``save_as``) holds ``arg["is"]``."""
     _check_saved(arg, "if")
     return bindings[arg["name"]] == arg["is"]
+
+
+@condition("attack_kind", {"attack_kind": ParamType.STR}, needs=frozenset({"pool"}))
+def _attack_kind(g, ctx, bindings, arg) -> bool:
+    """Whether the current attack is of the kind ``arg`` (the ruleset's ``attack_kinds``)."""
+    from armada.rules.attack import attack_state  # it imports this module
+
+    return attack_state(g).kind == arg
+
+
+@condition("can_salvo", {"can_salvo": ParamType.STR}, needs=frozenset({"pool"}))
+def _can_salvo(g, ctx, bindings, arg) -> bool:
+    """Whether the defender could answer the current attack with a salvo from hull zone ``arg``'s battery."""
+    from armada.rules.attack import attack_state  # both import this module
+    from armada.rules.flow.attack import salvo_dice
+
+    a = attack_state(g)
+    return bool(salvo_dice(g, ctx, _ship(g, a.defender), arg, a.range, a.obstructed))
 
 
 @condition("all", {"all": ParamType.CONDITION})

@@ -33,6 +33,7 @@ class HabitConfig:
     token_order: tuple[str, ...]
     accuracy_order: tuple[str, ...]
     eager_tokens: tuple[str, ...]  # defense tokens spent whenever any damage is coming, whatever the threshold
+    contain_only_against_critical: bool  # keep contain unless the attacker could resolve a critical effect
     repair_order: tuple[str, ...]  # repair menu items to buy first, in order
     pass_when_nothing_useful: bool
     dial_far: str
@@ -134,7 +135,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
         _typed(raw, path, key, float)
-    for key in ("pass_when_nothing_useful", "use_yaw"):
+    for key in ("pass_when_nothing_useful", "use_yaw", "contain_only_against_critical"):
         _typed(raw, path, key, bool)
     for key in ("dial_far", "dial_near", "dial_repair"):
         _typed(raw, path, key, str)
@@ -158,6 +159,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         token_order=_strings(raw, path, "token_order"),
         accuracy_order=_strings(raw, path, "accuracy_order"),
         eager_tokens=_strings(raw, path, "eager_tokens"),
+        contain_only_against_critical=raw["contain_only_against_critical"],
         repair_order=_strings(raw, path, "repair_order"),
         pass_when_nothing_useful=raw["pass_when_nothing_useful"],
         dial_far=raw["dial_far"],

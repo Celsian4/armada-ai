@@ -24,6 +24,8 @@
   --color-accent-bright: #9bd8ec; /* an accent control under the pointer */
   --color-empire: #e2675e; /* always with the side's name or mark, never colour alone */
   --color-rebels: #f0b14a;
+  --color-republic: #b79bf0;
+  --color-separatists: #6dcc8f;
   --color-maneuver: #f4e19a; /* the maneuver tool and its previews */
   --color-alert: #f5a49d; /* refusals and lost connections (not a side's colour) */
 
@@ -89,6 +91,8 @@
   --zone-width: 5.5rem; /* a hull zone's shields and dice, beside the base */
   --stat-width: 7rem; /* one value of a ship (hull, command...) with its name */
   --cell-min: 2.5rem; /* a cell of the navigation chart */
+
+  --catalog-height: min(36rem, 70vh); /* the list of cards a player can add: a longer one scrolls */
 
   /* ---- ship drawings: screen length of one millimetre of a base, the same for every ship ---- */
   --ship-mm-row: 0.85px; /* in a list row */
@@ -168,9 +172,9 @@
   --tab-min: 9rem; /* the narrowest a ship's tab gets */
 
   /* ---- after the battle: charts and figures ---- */
-  /* A player's marks in a chart wear their side's colour (--color-empire, --color-rebels). This one is for a side
-     the page has no colour for, and for the second player when both fly the same side; with either side's
-     colour it passes the chart palette checks on --color-panel (see the Task 18 report). */
+  /* A player's marks in a chart wear their side's colour (--color-empire and the other sides'). This one is for a side
+     the page has no colour for, and for the second player when both fly the same side; with the Empire's
+     or the Rebels' colour it passes the chart palette checks on --color-panel (see the Task 18 report). */
   --color-chart-other: #4aa8d8;
   --chart-line-width: 2px;
   --chart-dash: 7 5; /* the second player's line when both fly the same side */

@@ -7,7 +7,18 @@ const fixture: ServerMessageOf<'lobby'> = {
   "lobby": {
     "passcode": "UKHVNW",
     "stage": "fleets",
-    "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core", "features": {"damage_effects": true}},
+    "settings": {
+      "ruleset": "amg-1.6.0",
+      "points_limit": 180,
+      "play_area": "core",
+      "features": {
+        "contain_token": true,
+        "damage_effects": true,
+        "flotillas": true,
+        "salvo_token": true,
+        "scatter_token": true
+      }
+    },
     "seats": [
       {
         "taken": true,
@@ -31,13 +42,13 @@ const fixture: ServerMessageOf<'lobby'> = {
         "bot": "random",
         "faction": "Rebel Alliance",
         "ready": true,
-        "ships": 3,
-        "points": 171
+        "ships": 2,
+        "points": 174
       }
     ],
     "is_host": true,
     "problems": [
-      "'' is not a side in this game; choose one of: Galactic Empire, Rebel Alliance.",
+      "'' is not a side in this game; choose one of: Galactic Empire, Rebel Alliance, Galactic Republic, Separatist Alliance.",
       "A fleet needs at least one ship."
     ]
   }

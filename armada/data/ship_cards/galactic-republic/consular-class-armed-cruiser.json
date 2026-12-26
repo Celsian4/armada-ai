@@ -1,0 +1,39 @@
+[
+  {
+    "name": "Consular-class Armed Cruiser",
+    "size": "small",
+    "faction": "Galactic Republic",
+    "hull": 4,
+    "__comment": "dice array is [red, blue, black] counts",
+    "squadron-attack": [0, 2, 0],
+    "command": 1,
+    "squadron": 1,
+    "engineering": 2,
+    "attack": {
+      "front": [0, 2, 1],
+      "right": [0, 1, 1],
+      "left": [0, 1, 1],
+      "rear": [0, 1, 0]
+    },
+    "shield": {
+      "front": 2,
+      "right": 2,
+      "left": 2,
+      "rear": 1
+    },
+    "defense-tokens": ["Evade", "Redirect", "Contain"],
+    "speed-chart": {
+      "1": ["||"],
+      "2": ["||", "|"],
+      "3": ["|", "|", "|"],
+      "4": ["|", "-", "|", "|"]
+    },
+    "slots": [
+      "Officer",
+      "Support Team",
+      "Defensive Retrofit",
+      "Ordnance"
+    ],
+    "points": 37
+  }
+]

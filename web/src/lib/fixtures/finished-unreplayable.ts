@@ -8,7 +8,18 @@ const fixture: ServerMessage[] = [
     "lobby": {
       "passcode": "WCU9DK",
       "stage": "finished",
-      "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core", "features": {"damage_effects": true}},
+      "settings": {
+        "ruleset": "amg-1.6.0",
+        "points_limit": 180,
+        "play_area": "core",
+        "features": {
+          "contain_token": true,
+          "damage_effects": true,
+          "flotillas": true,
+          "salvo_token": true,
+          "scatter_token": true
+        }
+      },
       "seats": [
         {
           "taken": true,
@@ -45,25 +56,26 @@ const fixture: ServerMessage[] = [
     "type": "summary",
     "summary": {
       "finished": true,
-      "scores": [114, 0],
+      "scores": [171, 0],
       "winner": 0,
-      "margin": 114,
-      "rounds": 6,
-      "points_by_round": [[0, 57, 57, 114, 114, 114], [0, 0, 0, 0, 0, 0]],
+      "margin": 171,
+      "rounds": 4,
+      "points_by_round": [[0, 57, 57, 171], [0, 0, 0, 0]],
       "damage_by_unit": [
         {"player": 0, "uid": 0, "name": "Victory II-class Star Destroyer", "damage": 3},
         {"player": 0, "uid": 1, "name": "Victory II-class Star Destroyer (2)", "damage": 1},
-        {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "damage": 0},
+        {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "damage": 1},
         {"player": 1, "uid": 3, "name": "Nebulon-B Escort Frigate (2)", "damage": 0},
-        {"player": 1, "uid": 4, "name": "Nebulon-B Escort Frigate (3)", "damage": 3}
+        {"player": 1, "uid": 4, "name": "Nebulon-B Escort Frigate (3)", "damage": 0}
       ],
-      "other_damage": [6, 0],
+      "other_damage": [5, 2],
       "ships_lost": [
         {"player": 1, "uid": 3, "name": "Nebulon-B Escort Frigate (2)", "round": 2},
+        {"player": 1, "uid": 4, "name": "Nebulon-B Escort Frigate (3)", "round": 4},
         {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "round": 4}
       ],
-      "damage_stopped": [0, 3],
-      "dice": [{"player": 0, "actual": 6, "expected": 6.75}, {"player": 1, "actual": 2, "expected": 8.25}]
+      "damage_stopped": [0, 4],
+      "dice": [{"player": 0, "actual": 8, "expected": 11.25}, {"player": 1, "actual": 1, "expected": 1.5}]
     }
   }
 ]
