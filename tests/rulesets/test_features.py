@@ -1,3 +1,6 @@
+import hashlib
+import itertools
+
 import pytest
 
 from armada.rules.compiler import load_ruleset
@@ -45,6 +48,125 @@ def test_builtin_hash_unchanged_with_all_features_off():
     expected = "f6baaa9341cc742835de149efa03766db536fd7e451850da664b2fc851422a0e"
     off = {f.name: False for f in list_features("amg-1.6.0")}
     assert load_raw_ruleset("amg-1.6.0", features=off).content_hash == expected
+
+
+# Content hashes of every built-in under every combination of the five switches below, recorded from the loader before
+# it gained ``rules_with``: the digest of all 32 (in ``itertools.product`` order, off before on) and both ends.
+SWITCHES = ("contain_token", "damage_effects", "flotillas", "salvo_token", "scatter_token")
+RECORDED_HASHES = {
+    "amg-1.6.0": (
+        "22e9e7951a035bc50c92fa8d02df8d5414ae4461d5c13e18ab27f340f874b64f",
+        "f6baaa9341cc742835de149efa03766db536fd7e451850da664b2fc851422a0e",
+        "45643473bbe0d10d4824b011b95f30e740e36297b2333639fcbbd16de5814964",
+    ),
+    "tournament-2025": (
+        "f732100d069abfb40112851fccd48938be5d50e962d86a1b6f455f3e51bb821b",
+        "273baf5cce73c565d57aa0b32186db4cff440cafe36ea996685b4e53948ec9df",
+        "a314d2f972e631af7939e867c4d33ee9ab09efe7044afa84b1f7b32e702b1330",
+    ),
+}
+
+
+@pytest.mark.parametrize("ruleset", sorted(RECORDED_HASHES))
+def test_builtin_hashes_unchanged_under_every_switch_combination(ruleset):
+    declared = {f.name for f in list_features(ruleset)}
+    # A ruleset that has the later ``squadrons`` feature is asked for with it off: these hashes predate it.
+    fixed = {"squadrons": False} if "squadrons" in declared else {}
+    assert declared - set(fixed) == set(SWITCHES)
+    hashes = [
+        load_raw_ruleset(ruleset, features={**dict(zip(SWITCHES, values)), **fixed}).content_hash
+        for values in itertools.product((False, True), repeat=len(SWITCHES))
+    ]
+    digest = hashlib.sha256("".join(hashes).encode()).hexdigest()
+    assert (digest, hashes[0], hashes[-1]) == RECORDED_HASHES[ruleset]
+
+
+WITH = (
+    '[features.extra]\ndefault = true\nrules = ["extra.toml"]\n'
+    'rules_with = { late = ["with_late.toml"], early = ["with_early.toml", "with_early_2.toml"] }\n'
+    '[features.early]\ndefault = true\n[features.late]\ndefault = true\n'
+)
+# Each file overwrites ``defense_token.shared.kind``, so the value shows which file was merged last.
+WITH_FILES = {
+    "extra.toml": "[defense_token.shared]\nkind = 1\n",
+    "with_late.toml": "[defense_token.shared]\nkind = 2\nlate = 1\n",
+    "with_early.toml": "[defense_token.shared]\nkind = 3\n[defense_token.early_a]\nkind = 1\n",
+    "with_early_2.toml": "[defense_token.shared]\nkind = 4\n[defense_token.early_b]\nkind = 1\n",
+}
+
+
+def with_base(root, manifest=WITH):
+    return make(root, "w", BASE + manifest, **FILES | WITH_FILES)
+
+
+def test_rules_with_loads_when_both_features_are_on(tmp_path):
+    folder = with_base(tmp_path)
+    raw = load_raw_ruleset("w", search=[tmp_path])
+    assert {"shared", "early_a", "early_b"} <= set(raw.rules["defense_token"])
+    assert raw.sources["defense_token.early_a"] == str((folder / "with_early.toml").resolve())
+
+
+def test_rules_with_merges_after_own_rules_in_table_order(tmp_path):
+    with_base(tmp_path)
+    raw = load_raw_ruleset("w", search=[tmp_path])
+    assert raw.rules["defense_token"]["shared"] == {"kind": 4, "late": 1}  # own, late, early, early_2
+    assert raw.sources["defense_token.shared"].endswith("with_early_2.toml")
+
+
+@pytest.mark.parametrize(("off", "present"), [
+    ({"extra": False}, set()),
+    ({"early": False}, {"shared"}),
+    ({"early": False, "late": False}, {"shared"}),
+    ({"late": False}, {"shared", "early_a", "early_b"}),
+])
+def test_rules_with_skipped_unless_both_on(tmp_path, off, present):
+    with_base(tmp_path)
+    raw = load_raw_ruleset("w", search=[tmp_path], features=off)
+    assert set(raw.rules["defense_token"]) == {"plain"} | present
+
+
+def test_rules_with_of_owner_listed_after_named_feature(tmp_path):
+    with_base(tmp_path, '[features.early]\ndefault = true\n'
+                        '[features.extra]\ndefault = true\nrules_with = { early = ["with_early.toml"] }\n')
+    assert "early_a" in load_raw_ruleset("w", search=[tmp_path]).rules["defense_token"]
+
+
+def test_overlay_rules_with_replaces_and_is_relative_to_overlay(tmp_path):
+    with_base(tmp_path)
+    ov = make(tmp_path, "ov", 'extends = "w"\n[features.extra]\nrules_with = { early = ["mine.toml"] }\n',
+              **{"mine.toml": "[defense_token.mine]\nkind = 5\n"})
+    raw = load_raw_ruleset("ov", search=[tmp_path])
+    assert set(raw.rules["defense_token"]) == {"plain", "shared", "mine"}
+    assert raw.sources["defense_token.mine"] == str((ov / "mine.toml").resolve())
+
+
+@pytest.mark.parametrize("off", [{"extra": False}, {"early": False}])
+def test_overlay_remove_of_entry_in_unloaded_rules_with_is_skipped(tmp_path, off):
+    with_base(tmp_path)
+    make(tmp_path, "ov", 'extends = "w"\nremove = ["defense_token.early_a"]\n')
+    assert "early_a" not in load_raw_ruleset("ov", search=[tmp_path], features=off).rules["defense_token"]
+    assert "early_a" not in load_raw_ruleset("ov", search=[tmp_path]).rules["defense_token"]  # removed when loaded
+
+
+ALL_SWITCHES = [{}, {"extra": False}, {"early": False}, {"extra": False, "early": False}]
+
+
+@pytest.mark.parametrize("off", ALL_SWITCHES)
+@pytest.mark.parametrize(("value", "offender"), [
+    ('{ nope = ["with_early.toml"] }', "nope"),
+    ('{ extra = ["with_early.toml"] }', "extra"),
+    ('{ early = ["gone.toml"] }', "gone.toml"),
+    ('{ early = ["../outside.toml"] }', "outside.toml"),
+    ('{ early = "with_early.toml" }', "with_early.toml"),
+    ('{ early = [1] }', "[1]"),
+    ('["with_early.toml"]', "with_early.toml"),
+])
+def test_bad_rules_with_raises_whatever_the_switches(tmp_path, off, value, offender):
+    with_base(tmp_path, f'[features.early]\ndefault = true\n[features.extra]\ndefault = true\nrules_with = {value}\n')
+    with pytest.raises(RulesetError) as e:
+        load_raw_ruleset("w", search=[tmp_path], features=off)
+    assert (e.value.entry, e.value.field) == ("extra", "rules_with"), str(e.value)
+    assert offender in str(e.value)
 
 
 def test_unknown_feature_name_raises(tmp_path):

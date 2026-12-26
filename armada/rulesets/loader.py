@@ -4,6 +4,9 @@ A ruleset folder holds ``ruleset.toml`` (the manifest) and the TOML files it lis
 Built-in rulesets live in ``builtin/<id>/``. An overlay names its base with
 ``extends`` and changes only what it lists; tables merge recursively, scalars and
 arrays replace.
+
+The manifest's ``features`` are parts that can be switched on and off. A feature's ``rules_with`` table lists rules
+files that load only when another feature is on as well.
 """
 
 from __future__ import annotations
@@ -20,7 +23,9 @@ from pathlib import Path
 BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
 MANIFEST_NAME = "ruleset.toml"
 MANIFEST_KEYS = frozenset({"id", "title", "extends", "data", "rules", "flow", "remove", "flow_replace", "flow_add", "features"})
-FEATURE_KEYS = frozenset({"title", "description", "default", "rules", "data", "flow_replace", "flow_add", "requires"})
+FEATURE_KEYS = frozenset(
+    {"title", "description", "default", "rules", "data", "flow_replace", "flow_add", "requires", "rules_with"}
+)
 
 
 class RulesetError(Exception):
@@ -121,6 +126,8 @@ _FEATURE_TYPES = {
     "requires": (_is_str_list, "a list of feature names"),
     "flow_add": (_is_str_list, "a list of flow module names"),
     "flow_replace": _MANIFEST_TYPES["flow_replace"],
+    "rules_with": (lambda v: isinstance(v, dict) and all(_is_str_list(x) for x in v.values()),
+                   'a table of lists of file names, feature = ["file.toml"]'),
 }
 
 
@@ -228,14 +235,14 @@ def _read_chain(ref: str | Path, search: Sequence[Path]) -> tuple[Path, list[Pat
     return leaf, folders, seen, manifests
 
 
-_LAYERED_KEYS = ("data", "rules", "flow_replace", "flow_add")
+_LAYERED_KEYS = ("data", "rules", "flow_replace", "flow_add", "rules_with")
 
 
 def _merged_features(folders: list[Path], manifests: dict[Path, dict]) -> dict[str, dict]:
-    """The features tables of the chain merged base first (tables by key, scalars and lists replace).
+    """The features tables of the chain merged base first (tables by key; each key's value replaces the base's).
 
-    The result also carries ``_origin``: for each of ``data``, ``rules``, ``flow_replace`` and ``flow_add``
-    that a feature names, the layer folder that named it last (its files are read relative to that folder).
+    The result also carries ``_origin``: for each of the ``_LAYERED_KEYS`` that a feature names, the layer folder
+    that named it last (its files are read relative to that folder).
     """
     out: dict[str, dict] = {}
     for folder in reversed(folders):
@@ -279,17 +286,46 @@ def _resolve_switches(merged: dict[str, dict], chosen: Mapping[str, bool] | None
     return on
 
 
+def _check_rules_with(merged: dict[str, dict]) -> None:
+    for name, table in merged.items():
+        for other in table.get("rules_with", {}):
+            if other == name or other not in merged:
+                what = "the feature itself" if other == name else "an unknown feature"
+                raise RulesetError(
+                    f"feature {name!r}: rules_with names {what}, {other!r}",
+                    file=str(table["_origin"]["rules_with"] / MANIFEST_NAME), entry=name, field="rules_with",
+                )
+
+
+def _read_rules_with(name: str, files: list[str], folder: Path) -> list[tuple[Path, dict]]:
+    """The files of one ``rules_with`` list of feature ``name``, as (path, parsed text)."""
+    try:
+        paths = _file_list({"rules_with": files}, "rules_with", folder, folder / MANIFEST_NAME)
+        return [(path, _read_toml(path)) for path in paths]
+    except RulesetError as e:
+        message = f"feature {name!r}, rules_with: {e.message}"
+        raise RulesetError(message, file=e.file, entry=name, field="rules_with") from e
+
+
 def _off_feature_entries(merged: dict[str, dict], on: dict[str, bool]) -> frozenset[str]:
-    """Ids ("kind.name") defined by the rules files of features that are off."""
-    ids: set[str] = set()
+    """Ids ("kind.name") defined by the rules files that the switches leave unloaded.
+
+    Those are the ``rules`` of features that are off, and the ``rules_with`` files whose two features are not both
+    on. Reading them here means a missing file is reported whatever the switches.
+    """
+    texts: list[dict] = []
     for name, table in merged.items():
         if not on[name] and "rules" in table:
             folder = table["_origin"]["rules"]
-            for path in _file_list(table, "rules", folder, folder / MANIFEST_NAME):
-                for kind, entries in _read_toml(path).items():
-                    if isinstance(entries, dict):
-                        ids.update(f"{kind}.{entry}" for entry in entries)
-    return frozenset(ids)
+            texts += [_read_toml(path) for path in _file_list(table, "rules", folder, folder / MANIFEST_NAME)]
+        for other, files in table.get("rules_with", {}).items():
+            if not (on[name] and on[other]):
+                texts += [text for _, text in _read_rules_with(name, files, table["_origin"]["rules_with"])]
+    return frozenset(
+        f"{kind}.{entry}"
+        for text in texts for kind, entries in text.items() if isinstance(entries, dict)
+        for entry in entries
+    )
 
 
 def load_raw_ruleset(
@@ -302,6 +338,7 @@ def load_raw_ruleset(
     """
     leaf, folders, seen, manifests = _read_chain(ref, search)
     merged_features = _merged_features(folders, manifests)
+    _check_rules_with(merged_features)
     on = _resolve_switches(merged_features, features, leaf)
     off_entries = _off_feature_entries(merged_features, on)
 
@@ -335,6 +372,11 @@ def load_raw_ruleset(
                 text = _read_toml(path)
                 rules = merge(rules, text)
                 _record_sources(sources, text, path)
+            for other, files in mine.get("rules_with", {}).items():
+                if on[other]:
+                    for path, text in _read_rules_with(fname, files, folder):
+                        rules = merge(rules, text)
+                        _record_sources(sources, text, path)
             flow = _apply_flow(flow, {k: mine[k] for k in ("flow_replace", "flow_add") if k in mine}, manifest_path)
         py = folder / "python"
         if py.is_dir():

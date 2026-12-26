@@ -75,6 +75,7 @@ description = "Face-up damage cards apply their printed effects. Off: they only 
 default = true
 rules = ["damage_cards.toml"]
 # also allowed: data = [...], flow_replace = {...}, flow_add = [...], requires = ["other_feature"]
+# and: rules_with = { other_feature = [...] }, rules files loaded only when that feature is on too
 ```
 
 Squadrons later will be a feature like `flow_replace = { "squadron_phase.none" = "squadron_phase.standard" }` plus
