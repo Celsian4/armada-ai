@@ -1,0 +1,23 @@
+# Medium bot profile: the move planner of hard.toml, held back by plan_share alone. In the activations it does not plan,
+# the habits move the ship. The other settings are hard's and are explained there; a test requires them to match.
+
+kind = "planner"
+habits = "habits"
+
+[planner]
+plan_share = 0.5                  # a placeholder until it is measured between beginner and hard
+samples = 1
+course_cap = 400
+time_cap_s = 4.0
+evaluator = "material"
+
+[planner.weights]
+damage = 1.0
+shields = 0.25
+threat = 2.0
+
+[planner.drive]
+when = "not_ahead"
+fight = 0.5
+close = 0.02
+distance_cap_mm = 2000.0

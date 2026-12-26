@@ -55,5 +55,6 @@ default_points = 400                # need not be a preset: the "custom" field t
 default_play_area = "standard"
 default_bot = "beginner"
 default_bot_style = "neutral"       # a play style of default_bot by its own name; "" for a bot without styles
-bot_labels = { random = "Random", habit = "Habit", beginner = "Beginner" }  # one for every bot in seats.toml
+# one for every bot in seats.toml
+bot_labels = { random = "Random", habit = "Habit", beginner = "Beginner", medium = "Medium", hard = "Hard" }
 play_area_labels = { core = "Core set", standard = "Standard" }              # one for every play_area_presets name

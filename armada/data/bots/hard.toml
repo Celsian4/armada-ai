@@ -1,0 +1,26 @@
+# Hard bot profile: the move planner (armada/bots/planner.py). For the ship it activates it tries every maneuver, plays
+# the rest of the activation out with the habits, and keeps the maneuver that leaves the best position.
+# First values, 2026-12-26: from the lab's prototype, which ran without the final table safety check; not yet tuned.
+
+kind = "planner"
+habits = "habits"                 # habits file, resolved like a profile name; they answer every other decision
+
+[planner]
+plan_share = 1.0                  # share of activations whose maneuver is planned (0 to 1); the habits move the rest
+samples = 1                       # rolls of the dice averaged for each option
+course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice
+time_cap_s = 4.0                  # once a decision has taken this many seconds no further option is tried (leave it out
+                                  # for no cap). The check of the table edge inside a playout is not cut short
+evaluator = "material"
+
+[planner.weights]                 # evaluator weights; those of beginner.toml
+damage = 1.0
+shields = 0.25
+threat = 2.0
+
+[planner.drive]                   # what makes it seek a fight: without it two planners stay out of each other's range
+when = "not_ahead"                # "not_ahead": unless ahead on points; "losing": only if the game would not be its win
+                                  # if it ended now (a tie is the second player's win); "always"; "never"
+fight = 0.5                       # credit per point both sides have earned (destroyed, damaged, threatened)
+close = 0.02                      # cost per mm between each of its ships and the nearest enemy
+distance_cap_mm = 2000.0          # a ship farther away than this counts as this far

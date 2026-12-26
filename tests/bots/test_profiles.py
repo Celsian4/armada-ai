@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import replace
 
 import pytest
 
-from armada.bots.profiles import BOTS_DIR, EXPANSIONS, load_habits, load_profile
+from armada.bots.profiles import (
+    BOTS_DIR,
+    EXPANSIONS,
+    load_habits,
+    load_planner_profile,
+    load_profile,
+    read_profile_raw,
+)
+from armada.bots.styles import styled_profile
 from armada.rules.compiler import load_ruleset
 
 
@@ -174,3 +183,84 @@ def test_bad_table_safety_settings_rejected(tmp_path, line, new, key):
     path.write_text(bad)
     with pytest.raises(ValueError, match=key):
         load_habits(path)
+
+
+# ---- planner profiles ----
+
+def _copy_planner(tmp_path, old="", new=""):
+    """``hard.toml`` beside its habits file, with the text matching ``old`` (a pattern, per line) replaced."""
+    shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
+    good = (BOTS_DIR / "hard.toml").read_text()
+    text = re.sub(old, new, good, count=1, flags=re.M) if old else good
+    assert not old or text != good
+    path = tmp_path / "planner.toml"
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize("name", ["hard", "medium"])
+def test_planner_profiles_load(name):
+    profile, beginner = load_planner_profile(name), load_profile("beginner")
+    assert profile.habits == load_habits()
+    assert profile.planner.evaluator == beginner.search.evaluator
+    assert profile.planner.weights == beginner.search.weights
+    assert profile.planner.drive_when == "not_ahead"
+
+
+def test_medium_is_hard_with_a_smaller_plan_share():
+    hard, medium = load_planner_profile("hard").planner, load_planner_profile("medium").planner
+    assert hard.plan_share == 1.0 and 0 < medium.plan_share < 1
+    assert replace(medium, plan_share=hard.plan_share) == hard
+
+
+@pytest.mark.parametrize("load", [load_profile, read_profile_raw, lambda path: styled_profile(path, "aggressive")])
+def test_search_loaders_refuse_a_planner_profile(tmp_path, load):
+    path = _copy_planner(tmp_path)
+    with pytest.raises(ValueError, match=rf"{re.escape(str(path))}.*'planner'"):
+        load(path)
+
+
+def test_planner_loader_refuses_a_search_profile(tmp_path):
+    path = _copy_profile(tmp_path, lambda t: t)
+    with pytest.raises(ValueError, match=rf"{re.escape(str(path))}.*'search'"):
+        load_planner_profile(path)
+
+
+@pytest.mark.parametrize("load", [load_profile, load_planner_profile])
+def test_unknown_profile_kind_rejected(tmp_path, load):
+    path = _copy_planner(tmp_path, r"^kind = .*$", 'kind = "oracle"')
+    with pytest.raises(ValueError, match="kind.*oracle"):
+        load(path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "key"),
+    [
+        (r"^\[planner\]$", "[planner]\nplan_shaer = 1.0", "planner.*plan_shaer"),
+        (r"^\[planner\.drive\]", "[planner.drive]\nfihgt = 1.0", "planner.drive.*fihgt"),
+        (r"^kind = ", "knid = 3\nkind = ", "knid"),
+        (r"^samples = .*$", "", "planner.*samples"),
+        (r"^close = .*$", "", "planner.drive.*close"),
+        (r"^when = \S+", 'when = "sometimes"', "planner.drive.when.*sometimes"),
+        (r"^plan_share = \S+", "plan_share = -0.1", "planner.plan_share"),
+        (r"^plan_share = \S+", "plan_share = 1.1", "planner.plan_share"),
+        (r"^samples = \S+", "samples = 0", "planner.samples"),
+        (r"^samples = \S+", "samples = 1.5", "planner.*samples"),
+        (r"^course_cap = \S+", "course_cap = 0", "planner.course_cap"),
+        (r"^time_cap_s = \S+", "time_cap_s = -1.0", "planner.time_cap_s"),
+        (r"^fight = \S+", "fight = -1.0", "planner.drive.fight"),
+        (r"^close = \S+", "close = -1.0", "planner.drive.close"),
+        (r"^distance_cap_mm = \S+", "distance_cap_mm = 0.0", "planner.drive.distance_cap_mm"),
+        (r"^damage = \S+", 'damage = "much"', "planner.weights.*damage"),
+    ],
+)
+def test_bad_planner_settings_rejected(tmp_path, old, new, key):
+    path = _copy_planner(tmp_path, old, new)
+    with pytest.raises(ValueError, match=key) as error:
+        load_planner_profile(path)
+    assert str(path) in str(error.value)
+
+
+def test_planner_time_cap_may_be_zero_or_left_out(tmp_path):
+    assert load_planner_profile(_copy_planner(tmp_path, r"^time_cap_s = \S+", "time_cap_s = 0")).planner.time_cap_s == 0
+    assert load_planner_profile(_copy_planner(tmp_path, r"^time_cap_s = .*$", "")).planner.time_cap_s is None
