@@ -3,7 +3,7 @@
 # mentioned in the comments below are the first guesses, unchanged. The iterations, temperature and habit_only
 # measurements predate the threat weight (added 2026-12-02, Task 7, by Carter's choice to make neutral engage).
 # All of them predate the table safety check (habits.toml, 2026-12-26). With it, on the mixed test set against the habit
-# bot: paired margin +77.1 (standard error 29.3), ahead in 6 of 9 match-ups; against itself on core_learn half the games
+# bot: paired margin +79.7 (standard error 28.6), ahead in 6 of 9 match-ups; against itself on core_learn half the games
 # end with nothing destroyed.
 
 habits = "habits"                 # habits file, resolved like a profile name

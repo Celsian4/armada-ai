@@ -183,8 +183,12 @@ def test_neutral_beginner_engages_itself():
     assert sum(result.damage_dealt) >= t["min_mean_damage"], result
 
 
+def test_a_total_score_step_for_every_neighbouring_pair_of_styles():
+    assert len(STRENGTH["style_ordering"]["min_total_step"]) == len(style_names()) - 1
+
+
 @pytest.mark.styles  # about 20 minutes: the pre-merge / retune check, not part of -m slow
-@pytest.mark.xfail(strict=False, reason=(
+@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
     "with ships kept on the table the styles hardly differ: measured 2026-12-26, total scores 17.95, 26.65, "
     "35.15, 29.6, 49.45 (steps 8.7, 8.5, -5.55, 19.85, wanted 4, 25, 10, 8); repaired in step 2 of the AI redesign"))
 def test_styles_ordered_by_total_score():
@@ -196,6 +200,5 @@ def test_styles_ordered_by_total_score():
         seat = t["seat"] if name == NEUTRAL else f"{t['seat']}@{name}"
         r = arena(seat, t["seat"], games=t["games"], seed=t["seed"], without=OFF)
         totals.append(r.destroyed[0] + r.lost[0])
-    assert len(t["min_total_step"]) == len(names) - 1
     for i, step in enumerate(t["min_total_step"]):
         assert totals[i + 1] - totals[i] >= step, (names[i], names[i + 1], totals)
