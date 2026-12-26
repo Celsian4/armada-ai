@@ -8,11 +8,22 @@ The search is depth first over rounds. A round's move is one of the courses the 
 table of end poses relative to the ship (built once per shape, speed and chart), and "on the table" is the engine's own
 ``inside_play_area``. Navigate changes speed and adds yaw as the ruleset's ``command.navigate`` says.
 
-What the model leaves out can only hide a way out, never invent one, except that other ships and obstacles are ignored
-in rounds to come (design 8). Left out: keeping a navigate dial as a token when another token would have to go, yaw
-already added this round (``grade_ship`` only; ``safe_options`` counts it), and what opponents or cards not yet dealt
-may do. In the ship's own activation the coming move is the engine's own (``move_end``), ships in the way included, as
-they stand at the decision (an attack in between could still destroy one).
+A grade is about what the owner can do, so it holds only while the owner's own choices keep to a way out. The choices
+filtered are those of ``GRADED``: setting a dial, keeping the revealed navigate dial or taking its token, discarding a
+command token over the cap, Crew Panic's damage or dial, resolving navigate (which halves, the speed, the joint for the
+yaw) and the course. No other choice of the owner is filtered. Two of those can matter here: keeping another command's
+dial as a token can use up the room for a navigate token (the ship may still keep one by discarding another, but the
+model does not count on it), and the order of activations and the attacks change which ships are in the way.
+
+Left out so that the model sees fewer ways out than there are: keeping a navigate dial as a token when another token
+would have to go, and yaw already added this round (``grade_ship`` only; ``safe_options`` counts it). Left out although
+it can take away a way out the model counts on:
+
+- other ships and obstacles in rounds to come (design 8);
+- in the ship's own activation, changes before it moves: the coming move is the engine's own (``move_end``), ships in
+  the way included, but as they stand at the decision, and an attack in between could still destroy one;
+- what opponents, and damage cards not yet dealt, may do to the ship's speed, dials, tokens or yaw, or to the ship.
+  Damage chosen for Crew Panic counts only when it is certain to destroy the ship.
 """
 
 from __future__ import annotations
@@ -28,13 +39,23 @@ from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_fin
 from armada.geometry.overlap import inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import PlacedShip
-from armada.rules.blocks import CHANGE_SPEED, RunBlocks, resolve_seq
+from armada.rules.blocks import (
+    BLOCK_CHOICE,
+    CHANGE_SPEED,
+    CREW_PANIC_DISCARD,
+    RunBlocks,
+    no_reveal,
+    resolve_seq,
+    value,
+)
 from armada.rules.flow.activation import (
     BOTH,
     DIAL,
     DIAL_OR_TOKEN,
+    DISCARD_COMMAND_TOKEN,
     TOKEN,
     USE_COMMAND,
+    DialOrToken,
     EndActivation,
     RevealDial,
     _token_cap,
@@ -64,6 +85,8 @@ if TYPE_CHECKING:
 
 NAVIGATE = "navigate"  # the command that changes speed and adds yaw
 NAVIGATE_ENTRY = f"command.{NAVIGATE}"
+CREW_PANIC = "crew_panic"  # the prompt of the card's own choice, unique to it among the block choices
+CREW_PANIC_ENTRY = f"damage_card.{CREW_PANIC}"
 BEFORE_MOVE = (Maneuver, DetermineCourse, ChooseCourse, Move)  # on the stack while the ship has still to move
 
 
@@ -117,8 +140,9 @@ def has_moved(game: Game, ship: ShipState) -> bool:
 
 
 def _dial_revealed(game: Game, ship: ShipState) -> bool:
-    """The ship is activating and past revealing its dial."""
-    return _on_stack(game, ship.uid, EndActivation) and not _on_stack(game, ship.uid, RevealDial)
+    """The ship is activating and reveals no more dials: it is past that step, or its dial was discarded."""
+    return _on_stack(game, ship.uid, EndActivation) and (
+        bool(game.state.bindings.get(no_reveal(ship.uid))) or not _on_stack(game, ship.uid, RevealDial))
 
 
 class _OutOfBudget(Exception):
@@ -128,11 +152,13 @@ class _OutOfBudget(Exception):
 @dataclass(frozen=True)
 class _Start:
     """What a check starts from. ``rounds`` moves are left, revealing ``dials`` in order. With ``turns``, one more
-    move comes first, set up in one of those ways, by ``mover`` in its own activation."""
+    move comes first, set up in one of those ways, by ``mover`` in its own activation. ``tokens`` are the command
+    tokens held besides navigate, which leave room to keep a navigate dial as a token or not."""
 
     pose: Pose
     speed: int
     token: bool
+    tokens: int
     dials: tuple[str, ...]
     rounds: int
     turns: tuple[Turn, ...] = ()
@@ -140,25 +166,30 @@ class _Start:
 
 
 class _Planner:
-    """Finds ways to stay on the table for one ship; positions found hopeless are remembered across its checks."""
+    """Finds ways to stay on the table for one ship, looking at no more than ``budget`` positions in all its checks;
+    positions found hopeless are remembered across them."""
 
     def __init__(self, game: Game, ship: ShipState, budget: int) -> None:
         self.g, self.ctx, self.ship, self.budget = game.state, game.ctx, ship, budget
-        self.nodes = 0  # positions looked at in the current pass
+        self.nodes = 0  # positions looked at so far
         self.shape = self.ctx.shapes[ship.card_id]
         self.eps = self.ctx.measurements.epsilon_mm
         self.top = max(self.ctx.cards[ship.card_id].speed_chart)
         entry = self.ctx.ruleset.entries.get(NAVIGATE_ENTRY)
         # (speed change, added yaw) of each half of navigate
         self.halves = {h: self._effect(getattr(entry, h) if entry else ()) for h in (DIAL, TOKEN)}
-        others = sum(t != NAVIGATE for t in ship.command_tokens)
-        self.may_bank = others < _token_cap(self.g, self.ctx, ship)
+        self.tokens = _others(ship.command_tokens)
+        self.cap = _token_cap(self.g, self.ctx, ship)
         self.dead: set[tuple] = set()
         self._graded: dict[tuple, Grade] = {}
         self._turns_of: dict[tuple, tuple[Turn, ...]] = {}
         self._courses_of: dict[tuple, tuple[Course, ...]] = {}
 
     # ---- navigate ----
+
+    def may_bank(self, tokens: int) -> bool:
+        """Whether there is room for a navigate token beside ``tokens`` others."""
+        return tokens < self.cap
 
     @staticmethod
     def _effect(blocks: Iterable) -> tuple[int, int]:
@@ -194,13 +225,13 @@ class _Planner:
                 kept.append(t)
         return tuple(kept)
 
-    def round_turns(self, speed: int, token: bool, dial: bool) -> tuple[Turn, ...]:
-        """The turns of a round to come, whose dial (navigate if ``dial``) may also be kept as a token."""
-        key = (speed, token, dial)
+    def round_turns(self, speed: int, token: bool, dial: bool, room: bool) -> tuple[Turn, ...]:
+        """The turns of a round whose dial (navigate if ``dial``) may also be kept as a token if there is ``room``."""
+        key = (speed, token, dial, room)
         found = self._turns_of.get(key)
         if found is None:
             found = self.ways(speed, token, dial)
-            if dial and not token and self.may_bank:
+            if dial and not token and room:
                 found = self._best(found + self.ways(speed, True, False))
             self._turns_of[key] = found
         return found
@@ -261,30 +292,31 @@ class _Planner:
 
     # ---- the search ----
 
-    def _step(self, pose: Pose, turns: Iterable[Turn], later: tuple[bool, ...], mover: ShipState | None) -> Path | None:
+    def _step(self, pose: Pose, turns: Iterable[Turn], later: tuple[bool, ...], room: bool,
+              mover: ShipState | None) -> Path | None:
         """A path through one round set up by any of ``turns``, then the ``later`` rounds."""
-        self.nodes += 1
-        if self.nodes > self.budget:
+        if self.nodes >= self.budget:
             raise _OutOfBudget
+        self.nodes += 1
         for turn in turns:
             if turn.speed == 0:
                 return ()
             moves = self.moves(pose, turn) if mover is None else self.moves_now(mover, turn)
             for end, course in moves:
-                rest = self._stay(end, turn.speed, turn.token, later)
+                rest = self._stay(end, turn.speed, turn.token, later, room)
                 if rest is not None:
                     return (course, *rest)
         return None
 
-    def _stay(self, pose: Pose, speed: int, token: bool, rounds: tuple[bool, ...]) -> Path | None:
+    def _stay(self, pose: Pose, speed: int, token: bool, rounds: tuple[bool, ...], room: bool) -> Path | None:
         """A path through ``rounds`` (whether each one's dial is navigate) from a pose on the table, or None."""
         if not rounds or speed == 0:
             return ()
         # Rounded to the measurements' tolerance, so the same place reached two ways is one position.
-        key = (*(round(v / self.eps) for v in pose), speed, token, rounds)
+        key = (*(round(v / self.eps) for v in pose), speed, token, rounds, room)
         if key in self.dead:
             return None
-        path = self._step(pose, self.round_turns(speed, token, rounds[0]), rounds[1:], None)
+        path = self._step(pose, self.round_turns(speed, token, rounds[0], room), rounds[1:], room, None)
         if path is None:
             self.dead.add(key)
         return path
@@ -292,29 +324,31 @@ class _Planner:
     def path(self, start: _Start, unset_navigate: bool) -> Path | None:
         """Courses that keep the ship on the table to the end, or None if there are none; each dial not yet set counts
         as navigate or as another command. Raises ``_OutOfBudget``."""
-        self.nodes = 0
         if not self.on_table(start.pose):
             return None
-        rounds = self._rounds(start, unset_navigate)
+        rounds, room = self._rounds(start, unset_navigate), self.may_bank(start.tokens)
         if start.turns:
-            return self._step(start.pose, start.turns, rounds, start.mover)
-        return self._stay(start.pose, start.speed, start.token, rounds)
+            return self._step(start.pose, start.turns, rounds, room, start.mover)
+        return self._stay(start.pose, start.speed, start.token, rounds, room)
 
     @staticmethod
     def _rounds(start: _Start, unset_navigate: bool) -> tuple[bool, ...]:
         known = tuple(d == NAVIGATE for d in start.dials[:start.rounds])
         return known + (unset_navigate,) * (start.rounds - len(known))
 
-    def grade(self, start: _Start) -> Grade:
-        """The grade of ``start``; options that leave the ship the same ways (two commands that are not navigate) are
-        checked once."""
-        key = (start.pose, start.speed, start.token, start.turns, self._rounds(start, False), self._rounds(start, True))
+    def grade(self, start: _Start | None) -> Grade:
+        """The grade of ``start`` (None: the ship is lost at once); options that leave the ship the same ways (two
+        commands that are not navigate) are checked once."""
+        if start is None:
+            return Grade.DOOMED
+        key = (start.pose, start.speed, start.token, self.may_bank(start.tokens), start.turns,
+               self._rounds(start, False), self._rounds(start, True))
         if key not in self._graded:
             self._graded[key] = self._grade(start)
         return self._graded[key]
 
     def _grade(self, start: _Start) -> Grade:
-        """Two passes, each with the whole node budget: unset dials as another command, then as navigate."""
+        """Two passes on what is left of the node budget: unset dials as another command, then as navigate."""
         ran_out = False
         try:
             if self.path(start, False) is not None:
@@ -327,6 +361,11 @@ class _Planner:
             return Grade.DOOMED if self.path(start, True) is None else Grade.NEEDS_NAVIGATE
         except _OutOfBudget:
             return Grade.UNKNOWN
+
+
+def _others(tokens: Iterable[str]) -> int:
+    """How many of these command tokens are not navigate."""
+    return sum(t != NAVIGATE for t in tokens)
 
 
 def _ship(game: Game, uid: Hashable) -> ShipState | None:
@@ -346,12 +385,15 @@ def _start(game: Game, planner: _Planner, *, pose: Pose | None, speed: int | Non
     token = NAVIGATE in ship.command_tokens if navigate_token is None else navigate_token
     queue = tuple(ship.dials) if dials is None else dials
     if moved_this_round or dials is not None or not _dial_revealed(game, ship):
-        return _Start(pose, speed, token, queue, _rounds_after(game) + (not moved_this_round))
+        return _Start(pose, speed, token, planner.tokens, queue, _rounds_after(game) + (not moved_this_round))
+    dial = ship.revealed_dial == NAVIGATE
     if NAVIGATE in ship.resolved_commands:
         turns = tuple(planner.spend(speed, token, ()))
+    elif _on_stack(game, ship.uid, DialOrToken):  # the dial may still be kept as a token
+        turns = planner.round_turns(speed, token, dial, planner.may_bank(planner.tokens))
     else:
-        turns = planner.ways(speed, token, ship.revealed_dial == NAVIGATE)
-    return _Start(pose, speed, token, queue, _rounds_after(game), turns, replace(ship, pose=pose))
+        turns = planner.ways(speed, token, dial)
+    return _Start(pose, speed, token, planner.tokens, queue, _rounds_after(game), turns, replace(ship, pose=pose))
 
 
 def grade_ship(game: Game, uid: int, *, pose: Pose | None = None, speed: int | None = None, moved_this_round: bool,
@@ -360,8 +402,8 @@ def grade_ship(game: Game, uid: int, *, pose: Pose | None = None, speed: int | N
 
     ``moved_this_round`` says whether this round's move is already made (``has_moved`` tells it for the ship as it
     stands). ``dials`` are the dials left to reveal, in order, the first for the next move to come. By default they are
-    the ship's own; a ship that has already revealed this round's dial then moves with what it has in hand. ``budget``
-    bounds the positions looked at in each of the check's two passes. A destroyed ship, or one off the table, is
+    the ship's own; a ship that has already revealed this round's dial, or had to discard it, then moves with what it
+    has in hand. ``budget`` bounds the positions looked at in all. A destroyed ship, or one off the table, is
     ``DOOMED``.
     """
     ship = _ship(game, uid)
@@ -381,12 +423,17 @@ def grade_ship(game: Game, uid: int, *, pose: Pose | None = None, speed: int | N
 def _after_course(game: Game, p: _Planner, payload: Hashable) -> _Start:
     _, clicks, side = payload  # type: ignore[misc]
     pose, _ = move_end(game.state, game.ctx, p.ship, clicks, side)
-    return _Start(pose, p.ship.speed, NAVIGATE in p.ship.command_tokens, tuple(p.ship.dials), _rounds_after(game))
+    return _Start(pose, p.ship.speed, NAVIGATE in p.ship.command_tokens, p.tokens, tuple(p.ship.dials),
+                  _rounds_after(game))
 
 
-def _before_move(game: Game, p: _Planner, turns: Iterable[Turn]) -> _Start:
+def _before_move(game: Game, p: _Planner, turns: Iterable[Turn], tokens: int | None = None,
+                 dials: Iterable[str] | None = None) -> _Start:
+    """The coming move set up in one of ``turns``; then ``tokens`` besides navigate and ``dials`` (default: the ship's
+    own) are what it has for later rounds."""
     ship = p.ship
-    return _Start(ship.pose, ship.speed, False, tuple(ship.dials), _rounds_after(game), tuple(turns), ship)
+    return _Start(ship.pose, ship.speed, False, p.tokens if tokens is None else tokens,
+                  tuple(ship.dials if dials is None else dials), _rounds_after(game), tuple(turns), ship)
 
 
 def _after_add_yaw(game: Game, p: _Planner, payload: Hashable) -> _Start:
@@ -416,13 +463,42 @@ def _after_use_command(game: Game, p: _Planner, payload: Hashable) -> _Start:
 def _after_dial_or_token(game: Game, p: _Planner, payload: Hashable) -> _Start:
     """Keep the dial for this move, or hold a token instead (not counted on if the ship has no room for it)."""
     if payload == TOKEN:
-        return _before_move(game, p, p.ways(p.ship.speed, p.may_bank, False))
+        return _before_move(game, p, p.ways(p.ship.speed, p.may_bank(p.tokens), False))
     return _before_move(game, p, p.ways(p.ship.speed, NAVIGATE in p.ship.command_tokens, True))
+
+
+def _after_discard_token(game: Game, p: _Planner, payload: Hashable) -> _Start:
+    """The tokens left; the dial just became one of them, so this round has no dial."""
+    left = list(p.ship.command_tokens)
+    left.remove(payload)  # type: ignore[arg-type]
+    return _before_move(game, p, p.ways(p.ship.speed, NAVIGATE in left, False), tokens=_others(left))
+
+
+def _crew_panic_destroys(p: _Planner) -> bool:
+    """Whether Crew Panic's damage destroys the ship whichever hull zone suffers it."""
+    env = {"ship": p.ship.uid, "owner": p.ship.owner}
+    steps = p.ctx.ruleset.entries[CREW_PANIC_ENTRY].steps
+    amount = sum(value(b.args.get("amount"), p.g, p.ctx, env) for step in steps if step.name == "if"
+                 for b in step.args.get("then") if b.name == "suffer_damage")
+    cards = amount - max(p.ship.shields.values())  # dealt when the best shielded zone suffers it
+    return cards > 0 and len(p.ship.faceup) + len(p.ship.facedown) + cards >= p.ctx.cards[p.ship.card_id].hull
+
+
+def _after_crew_panic(game: Game, p: _Planner, payload: Hashable) -> _Start | None:
+    """Asked before the reveal: this round's dial, the first in the queue, is discarded or still to be revealed."""
+    ship, token = p.ship, NAVIGATE in p.ship.command_tokens
+    if payload == CREW_PANIC_DISCARD:
+        turns = p.ways(ship.speed, token, False)
+    elif _crew_panic_destroys(p):
+        return None
+    else:
+        turns = p.round_turns(ship.speed, token, ship.dials[:1] == [NAVIGATE], p.may_bank(p.tokens))
+    return _before_move(game, p, turns, dials=ship.dials[1:])
 
 
 def _after_set_dial(game: Game, p: _Planner, payload: Hashable) -> _Start:
     ship = p.ship  # a new dial goes to the back of the queue: it is revealed after those already set
-    return _Start(ship.pose, ship.speed, NAVIGATE in ship.command_tokens, (*ship.dials, str(payload)),
+    return _Start(ship.pose, ship.speed, NAVIGATE in ship.command_tokens, p.tokens, (*ship.dials, str(payload)),
                   _rounds_after(game) + (not has_moved(game, ship)))
 
 
@@ -432,16 +508,19 @@ GRADED = {
     CHANGE_SPEED: _after_change_speed,
     USE_COMMAND: _after_use_command,
     DIAL_OR_TOKEN: _after_dial_or_token,
+    DISCARD_COMMAND_TOKEN: _after_discard_token,
+    BLOCK_CHOICE: _after_crew_panic,
     SET_DIAL: _after_set_dial,
 }
-COMMAND_KINDS = (USE_COMMAND, DIAL_OR_TOKEN)  # their prompt names the command
+# Of these kinds only the decisions with this prompt are graded: it names the command, or what is chosen.
+PROMPTS = {USE_COMMAND: NAVIGATE, DIAL_OR_TOKEN: NAVIGATE, BLOCK_CHOICE: CREW_PANIC}
 
 
 def _graded_ship(game: Game, decision: Decision, cfg: HabitConfig) -> ShipState | None:
     """The ship whose way this decision affects, if the deciding player's own; None: the decision is not filtered."""
     if not cfg.table_safety_enabled or decision.kind not in GRADED or game.ctx.play_area is None:
         return None
-    if decision.kind in COMMAND_KINDS and decision.prompt != NAVIGATE:
+    if decision.prompt != PROMPTS.get(decision.kind, decision.prompt):
         return None
     ship = _ship(game, dict(decision.context).get("ship"))
     return None if ship is None or ship.destroyed or ship.owner != decision.player else ship

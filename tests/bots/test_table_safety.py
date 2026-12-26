@@ -10,15 +10,16 @@ import pytest
 
 from armada.bots.habits import habit_choice
 from armada.bots.profiles import load_habits
-from armada.bots.table_safety import Grade, _Planner, _start, grade_ship, has_moved, safe_options
+from armada.bots.table_safety import GRADED, Grade, _Planner, _start, grade_ship, has_moved, safe_options
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.maneuver import final_pose
 from armada.geometry.overlap import inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import PlacedShip
+from armada.rules.blocks import CREW_PANIC_DAMAGE, CREW_PANIC_DISCARD, no_reveal
 from armada.rules.compiler import load_ruleset
-from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN, ActivateShip
+from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN, ActivateShip, RevealDial
 from armada.rules.flow.command_phase import CommandPhase
 from armada.rules.flow.maneuver import NO_YAW, added_yaw, course_options, move_end
 from armada.scenarios.scenario import load_scenario
@@ -28,19 +29,25 @@ CFG = load_habits()
 BUDGET = CFG.table_safety_node_budget
 NAV, OTHER = "navigate", "repair"
 LIFE_SUPPORT_FAILURE, THRUST_CONTROL = "life_support_failure", "thrust_control_malfunction"
+CREW_PANIC = "crew_panic"
 
 
 # ---- hand-placed ships ----
 
-@pytest.fixture
-def game(ruleset):
-    """core_learn with the Victory (uid 0) alone in the open and the other ships out of its way in a corner."""
-    g = new_game(ruleset, load_scenario(SCENARIO), 0)
-    g.current()
+def alone(g):
+    """The Victory (uid 0) alone in the open and the other ships out of its way in a corner."""
     for s in g.state.ships[1:]:
         shape = g.ctx.shapes[s.card_id]
         s.pose = Pose(shape.length_mm, shape.length_mm, 0.0)
     return g
+
+
+@pytest.fixture
+def game(ruleset):
+    """core_learn at its first decision, the ship under test ``alone``."""
+    g = new_game(ruleset, load_scenario(SCENARIO), 0)
+    g.current()
+    return alone(g)
 
 
 def ship_of(g):
@@ -120,10 +127,11 @@ def test_dial_and_token_together_add_up(game):
 def test_a_dial_may_be_banked_as_a_token_for_a_later_round(game):
     last_rounds(game, 2)
     p = _Planner(game, ship_of(game), BUDGET)
-    held = {t.token for t in p.round_turns(1, False, True) if t.yaw == 0}
+    held = {t.token for t in p.round_turns(1, False, True, p.may_bank(p.tokens)) if t.yaw == 0}
     assert held == {True}
     ship_of(game).command_tokens = [OTHER] * game.ctx.cards[ship_of(game).card_id].command  # no room for another
-    assert not any(t.token for t in _Planner(game, ship_of(game), BUDGET).round_turns(1, False, True))
+    p = _Planner(game, ship_of(game), BUDGET)
+    assert not any(t.token for t in p.round_turns(1, False, True, p.may_bank(p.tokens)))
 
 
 def test_open_water_is_safe_within_a_few_nodes(game):
@@ -146,6 +154,17 @@ def test_running_out_of_budget_is_unknown_never_safe(game):
     face_edge(game, travel(game, 1), 1)
     assert grade(game, dials=(OTHER, OTHER), budget=1) == Grade.UNKNOWN
     assert grade(game, dials=(OTHER,), budget=1) == Grade.UNKNOWN
+
+
+def test_the_budget_is_shared_by_both_passes(game):
+    last_rounds(game, 2)
+    face_edge(game, travel(game, 1), 1)
+
+    def needed(dials):
+        return next(b for b in range(1, BUDGET) if grade(game, dials=dials, budget=b) != Grade.UNKNOWN)
+
+    # With the last dial unset, the pass that finds no way without navigate is followed by one with it.
+    assert needed((OTHER,)) > needed((OTHER, OTHER))
 
 
 def test_off_the_table_or_destroyed_is_doomed(game):
@@ -179,9 +198,9 @@ def test_yaw_limits_of_a_face_up_card_count_at_the_speed_of_each_round():
 
 def test_a_ship_that_cannot_hold_tokens_cannot_bank():
     g = with_damage_cards()
-    assert _Planner(g, ship_of(g), BUDGET).may_bank
+    assert _Planner(g, ship_of(g), BUDGET).may_bank(0)
     ship_of(g).faceup.append(LIFE_SUPPORT_FAILURE)
-    assert not _Planner(g, ship_of(g), BUDGET).may_bank
+    assert not _Planner(g, ship_of(g), BUDGET).may_bank(0)
 
 
 # ---- the paths are real ----
@@ -424,6 +443,180 @@ def set_dials(g):
     return d
 
 
+# ---- discarding a command token over the cap ----
+
+def bank_over_the_cap(g):
+    """Activate the ship holding navigate and a full set of tokens, and keep its dial as one more; returns the
+    discard it then has to make."""
+    ship = ship_of(g)
+    *others, dial = [c for c in g.ctx.ruleset.rules.commands if c != NAV]
+    ship.command_tokens = [NAV, *others]
+    assert len(ship.command_tokens) == g.ctx.cards[ship.card_id].command
+    ship.dials.insert(0, dial)
+    g.state.stack[:] = [ActivateShip(ship.uid)]
+    g._pending = None
+    assert g.current().kind == "dial_or_token"
+    g.apply(TOKEN)
+    d = g.current()
+    assert d.kind == "discard_command_token" and NAV in payloads(d)
+    return d
+
+
+def test_discard_keeps_the_navigate_token_the_ship_needs_now(game):
+    last_rounds(game, 1)
+    face_edge(game, 0.0, 1)
+    d = bank_over_the_cap(game)
+    assert filtered(game, d) == ([p for p in payloads(d) if p != NAV], False)
+
+
+def test_discard_keeps_the_navigate_token_the_ship_needs_later(game):
+    last_rounds(game, 2)
+    face_edge(game, travel(game, 1), 1)
+    ship_of(game).dials = [OTHER]
+    d = bank_over_the_cap(game)
+    assert filtered(game, d) == ([p for p in payloads(d) if p != NAV], False)
+
+
+def test_discard_is_free_when_navigate_is_not_needed_or_does_not_help(game):
+    area, ship = game.ctx.play_area, ship_of(game)
+    last_rounds(game, 1)
+    ship.pose, ship.speed = Pose(area.width_mm / 2, area.depth_mm / 2, 0.0), 1
+    d = bank_over_the_cap(game)
+    assert safe_options(game, d, CFG) == (d.options, False)
+    face_edge(game, 0.0, top_speed(game))  # one token does not stop it
+    assert safe_options(game, d, CFG) == (d.options, True)
+
+
+def test_room_to_bank_is_counted_after_the_discard(game):
+    """The tokens left, not the ones held at the decision, say whether a later navigate dial may be banked."""
+    d = bank_over_the_cap(game)
+    p = _Planner(game, ship_of(game), BUDGET)
+    assert not p.may_bank(p.tokens)
+    room = {o: p.may_bank(GRADED[d.kind](game, p, o).tokens) for o in payloads(d)}
+    assert room == {o: o != NAV for o in payloads(d)}  # with another token gone, there is room beside those left
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_a_ship_saved_by_its_token_never_discards_it_and_leaves(game, seed):
+    """Regression: a ship graded SAFE on its navigate token banked another dial over the cap, discarded navigate and
+    had only courses off the table left."""
+    last_rounds(game, 1)
+    face_edge(game, 0.0, 1)
+    ship, rng = ship_of(game), random.Random(seed)
+    bank_over_the_cap(game)
+    while (d := game.current()) is not None:  # the activation is all that is left on the stack
+        if isinstance(d, Chance):
+            game.resolve_chance()
+            continue
+        kept, forced = safe_options(game, d, CFG)
+        assert not forced
+        game.apply(rng.choice(kept).payload)
+    assert ship.activated and not ship.destroyed and on_table(game, ship.pose)
+
+
+# ---- Crew Panic: suffer damage or lose the dial ----
+
+def crew_panic(*dials, rounds=1, room=0.0, copies=1):
+    """The ship, Crew Panic face up, activates at speed 1 with ``room`` moves of space ahead of it and is asked."""
+    g = alone(with_damage_cards())
+    ship = ship_of(g)
+    last_rounds(g, rounds)
+    face_edge(g, room * travel(g, 1), 1)
+    ship.dials, ship.faceup = list(dials), [CREW_PANIC] * copies
+    g.state.stack[:] = [ActivateShip(ship.uid)]
+    g._pending = None
+    d = g.current()
+    assert (d.kind, d.prompt) == ("block_choice", CREW_PANIC)
+    assert payloads(d) == [CREW_PANIC_DAMAGE, CREW_PANIC_DISCARD]
+    return g, d
+
+
+def test_crew_panic_does_not_discard_the_navigate_the_ship_needs():
+    g, d = crew_panic(NAV)
+    assert filtered(g, d) == ([CREW_PANIC_DAMAGE], False)
+
+
+def test_crew_panic_discard_does_not_reveal_the_next_dial_instead():
+    g, d = crew_panic(NAV, NAV, rounds=2)
+    assert filtered(g, d) == ([CREW_PANIC_DAMAGE], False)
+
+
+def test_crew_panic_discard_leaves_the_later_dials():
+    g, d = crew_panic(NAV, NAV, rounds=2, room=1)
+    assert safe_options(g, d, CFG) == (d.options, False)
+    g, d = crew_panic(NAV, OTHER, rounds=2, room=1)
+    assert filtered(g, d) == ([CREW_PANIC_DAMAGE], False)
+
+
+def test_crew_panic_is_free_when_the_dial_makes_no_difference():
+    g, d = crew_panic(OTHER)
+    assert safe_options(g, d, CFG) == (d.options, True)
+    ship_of(g).command_tokens = [NAV]
+    assert safe_options(g, d, CFG) == (d.options, False)
+
+
+def test_crew_panic_damage_that_must_destroy_the_ship_is_no_way_out():
+    g, d = crew_panic(NAV, rounds=2, room=1)  # without the dial it needs a navigate set later
+    ship = ship_of(g)
+    assert filtered(g, d) == ([CREW_PANIC_DAMAGE], False)
+    ship.shields = dict.fromkeys(ship.shields, 0)
+    ship.facedown = ["structural_damage"] * (g.ctx.cards[ship.card_id].hull - 1 - len(ship.faceup))
+    assert filtered(g, d) == ([CREW_PANIC_DISCARD], False)
+    ship.shields[next(iter(ship.shields))] = 1  # a zone that can take it
+    assert filtered(g, d) == ([CREW_PANIC_DAMAGE], False)
+
+
+def test_only_the_crew_panic_block_choice_is_filtered():
+    g, d = crew_panic(NAV)
+    assert len(filtered(g, d)[0]) < len(d.options)  # the premise
+    for other in (replace(d, prompt="hull_zone"), replace(d, prompt="comm_noise"), replace(d, player=1 - d.player)):
+        kept, forced = safe_options(g, other, CFG)
+        assert kept is d.options and not forced
+    g.apply(CREW_PANIC_DAMAGE)
+    d = g.current()
+    assert (d.kind, d.prompt) == ("block_choice", "hull_zone")
+    assert safe_options(g, d, CFG) == (d.options, False)
+
+
+# ---- what grade_ship takes for the ship's own at each moment ----
+
+def test_a_discarded_dial_leaves_none_to_reveal_this_round():
+    g, d = crew_panic(NAV, NAV)
+    ship = ship_of(g)
+    assert grade(g) == Grade.SAFE
+    g._answer(CREW_PANIC_DISCARD)
+    while not g.state.bindings.get(no_reveal(ship.uid)):
+        g.state.stack.pop().run(g.state, g.ctx)
+    assert ship.dials == [NAV] and any(isinstance(s, RevealDial) for s in g.state.stack)
+    assert grade(g) == Grade.DOOMED  # the dial left is the next round's
+
+
+def test_a_pending_dial_may_still_be_kept_as_a_token(game):
+    ship = ship_of(game)
+    last_rounds(game, 2)
+    face_edge(game, travel(game, 1), 1)
+
+    def held(g):
+        """The speeds at which the coming move can leave the ship holding a navigate token."""
+        s = ship_of(g)
+        start = _start(g, _Planner(g, s, BUDGET), pose=None, speed=None, moved_this_round=False, dials=None,
+                       navigate_token=None)
+        return {t.speed for t in start.turns if t.token}
+
+    asked, spent = game.clone(), game.clone()
+    activate(asked, NAV, "dial_or_token")
+    assert held(asked) == {ship.speed}
+    activate(spent, NAV, "use_command", DIAL)
+    assert held(spent) == set()  # the choice is made: the dial was kept
+    other = game.clone()
+    ship_of(other).dials = [OTHER]
+    g = other.clone()
+    ship_of(g).dials.insert(0, OTHER)
+    g.state.stack[:] = [ActivateShip(ship.uid)]
+    g._pending = None
+    assert g.current().prompt == OTHER and held(g) == set()
+
+
 def test_set_dial_puts_navigate_where_it_is_needed(game):
     last_rounds(game, 2)
     face_edge(game, travel(game, 1), 1)
@@ -441,6 +634,27 @@ def test_set_dial_is_free_when_navigate_comes_too_late(game):
     ship_of(game).dials = [NAV]
     d = set_dials(game)
     assert filtered(game, d) == (payloads(d), False)
+
+
+def test_the_budget_is_shared_by_the_options_of_a_decision(game, monkeypatch):
+    planners = []
+    init = _Planner.__init__
+    monkeypatch.setattr(_Planner, "__init__", lambda self, *a: (init(self, *a), planners.append(self))[0])
+    last_rounds(game, 2)
+    face_edge(game, 1.5 * travel(game, 1), 1)  # every course ends on the table, with no room for a second
+    ship_of(game).dials = [OTHER]
+    d = activate(game, OTHER, "course")
+    assert filtered(game, d) == (payloads(d), True)
+    needed = planners[-1].nodes  # over all the options
+    assert needed > 1
+
+    def with_budget(n):
+        return filtered(game, d, replace(CFG, table_safety_node_budget=n))
+
+    assert with_budget(needed) == (payloads(d), True)
+    kept, forced = with_budget(needed - 1)
+    assert not forced and 0 < len(kept) < len(d.options)  # those not graded in time are unknown, better than doomed
+    assert planners[-1].nodes == needed - 1
 
 
 def test_all_doomed_keeps_every_option_and_counts_a_forced_loss(game):

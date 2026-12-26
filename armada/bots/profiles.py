@@ -45,7 +45,7 @@ class HabitConfig:
     projector_tie_zone_order: tuple[str, ...]  # Projector Misaligned: which of tied zones loses its shields first
     crew_panic_discard_when_shields_below: int  # Crew Panic: discard the dial once no zone holds this many shields
     table_safety_enabled: bool  # remove options that doom a ship to leave the table (armada/bots/table_safety.py)
-    table_safety_node_budget: int  # positions one pass of the check looks at before it gives up
+    table_safety_node_budget: int  # positions the check looks at in one decision before it gives up
 
 
 @dataclass(frozen=True)
