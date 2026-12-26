@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 
@@ -261,6 +262,44 @@ def test_points_bounds(settings, cfg, rng):
                    str(cfg.points_min), True, None):
         with pytest.raises(LobbyError):
             new_lobby(Settings(settings.ruleset, points, settings.play_area), "Carter", cfg, rng)
+
+
+def _with_timer(settings, seconds) -> Settings:
+    return dataclasses.replace(settings, move_seconds=seconds)
+
+
+def test_move_timer_is_off_unless_asked_for_and_within_the_bounds(settings, cfg, rng):
+    for seconds in (cfg.move_timer_min_s, cfg.move_timer_max_s, *cfg.move_timer_presets_s):
+        lobby, host = new_lobby(_with_timer(settings, seconds), "Carter", cfg, rng)
+        assert lobby.settings.move_seconds == seconds
+        assert lobby.to_json(host)["settings"]["move_seconds"] == seconds
+        assert Lobby.from_storage(json.loads(json.dumps(lobby.to_storage()))) == lobby
+    for off in (settings, _with_timer(settings, None), _with_timer(settings, 0)):
+        assert new_lobby(off, "Carter", cfg, rng)[0].settings.move_seconds is None
+    custom = Settings(settings.ruleset, settings.points_limit, (cfg.custom_area_min_in, cfg.custom_area_max_in),
+                      move_seconds=cfg.move_timer_min_s)  # with a table of its own size too
+    assert new_lobby(custom, "Carter", cfg, rng)[0].settings.move_seconds == cfg.move_timer_min_s
+
+
+@pytest.mark.parametrize("seconds", [29, 1801, -60, True, False, "60", 60.0, 60.5, float("nan"), [60], {}])
+def test_a_move_timer_out_of_bounds_or_not_whole_seconds_is_refused(settings, cfg, rng, seconds):
+    with pytest.raises(LobbyError) as refused:
+        new_lobby(_with_timer(settings, seconds), "Carter", cfg, rng)
+    assert str(refused.value) == "A move timer is off, or from 30 seconds to 30 minutes."
+
+
+def test_the_refusal_of_a_move_timer_says_the_configs_bounds(settings, cfg, rng):
+    for low, high, said in ((60, 90, "from 1 minute to 90 seconds"), (1, 120, "from 1 second to 2 minutes")):
+        with pytest.raises(LobbyError, match=said):
+            new_lobby(_with_timer(settings, high + 1), "Carter",
+                      dataclasses.replace(cfg, move_timer_min_s=low, move_timer_max_s=high), rng)
+
+
+def test_a_lobby_saved_before_there_were_move_timers_has_none(settings, cfg, rng):
+    lobby, _host = new_lobby(settings, "Carter", cfg, rng)
+    saved = lobby.to_storage()
+    del saved["settings"]["move_seconds"]
+    assert Lobby.from_storage(saved) == lobby and Lobby.from_storage(saved).settings.move_seconds is None
 
 
 def test_unknown_ruleset_refused(settings, cfg, rng):

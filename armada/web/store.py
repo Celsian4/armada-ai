@@ -2,8 +2,8 @@
 
 Each lobby has a folder named by its passcode, ``<root>/<passcode>/``, holding ``lobby.json``
 (``Lobby.to_storage()``, seat tokens included), ``setup.json`` (``SetupState.to_storage()``), once the game
-has started ``scenario.toml``, ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game) and
-``timeouts.json`` (``GameRoom.timeouts``: at which of those answers a player's time ran out, for the battle log),
+has started ``scenario.toml``, ``record.json`` (the game's ``GameRecord``, whose answers rebuild the game) and, once a
+player's time has run out, ``timeouts.json`` (``GameRoom.timeouts``: at which of those answers, for the battle log),
 and once it has finished ``summary.json`` (the summary the players were shown). The hub saves after every
 change, so a restart or a deploy loses nothing but the answer being made. A lobby saved back before setup (a
 rematch) has the files of its last game removed, so they are never taken for the next game's.
@@ -21,7 +21,7 @@ counts as not saved. Timeouts that cannot be read, or that were never saved, cou
 them. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
 A game's ships take their names from its lobby; a lobby saved before ships could be named has none. A lobby saved
 before its settings held the rules' feature switches takes those of its game's record when it has a game that can be
-rebuilt, and the rules' defaults otherwise.
+rebuilt, and the rules' defaults otherwise. One saved before games could have a move timer has none.
 
 Old games. ``prune_finished`` keeps the most recently saved ended games and deletes the rest; ``prune_idle``
 deletes unfinished games in which nothing has been saved for a while. Both say which passcodes they deleted, and
@@ -190,13 +190,17 @@ class Store:
             _remove_game_files(folder)
 
     def save_game(self, passcode: str, record: GameRecord, scenario_text: str, timeouts: Sequence[int] = ()) -> None:
-        """Save a game as it stands: its record, the scenario the record is played on, and the room's ``timeouts``.
+        """Save a game as it stands: its record, the scenario the record is played on, and the room's ``timeouts``
+        when it has any.
 
         The record is written last: after a stop in between, the timeouts may name an answer the record does not
         have, which a room made from them ignores."""
         folder = self._made_folder(passcode)
         _write(folder / SCENARIO_FILE, scenario_text)
-        _write(folder / TIMEOUTS_FILE, json.dumps(list(timeouts)))
+        if timeouts:
+            _write(folder / TIMEOUTS_FILE, json.dumps(list(timeouts)))
+        else:
+            (folder / TIMEOUTS_FILE).unlink(missing_ok=True)
         _write(folder / RECORD_FILE, record.to_json())
 
     def save_summary(self, passcode: str, summary: dict[str, Any]) -> None:

@@ -38,7 +38,7 @@ async function summary({ you = 0, factions, stats = STATS, game = true, open = t
   const rendered = render(Summary, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
   FakeSocket.last.receive({ type: 'lobby', lobby: lobbyOf(you, factions) })
-  if (game) FakeSocket.last.receive({ type: 'game', view: { ...gameOver.view, you } })
+  if (game) FakeSocket.last.receive({ type: 'game', view: { ...gameOver.view, you }, clock: null })
   FakeSocket.last.receive({ type: 'summary', summary: stats })
   await settle()
   return { ...rendered, requests }
@@ -427,7 +427,7 @@ describe('ships with names', () => {
     const { stats, view } = named(uid, '<b>Tantive IV</b>')
     for (const game of [true, false]) {
       await summary({ stats, game: false })
-      if (game) FakeSocket.last.receive({ type: 'game', view })
+      if (game) FakeSocket.last.receive({ type: 'game', view, clock: null })
       await settle()
       expect(words(chart('damage'))).toContain('<b>Tantive IV</b>')
       expect(words(tile('Ships lost'))).toContain('<b>Tantive IV</b>.')

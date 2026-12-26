@@ -86,6 +86,18 @@ export interface OptionDefaults {
   bot_style: string | null
 }
 
+/** The move timers a new game can be given, in seconds. */
+export interface MoveTimerOptions {
+  presets: number[]
+  /** The bounds of a custom time. */
+  min: number
+  max: number
+  /** What a new game starts from; 0: off. */
+  default: number
+  /** A clock with less than this left is about to run out. */
+  warn: number
+}
+
 /** `GET /api/options`: what a new game can be set to. */
 export interface Options {
   rulesets: RulesetOption[]
@@ -98,6 +110,7 @@ export interface Options {
   points: { presets: number[]; min: number; max: number }
   play_areas: { presets: PlayAreaPreset[]; custom: { min_in: number; max_in: number } }
   bots: BotOption[]
+  move_timer: MoveTimerOptions
   name_max_chars: number
   /** The longest name a ship can be given; the server cuts a longer one. */
   ship_name_max_chars: number
@@ -170,15 +183,18 @@ export interface Settings {
   play_area: PlayAreaChoice
   /** Every switch the rules declare, by name: whether the game runs with it on. */
   features: Record<string, boolean>
+  /** The move timer: each person's time for a turn, in whole seconds; null: off. */
+  move_seconds: number | null
 }
 
 /**
- * What `POST /api/lobbies` takes: without a ruleset the server uses its default, and a switch left out
- * keeps the rules' default.
+ * What `POST /api/lobbies` takes: without a ruleset the server uses its default, a switch left out
+ * keeps the rules' default, and the move timer is off when it is left out, null or 0.
  */
-export type NewSettings = Omit<Settings, 'ruleset' | 'features'> & {
+export type NewSettings = Omit<Settings, 'ruleset' | 'features' | 'move_seconds'> & {
   ruleset?: string
   features?: Record<string, boolean>
+  move_seconds?: number | null
 }
 
 /** A seat in a game: what `POST /api/lobbies` and `POST /api/join` answer, and what the browser keeps. */
@@ -654,6 +670,19 @@ export interface GameView {
   course?: CourseLimits
 }
 
+/**
+ * The clocks of a game with a move timer (`MoveClock.to_json` in armada/web/clock.py). The server keeps the time
+ * and moves for a person a moment after zero; the page counts down from the last message.
+ */
+export interface GameClock {
+  /** A full clock: each person's time for a turn. */
+  seconds: number
+  /** The seconds each player has left in this turn, never below zero; null for a bot, which has no clock. */
+  left: (number | null)[]
+  /** The player whose clock runs; null while none does (a bot is to move). */
+  running: PlayerIndex | null
+}
+
 /** Where the engine would leave the ship after a course: it may have been stopped short, or destroyed. */
 export interface PreviewActual {
   base: Polygon
@@ -748,7 +777,12 @@ export interface Summary {
 export type ServerMessage =
   | { type: 'lobby'; lobby: Lobby }
   | { type: 'setup'; setup: SetupView }
-  | { type: 'game'; view: GameView }
+  | {
+      type: 'game'
+      view: GameView
+      /** The move timer when the message was made; null when the game has none or is over. */
+      clock: GameClock | null
+    }
   | { type: 'summary'; summary: Summary }
   | { type: 'ended'; message: string }
   /** The bot at seat `player` is working out its answer. */

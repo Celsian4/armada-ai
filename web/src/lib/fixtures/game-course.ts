@@ -808,7 +808,8 @@ const fixture: ServerMessageOf<'game'> = {
     "seats": ["human", "human"],
     "you": 1,
     "course": {"ship": 2, "speed": 3, "max_clicks": [0, 1, 2], "sides": ["left", "right"]}
-  }
+  },
+  "clock": null
 }
 
 export default fixture

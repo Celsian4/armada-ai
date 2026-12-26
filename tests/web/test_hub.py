@@ -162,16 +162,16 @@ async def connected(hub: Hub, passcode: str, token: str) -> Client:
     return client
 
 
-async def two_people(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
-    """A lobby with two people connected, building fleets."""
-    made = await hub.create(settings(cfg), "Carter")
+async def two_people(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    """A lobby (made with ``settings_``, else ``settings(cfg)``) with two people connected, building fleets."""
+    made = await hub.create(settings(cfg) if settings_ is None else settings_, "Carter")
     passcode = made["passcode"]
     tokens = [made["token"], (await hub.join(passcode, "Sam", "addr"))["token"]]
     return passcode, tokens, [await connected(hub, passcode, token) for token in tokens]
 
 
-async def two_people_playing(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
-    passcode, tokens, clients = await two_people(hub, cfg)
+async def two_people_playing(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    passcode, tokens, clients = await two_people(hub, cfg, settings_)
     for seat in PLAYERS:
         await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
         await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
@@ -196,6 +196,11 @@ async def person_and_bot(hub: Hub, cfg, start: bool = True, settings_: dict | No
         assert client.last("setup")["setup"]["to_place"] == HOST_SEAT  # the bot places its own ships
         await hub.handle(passcode, token, {"type": "auto_place"})
     return passcode, token, client
+
+
+def game_message(room: GameRoom, seat: int) -> dict:
+    """What a client of ``seat`` holds of a game without a move timer, as ``room`` stands."""
+    return {"type": "game", "view": json.loads(json.dumps(room.view(seat))), "clock": None}
 
 
 def options(view: dict) -> list[dict]:
@@ -460,7 +465,7 @@ def test_messages_are_per_player(cfg, tmp_path, pool):
             await hub.handle(passcode, tokens[decider], {"type": "answer", "option": len(options(view)) - 1,
                                                          "answered": view["answered"]})
             for seat, client in enumerate(clients):
-                assert client.messages[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(seat)))}
+                assert client.messages[-1] == game_message(room, seat)
             assert clients[0].last("game") != clients[1].last("game")
 
     asyncio.run(go())
@@ -891,7 +896,7 @@ def test_bot_seat_moves_off_loop(cfg, tmp_path, pool, monkeypatch):
         assert threads and threading.get_ident() not in threads
         assert not room.bot_to_move  # the bot has answered: it is the person's decision again, or the game is over
         assert {"type": "thinking", "player": GUEST_SEAT} in client.messages
-        assert client.last("game") == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+        assert client.last("game") == game_message(room, HOST_SEAT)
 
     asyncio.run(go())
 
@@ -1359,7 +1364,7 @@ def test_fault_after_bot_move_resends_state(cfg, tmp_path, pool, monkeypatch, ca
         assert len(errors) == 1 and errors[0]["message"] not in (BOT_FAULT, SERVER_FAULT)
         assert "no space left" not in errors[0]["message"]
         after = client.messages[client.messages.index(errors[0]) + 1:]
-        assert after[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+        assert after[-1] == game_message(room, HOST_SEAT)
         view = after[-1]["view"]
         assert view["answered"] == room.answered and view["scene"]["pending"]["player"] == HOST_SEAT
         await hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": view["answered"]})
@@ -1471,7 +1476,7 @@ def test_one_seats_failing_view_does_not_stop_the_others(cfg, tmp_path, pool, mo
             await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": room.answered})
             monkeypatch.setattr(GameRoom, "view", view)
             fine = clients[1 - broken_seat]
-            assert fine.messages == [{"type": "game", "view": json.loads(json.dumps(room.view(1 - broken_seat)))}]
+            assert fine.messages == [game_message(room, 1 - broken_seat)]
             assert clients[broken_seat].messages == [{"type": "error", "message": SERVER_FAULT}]
             assert "the view broke" in caplog.text
 

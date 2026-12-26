@@ -92,8 +92,8 @@ class GameRoom:
                  seats: Sequence[str], *, names: Mapping[int, str] | None = None, timeouts: Collection[int] = (),
                  _recorded: Sequence[Hashable] = ()) -> None:
         """A new game. ``scenario_text`` is ``scenario`` as scenario file text, kept beside the record; ``names``
-        are the named ships' names by uid. ``timeouts`` are those of the game ``_recorded`` is the answers of; a
-        number that is not a decision's among them is ignored."""
+        are the named ships' names by uid. ``timeouts`` are those of the game ``_recorded`` is the answers of; one
+        at an answer the room did not wait for a person to give is ignored."""
         if len(seats) != len(scenario.fleets):
             raise ValueError(f"the scenario needs {len(scenario.fleets)} seats, got {len(seats)}")
         self._compiled = compiled
@@ -115,7 +115,7 @@ class GameRoom:
             asked = self._game.current()
             if asked is None:
                 raise ValueError("the game is over before the record ends")
-            if self.answered in timeouts and isinstance(asked, Decision):
+            if self.answered in timeouts and self._is_persons_choice(asked):
                 self._note_timeout(asked.player)
             self._apply(answer)
         if _recorded:
@@ -128,7 +128,7 @@ class GameRoom:
         """The room of ``record``, ready to go on (see the module docstring for the dice after a reload).
 
         ``scenario_text`` is the scenario kept beside the record, ``names`` the named ships' names by uid and
-        ``timeouts`` the saved room's; one that is not the number of a decision in the record is ignored. ValueError
+        ``timeouts`` the saved room's; one at an answer that was not a person's choice is ignored. ValueError
         when the ruleset or the ship data has changed since the record was made, when the record has no seats or when
         its answers do not fit the game.
         """
@@ -309,6 +309,10 @@ class GameRoom:
     def _check_player(self, player: Any) -> None:
         if not _is_int(player) or not 0 <= player < len(self._seats):
             raise RoomError(NO_SUCH_PLAYER)
+
+    def _is_persons_choice(self, asked: Decision | Chance) -> bool:
+        """Whether it is a decision the room waits for a person to make: not a bot's, nor one with a single option."""
+        return isinstance(asked, Decision) and self._seats[asked.player] == HUMAN and len(asked.options) > 1
 
     def _course_pending_for(self, player: int) -> bool:
         p = self._game.current()

@@ -248,6 +248,16 @@ def test_a_game_with_timeouts_loads_with_them(cfg, store):
     assert back.timeouts == room.timeouts and all(back.view(player) == room.view(player) for player in (0, 1))
 
 
+def test_timeouts_are_a_file_only_when_there_are_any(cfg, store):
+    lobby, room = _timed_out_lobby(cfg, store)
+    path = _folder(store, lobby) / TIMEOUTS_FILE
+    assert json.loads(path.read_text(encoding="utf-8")) == list(room.timeouts)
+    store.save_game(lobby.passcode, room.record(), room.scenario_text)  # none now: the old file must not stay
+    assert not path.exists() and _only(store).room.timeouts == ()
+    store.save_game(lobby.passcode, room.record(), room.scenario_text)
+    assert not path.exists()
+
+
 def test_a_game_saved_before_there_were_timeouts_loads_without_any(cfg, store):
     lobby, room = _timed_out_lobby(cfg, store)
     (_folder(store, lobby) / TIMEOUTS_FILE).unlink()
@@ -428,10 +438,10 @@ def test_a_save_leaves_only_the_named_files(cfg, store):
     lobby, setup, room = _playing_lobby(cfg)
     _save(store, lobby, setup, room)
     assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
-        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, TIMEOUTS_FILE])
+        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE])
     store.save_summary(lobby.passcode, SUMMARY)
     assert sorted(p.name for p in _folder(store, lobby).iterdir()) == sorted(
-        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, TIMEOUTS_FILE, SUMMARY_FILE])
+        [LOBBY_FILE, SETUP_FILE, SCENARIO_FILE, RECORD_FILE, SUMMARY_FILE])
 
 
 # ---- only the server's user can read what is saved (lobby.json holds the seat tokens) ----
@@ -449,7 +459,7 @@ def test_saved_files_and_folders_are_owner_only(cfg, store):
     folder = _folder(store, lobby)
     assert stat.S_IMODE(folder.stat().st_mode) == FOLDER_MODE
     files = sorted(folder.iterdir())
-    assert len(files) == 6
+    assert len(files) == 5
     for path in files:
         assert stat.S_IMODE(path.stat().st_mode) == FILE_MODE, path.name
     for mode in (FOLDER_MODE, FILE_MODE):

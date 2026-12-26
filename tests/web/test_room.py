@@ -569,6 +569,31 @@ def test_timeouts_that_do_not_fit_the_record_are_ignored():
     assert replays(record, TEXT, timeouts=(*wrong, *r.timeouts)) == replays(record, TEXT, timeouts=r.timeouts)
 
 
+def test_a_timeout_at_an_answer_no_person_was_waited_for_is_ignored():
+    """A bot has no clock, and a decision with one option is the room's to answer: neither can have run out."""
+    r, pick = room((HUMAN, BOT)), random.Random(SEED)
+    while not r.over:
+        if r.bot_to_move:
+            r.bot_move()
+        elif not r.timeouts:
+            r.time_out(r.waiting_on, DIAL_AT_TIMEOUT)
+        else:
+            r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.answered)
+    record = r.record()
+    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    bots, single = [], []
+    for n, (asked, _) in enumerate(apply_answers(game, record.answers)):
+        if isinstance(asked, Decision):
+            if asked.player == 1:
+                bots.append(n)
+            elif len(asked.options) == 1:
+                single.append(n)
+    assert bots and single
+    for wrong in (bots, single):
+        back = GameRoom.from_record(record, TEXT, timeouts=(*wrong, *r.timeouts))
+        assert back.timeouts == r.timeouts and back.view(0) == r.view(0)
+
+
 # ---- the record ----
 
 def test_record_has_seats_and_inline_scenario():

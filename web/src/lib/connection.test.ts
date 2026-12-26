@@ -33,7 +33,7 @@ describe('connect', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
     expect(get(connection.game)).toBeNull()
-    FakeSocket.last.receive({ type: 'game', view: gameView })
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
     expect(get(connection.game)).toEqual(gameView)
   })
 
@@ -42,7 +42,7 @@ describe('connect', () => {
     const socket = FakeSocket.last
     socket.open()
     socket.receive({ type: 'lobby', lobby: lobbyAt('playing') })
-    socket.receive({ type: 'game', view: gameView })
+    socket.receive({ type: 'game', view: gameView, clock: null })
     socket.receive({ type: 'thinking', player: 1 })
     expect(get(connection.lobby)).toEqual(lobbyAt('playing'))
     expect(get(connection.thinking)).toBe(1)
@@ -51,12 +51,12 @@ describe('connect', () => {
       ...gameView,
       scene: { ...gameView.scene, pending: { ...decision, player } },
     })
-    socket.receive({ type: 'game', view: waitingOn(1) })
+    socket.receive({ type: 'game', view: waitingOn(1), clock: null })
     expect(get(connection.thinking)).toBe(1) // the bot has more to answer: no flicker between its answers
-    socket.receive({ type: 'game', view: waitingOn(0) })
+    socket.receive({ type: 'game', view: waitingOn(0), clock: null })
     expect(get(connection.thinking)).toBeNull() // the view now waits on someone else
     socket.receive({ type: 'thinking', player: 1 })
-    socket.receive({ type: 'game', view: overView }) // nothing pending (the game is over)
+    socket.receive({ type: 'game', view: overView, clock: null }) // nothing pending (the game is over)
     expect(get(connection.thinking)).toBeNull()
     socket.receive(previewIllegal)
     expect(get(connection.preview)).toEqual({ clicks: previewIllegal.clicks, side: previewIllegal.side, result: previewIllegal.result, refused: false })
@@ -93,7 +93,7 @@ describe('connect', () => {
     const socket = FakeSocket.last
     socket.open()
     socket.receive({ type: 'lobby', lobby: lobbyAt('finished') })
-    socket.receive({ type: 'game', view: gameView })
+    socket.receive({ type: 'game', view: gameView, clock: null })
     socket.receive({ type: 'summary', summary: someSummary })
     socket.receive({ type: 'error', message: 'old' })
     socket.receive({ type: 'lobby', lobby: lobbyAt('finished') }) // same stage (a reconnect): nothing dropped
@@ -112,7 +112,7 @@ describe('connect', () => {
     socket.receive('[1, 2]')
     socket.receive('null')
     socket.receive(JSON.stringify({ type: 'from_the_future', anything: 1 }))
-    socket.receive({ type: 'game', view: gameView })
+    socket.receive({ type: 'game', view: gameView, clock: null })
     expect(get(connection.game)).toEqual(gameView)
     expect(get(connection.status)).toBe('open')
   })
@@ -144,7 +144,7 @@ describe('connect', () => {
   it('keeps what it knew while it connects again', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: gameView })
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
     FakeSocket.last.drop(WS_CLOSE.tooSlow)
     expect(get(connection.game)).toEqual(gameView)
     vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
@@ -220,7 +220,7 @@ describe('connect', () => {
     expect(socket.closedByPage).toBe(true)
     expect(get(connection.status)).toBe('closed')
     socket.drop()
-    socket.receive({ type: 'game', view: gameView })
+    socket.receive({ type: 'game', view: gameView, clock: null })
     vi.advanceTimersByTime(RECONNECT_DELAYS_MS.reduce((a, b) => a + b))
     expect(FakeSocket.instances).toHaveLength(1)
     expect(get(connection.game)).toBeNull()
@@ -244,7 +244,7 @@ describe('the maneuver tool\'s previews', () => {
   const opened = () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: gameView })
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
     return connection
   }
 
@@ -288,7 +288,7 @@ describe('the maneuver tool\'s previews', () => {
     const connection = opened()
     ask(connection, asked)
     FakeSocket.last.receive(previewLegal)
-    FakeSocket.last.receive({ type: 'game', view: gameView }) // the same view, sent again
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null }) // the same view, sent again
     expect(get(connection.preview)).toBeNull()
     ask(connection, asked)
     FakeSocket.last.drop()
@@ -306,12 +306,12 @@ describe('the battle log', () => {
     expect(whole.length).toBeGreaterThan(30)
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 10) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 10), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 10))
-    FakeSocket.last.receive({ type: 'game', view: piece(10, 25) })
+    FakeSocket.last.receive({ type: 'game', view: piece(10, 25), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 25))
-    FakeSocket.last.receive({ type: 'game', view: piece(25, 25) }) // a view that adds no line
-    FakeSocket.last.receive({ type: 'game', view: piece(25) })
+    FakeSocket.last.receive({ type: 'game', view: piece(25, 25), clock: null }) // a view that adds no line
+    FakeSocket.last.receive({ type: 'game', view: piece(25), clock: null })
     expect(logOf(connection)).toEqual(whole)
     expect(get(connection.game)?.log_from).toBe(0) // the store's log is all of it
   })
@@ -319,28 +319,28 @@ describe('the battle log', () => {
   it('lines from before the end of the log so far replace what follows them', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
-    FakeSocket.last.receive({ type: 'game', view: piece(15, 30) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20), clock: null })
+    FakeSocket.last.receive({ type: 'game', view: piece(15, 30), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 30))
   })
 
   it('a view whose log starts at 0 replaces the log: a new connection, a new game', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 5) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20), clock: null })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 5), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 5))
 
     FakeSocket.last.drop() // connecting again: the server sends the whole log again
     vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 12) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 12), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 12))
 
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // a rematch
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 3) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 3), clock: null })
     expect(logOf(connection)).toEqual(whole.slice(0, 3))
   })
 
@@ -349,9 +349,9 @@ describe('the battle log', () => {
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20), clock: null })
     FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('finished') }) // the same game, over
-    FakeSocket.last.receive({ type: 'game', view: piece(20) })
+    FakeSocket.last.receive({ type: 'game', view: piece(20), clock: null })
     expect(logOf(connection)).toEqual(whole)
     expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
@@ -361,11 +361,11 @@ describe('the battle log', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 20) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 20), clock: null })
     FakeSocket.last.drop()
     vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(20, 30) }) // not what the server does; the old lines are not kept
+    FakeSocket.last.receive({ type: 'game', view: piece(20, 30), clock: null }) // not what the server does; the old lines are not kept
     expect(logOf(connection)).toEqual(whole.slice(20, 30))
     expect(warn).toHaveBeenCalledOnce()
     warn.mockRestore()
@@ -375,9 +375,9 @@ describe('the battle log', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const connection = connect('ABC234', 't')
     FakeSocket.last.open()
-    FakeSocket.last.receive({ type: 'game', view: piece(0, 10) })
+    FakeSocket.last.receive({ type: 'game', view: piece(0, 10), clock: null })
     expect(warn).not.toHaveBeenCalled()
-    FakeSocket.last.receive({ type: 'game', view: piece(15, 20) }) // lines 10 to 14 never came
+    FakeSocket.last.receive({ type: 'game', view: piece(15, 20), clock: null }) // lines 10 to 14 never came
     expect(logOf(connection)).toEqual([...whole.slice(0, 10), ...whole.slice(15, 20)])
     expect(warn).toHaveBeenCalledOnce()
     expect(String(warn.mock.calls[0][0])).toContain('10 to 14')

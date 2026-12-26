@@ -3,9 +3,11 @@
 Routes::
 
     GET  /api/options    what a new game can be: rules, their feature switches, sides, fleet points, tables, bots,
-                         what each is called and what the screens start from (from config and the game's data)
+                         move timers, what each is called and what the screens start from (from config and the
+                         game's data)
     GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules and damage cards
-    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?}} -> 201 {passcode, token}
+    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?, move_seconds?}}
+                         -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}
     POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
                          players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
@@ -175,6 +177,10 @@ def options(cfg: WebConfig) -> dict[str, Any]:
             "custom": {"min_in": cfg.custom_area_min_in, "max_in": cfg.custom_area_max_in},
         },
         "bots": _bots(cfg),
+        # in seconds; a ``default`` of 0 is off, ``warn`` is when the page draws attention to a clock running out
+        "move_timer": {"presets": list(cfg.move_timer_presets_s), "min": cfg.move_timer_min_s,
+                       "max": cfg.move_timer_max_s, "default": cfg.default_move_timer_s,
+                       "warn": cfg.move_timer_warn_seconds},
         "name_max_chars": cfg.name_max_chars,
         "ship_name_max_chars": cfg.ship_name_max_chars,
         "passcode_length": cfg.passcode_length,

@@ -29,6 +29,7 @@ MM_PER_INCH = 25.4  # unit conversion: a custom table's size arrives in inches
 SEED_BITS = 64  # size of a game's random seed, as the engine draws its own seeds
 HOST_SEAT = 0  # the seat of the player who made the lobby
 GUEST_SEAT = 1
+SECONDS_PER_MINUTE = 60  # unit conversion: a move timer's bounds are told in minutes where they are whole ones
 CUSTOM_AREA_SIDES = 2  # a custom table is (width, length)
 # A character of a ship's name that shows nothing by itself: by its Unicode category (blanks, line ends, control
 # characters, zero-width ones), or one of the few letters, symbols and marks that are drawn as nothing.
@@ -70,6 +71,7 @@ class Settings:
     # The rules' feature switches by name. None in a lobby saved before switches were settings: the rules'
     # defaults (the store gives a game in play its record's own). As asked for, until ``new_lobby`` checks them.
     features: Mapping[str, bool] | None = field(default=None, hash=False)
+    move_seconds: int | None = None  # the move timer: each person's time for a turn; None (or 0, as asked for): off
 
     @property
     def switches(self) -> dict[str, bool]:
@@ -81,14 +83,15 @@ class Settings:
     def to_json(self) -> dict[str, Any]:
         area = self.play_area if isinstance(self.play_area, str) else list(self.play_area)
         return {"ruleset": self.ruleset, "points_limit": self.points_limit, "play_area": area,
-                "features": self.switches}
+                "features": self.switches, "move_seconds": self.move_seconds}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Settings:
         area = data["play_area"]
         features = data.get("features")
         return cls(data["ruleset"], data["points_limit"], area if isinstance(area, str) else tuple(area),
-                   None if features is None else dict(features))
+                   None if features is None else dict(features),
+                   data.get("move_seconds"))  # none in a lobby saved before there were move timers
 
 
 @dataclass
@@ -252,27 +255,46 @@ def checked_switches(ruleset: str, asked: object, pins: Mapping[str, bool] | Non
     return on
 
 
+def _duration(seconds: int) -> str:
+    """A time as a player reads it: in minutes when it is whole ones, else in seconds."""
+    whole_minutes = seconds % SECONDS_PER_MINUTE == 0
+    count, unit = (seconds // SECONDS_PER_MINUTE, "minute") if whole_minutes else (seconds, "second")
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+def _checked_move_seconds(seconds: object, cfg: WebConfig) -> int | None:
+    """The move timer asked for (a browser's: any value at all), None when it is off; ``LobbyError`` for one that is
+    not whole seconds within the config's bounds."""
+    if seconds is None or (_is_whole_number(seconds) and seconds == 0):
+        return None
+    low, high = cfg.move_timer_min_s, cfg.move_timer_max_s
+    if not _is_whole_number(seconds) or not low <= seconds <= high:
+        raise LobbyError(f"A move timer is off, or from {_duration(low)} to {_duration(high)}.")
+    return seconds
+
+
 def _checked_settings(settings: Settings, cfg: WebConfig) -> Settings:
-    """``settings`` if the config and the rules allow them (a custom table as a tuple, every switch named);
-    otherwise ``LobbyError``."""
+    """``settings`` if the config and the rules allow them (a custom table as a tuple, every switch named, a move
+    timer that is off as None); otherwise ``LobbyError``."""
     if settings.ruleset not in _ruleset_ids():
         raise LobbyError(f"There are no rules called {settings.ruleset!r}; choose one of: {', '.join(_ruleset_ids())}.")
     switches = checked_switches(settings.ruleset, settings.features)
     points = settings.points_limit
     if not _is_whole_number(points) or not cfg.points_min <= points <= cfg.points_max:
         raise LobbyError(f"Fleet points must be a whole number from {cfg.points_min} to {cfg.points_max}.")
+    move_seconds = _checked_move_seconds(settings.move_seconds, cfg)
     area = settings.play_area
     if isinstance(area, str):
         if area not in cfg.play_area_presets:
             raise LobbyError(f"There is no table called {area!r}; choose one of: {', '.join(cfg.play_area_presets)}, "
                              "or give a custom size.")
-        return Settings(settings.ruleset, points, area, switches)
+        return Settings(settings.ruleset, points, area, switches, move_seconds)
     low, high = cfg.custom_area_min_in, cfg.custom_area_max_in
     sides = tuple(area) if isinstance(area, Sequence) else ()
     if (len(sides) != CUSTOM_AREA_SIDES
             or not all(type(side) in (int, float) and math.isfinite(side) and low <= side <= high for side in sides)):
         raise LobbyError(f"A custom table's width and length must each be from {low} to {high} inches.")
-    return Settings(settings.ruleset, points, sides, switches)
+    return Settings(settings.ruleset, points, sides, switches, move_seconds)
 
 
 def play_area(settings: Settings, m: Measurements) -> PlayArea:

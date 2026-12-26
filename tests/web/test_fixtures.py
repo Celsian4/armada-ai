@@ -27,7 +27,8 @@ message the browsers were sent while the examples were made to it).
 Some examples need the server to be in a state a browser cannot bring about by itself; they are made with the
 real code all the same, and each says how: ``setup-done`` (the game could not be saved when the last ship went
 down), ``ended-by-update``, ``lobby-ended-by-update`` and ``finished-unreplayable`` (the hub was started again
-after the saved games' rules had changed), ``options-plain-bot`` (settings whose default bot has no play styles).
+after the saved games' rules had changed), ``options-plain-bot`` (settings whose default bot has no play styles),
+``lobby-timed``, ``game-timed`` and ``game-timed-out`` (a hub whose time the test sets).
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from starlette.testclient import TestClient
 from armada.rules.blocks import BLOCK_CHOICE, LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL
 from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDARD
 from armada.rules.windows import DONE, USE_EFFECT
+from armada.view.log import TIME_RAN_OUT
 from armada.web.app import make_app
 from armada.web.config import WebConfig, load_web_config
 from armada.web.fleets import catalog, fleet_rules
@@ -81,6 +83,7 @@ TYPES = {
     "lobby-with-bot": "ServerMessageOf<'lobby'>",
     "lobby-setup": "ServerMessageOf<'lobby'>",
     "lobby-playing": "ServerMessageOf<'lobby'>",
+    "lobby-timed": "ServerMessageOf<'lobby'>",  # a game with a move timer
     "lobby-finished": "ServerMessageOf<'lobby'>",
     "lobby-ended-by-update": "ServerMessageOf<'lobby'>",
     "setup": "ServerMessageOf<'setup'>",
@@ -102,6 +105,8 @@ TYPES = {
     "game-speed": "ServerMessageOf<'game'>",  # your own: a navigate command changes the ship's speed
     "game-yaw": "ServerMessageOf<'game'>",  # your own: a navigate command adds a click at a joint of the tool
     "game-damage-choice": "ServerMessageOf<'game'>",  # your own: a choice a face-up damage card asks of you
+    "game-timed": "ServerMessageOf<'game'>",  # with a move timer, against a bot: your clock runs
+    "game-timed-out": "ServerMessageOf<'game'>",  # your time ran out (the log says so); the bot is to move
     "game-over": "ServerMessageOf<'game'>",
     "game-over-whole": "ServerMessageOf<'game'>",  # the same seat connecting again: the whole log, from line 0
     "preview-legal": "ServerMessageOf<'preview'>",
@@ -122,12 +127,16 @@ MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "prev
 # must be seen both null and with a value somewhere in the examples. "[]" is any item of a list.
 NULLABLE = {
     "options: defaults.bot_style",
+    "lobby: lobby.settings.move_seconds",
     "lobby: lobby.seats[].bot",
     "setup: setup.obstacles[].circle",
     "setup: setup.to_place",
     "setup: setup.next",
     "setup: setup.next.given_name",
     "setup: setup.ships[].given_name",
+    "game: clock",
+    "game: clock.left[]",
+    "game: clock.running",
     "game: view.scene.result",
     "game: view.scene.obstacles[].circle",
     "game: view.scene.ships[].given_name",
@@ -593,6 +602,45 @@ async def _damage_choice(play: Play) -> None:
     raise AssertionError(f"no game had a damage card that asks for one of {DAMAGE_CHOICES}")
 
 
+TIMER_SEED = SEED + 1  # of the hub of the game with a move timer
+MOVE_SECONDS = 60
+TIME_USED = 12.34  # seconds, of the person's clock in ``game-timed``
+
+
+async def _move_timer(play: Play, now: list[float]) -> None:
+    """A game with a move timer between a person and the bot: the person's clock while it runs, and the view that
+    tells their time ran out while it is the bot who must move. ``play.hub`` is a hub of its own whose time is the one
+    item of ``now``."""
+    hub, cfg, made = play.hub, play.cfg, play.made
+    seat = await hub.create({**_settings(cfg), "move_seconds": MOVE_SECONDS}, NAMES[HOST_SEAT])
+    passcode, token = seat["passcode"], seat["token"]
+    play.tokens.add(token)
+    browser = await play.connected(passcode, token)
+    await hub.handle(passcode, token, {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT,
+                                       "faction": fleet_rules(cfg.default_ruleset).factions[GUEST_SEAT]})
+    await hub.handle(passcode, token, _fleet(cfg, HOST_SEAT))
+    await hub.handle(passcode, token, {"type": "ready", "ready": True})
+    while (room := hub.room(passcode)) is None:
+        await hub.handle(passcode, token, {"type": "auto_place"})
+    await hub.idle()
+    now[0] += TIME_USED
+    back = await play.connected(passcode, token)
+    made["lobby-timed"], made["game-timed"] = back.last("lobby"), back.last("game")
+    assert made["game-timed"]["clock"] == {"seconds": MOVE_SECONDS, "left": [round(MOVE_SECONDS - TIME_USED, 1), None],
+                                           "running": HOST_SEAT}
+
+    def bot_after_a_timeout(message: dict[str, Any]) -> bool:
+        return (message["type"] == "game" and message["clock"] is not None and message["clock"]["running"] is None
+                and any(line["kind"] == TIME_RAN_OUT for line in message["view"]["log"]))
+
+    while not any(bot_after_a_timeout(message) for message in browser.messages):
+        assert not room.over
+        now[0] += MOVE_SECONDS + cfg.move_timer_grace_seconds
+        await hub.check_clock(passcode)
+        await hub.idle()
+    made["game-timed-out"] = next(message for message in browser.messages if bot_after_a_timeout(message))
+
+
 async def _game_that_cannot_start(play: Play) -> None:
     """Some of the ships have names, the last one placed among them (``setup-named``: the table just before). It goes
     down, but the game cannot be saved (the disk is full, say): the players are told something went wrong and are
@@ -665,6 +713,13 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             play.hub = Hub(cfg, Store(folder / "hub-damage"), executor, rng=random.Random(DAMAGE_CHOICE_SEED))
             await play.hub.start()
             await _damage_choice(play)
+            await play.hub.shutdown()
+
+            now = [0.0]
+            play.hub = Hub(cfg, Store(folder / "hub-timer"), executor, rng=random.Random(TIMER_SEED),
+                           clock=lambda: now[0])
+            await play.hub.start()
+            await _move_timer(play, now)
             await play.hub.shutdown()
 
             for passcode, _ in (finished, playing):
@@ -829,7 +884,7 @@ def test_nullable_lists_what_types_ts_types_as_null():
     """A ``| null`` added to types.ts needs a line in NULLABLE (and so an example of both sides); one taken out
     of types.ts must leave NULLABLE too."""
     typed = set(re.findall(r"^\s+(\w+)\??:[^\n]*\|\s*null\b", TYPES_FILE.read_text(encoding="utf-8"), re.MULTILINE))
-    listed = {re.split(r"[.\[\] ]+", path)[-1] for path in NULLABLE}
+    listed = {re.split(r"[.\[\] ]+", path.removesuffix("[]"))[-1] for path in NULLABLE}
     assert typed == listed, (sorted(typed - listed), sorted(listed - typed))
 
 

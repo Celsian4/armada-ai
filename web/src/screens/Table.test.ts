@@ -37,7 +37,7 @@ const settleControl = async () => {
 }
 /** The server sends a view. `ready: false` stops right there: the control that came up is still locked. */
 const tell = async (view: GameView, { ready = true } = {}) => {
-  FakeSocket.last.receive({ type: 'game', view })
+  FakeSocket.last.receive({ type: 'game', view, clock: null })
   await settle()
   if (ready) await settleControl()
 }

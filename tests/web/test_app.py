@@ -117,6 +117,9 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
     assert options["name_max_chars"] == cfg.name_max_chars
     assert options["ship_name_max_chars"] == cfg.ship_name_max_chars
     assert options["passcode_length"] == cfg.passcode_length
+    assert options["move_timer"] == {
+        "presets": list(cfg.move_timer_presets_s), "min": cfg.move_timer_min_s, "max": cfg.move_timer_max_s,
+        "default": cfg.default_move_timer_s, "warn": cfg.move_timer_warn_seconds}
 
 
 def test_options_list_each_rulesets_switches_with_their_defaults(cfg, tmp_path):
@@ -234,6 +237,7 @@ def test_create_refusals_are_400(cfg, tmp_path):
     bad_bodies = [
         {**good, "name": "   "},
         {**good, "settings": {**settings(cfg), "points_limit": cfg.points_max + 1}},
+        {**good, "settings": {**settings(cfg), "move_seconds": cfg.move_timer_max_s + 1}},
         {**good, "settings": "standard"},
         {"name": "Carter"},
         ["Carter"],

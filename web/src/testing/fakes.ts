@@ -112,6 +112,7 @@ export const OPTIONS: Options = {
       ],
     },
   ],
+  move_timer: { presets: [45, 90], min: 20, max: 600, default: 0, warn: 10 },
   name_max_chars: 12,
   ship_name_max_chars: 16,
   passcode_length: 6,

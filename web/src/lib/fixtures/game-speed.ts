@@ -724,7 +724,8 @@ const fixture: ServerMessageOf<'game'> = {
     "answered": 46,
     "seats": ["human", "human"],
     "you": 1
-  }
+  },
+  "clock": null
 }
 
 export default fixture

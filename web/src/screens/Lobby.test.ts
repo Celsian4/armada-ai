@@ -29,6 +29,7 @@ function lobbyOf(seats: LobbySeat[], isHost: boolean): LobbyState {
       points_limit: OPTIONS.points.presets[1],
       play_area: 'wide',
       features: Object.fromEntries(OPTIONS.features[OPTIONS.default_ruleset].map((f, i) => [f.name, i === 0])),
+      move_seconds: null,
     },
     seats,
     is_host: isHost,
