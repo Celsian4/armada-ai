@@ -284,6 +284,13 @@ beginner need only match the habit bot.
   (to its own card or to the edge), so the grade changes no outcome; found in review, accepted as a limit.
 - Review also extended the filter beyond the table in 5.2: discarding a command token, and Crew Panic's choice
   to discard the dial, are graded too, because either can throw away the navigate a `SAFE` grade relied on.
+- The long test runs then found 4 ships lost in about 1,000 games, each with a single safe course whose end spot
+  was held by its own fleet mate that had not moved yet. Two more filters were added: a ship whose way out is
+  blocked right now is not activated while a mate that could clear it can still go first, and a ship does not end
+  its move on a fragile mate's only ways out (never at the cost of its own safety). Not covered: speed and navigate
+  choices against mates, a mate blocked by a third ship, and blocking in later rounds.
+- The node budget bounds one decision's work to protect the website's response time; a decision that used all of
+  it could still take several seconds. No measured decision came near it.
 
 ## 9. Left to the builder
 
