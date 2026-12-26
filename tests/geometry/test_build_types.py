@@ -1,4 +1,5 @@
-"""What ``python -m armada.build_fast`` compiles must type-check, imports included, or the build fails."""
+"""What ``python -m armada.build_fast`` compiles must type-check, imports (``shapes`` and the data modules) included, or
+the build fails."""
 from __future__ import annotations
 
 import pytest

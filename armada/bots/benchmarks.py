@@ -42,7 +42,7 @@ def load_benchmark(name: str) -> tuple[Matchup, ...]:
         label = entry.get("label", f"#{i}")
         try:
             matchups.append(Matchup(label, _scenario(entry)))
-        except (ValueError, RulesetError) as e:
+        except (ValueError, TypeError, RulesetError) as e:  # TypeError: a value of the wrong type
             raise ValueError(f"benchmark {name!r}, entry {label!r}: {e}") from e
     return tuple(matchups)
 

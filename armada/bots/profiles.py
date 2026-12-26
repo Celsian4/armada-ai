@@ -64,8 +64,10 @@ class SearchConfig:
     habit_only: tuple[str, ...]
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
-    # Which of a node's untried options comes next: the first the engine lists, or the playout policy's choice and then
-    # the others at random. With "policy_first" the seat also breaks ties among the most visited by the mean reward.
+    # Which of a node's untried options comes next: the first the engine lists, or the playout policy's choice. The
+    # policy is asked on each visit that expands a node with several untried options (each visit is another
+    # determinization); if its choice there was already tried, one of the untried ones is drawn at random. With
+    # "policy_first" the seat also breaks ties among the most visited by the mean reward.
     expansion: str = LISTED
 
     def __hash__(self) -> int:  # the weights mapping is not hashable

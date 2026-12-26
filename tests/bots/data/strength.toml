@@ -11,6 +11,11 @@ games = 6
 seed = 0
 min_win_rate = 0.67
 
+[mixed]   # the checks marked mixed: pytest -m mixed
+benchmark = "mixed"   # a test set of armada/data/bots/benchmarks.toml, every match-up from both sides
+seed = 0
+jobs = 4              # processes (the quick tests of the arena's jobs use this number too)
+
 [beginner_vs_habit]   # measured: 5-3, mean margin +37.5. Carter's rule: the beginner need only match the habit bot
 games = 8
 seed = 0

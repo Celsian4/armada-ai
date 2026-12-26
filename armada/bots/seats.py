@@ -148,8 +148,10 @@ class SearchSeat(_TableSafeSeat):
         aggression = [s.opponent_aggression, s.opponent_aggression]  # indexed by player
         aggression[obs.player] = s.aggression
         stats = search_stats(root, obs.player, s, self.rng, playout, evaluate, (aggression[0], aggression[1]))
-        means = {k: mean for k, (_, mean) in stats.items()} if s.expansion == POLICY_FIRST else None
-        return pick({k: visits for k, (visits, _) in stats.items()}, s.temperature, self.rng, means)
+        if s.expansion == POLICY_FIRST:
+            means = {k: mean for k, (_, mean) in stats.items()}
+            return pick({k: visits for k, (visits, _) in stats.items()}, s.temperature, self.rng, means)
+        return pick({o.payload: stats[o.payload][0] for o in decision.options}, s.temperature, self.rng)
 
 
 def beginner_seat(*, seed: int, player: int, style: str | None = None) -> SearchSeat:

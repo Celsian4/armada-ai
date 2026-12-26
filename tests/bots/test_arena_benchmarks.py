@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import replace
+from pathlib import Path
 from statistics import mean, stdev
 
 import pytest
@@ -17,7 +18,7 @@ from armada.engine.setup import new_game
 from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.random_seat import RandomSeat
 from armada.web.config import load_web_config
-from armada.web.fleets import catalog, fleet_rules
+from armada.web.fleets import catalog, check_fleet, fleet_rules
 
 GENERATED = """
 [[sets.{name}]]
@@ -34,6 +35,9 @@ label = "core"
 scenario = "core_learn"
 """
 CARD = "cr90-corvette-a"
+
+with (Path(__file__).parent / "data" / "strength.toml").open("rb") as f:
+    MIXED = tomllib.load(f)["mixed"]
 
 
 @pytest.fixture
@@ -67,13 +71,16 @@ def test_off_table_counts_ships_outside(ruleset):
 
 def test_arena_off_table_is_the_mean_per_seat():
     result = arena("random", "random", games=4, seed=0)
-    sums = [0, 0]
+    sums, games = [0, 0], []
     for a, record in arena_games("random", "random", 4, 0):
         final = replay(record)
-        sums[0] += off_table(final, a)
-        sums[1] += off_table(final, 1 - a)
+        gone = off_table(final, a), off_table(final, 1 - a)
+        sums = [sums[0] + gone[0], sums[1] + gone[1]]
+        if any(gone):
+            games.append((record.seed, a, gone))
     assert sum(sums) > 0  # random seats do fly off, so the check is not empty
     assert result.off_table == (sums[0] / 4, sums[1] / 4)
+    assert result.off_table_games == tuple(games)
 
 
 def test_standoffs_share(tiny):
@@ -149,6 +156,40 @@ def test_benchmark_reproducible(tiny):
     assert arena("random", "random", 0, 2, benchmark="tiny") == arena("random", "random", 0, 2, benchmark="tiny")
 
 
+@pytest.mark.parametrize("test_set", ("tiny", None))
+def test_jobs_do_not_change_the_result(tiny, test_set):
+    """Several processes give the result of one, in every field, for a test set and for plain games."""
+    jobs = MIXED["jobs"]
+    assert jobs > 1
+
+    def run(**kwargs):
+        return arena("habit", "random", 3, 2, benchmark=test_set, **kwargs)
+
+    assert run(jobs=jobs) == run() == run(jobs=1)
+
+
+def test_jobs_give_the_same_games_in_order(tiny):
+    def games(**kwargs):
+        return [(g.a, g.record, g.scenario, g.forced) for g in
+                benchmark_games("random", "habit", "tiny", 0, **kwargs)]
+
+    assert games(jobs=MIXED["jobs"]) == games()
+
+
+def test_an_error_in_a_worker_is_raised(tiny):
+    with pytest.raises(Exception, match="no-such-feature"):
+        arena("random", "random", 2, 0, with_=["no-such-feature"], jobs=MIXED["jobs"])
+
+
+@pytest.mark.parametrize("jobs", (0, -1))
+def test_jobs_below_one_is_refused(tiny, jobs, capsys):
+    with pytest.raises(ValueError, match="jobs"):
+        arena("random", "random", 1, 0, jobs=jobs)
+    with pytest.raises(SystemExit):
+        main(["random", "random", "--jobs", str(jobs)])
+    assert "--jobs" in capsys.readouterr().err
+
+
 def test_generated_game_replays_from_its_scenario_text(tiny):
     """As on the website: the record is of an inline scenario, whose text beside it is enough to replay it."""
     game = list(benchmark_games("random", "random", "one", 0))[0]
@@ -172,13 +213,16 @@ def test_mixed_set_loads_and_covers():
     generated = [m.scenario for m in matchups if not isinstance(m.scenario, str)]
     assert [m.scenario for m in matchups if isinstance(m.scenario, str)] == ["core_learn"]
     assert len({m.label for m in matchups}) == len(matchups)
+    rules = fleet_rules("amg-1.6.0")
     fleets = [[load_ship_card(p.card_id) for p in fleet] for s in generated for fleet in s.fleets]
     for fleet in fleets:
         assert limits["min_fleet_points"] <= sum(c.points for c in fleet) <= limits["max_fleet_points"]
         assert len({c.faction for c in fleet}) == 1
+    for placed, cards in zip([fleet for s in generated for fleet in s.fleets], fleets, strict=True):
+        assert check_fleet([p.card_id for p in placed], cards[0].faction, limits["max_fleet_points"], rules) == []
     cards = [c for fleet in fleets for c in fleet]
     assert {c.size for c in cards} == {"small", "medium", "large"} == {c.size for c in catalog()}
-    assert {c.faction for c in cards} == set(fleet_rules("amg-1.6.0").factions)
+    assert {c.faction for c in cards} == set(rules.factions)
     assert sum(c.flotilla for c in cards) >= 2
     assert all(s.play_area.name == "standard" and not s.features for s in generated)
 
@@ -218,6 +262,12 @@ def test_unplaceable_fleet_is_value_error(write_sets):
     ("placement_seed = 3", "placement_seed = 3\nspeed = 2", "speed"),
     ("placement_seed = 3", 'placement_seed = 3\nscenario = "core_learn"', "scenario"),
     (f'["{CARD}"]', "[]", "at least one ship"),
+    (f'[["{CARD}"], ["nebulon-b-escort-frigate"]]', "5", "int"),
+    (f'["{CARD}"]', "7", "int"),
+    ('["station"]', "4", "int"),
+    ('play_area = "core"', 'play_area = ["core"]', "list"),
+    ('ruleset = "amg-1.6.0"', "ruleset = 16", "int"),
+    ("placement_seed = 3", "placement_seed = [3]", "seed"),
 ])
 def test_bad_recipe_is_value_error(write_sets, old, new, word):
     text = GENERATED.format(name="bad", card=CARD)
@@ -249,6 +299,14 @@ def test_cli_plain_run_prints_the_counts(capsys):
     assert main(["random", "random", "--games", "1"]) == 0
     out = capsys.readouterr().out
     assert "off the table" in out and "stand-offs" in out and "paired" not in out
+
+
+def test_cli_names_the_games_with_a_ship_off_the_table(capsys):
+    lost = arena("random", "random", 4, 0).off_table_games
+    assert main(["random", "random", "--games", "4", "--seed", "0"]) == 0
+    out = capsys.readouterr().out
+    assert lost and out.count("left the table with seed") == len(lost)
+    assert all(f"left the table with seed {seed}, random as player {a}" in out for seed, a, _ in lost)
 
 
 def test_cli_unknown_benchmark_is_a_usage_error(capsys):

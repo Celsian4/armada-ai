@@ -12,7 +12,7 @@ from armada.bots import seats as seats_module
 from armada.bots.evaluate import get_evaluator
 from armada.bots.habits import habit_choice
 from armada.bots.ismcts import pick, search, search_stats
-from armada.bots.profiles import BOTS_DIR, load_profile
+from armada.bots.profiles import BOTS_DIR, EXPANSIONS, POLICY_FIRST, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.seats import (
     DIAL_GUESSERS,
@@ -315,14 +315,16 @@ def _choice(seat, g, d):
     return seat.choose(observe(g, d.player), d)
 
 
+@pytest.mark.parametrize("expansion", EXPANSIONS)
 @pytest.mark.parametrize("habit_only", (False, True))
 @pytest.mark.parametrize("room", (ONE_COURSE, SOME_COURSES))
-def test_search_seat_avoids_the_course_that_dooms_the_ship(ruleset, small_profile, room, habit_only):
-    small_profile = _with_expansion(small_profile, "listed")  # policy_first finds a way out by itself with some room
+def test_search_seat_avoids_the_course_that_dooms_the_ship(ruleset, small_profile, room, habit_only, expansion):
+    small_profile = _with_expansion(small_profile, expansion)
     if habit_only:
         small_profile = replace(small_profile, search=replace(small_profile.search, habit_only=("course",)))
     g, d = near_the_edge(ruleset, room)
-    if not (habit_only and room == SOME_COURSES):  # there the habit rule finds a way out by itself
+    # With some room the habit rule finds a way out by itself, and so does a search that tries its choice first.
+    if not (room == SOME_COURSES and (habit_only or expansion == POLICY_FIRST)):
         assert leaves_the_table(g, _choice(SearchSeat(0, _without_filter(small_profile)), g, d))
     seat = SearchSeat(0, small_profile)
     assert not leaves_the_table(g, _choice(seat, g, d))
@@ -388,8 +390,10 @@ def test_policy_first_asks_the_habits_among_the_kept_options(ruleset, small_prof
 
 def test_mean_reward_breaks_ties_only_with_policy_first(game_at, small_profile, monkeypatch):
     g, d = game_at("course", 0)
-    first, better = (o.payload for o in d.options[:2])
-    monkeypatch.setattr(seats_module, "search_stats", lambda *_args: {first: (1, 0.0), better: (1, 0.5)})
+    first, better, *rest = (o.payload for o in d.options)
+    # As search_stats gives them, in the order tried: "listed" still takes the first the engine lists.
+    stats = {better: (1, 0.5), first: (1, 0.0), **{k: (0, 0.0) for k in rest}}
+    monkeypatch.setattr(seats_module, "search_stats", lambda *_args: stats)
     small_profile = _without_filter(small_profile)
     assert _choice(SearchSeat(0, _with_expansion(small_profile, "listed")), g, d) == first
     assert _choice(SearchSeat(0, _with_expansion(small_profile, "policy_first")), g, d) == better
