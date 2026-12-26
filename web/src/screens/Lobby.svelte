@@ -16,7 +16,7 @@
   import { COPY_NOTE_MS, INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, playAreaLabel, sentenceOf } from '../lib/format'
+  import { botLabel, durationText, factionName, playAreaLabel, sentenceOf } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { LobbySeat, Options } from '../lib/types'
@@ -161,6 +161,10 @@
         <div>
           <dt class="muted small">Play area</dt>
           <dd>{playAreaLabel($lobby.settings.play_area, options)}</dd>
+        </div>
+        <div>
+          <dt class="muted small">Move timer</dt>
+          <dd>{$lobby.settings.move_seconds === null ? TEXT.noMoveTimer : durationText($lobby.settings.move_seconds)}</dd>
         </div>
       </dl>
 

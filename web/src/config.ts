@@ -36,6 +36,7 @@ export const FIELD_OF_ERROR = {
   passcode: /\bpasscode\b/i,
   points: /\bpoints\b/i,
   size: /\b(width|length)\b/i,
+  timer: /\bmove timer\b/i,
 } as const
 
 /**
@@ -83,6 +84,9 @@ export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
 
 /** Unit conversion, for naming a play area as players do ("3 × 3 ft"). */
 export const INCHES_PER_FOOT = 12
+
+/** Unit conversion: the server gives the move timer in seconds, and players choose it in minutes. */
+export const SECONDS_PER_MINUTE = 60
 
 /** Unit conversion: the server's table is in millimetres, and players measure it in feet. */
 export const MM_PER_INCH = 25.4
@@ -157,6 +161,12 @@ export const PREVIEW_DEBOUNCE_MS = 150
  * farther from the table's edge.)
  */
 export const TABLE_LABEL_ROOM = 0.3
+
+/**
+ * How many more seconds a message may give a clock of the move timer than the page has counted it down to, and the
+ * same turn still go on (messages do not all take equally long). More than that is a new turn's full clock.
+ */
+export const CLOCK_JITTER_S = 1
 
 /** The keys of the game table's view while the table has focus (`KeyboardEvent.key`). */
 export const TABLE_KEYS = {
@@ -308,6 +318,8 @@ export const TEXT = {
   chooseCommand: 'Choose a command: turn the dial or pick one from the list.',
   checkingCourse: 'Checking where that course goes…',
   courseNotChecked: 'The course has not been checked yet; the server will say if it is not allowed.',
+  /** Said while the reader's own clock is at zero and the game waits for them: the server then answers for them. */
+  outOfTime: 'Your time ran out.',
   pickOnTable: 'You can also choose by clicking that ship or hull zone on the table.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
@@ -317,6 +329,7 @@ export const TEXT = {
   /** How the lobby says whether one of the rules' switches is on. */
   switchOn: 'On',
   switchOff: 'Off',
+  noMoveTimer: 'No move timer',
   /** Why a face-up damage card does nothing, said with its text. */
   damageEffectsOff: 'Damage card effects are switched off in this game.',
   cardNotYet: 'This card is about squadrons, which are not in the game yet.',

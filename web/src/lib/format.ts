@@ -1,5 +1,5 @@
 /** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
-import { INCHES_PER_FOOT } from '../config'
+import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT } from '../config'
 import type { Options, PlayAreaChoice, PlayAreaPreset } from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
@@ -58,6 +58,29 @@ export function botName(seatBot: string, options: Options | null): string {
 /** A side by the name the server gives it under the game's rules; a side this page was not told about keeps its id. */
 export function factionName(id: string, ruleset: string, options: Options | null): string {
   return options?.factions[ruleset]?.find((side) => side.id === id)?.name ?? id
+}
+
+/** A time of at least a second in words: "2 minutes", "1 minute 30 seconds"; `short` for a button: "1 min 30 s". */
+export function durationText(seconds: number, short = false): string {
+  const part = (count: number, unit: string, brief: string) =>
+    count === 0 ? [] : [short ? `${count} ${brief}` : `${count} ${unit}${count === 1 ? '' : 's'}`]
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  return [...part(minutes, 'minute', 'min'), ...part(seconds % SECONDS_PER_MINUTE, 'second', 's')].join(' ')
+}
+
+/** What a game's settings say of its move timer (`Settings.move_seconds`; null: it has none). */
+export function moveTimerLabel(seconds: number | null): string {
+  return seconds === null ? TEXT.noMoveTimer : `Move timer: ${durationText(seconds)}`
+}
+
+/** A time in minutes, to two decimals: near enough to give the same whole seconds back (`secondsOf`). */
+export function minutesOf(seconds: number): number {
+  return Number((seconds / SECONDS_PER_MINUTE).toFixed(2))
+}
+
+/** Minutes as they were typed (parts of one too), in whole seconds. */
+export function secondsOf(minutes: number): number {
+  return Math.round(minutes * SECONDS_PER_MINUTE)
 }
 
 /** A passcode as the page shows it while it is typed: upper case, without blanks. */

@@ -29,7 +29,7 @@
   import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { botLabel, factionName, moveTimerLabel, playAreaLabel, sentenceOf, titled } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
@@ -294,6 +294,20 @@
   const canBeReady = $derived(
     connected && side !== '' && fleet.length > 0 && $lobby?.problems.length === 0 && !checkingCards,
   )
+  /**
+   * What the button said when a press of it began: a press straight from a name's field leaves the field first, and
+   * the server's answer to the new name (no longer ready) can change the button before the press is over.
+   */
+  let pressed: boolean | null = null
+  const pressing = () => (pressed = !me?.ready)
+
+  function sayReady(): void {
+    outbox.send({ type: 'ready', ready: pressed ?? !me?.ready })
+    pressed = null
+  }
+  const readyLine = $derived(
+    `You are ready. The game moves on to deployment when ${other?.taken ? seatName(other) : 'your opponent'} is ready too.`,
+  )
   const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
 </script>
 
@@ -305,7 +319,8 @@
         <p class="muted">
           Game {$lobby.passcode} ·
           {options?.rulesets.find((r) => r.id === $lobby.settings.ruleset)?.title ?? $lobby.settings.ruleset} ·
-          {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)}
+          {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)} ·
+          {moveTimerLabel($lobby.settings.move_seconds)}
           {#if rules?.max_flotillas}
             · at most {rules.max_flotillas} {rules.max_flotillas === 1 ? 'flotilla' : 'flotillas'}
           {/if}
@@ -461,14 +476,16 @@
             <p class="error" role="alert">{TEXT.notSent}</p>
           {/if}
 
-          {#if me.ready}
-            <p role="status">You are ready. The game moves on to deployment when {other?.taken ? seatName(other) : 'your opponent'} is ready too.</p>
-          {/if}
+          <!-- Its room is kept while it says nothing, so that the button under it does not move while it is pressed. -->
+          <div class="ready-line" data-room-for={readyLine}><p role="status">{me.ready ? readyLine : ''}</p></div>
           <!-- One button for both ways, never taken out of the page: keyboard focus stays on it when the server answers. -->
           <Button
             variant={me.ready ? 'secondary' : 'primary'}
             disabled={me.ready ? !connected : !canBeReady}
-            onclick={() => outbox.send({ type: 'ready', ready: !me.ready })}
+            onpointerdown={pressing}
+            onkeydown={pressing}
+            onblur={() => (pressed = null)}
+            onclick={sayReady}
           >
             {me.ready ? 'Not ready' : 'Ready'}
           </Button>
@@ -661,6 +678,20 @@
 
   .ready {
     gap: var(--space-3);
+  }
+
+  .ready-line {
+    display: grid;
+  }
+
+  .ready-line::before {
+    content: attr(data-room-for);
+    visibility: hidden;
+  }
+
+  .ready-line::before,
+  .ready-line p {
+    grid-area: 1 / 1;
   }
 
   .ready :global(.button) {

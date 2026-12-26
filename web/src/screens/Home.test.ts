@@ -87,6 +87,7 @@ describe('Home: create a game', () => {
         points_limit: OPTIONS.defaults.points,
         play_area: OPTIONS.defaults.play_area,
         features: defaultSwitches(OPTIONS.default_ruleset),
+        move_seconds: null,
       },
     })
   })
@@ -216,6 +217,7 @@ describe('Home: create a game', () => {
           points_limit: OPTIONS.points.presets[0],
           play_area: OPTIONS.play_areas.presets[0].name,
           features: defaultSwitches(OPTIONS.rulesets[0].id),
+          move_seconds: null,
         },
       },
     })
@@ -241,7 +243,80 @@ describe('Home: create a game', () => {
         points_limit: 250,
         play_area: [48, 40.5],
         features: defaultSwitches(OPTIONS.default_ruleset),
+        move_seconds: null,
       },
+    })
+  })
+
+  describe('the move timer', () => {
+    const offering = (move_timer: Partial<typeof OPTIONS.move_timer>) =>
+      ({ ...created, '/options': { status: 200, body: { ...OPTIONS, move_timer: { ...OPTIONS.move_timer, ...move_timer } } } })
+    const labels = () => group('Move timer').getAllByRole('radio').map((radio) => radio.closest('label')!.textContent!.trim())
+    const sentTimer = async (requests: { body: unknown }[]) => {
+      await press('Create game')
+      await settle()
+      return (requests.at(-1)!.body as { settings: { move_seconds: unknown } }).settings.move_seconds
+    }
+
+    it('is off, one of the server\'s times or a time of one\'s own', async () => {
+      await home({ '/options': { status: 200, body: realOptions } })
+      expect(labels()).toEqual(['Off', '1 min', '2 min', '3 min', '5 min', 'Custom'])
+      expect(chosen('Move timer')).toEqual(['off'])
+      expect(screen.queryByLabelText('Minutes for each turn')).toBeNull()
+    })
+
+    it('a time of the server\'s is sent in seconds, and Off as null', async () => {
+      const requests = await home(created)
+      expect(labels()).toEqual(['Off', '45 s', '1 min 30 s', 'Custom'])
+      await choose('Move timer', '1 min 30 s')
+      expect(await sentTimer(requests)).toBe(90)
+      await choose('Move timer', 'Off')
+      expect(await sentTimer(requests)).toBeNull()
+    })
+
+    it.each([['1.5', 90], ['7', 420], ['0.7', 42], ['1.01', 61]])('%s minutes of one\'s own are sent as %d whole seconds', async (typed, seconds) => {
+      const requests = await home(created)
+      await choose('Move timer', 'Custom')
+      await type('Minutes for each turn', typed)
+      expect(await sentTimer(requests)).toBe(seconds)
+    })
+
+    it('the custom field takes parts of a minute and says the server\'s bounds', async () => {
+      const { min, max } = realOptions.move_timer
+      await home({ '/options': { status: 200, body: realOptions } })
+      await choose('Move timer', 'Custom')
+      const minutes = field('Minutes for each turn')
+      expect([minutes.type, minutes.step, minutes.min, minutes.max]).toEqual(['number', 'any', String(min / 60), String(max / 60)])
+      expect(descriptionOf(minutes)).toBe('From 0.5 to 30.')
+    })
+
+    it.each(['', '0', '0.001'])('Custom with no time in it (%j) is not quietly Off: the server is asked and refuses it', async (typed) => {
+      const requests = await home(created)
+      await choose('Move timer', 'Custom')
+      await type('Minutes for each turn', typed)
+      expect(await sentTimer(requests)).toBe('')
+    })
+
+    it('starts from the server\'s default, a preset or not', async () => {
+      await home(offering({ default: 90 }))
+      expect(chosen('Move timer')).toEqual(['90'])
+      leave()
+      document.body.innerHTML = ''
+      const requests = await home(offering({ default: 100 }))
+      expect(chosen('Move timer')).toEqual(['custom'])
+      expect(await sentTimer(requests)).toBe(100)
+    })
+
+    it('the server\'s refusal marks the field', async () => {
+      const sentence = 'A move timer is off, or from 30 seconds to 30 minutes.'
+      await home({ '/lobbies': { status: 400, body: { error: sentence } } })
+      await choose('Move timer', 'Custom')
+      await type('Minutes for each turn', '99')
+      await press('Create game')
+      await settle()
+      expect(field('Minutes for each turn').getAttribute('aria-invalid')).toBe('true')
+      expect(descriptionOf(field('Minutes for each turn'))).toContain(sentence)
+      expect(field('Your name').getAttribute('aria-invalid')).toBeNull()
     })
   })
 

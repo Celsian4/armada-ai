@@ -129,6 +129,11 @@
   --table-header: 3.5rem; /* the round and phase tracker's row: the rest of the window's height is the table's and the side column's */
   --table-side-width: 25rem; /* the side column: ship tabs, the chosen ship, the decision */
   --table-log-height: 7.5rem; /* the least the battle log gets under the table */
+  --phases-width-min: 13rem; /* two of a round's phases beside each other */
+  --clock-width: 3rem; /* a player's time left on the move timer, "30:00" and the pointer of the one that runs */
+  --clock-name-width: 4.5rem; /* the most of a player's name beside it */
+  --clock-pointer-size: 0.625rem;
+  --clock-underline-offset: 0.2em;
   --table-toolbar: 2.5rem; /* the row of "show" switches over the table */
   --table-line-width-strong: 3px; /* the outline of the chosen ship */
   --table-arc-opacity: 0.75; /* a firing arc's lines */

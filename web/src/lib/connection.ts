@@ -20,6 +20,10 @@
  * (with `log_from` 0). The lines kept belong to the current socket only, so a reconnect starts afresh; they
  * outlast a change of stage (the game that finishes is the same game).
  *
+ * The move timer. `clock` is that of the last `game` message with the moment it came (lib/clock.ts counts on from
+ * there); null in a game without one. Without a connection nobody here knows how the clocks go on, so they stand
+ * still where they were until the server's next `game` message.
+ *
  * Too many passcode attempts from this address (close code `WS_CLOSE.tooManyAttempts`): `lastError` says so,
  * and the page connects again only after `RATE_LIMITED_RETRY_MS`. The sentence goes once the server speaks.
  *
@@ -35,6 +39,7 @@
 import { type Readable, get, writable } from 'svelte/store'
 
 import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH } from '../config'
+import { type ReceivedClock, stoppedClock } from './clock'
 import { sameSetting } from './maneuver'
 import type {
   ClientMessage,
@@ -52,6 +57,8 @@ export interface Connection {
   readonly lobby: Readable<Lobby | null>
   readonly setup: Readable<SetupView | null>
   readonly game: Readable<GameView | null>
+  /** The move timer of the last `game` message and when it came; null in a game without one. */
+  readonly clock: Readable<ReceivedClock | null>
   readonly summary: Readable<Summary | null>
   /** The server's sentence when the game was ended by an update, or the host removed this player. */
   readonly ended: Readable<string | null>
@@ -101,6 +108,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   const lobby = writable<Lobby | null>(null)
   const setup = writable<SetupView | null>(null)
   const game = writable<GameView | null>(null)
+  const clock = writable<ReceivedClock | null>(null)
   const summary = writable<Summary | null>(null)
   const ended = writable<string | null>(null)
   const thinking = writable<PlayerIndex | null>(null)
@@ -118,7 +126,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   // The log lines are kept over a change of stage: the server goes on from the lines this socket has had while
   // the game is the same one (playing, then finished), and a new game's first view starts from line 0.
   function dropStageState(): void {
-    for (const store of [setup, game, summary, ended, thinking, preview, lastError]) store.set(null)
+    for (const store of [setup, game, clock, summary, ended, thinking, preview, lastError]) store.set(null)
   }
 
   /**
@@ -133,6 +141,11 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     return { ...view, log, log_from: 0 }
   }
 
+  function stopClock(): void {
+    const now = performance.now()
+    clock.update((last) => last && { clock: stoppedClock(last.clock, last.receivedAt, now), receivedAt: now })
+  }
+
   function receive(message: ServerMessage): void {
     switch (message.type) {
       case 'lobby':
@@ -144,6 +157,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
         break
       case 'game':
         game.set(withWholeLog(message.view))
+        clock.set(message.clock && { clock: message.clock, receivedAt: performance.now() })
         // A bot that is still to move stays "thinking" (the server says so again after each view,
         // and clearing in between would make the notice flicker); anything else ends it.
         if (get(thinking) !== waitingOn(message.view)) thinking.set(null)
@@ -197,6 +211,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
       if (!current()) return
       socket = null
       preview.set(null) // what it waited for will not come on another socket
+      stopClock()
       if (event.code === WS_CLOSE.noSeat) {
         done = true
         status.set('closed')
@@ -222,6 +237,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     lobby,
     setup,
     game,
+    clock,
     summary,
     ended,
     thinking,
@@ -242,6 +258,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
       retry = null
       socket?.close()
       socket = null
+      stopClock()
       status.set('closed')
     },
   }

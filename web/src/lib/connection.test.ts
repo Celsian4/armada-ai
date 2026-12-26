@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH, waitWords } from '../config'
 import { connect } from './connection'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
-import { gameDecision, gameOver, gameOverWhole, lobbyOpen, previewIllegal, previewLegal, summary } from './fixtures'
+import { gameDecision, gameOver, gameOverWhole, gameTimed, lobbyOpen, previewIllegal, previewLegal, summary } from './fixtures'
 import type { GameView, Lobby, PendingDecision } from './types'
 
 // What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
@@ -35,6 +35,48 @@ describe('connect', () => {
     expect(get(connection.game)).toBeNull()
     FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
     expect(get(connection.game)).toEqual(gameView)
+  })
+
+  it('keeps the move timer of the last game message with the moment it came, by a clock that nobody can set', () => {
+    const connection = connect('ABC234', 't')
+    const socket = FakeSocket.last
+    socket.open()
+    expect(get(connection.clock)).toBeNull()
+    vi.advanceTimersByTime(2500)
+    const receivedAt = performance.now()
+    socket.receive(gameTimed)
+    vi.advanceTimersByTime(1000)
+    vi.setSystemTime(0) // the player sets their own clock
+    expect(get(connection.clock)).toEqual({ clock: gameTimed.clock, receivedAt })
+    socket.receive({ type: 'game', view: gameView, clock: null })
+    expect(get(connection.clock)).toBeNull()
+  })
+
+  it('the move timer stands still from the moment the connection is lost until the server speaks again', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive(gameTimed)
+    vi.advanceTimersByTime(2000)
+    FakeSocket.last.drop()
+    const left = [gameTimed.clock!.left[0]! - 2, null]
+    expect(get(connection.clock)?.clock).toEqual({ ...gameTimed.clock, left, running: null })
+    vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0])
+    FakeSocket.last.open()
+    expect(get(connection.clock)?.clock).toEqual({ ...gameTimed.clock, left, running: null })
+    FakeSocket.last.receive(gameTimed)
+    expect(get(connection.clock)?.clock).toEqual(gameTimed.clock)
+  })
+
+  it('the page closing the connection, or another stage, leaves no clock running', () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('playing') })
+    FakeSocket.last.receive(gameTimed)
+    FakeSocket.last.receive({ type: 'lobby', lobby: lobbyAt('finished') })
+    expect(get(connection.clock)).toBeNull()
+    FakeSocket.last.receive(gameTimed)
+    connection.close()
+    expect(get(connection.clock)?.clock.running).toBeNull()
   })
 
   it('each kind of state message updates its own store', () => {

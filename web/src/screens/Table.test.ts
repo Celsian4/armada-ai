@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, RECONNECT_DELAYS_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice,
+  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice, gameTimed, gameTimedOut,
   catalog as CATALOG,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import { centreOf, tableView, toSvg } from '../lib/table'
-import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
+import type { GameClock, GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
 import { groupRepeats, logSentence, plain, sentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
 import { type ApiAnswer, FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
@@ -36,8 +36,8 @@ const settleControl = async () => {
   await settle()
 }
 /** The server sends a view. `ready: false` stops right there: the control that came up is still locked. */
-const tell = async (view: GameView, { ready = true } = {}) => {
-  FakeSocket.last.receive({ type: 'game', view, clock: null })
+const tell = async (view: GameView, { ready = true, clock = null as GameClock | null } = {}) => {
+  FakeSocket.last.receive({ type: 'game', view, clock })
   await settle()
   if (ready) await settleControl()
 }
@@ -49,14 +49,14 @@ const refuse = async (message: string) => {
 let requests: { path: string }[] = []
 /** What the server says of the cards: the real server's catalog, unless a test has it fail. */
 let catalogAnswer: ApiAnswer = { status: 200, body: CATALOG }
-async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true } = {}) {
+async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true, clock = null as GameClock | null } = {}) {
   requests = installFakeApi({ '/options': { status: 200, body: OPTIONS }, '/catalog': catalogAnswer })
   enter(SEAT)
   const rendered = render(Table, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
   FakeSocket.last.receive({ type: 'lobby', lobby })
   await settle()
-  if (view) await tell(view, { ready })
+  if (view) await tell(view, { ready, clock })
   return rendered
 }
 
@@ -1000,6 +1000,172 @@ describe('the table as a control, and what is drawn on it', () => {
     await table(view, { lobby: lobbyOf(0) })
     await press('Spend the redirect token')
     expect(sent()).toEqual([{ type: 'answer', option: pendingOf(view).options![1].index, answered: view.answered }])
+  })
+})
+
+describe('the move timer', () => {
+  const { warn } = OPTIONS.move_timer
+  const clockOf = (left: (number | null)[], running: number | null): GameClock => ({ seconds: 60, left, running })
+  const timers = () => screen.queryByRole('list', { name: 'Move timer' })
+  /** The clocks as they are read: whose, the time, and whether it runs. */
+  const read = () => within(timers()!).getAllByRole('listitem').map((item) => {
+    const words = item.cloneNode(true) as HTMLElement
+    words.querySelector('[aria-live]')?.remove()
+    return words.textContent!.replace(/\s+/g, ' ').trim()
+  })
+  const warned = () => [...timers()!.querySelectorAll<HTMLElement>('[data-low]')].map((item) => item.dataset.clock)
+  const said = () => [...timers()!.querySelectorAll('[aria-live="polite"]')].map((item) => item.textContent!.trim()).filter(Boolean)
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await settle()
+  }
+  const lockLine = () => decisionArea() && within(decisionArea()!).queryByText(TEXT.outOfTime)
+  const again = (view: GameView, clock: GameClock) => tell(view, { clock, ready: false })
+
+  /** You (Ada) set a command dial; and the game waits for Grace. */
+  const MINE = gameTimed.view
+  const THEIRS = gameTimedOut.view
+
+  it('is not there in a game without one', async () => {
+    await table(MINE)
+    expect(timers()).toBeNull()
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows both clocks with their names, and only the running one counts down', async () => {
+    await table(MINE, { ready: false, clock: clockOf([60, 42], 0) })
+    expect(read()).toEqual(['You 1:00 running', 'Grace 0:42'])
+    await pass(999)
+    expect(read()).toEqual(['You 1:00 running', 'Grace 0:42'])
+    await pass(1)
+    expect(read()).toEqual(['You 0:59 running', 'Grace 0:42'])
+    await pass(9000)
+    expect(read()).toEqual(['You 0:50 running', 'Grace 0:42'])
+    await again(next(MINE), clockOf([49.8, 42], 1)) // the server's word, whatever was counted here
+    expect(read()).toEqual(['You 0:50', 'Grace 0:42 running'])
+    await pass(2000)
+    expect(read()).toEqual(['You 0:50', 'Grace 0:40 running'])
+  })
+
+  it('a real game against a bot: the bot has no clock, and while it moves nothing ticks', async () => {
+    await table(gameTimed.view, { clock: gameTimed.clock, ready: false })
+    expect(read()).toEqual(['You 0:48 running'])
+    await again(gameTimedOut.view, gameTimedOut.clock!)
+    expect(read()).toEqual(['You 0:00'])
+    expect(lockLine()).toBeNull() // it is not you the game waits for
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('never goes below 0:00, and stops ticking there', async () => {
+    await table(MINE, { ready: false, clock: clockOf([3, 42], 0) })
+    await pass(60_000)
+    expect(read()).toEqual(['You 0:00 running', 'Grace 0:42'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves no timer behind when the screen goes', async () => {
+    const { unmount } = await table(MINE, { clock: clockOf([60, 60], 0) })
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stands still while the connection is lost, and goes on from what the server says then', async () => {
+    await table(MINE, { ready: false, clock: clockOf([60, 42], 0) })
+    await pass(5000)
+    FakeSocket.last.drop()
+    await settle()
+    expect(read()).toEqual(['You 0:55', 'Grace 0:42'])
+    await pass(RECONNECT_DELAYS_MS[0])
+    expect(read()).toEqual(['You 0:55', 'Grace 0:42'])
+    FakeSocket.last.open()
+    await again(MINE, clockOf([54.2, 42], 0))
+    expect(read()).toEqual(['You 0:55 running', 'Grace 0:42'])
+  })
+
+  it('is marked and says so once, politely, when little is left of it; a new turn takes that back', async () => {
+    await table(MINE, { ready: false, clock: clockOf([warn + 2, 42], 0) })
+    await pass(1000)
+    expect(warned()).toEqual([])
+    expect(said()).toEqual([])
+    const heard: string[] = []
+    const region = timers()!.querySelector('[data-clock="0"] [aria-live="polite"]')!
+    const listener = new MutationObserver(() => heard.push(region.textContent!.trim()))
+    listener.observe(region, { childList: true, characterData: true, subtree: true })
+    await pass(1000)
+    expect(read()[0]).toBe(`You 0:${warn} running`)
+    expect(warned()).toEqual(['0'])
+    // The same turn goes on: a view that gives a little more than was counted here, a decision of the other player's.
+    await again(next(MINE), clockOf([warn + 0.4, 42], 0))
+    await again(next(THEIRS, 2), clockOf([warn - 3, 42], 1))
+    await again(next(MINE, 3), clockOf([warn - 3, 41], 0))
+    await pass(5000)
+    expect(said()).toEqual(['You have less than 15 seconds left.'])
+    expect(heard).toEqual(said())
+
+    await again(next(MINE, 4), clockOf([60, 60], 0))
+    expect(warned()).toEqual([])
+    expect(said()).toEqual([])
+    await pass((60 - warn) * 1000)
+    expect(heard).toEqual([said()[0], '', said()[0]])
+    listener.disconnect()
+  })
+
+  it('says it of the other player\'s clock by their name', async () => {
+    await table(MINE, { clock: clockOf([60, warn - 1], 1) })
+    expect(warned()).toEqual(['1'])
+    expect(said()).toEqual(['Grace has less than 15 seconds left.'])
+  })
+
+  describe('at zero', () => {
+    const lock = () => button('Lock in dial')
+
+    it('your choices are locked and one sentence says why; the next view with time left unlocks them', async () => {
+      await table(MINE, { clock: clockOf([2, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
+      lock().focus()
+      await pass(2000)
+      expect(lock().disabled).toBe(true)
+      expect(lockLine()).toBeTruthy()
+      expect(document.activeElement).toBe(document.querySelector('.turn')) // not lost with the disabled button
+      lock().disabled = false
+      await fireEvent.click(lock())
+      expect(sent()).toEqual([]) // the page neither takes an answer nor sends one by itself
+
+      await again(MINE, clockOf([60, 60], 0)) // the server could not answer: full clocks, the same decision
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
+      expect(radio('Navigate').checked).toBe(true) // what was chosen is still there
+    })
+
+    it('a decision that comes when your time is already up is locked from the start', async () => {
+      await table(MINE, { clock: clockOf([0, 42], 0) })
+      expect(lockLine()).toBeTruthy()
+      expect(radio('Navigate').closest('fieldset')!.disabled).toBe(true)
+    })
+
+    it('a choice already sent is not called too late: its answer is waited for', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await lockIn()
+      await pass(1500)
+      expect(sent()).toHaveLength(1)
+      expect(lockLine()).toBeNull()
+      expect(lock().disabled).toBe(true)
+      await again(next(THEIRS), clockOf([0, 42], 1))
+      expect(decisionArea()).toBeNull()
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('the other player\'s clock at zero locks nothing', async () => {
+      await table(MINE, { clock: clockOf([30, 0], 0) })
+      expect(lockLine()).toBeNull()
+      await lockIn()
+      expect(sent()).toHaveLength(1)
+    })
   })
 })
 

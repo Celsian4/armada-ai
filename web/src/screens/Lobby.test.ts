@@ -80,6 +80,16 @@ describe('Lobby', () => {
     expect(seatItem(1).getByText(/waiting for/i)).toBeTruthy()
   })
 
+  it('says what move timer the game has', async () => {
+    const timed = asHost()
+    await lobby({ ...timed, settings: { ...timed.settings, move_seconds: 90 } })
+    const said = () => screen.getByText('Move timer').closest('div')!.querySelector('dd')!.textContent
+    expect(said()).toBe('1 minute 30 seconds')
+    FakeSocket.last.receive({ type: 'lobby', lobby: timed })
+    await settle()
+    expect(said()).toBe('No move timer')
+  })
+
   it('shows which of the rules\' switches the game runs with, by their titles', async () => {
     await lobby(asHost())
     const [first, second] = OPTIONS.features[OPTIONS.default_ruleset]

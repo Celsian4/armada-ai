@@ -7,8 +7,8 @@
   at every key: `onname` gets it tidied as the server will tidy it, and only when it is another name
   than the ship has. False from it means that the name could not be sent: the field then shows the
   ship's name again. What is being typed stays while the ship's name does not change, whatever other
-  news comes. While the page is not connected the field is read-only, not disabled, so that it keeps
-  the focus.
+  news comes. While the page is not connected, or does not know yet how long a name may be, the field
+  is read-only: not disabled, so that it keeps the focus.
 -->
 <script lang="ts">
   import { tidyShipName } from '../lib/format'
@@ -21,7 +21,7 @@
     points: number | null
     /** The name its player gave it; '' when it has none. */
     name: string
-    /** The longest name the server keeps; unknown until it has said. */
+    /** The longest name the server keeps; undefined until it has said. */
     maxChars: number | undefined
     connected: boolean
     onname: (name: string) => boolean
@@ -52,7 +52,7 @@
       placeholder="Name (optional)"
       maxlength={maxChars}
       autocomplete="off"
-      readonly={!connected}
+      readonly={!connected || maxChars === undefined}
       bind:value={typed}
       onchange={given}
     />

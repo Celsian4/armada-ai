@@ -21,6 +21,11 @@
   a key held down, lands where the last control was; without this it would answer the next
   decision unseen. It is done here, once, for every control.
 
+  The move timer. The clocks count down in the top row (lib/countdown.svelte.ts). The server decides that
+  time is up and answers for the reader; until that comes, or the clocks are filled again, their controls
+  are `busy` while their own running clock is at zero and a sentence says why. An answer already on its way
+  is waited for as always: the server still takes one that comes a moment late.
+
   What a decision points at. An option that refers to a ship or a hull zone is outlined on the
   table and its ship shown in the panel while the pointer is on the option or it has focus
   (`highlight`, from the controls). An attack is decided with the defender in the panel; the panel
@@ -65,6 +70,7 @@
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
   import { type TableTarget, controlFor, decisionShip, optionAt, optionTarget } from '../lib/decisions'
+  import { countdown } from '../lib/countdown.svelte'
   import { botName } from '../lib/format'
   import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
@@ -75,7 +81,7 @@
   import { type Speaker, logSentence, owned, plain, playerName, sentence, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
-  const { lobby, game, thinking, lastError, status, preview: previewed } = $derived(connection)
+  const { lobby, game, clock, thinking, lastError, status, preview: previewed } = $derived(connection)
 
   // ---- what the game's messages do not say: how the server labels its bots ----
   let options = $state<Options | null>(null)
@@ -127,7 +133,15 @@
     const timer = setTimeout(() => (settled = key), DECISION_LOCKOUT_MS)
     return () => clearTimeout(timer)
   })
-  const busy = $derived(!connected || outbox.pending || settling)
+
+  // The move timer.
+  const timer = countdown(() => $clock)
+  const running = $derived($clock?.clock.running ?? null)
+  const clocks = $derived(timer.left && { left: timer.left, running, warn: options?.move_timer.warn ?? null })
+  /** The game waits for the reader, whose time is up. */
+  const outOfTime = $derived(running !== null && running === you && timer.left?.[running] === 0)
+
+  const busy = $derived(!connected || outbox.pending || settling || outOfTime)
 
   /**
    * Whether keyboard focus was on the decision when it was answered: it then goes to what follows, or back to
@@ -145,11 +159,11 @@
     outbox.send(message)
   }
   function answer(option: number): void {
-    if (!view || settling) return
+    if (!view || settling || outOfTime) return
     sendAnswer({ type: 'answer', option, answered: view.answered })
   }
   function course(clicks: number[], side: string | null): void {
-    if (!view || settling) return
+    if (!view || settling || outOfTime) return
     sendAnswer({ type: 'course', clicks, side, answered: view.answered })
   }
 
@@ -233,6 +247,11 @@
       const usable = back?.isConnected && !back.matches(':disabled')
       ;(usable ? back : turnBox)?.focus()
     })
+  })
+
+  // Out of time, the control that has the focus is disabled, which would drop it.
+  $effect(() => {
+    if (outOfTime && turnBox?.contains(document.activeElement)) turnBox.focus()
   })
 
   // ---- what the decision points at ----
@@ -342,7 +361,7 @@
 </script>
 
 <div class={['game', { stacked }]} style:--table-width={scene?.play_area.width} style:--table-depth={scene?.play_area.depth}>
-  <div class="top"><TableTopBar {scene} {players} {turnOf} {status} {stacked} onleave={leave} /></div>
+  <div class="top"><TableTopBar {scene} {players} {turnOf} {clocks} {status} {stacked} onleave={leave} /></div>
 
   <section class="board" aria-label="Table">
     {#if scene}
@@ -447,6 +466,7 @@
       {#if view && mine && Control}
         <section class="card decision chamfer" aria-label="Your decision" aria-busy={settling} data-settling={settling}>
           <span class="label yours">Your decision</span>
+          {#if outOfTime && !outbox.pending}<p class="out-of-time" role="status">{TEXT.outOfTime}</p>{/if}
           <!-- Each decision starts its control afresh (a dial that was turned, a list that was scrolled). -->
           {#key view.answered}
             <Control
@@ -619,6 +639,11 @@
 
   .yours {
     color: var(--color-accent);
+  }
+
+  .out-of-time {
+    color: var(--color-alert);
+    font-weight: var(--weight-body-strong);
   }
 
   .waiting {

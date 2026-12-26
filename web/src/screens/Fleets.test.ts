@@ -16,6 +16,8 @@ const of = (faction: string): CardInfo[] => CATALOG.cards.filter((card) => card.
 const DESTROYER = of(EMPIRE)[0]
 const CORVETTE = of(REBELS)[0]
 const LIMIT = DESTROYER.points * 2 + 1
+/** What a ship is called while the cards are not known. */
+const CARD_ID = DESTROYER.id
 
 const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): LobbySeat => ({
   taken: true, name, is_you: isYou, host: false, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
@@ -45,8 +47,16 @@ const say = async (state: LobbyState) => {
   await settle()
 }
 
-async function fleets(state: LobbyState, { open = true, options = OPTIONS, catalog = CATALOG }: { open?: boolean; options?: Options; catalog?: Catalog } = {}) {
+/** `offer`: the server's answer to what it offers, when a test has it come later. */
+async function fleets(
+  state: LobbyState,
+  { open = true, options = OPTIONS, catalog = CATALOG, offer }: { open?: boolean; options?: Options; catalog?: Catalog; offer?: Promise<Response> } = {},
+) {
   installFakeApi({ '/catalog': { status: 200, body: catalog }, '/options': { status: 200, body: options } })
+  if (offer) {
+    const answer = fetch
+    vi.stubGlobal('fetch', (url: string) => (url.endsWith('/options') ? offer : answer(url)))
+  }
   enter(SEAT)
   render(Fleets, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -317,6 +327,15 @@ describe('Fleets', () => {
     expect(screen.queryByRole('button', { name: 'Ready' })).toBeNull()
     await press('Not ready')
     expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+  })
+
+  it('says what move timer the game has', async () => {
+    const state = asHost(mine(EMPIRE, []))
+    await fleets({ ...state, settings: { ...state.settings, move_seconds: 120 } })
+    expect(screen.getByText(/Move timer: 2 minutes/)).toBeTruthy()
+    await say(state)
+    expect(screen.getByText(/No move timer/)).toBeTruthy()
+    expect(screen.queryByText(/Move timer:/)).toBeNull()
   })
 
   it('ready and not ready are one button, so keyboard focus stays on it', async () => {
@@ -684,6 +703,64 @@ describe('Fleets', () => {
       await say(named([DESTROYER, DESTROYER], ['Relentless', 'relentless'], { problems: ['Two ships share a name.'] }))
       await type(TWO, 'Devastator')
       expect(button('Ready').disabled).toBe(true) // whether that mends it is the server's to say
+    })
+
+    describe('"Not ready" pressed straight from a name\'s field', () => {
+      const ready = named([DESTROYER], [''], {})
+      ready.seats[0].ready = true
+      /** Leave the field with a new name; the server answers before the press is over: no longer ready. */
+      const renamed = async () => {
+        await type(DESTROYER.name, 'Relentless')
+        await say(named([DESTROYER], ['Relentless']))
+      }
+
+      it.each([
+        ['pointer', (on: HTMLElement) => fireEvent.pointerDown(on)],
+        ['key', (on: HTMLElement) => fireEvent.keyDown(on, { key: ' ' })],
+      ])('sends what the button said when the %s went down', async (_how, down) => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        await down(pressed)
+        await renamed()
+        expect(button('Ready')).toBe(pressed)
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+        // The press is over: the next one says what the button says now.
+        await say(named([DESTROYER], ['Relentless']))
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it('a press that was let go elsewhere is forgotten', async () => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        pressed.focus()
+        await fireEvent.pointerDown(pressed)
+        field(DESTROYER.name).focus()
+        await renamed()
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it('the button stays where it is: the room of the line above it is kept while there is nothing to say', async () => {
+        await fleets(ready)
+        const line = screen.getByText(/You are ready/)
+        const room = line.closest<HTMLElement>('[data-room-for]')!
+        expect(room.dataset.roomFor).toBe(line.textContent)
+        await renamed()
+        expect(line.isConnected && line.textContent).toBe('')
+        expect(room.isConnected && room.dataset.roomFor).toMatch(/^You are ready\./)
+      })
+    })
+
+    it('a name can be typed only once the server has said how long it may be', async () => {
+      let offer: (answer: Response) => void = () => {}
+      await fleets(named([DESTROYER], ['']), { offer: new Promise((resolve) => (offer = resolve)) })
+      expect(field(CARD_ID).readOnly).toBe(true)
+      offer(new Response(JSON.stringify(OPTIONS), { status: 200 }))
+      await settle()
+      expect(field(DESTROYER.name).readOnly).toBe(false)
+      expect(field(DESTROYER.name).maxLength).toBe(OPTIONS.ship_name_max_chars)
     })
 
     it('shows a name as text, whatever is in it', async () => {
