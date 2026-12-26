@@ -404,6 +404,13 @@ class _Planner:
             return Grade.UNKNOWN
 
 
+class _TokenlessPlanner(_Planner):
+    """Counts on no navigate token after the move at hand: neither one held now nor a dial kept as one later."""
+
+    def _stay(self, pose: Pose, speed: int, token: bool, rounds: tuple[bool, ...], room: bool) -> Path | None:
+        return super()._stay(pose, speed, False, rounds, False)
+
+
 def _others(tokens: Iterable[str]) -> int:
     """How many of these command tokens are not navigate."""
     return sum(t != NAVIGATE for t in tokens)
@@ -653,3 +660,20 @@ def safe_options(game: Game, decision: Decision, cfg: HabitConfig) -> tuple[tupl
     best = max(graded)
     kept = tuple(o for o, g in zip(decision.options, each) if g is None or g == best)
     return kept, best == Grade.DOOMED and len(graded) == len(each)
+
+
+def options_without_token(game: Game, decision: Decision, cfg: HabitConfig) -> tuple[Option, ...]:
+    """Of the options of a decision about a ship's own way, the best graded of those that keep it on the table without
+    a navigate token in the rounds after this move (a damage card can take every token); all of them if none does.
+
+    A stricter check than ``safe_options``, for a decision already filtered by it: fleet mates are not looked at again.
+    The move at hand may still spend a token."""
+    ship = _graded_ship(game, decision)
+    if ship is None or not cfg.table_safety_enabled or game.ctx.play_area is None:
+        return decision.options
+    planner = _TokenlessPlanner(game, ship, cfg.table_safety_node_budget)
+    each = [planner.grade(GRADED[decision.kind](game, planner, o.payload)) for o in decision.options]
+    best = max(each)
+    if best < Grade.NEEDS_NAVIGATE:
+        return decision.options
+    return tuple(o for o, grade in zip(decision.options, each) if grade == best)

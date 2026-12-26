@@ -9,13 +9,15 @@ from dataclasses import replace
 import pytest
 
 import armada.bots.planner as planner_module
+from armada.bots.arena import off_table
 from armada.bots.evaluate import material_rating, threat
 from armada.bots.habits import habit_choice, nearest_enemy_distance
 from armada.bots.planner import PlannerSeat, drive_applies, position_score
 from armada.bots.profiles import DRIVE_WHEN, load_planner_profile, load_profile
 from armada.bots.seats import HabitSeat, hard_seat, medium_seat
-from armada.bots.table_safety import safe_options
+from armada.bots.table_safety import options_without_token, safe_options
 from armada.engine.observation import determinize, observe
+from armada.engine.records import replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
@@ -31,11 +33,13 @@ from tests.bots.placed_ships import (
     SOME_COURSES,
     activate,
     alone,
+    face_edge,
     last_rounds,
     leaves_the_table,
     near_the_edge,
     no_way_out,
     ship_of,
+    travel,
 )
 
 HARD = load_planner_profile("hard")
@@ -391,6 +395,89 @@ def test_the_table_check_also_covers_decisions_inside_a_playout(ruleset, monkeyp
     choice(seat, g, d)
     assert checked.count("course") > 1
     assert len(scored) == checked.count("course") + 1  # speed 0 has one course, which the engine takes by itself
+
+
+# ---- not counting on a navigate token ----
+
+def token_or_no_token(ruleset):
+    """``near_the_edge`` with a navigate token in hand: after some courses only that token, spent next round to stop,
+    keeps the ship on the table; after others it needs none. Returns the game, its course decision and the first."""
+    g, d = near_the_edge(ruleset, SOME_COURSES)
+    needy = {o.payload for o in d.options if leaves_the_table(g, o.payload)}  # asked before it holds the token
+    assert 0 < len(needy) < len(d.options) - 1
+    ship_of(g).command_tokens = [NAV]
+    assert safe_options(g, d, HARD.habits) == (d.options, False)  # the table check counts on the token
+    return g, d, needy
+
+
+def test_planner_takes_a_course_that_needs_no_token_later(ruleset):
+    g, d, needy = token_or_no_token(ruleset)
+    wanted = {ship_of(finished(g, p)).pose for p in needy}
+
+    def likes_the_needy(game, player, weights):
+        return float(ship_of(game).pose in wanted), 0.0
+
+    def chosen(rely):
+        seat = PlannerSeat(0, with_settings(drive_when="never", time_cap_s=None, rely_on_navigate_token=rely))
+        seat.evaluator = likes_the_needy
+        return choice(seat, g, d)
+
+    assert chosen(True) in needy
+    assert chosen(False) not in needy
+
+
+def test_the_time_cap_falls_back_on_a_course_that_needs_no_token(ruleset, monkeypatch):
+    g, d, needy = token_or_no_token(ruleset)
+    kept = [o.payload for o in d.options if o.payload not in needy]
+    asked = []
+
+    def first(game, decision, *rest):
+        asked.append([o.payload for o in decision.options])
+        return decision.options[0].payload
+
+    monkeypatch.setattr(planner_module, "habit_choice", first)
+    assert choice(PlannerSeat(0, with_settings(time_cap_s=0.0)), g, d) == kept[0]
+    assert asked[0] == kept
+
+
+def test_every_option_stays_when_all_need_the_token(ruleset):
+    g = start(ruleset)
+    alone(g)
+    last_rounds(g, 2)
+    face_edge(g, 1.2 * travel(g, 1), 1)
+    ship_of(g).dials = [OTHER]
+    d = activate(g, OTHER, "course")
+    ship_of(g).command_tokens = [NAV]
+    kept = replace(d, options=safe_options(g, d, HARD.habits)[0])
+    without = g.clone()
+    ship_of(without).command_tokens = []
+    assert len(kept.options) > 1 and all(leaves_the_table(without, o.payload) for o in kept.options)
+    assert options_without_token(g, kept, HARD.habits) == kept.options
+
+
+@pytest.mark.parametrize("rely", (True, False))
+def test_the_token_setting_covers_the_decision_and_those_in_its_playouts(ruleset, monkeypatch, rely):
+    g, d = shot_or_no_shot(ruleset, 1, NAV, "change_speed", (DIAL, DIAL))
+    checked = set()
+
+    def spy(game, decision, cfg):
+        checked.add(decision.kind)
+        return options_without_token(game, decision, cfg)
+
+    monkeypatch.setattr(planner_module, "options_without_token", spy)
+    choice(PlannerSeat(0, with_settings(rely_on_navigate_token=rely)), g, d)
+    assert checked == (set() if rely else set(MANEUVER))
+
+
+@pytest.mark.parametrize("seed", (6, 14))
+def test_hard_keeps_its_ship_when_a_damage_card_takes_its_token(seed):
+    """Counting on the token, hard lost the Victory off the table in these games: Life Support Failure took it."""
+    lost = {}
+    for rely in (True, False):
+        seat = PlannerSeat(seed * 2, with_settings(rely_on_navigate_token=rely))
+        record = play(RULESET, SCENARIO, [seat, HabitSeat(seed * 2 + 1)], seed)
+        lost[rely] = off_table(replay(record, load_scenario(SCENARIO)), 0), seat.forced_losses > 0
+    assert lost == {True: (1, True), False: (0, False)}
 
 
 # ---- Review Focus 1: one option, and ships lost in their own playout ----

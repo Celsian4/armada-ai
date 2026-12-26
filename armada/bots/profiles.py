@@ -90,6 +90,7 @@ class PlannerConfig:
     evaluator: str
     weights: Mapping[str, float]  # evaluator weights
     plan_share: float  # the share of activations whose maneuver is planned; the habits answer the others
+    rely_on_navigate_token: bool  # whether staying on the table may hang on a navigate token held for a later round
     samples: int  # rolls of the dice averaged for each option
     course_cap: int  # the most courses tried in one decision, besides the habits' choice
     time_cap_s: float | None  # no further option is tried once a decision has taken this long
@@ -273,8 +274,8 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
 
 def build_planner(raw: dict, path: Path) -> PlannerConfig:
     """Validate a raw ``[planner]`` table (``path`` only names it in errors) and build the config."""
-    _check_keys(raw, path, "planner.", {"evaluator", "weights", "plan_share", "samples", "course_cap", "drive"},
-                frozenset({"time_cap_s"}))
+    _check_keys(raw, path, "planner.", {"evaluator", "weights", "plan_share", "rely_on_navigate_token", "samples",
+                                      "course_cap", "drive"}, frozenset({"time_cap_s"}))
     drive = raw["drive"]
     if not isinstance(drive, dict):
         raise ValueError(f"{path}: key 'planner.drive' must be a table")  # noqa: TRY004
@@ -283,6 +284,7 @@ def build_planner(raw: dict, path: Path) -> PlannerConfig:
         evaluator=_typed(raw, path, "evaluator", str, "planner."),
         weights=_weights(raw, path, "planner."),
         plan_share=_typed(raw, path, "plan_share", float, "planner."),
+        rely_on_navigate_token=_typed(raw, path, "rely_on_navigate_token", bool, "planner."),
         samples=_typed(raw, path, "samples", int, "planner."),
         course_cap=_typed(raw, path, "course_cap", int, "planner."),
         time_cap_s=_typed(raw, path, "time_cap_s", float, "planner.") if "time_cap_s" in raw else None,

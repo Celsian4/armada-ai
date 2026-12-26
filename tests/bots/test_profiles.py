@@ -205,6 +205,7 @@ def test_planner_profiles_load(name):
     assert profile.planner.evaluator == beginner.search.evaluator
     assert profile.planner.weights == beginner.search.weights
     assert profile.planner.drive_when == "not_ahead"
+    assert profile.planner.rely_on_navigate_token is False
 
 
 def test_medium_is_hard_with_a_smaller_plan_share():
@@ -246,6 +247,8 @@ def test_unknown_profile_kind_rejected(tmp_path, load):
         (r"^plan_share = \S+", "plan_share = 1.1", "planner.plan_share"),
         (r"^samples = \S+", "samples = 0", "planner.samples"),
         (r"^samples = \S+", "samples = 1.5", "planner.*samples"),
+        (r"^rely_on_navigate_token = .*$", "", "planner.*rely_on_navigate_token"),
+        (r"^rely_on_navigate_token = \S+", "rely_on_navigate_token = 0", "planner.*rely_on_navigate_token"),
         (r"^course_cap = \S+", "course_cap = 0", "planner.course_cap"),
         (r"^time_cap_s = \S+", "time_cap_s = -1.0", "planner.time_cap_s"),
         (r"^fight = \S+", "fight = -1.0", "planner.drive.fight"),

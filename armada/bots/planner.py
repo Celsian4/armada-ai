@@ -9,6 +9,10 @@ itself, so a playout runs on through the activation of a player with one ship le
 
 A position is rated by the profile's evaluator, plus the drive when it applies: credit for what both sides have earned,
 less the distance from each ship to its nearest enemy. Without it two planners never close with each other.
+
+Only options that the table check keeps are tried. Unless the profile says ``rely_on_navigate_token``, options that keep
+the ship on the table only by a navigate token held for a later round are left out too, while there are others: a damage
+card can take the token, and the planner, unlike the habits, saves tokens.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from armada.bots.evaluate import check_weights, get_evaluator
 from armada.bots.habits import habit_choice, nearest_enemy_distance
 from armada.bots.profiles import DRIVE_WHEN, PlannerProfile, load_planner_profile
 from armada.bots.seats import _TableSafeSeat
-from armada.bots.table_safety import NAVIGATE, safe_options
+from armada.bots.table_safety import NAVIGATE, options_without_token, safe_options
 from armada.engine.observation import determinize
 from armada.engine.steps import Chance
 from armada.rules.blocks import CHANGE_SPEED
@@ -138,6 +142,8 @@ class PlannerSeat(_TableSafeSeat):
         """The best of the decision's options and its score, the mean over ``seeds``: what each playout's dice are
         seeded with (None: they go on from ``game``'s own generator). Of equals the first tried is kept. Past the
         ``deadline`` no further option is tried."""
+        if not self.profile.planner.rely_on_navigate_token:
+            decision = replace(decision, options=options_without_token(game, decision, self.profile.habits))
         best: tuple[Hashable, float] | None = None
         for payload in self._to_try(game, decision):
             if best is not None and deadline is not None and perf_counter() >= deadline:

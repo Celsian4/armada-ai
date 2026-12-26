@@ -7,6 +7,11 @@ habits = "habits"                 # habits file, resolved like a profile name; t
 
 [planner]
 plan_share = 1.0                  # share of activations whose maneuver is planned (0 to 1); the habits move the rest
+rely_on_navigate_token = false    # false: leave out options that keep a ship on the table only by a navigate token held
+                                  # for a later round, while there are others: a damage card can take every token.
+                                  # Measured 2026-12-26, 40 core games each. Against habit: false lost no ship off the
+                                  # table (margin +6.5, stand-offs 0.07), true lost 2 (+18.6, 0.30). Against itself:
+                                  # false lost none (stand-offs 0.45), true lost 3 (0.93)
 samples = 1                       # rolls of the dice averaged for each option
 course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice
 time_cap_s = 4.0                  # once a decision has taken this many seconds no further option is tried (leave it out
