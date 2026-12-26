@@ -8,6 +8,7 @@ import pytest
 
 from armada.bots.habits import (
     RULES,
+    _attack_damage,
     _useful_commands,
     expected_damage,
     habit_choice,
@@ -631,6 +632,13 @@ def test_contain_is_spent_only_against_a_critical_icon(game_at):
     pool_of(g, *([hit] * CFG.brace_damage_threshold))
     any_pool = replace(CFG, contain_only_against_critical=False)
     assert spent(d, habit_choice(g, d, any_pool, random.Random(0))) == "contain"
+
+
+def test_contain_is_spent_on_a_single_critical_die_below_the_brace_threshold(game_at):
+    g, d = defense(game_at, "contain")
+    pool_of(g, faces_with(g.ctx, 0, 1))  # one critical die: damage 1, below the brace threshold
+    assert _attack_damage(g, g.state.bindings[ATTACK]) == 1 < CFG.brace_damage_threshold
+    assert spent(d, ask(g, d)) == "contain"
 
 
 def test_contain_is_kept_when_the_attacker_cannot_resolve_a_critical(game_at, monkeypatch):

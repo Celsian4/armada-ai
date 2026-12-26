@@ -16,8 +16,9 @@ token_order = ["scatter", "brace", "salvo", "redirect", "contain", "evade"]
 # redirect, evade), then salvo and contain, which take none.
 accuracy_order = ["scatter", "brace", "redirect", "evade", "salvo", "contain"]
 # Defense tokens spent whenever damage is coming, below the brace threshold too. Salvo is one: the return attack is worth
-# having however small the hit.
-eager_tokens = ["evade", "redirect", "salvo"]
+# having however small the hit. Contain is one too: a critical icon resolves its effect whatever the damage, so the token
+# is worth spending on any hit that shows one. Habits.py only keeps it when the attacker can resolve a critical.
+eager_tokens = ["evade", "redirect", "salvo", "contain"]
 contain_only_against_critical = true   # keep contain unless the pool shows a critical icon the attacker could resolve
 repair_order = ["discard_damage_card", "recover_shield", "move_shield"]  # repair menu items to buy first, in order
 pass_when_nothing_useful = true   # pass the activation instead of choosing a pointless option
