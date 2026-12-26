@@ -43,7 +43,10 @@ token_inset_mm = 2.0
 
 [squadron_base]
 confirmed = false
-diameter_mm = 38.0
+# From a picture, not a real base: images/squad_base.png of the Vassal module 4.16.1 is 82 px across, at the 2.37 px
+# per mm of its ship bases. A change ends the replays of games with squadrons, and only of those
+# (SHIP_ONLY_SQUADRON_BASE in armada/engine/records.py).
+diameter_mm = 34.6
 clip_polygon_sides = 32   # modelling choice: polygon used only when clipping a squadron base to a firing arc
 
 [maneuver_tool]

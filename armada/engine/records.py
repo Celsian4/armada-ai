@@ -8,8 +8,9 @@ JSON encoding (``to_json`` / ``from_json``): payloads are ints, strs, bools, Non
 JSON has only lists, so every tuple is written as a list and every list is read back as a tuple (payloads are
 hashable, so a list never occurs in one); the round trip is exact.
 
-Ship cards, hull geometry and measurements are not part of the ruleset hash, so a record also keeps a hash of
-them (``ship_data_hash``): every replay refuses a record made with other data, or before records kept the hash.
+Ship and squadron cards, hull geometry and measurements are not part of the ruleset hash, so a record also keeps a
+hash of them (``ship_data_hash``): every replay refuses a record made with other data, or before records kept the
+hash.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from typing import Any
 from armada import __version__
 from armada.data import config
 from armada.data.cards import load_ship_card
+from armada.data.squadrons import load_squadron_card
 from armada.engine.game import Game
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision
@@ -94,26 +96,36 @@ def _decode(v: Any) -> Any:
 
 
 # Left out of the ship data hash: the fields of a card and of its geometry that only the display reads. Every other
-# field, also one added later, is hashed. (``slots``: the engine has no upgrades.)
+# field, also one added later, is hashed. (``slots``: the engine has no upgrades.) Ship and squadron cards share the
+# first.
 UNHASHED_CARD_FIELDS = frozenset({"name", "slots"})
 UNHASHED_GEOMETRY_FIELDS = frozenset({"hull", "art"})
+# ``[squadron_base]`` as it stood until squadrons came into the game. A game without squadrons never reads that table,
+# so it is hashed with this one: a correction of the base size leaves the records of such games valid.
+SHIP_ONLY_SQUADRON_BASE = {"confirmed": False, "diameter_mm": 38.0, "clip_polygon_sides": 32}
 
 
 def _hashed(data: Any, unhashed: frozenset[str]) -> dict[str, Any]:
     return {name: value for name, value in asdict(data).items() if name not in unhashed}
 
 
-def ship_data_hash(card_ids: Iterable[str]) -> str:
-    """A sha256 (hex) of the card and geometry of each distinct card in ``card_ids``, and of the measurements:
-    the ship data outside the ruleset that decides how a game goes. Neither the order nor the number of times a
-    card is named changes it, and only the files' content does, not their layout or comments. Display-only fields
-    (``UNHASHED_CARD_FIELDS``, ``UNHASHED_GEOMETRY_FIELDS``) do not change it either."""
+def ship_data_hash(card_ids: Iterable[str], squadron_ids: Iterable[str] = ()) -> str:
+    """A sha256 (hex) of the card and geometry of each distinct ship card in ``card_ids``, of each distinct squadron
+    card in ``squadron_ids``, and of the measurements: the data outside the ruleset that decides how a game goes.
+    Neither the order nor the number of times a card is named changes it, and only the files' content does, not
+    their layout or comments. Display-only fields (``UNHASHED_CARD_FIELDS``, ``UNHASHED_GEOMETRY_FIELDS``) do not
+    change it either, nor does the squadron base in a game without squadrons (``SHIP_ONLY_SQUADRON_BASE``)."""
     with (config.DATA_DIR / "measurements.toml").open("rb") as f:
         measurements = tomllib.load(f)
     ships = [[_hashed(load_ship_card(i), UNHASHED_CARD_FIELDS),
               _hashed(config.load_ship_geometry(i), UNHASHED_GEOMETRY_FIELDS)] for i in sorted(set(card_ids))]
-    text = json.dumps({"ships": ships, "measurements": measurements}, sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()
+    data = {"ships": ships, "measurements": measurements}
+    squadrons = [_hashed(load_squadron_card(i), UNHASHED_CARD_FIELDS) for i in sorted(set(squadron_ids))]
+    if squadrons:
+        data["squadrons"] = squadrons
+    else:
+        measurements["squadron_base"] = SHIP_ONLY_SQUADRON_BASE
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed: int,
