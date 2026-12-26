@@ -27,10 +27,10 @@
   step's decision was about is outlined.
 
   Face-up damage cards are public: each ship holding one at this step is listed under the step with its cards,
-  which say what they do (`DamageCard`).
+  which say what they do (`DamageCard`). When a step takes the card with the focus away, the focus goes to "Play".
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { get } from 'svelte/store'
 
   import DamageCard from '../components/DamageCard.svelte'
@@ -174,6 +174,18 @@
     event.preventDefault()
   }
 
+  let root = $state<HTMLElement>()
+
+  // A step can take away the card that has the focus, which would then be nowhere, and the keys above dead.
+  $effect.pre(() => {
+    void scene // before each change of what is shown
+    const held = document.activeElement
+    if (!root?.contains(held)) return
+    void tick().then(() => {
+      if (!held?.isConnected) root?.querySelector<HTMLElement>('[data-play]')?.focus()
+    })
+  })
+
   // ---- what the step was ----
   /** The ship the answered decision was about: outlined on the table. */
   const about = $derived.by(() => {
@@ -229,7 +241,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (keys that repeat what the buttons and the slider inside do, while focus is anywhere in the replay) -->
-<div class="replay" onkeydown={keyed}>
+<div class="replay" bind:this={root} onkeydown={keyed}>
   <header class="top">
     <div class="title">
       <h1 class="label">Replay</h1>

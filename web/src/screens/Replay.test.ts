@@ -448,4 +448,26 @@ describe('face-up damage cards', () => {
     await fireEvent.click(button('Life support failure'))
     expect(screen.getByRole('tooltip').textContent).toContain(TEXT.damageEffectsOff)
   })
+
+  it('hand the focus to the controls when a step takes the focused card away, so the keys go on working', async () => {
+    await watch()
+    const card = button('Life support failure')
+    card.focus()
+    await key('ArrowRight', card)
+    await settle()
+    expect(where()).toBe(at(1))
+    expect(card.isConnected).toBe(false)
+    expect(document.activeElement).toBe(button('Play'))
+    await key('ArrowRight', document.activeElement!)
+    expect(where()).toBe(at(2))
+  })
+
+  it('leave the focus where it is when a step takes away a card without it', async () => {
+    await watch()
+    slider().focus()
+    await key('.', root())
+    await settle()
+    expect(where()).toBe(at(1))
+    expect(document.activeElement).toBe(slider())
+  })
 })

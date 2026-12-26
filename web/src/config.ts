@@ -38,8 +38,11 @@ export const FIELD_OF_ERROR = {
   size: /\b(width|length)\b/i,
 } as const
 
-/** How close to the window's edge a damage card's text may come, in CSS pixels. */
-export const CARD_POPUP = { edgePx: 8 } as const
+/**
+ * A damage card's text, in CSS pixels: how close to the window's edge it may come, and how far an arrow key
+ * scrolls it where the window is too low for all of it.
+ */
+export const CARD_POPUP = { edgePx: 8, scrollPx: 40 } as const
 
 /** How long "Invite link copied." stays after a copy. */
 export const COPY_NOTE_MS = 4000

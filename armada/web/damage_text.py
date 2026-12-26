@@ -7,6 +7,7 @@ Which cards do something, and which switch takes that away, is read from the com
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import tomllib
@@ -66,5 +67,5 @@ def _packaged(ruleset: str) -> dict[str, dict[str, Any]]:
 def damage_cards(ruleset: str, overrides: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
     """By card slug (what a scene's ``faceup`` holds): ``title``, ``text``, ``works`` (the rules, with every switch
     on, give the card an effect) and ``switch`` (the switch whose being off takes that effect away, or ``None``).
-    ``overrides`` replaces the packaged corrections."""
-    return _packaged(ruleset) if overrides is None else _cards(ruleset, overrides)
+    ``overrides`` replaces the packaged corrections. The answer is the caller's own to change."""
+    return copy.deepcopy(_packaged(ruleset)) if overrides is None else _cards(ruleset, overrides)

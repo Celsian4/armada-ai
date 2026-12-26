@@ -603,6 +603,17 @@ describe('ship by ship', () => {
     expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
   })
 
+  it('counts the face-down damage cards as text, never as a control: there is nothing to read', async () => {
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    const ship = gameFaceup.view.scene.ships.find((one) => one.uid === 0)!
+    const items = within(within(shipPanel()).getByRole('list', { name: 'Damage cards' })).getAllByRole('listitem')
+    const facedown = items.find((item) => item.textContent === `${ship.facedown_count} face down`)!
+    expect(within(facedown).queryByRole('button')).toBeNull()
+    expect(facedown.closest('button')).toBeNull()
+    expect(facedown.tabIndex).toBe(-1)
+  })
+
   it('shows the plain chip while the catalog has not come', async () => {
     catalogAnswer = { status: 500, body: { error: 'No.' } }
     await table(gameFaceup.view)

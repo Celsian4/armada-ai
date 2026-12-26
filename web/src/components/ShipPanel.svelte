@@ -2,8 +2,9 @@
   One ship, as the reader may know it: what it is called (with its class and number under a name its
   player gave it), whose it is, speed, hull, shields by hull zone drawn
   around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
-  stack of set dials. A face-up damage card says what it does (`DamageCard`). Everything is the
-  scene's own ship, its card's numbers included (`hull`, `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
+  stack of set dials. All of this is the scene's own ship, its card's numbers included (`hull`,
+  `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
+  Only what a face-up damage card does (`DamageCard`) is the catalog's (`cards`).
   An opponent's ship shows its public state the same way; its dials are the server's `null`, so
   they are drawn face down and counted, never named.
 
@@ -294,6 +295,7 @@
   .chips {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-1);
     margin: var(--space-1) 0 0;
     padding: 0;
