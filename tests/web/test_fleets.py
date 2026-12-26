@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from unittest import mock
 
 import pytest
 
@@ -109,6 +111,35 @@ def test_bad_rules_file_refused(tmp_path):
         load_fleet_rules(path)
 
 
+@pytest.mark.parametrize("ruleset,most", [("amg-1.6.0", 0), ("tournament-2025", 2)])
+def test_flotilla_limit(ruleset, most, cfg):
+    rules = fleet_rules(ruleset)
+    assert rules.max_flotillas == most
+    flotilla = next(c for c in catalog() if c.flotilla and c.faction in rules.factions)
+    limit = max(cfg.points_presets)
+    two = check_fleet([flotilla.id] * 2, flotilla.faction, limit, rules)
+    assert two == []
+    three = check_fleet([flotilla.id] * 3, flotilla.faction, limit, rules)
+    assert three == ([f"A fleet may hold at most {most} flotillas; this one has 3."] if most else [])
+
+
+def test_auto_fleet_keeps_the_flotilla_limit(cfg):
+    rules = fleet_rules("tournament-2025")
+    flotilla = min((c for c in catalog() if c.flotilla and c.faction in rules.factions), key=lambda c: c.points)
+    only_flotillas = replace(rules, factions=(flotilla.faction,))
+    with mock.patch("armada.web.fleets._catalog", lambda: (flotilla,)):
+        fleet = auto_fleet(flotilla.faction, max(cfg.points_presets), only_flotillas)
+    assert fleet == (flotilla.id,) * rules.max_flotillas
+
+
+@pytest.mark.parametrize("value", ['-1', 'true', '"2"'])
+def test_bad_flotilla_limit_refused(tmp_path, value):
+    path = tmp_path / "fleet_rules.toml"
+    path.write_text(RULES_FILE.read_text() + f"\n[mine]\nmax_flotillas = {value}\n")
+    with pytest.raises(ValueError, match="max_flotillas"):
+        load_fleet_rules(path)
+
+
 def test_points_over_limit(rules):
     card = _card(VICTORY)
     assert check_fleet([VICTORY], card.faction, card.points, rules) == []
@@ -124,7 +155,7 @@ def test_wrong_faction(rules, cfg):
 
 
 def test_mixed_factions_allowed_when_rules_say_so(rules, cfg):
-    mixed = FleetRules(one_faction=False, factions=rules.factions)
+    mixed = replace(rules, one_faction=False)
     card = _card(VICTORY)
     assert check_fleet([VICTORY], _other(card.faction, rules), max(cfg.points_presets), mixed) == []
 

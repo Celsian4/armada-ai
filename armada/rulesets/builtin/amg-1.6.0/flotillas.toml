@@ -1,0 +1,3 @@
+# The flotilla overlap rule (RRG Flotillas), loaded by the ``flotillas`` feature.
+[game]
+overlap_spares_non_flotillas = true

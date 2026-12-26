@@ -30,14 +30,21 @@ def end_game(g: GameState) -> None:
     g.phase = OVER
 
 
-def check_fleets(g: GameState) -> bool:
-    """End the game if a player has no ships left; True if it ended.
+def _fleet_remains(g: GameState, ctx: EngineContext, player: int) -> bool:
+    """Whether the player has a ship left that keeps the fleet alive: any ship, or (when the ruleset's scoring says
+    flotillas do not hold a fleet) any ship that is not a flotilla."""
+    hold = ctx.ruleset.scoring.flotillas_hold_fleet
+    return any(s.owner == player and not s.destroyed and (hold or not ctx.cards[s.card_id].flotilla) for s in g.ships)
+
+
+def check_fleets(g: GameState, ctx: EngineContext) -> bool:
+    """End the game if a player's fleet is destroyed (``_fleet_remains``); True if it ended.
 
     Call it right after anything destroys a ship. When it returns True, the stack is empty: the caller
     must push nothing more and return None.
     """
     for player in range(len(g.players)):
-        if not any(s.owner == player and not s.destroyed for s in g.ships):
+        if not _fleet_remains(g, ctx, player):
             end_game(g)
             return True
     return False
@@ -46,7 +53,7 @@ def check_fleets(g: GameState) -> bool:
 @dataclass(frozen=True)
 class CheckFleets(Step):
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
-        check_fleets(g)
+        check_fleets(g, ctx)
         return None
 
 
@@ -80,7 +87,7 @@ def _tournament_points(spec, winner: int, margin: int) -> tuple[int, int]:
 def result(g: GameState, ctx: EngineContext) -> GameResult:
     """Each player scores the fleet points of destroyed enemy ships; the margin is the difference in scores.
 
-    When one fleet is destroyed and the other is not, the player with ships remaining wins (RRG Winning and
+    When one fleet is destroyed and the other is not, the player whose fleet remains wins (RRG Winning and
     Losing). Otherwise (after the last round, or both fleets destroyed at once) the higher score wins, and a
     tie goes to the player the ruleset's scoring names. A ruleset may also floor the score against a destroyed
     fleet, send mutual destruction to a named player with margin 0, and cap and floor the margin and turn it
@@ -88,7 +95,7 @@ def result(g: GameState, ctx: EngineContext) -> GameResult:
     """
     spec = ctx.ruleset.scoring
     score = [sum(ctx.cards[s.card_id].points for s in g.ships if s.destroyed and s.owner != p) for p in (0, 1)]
-    remaining = [any(s.owner == p and not s.destroyed for s in g.ships) for p in (0, 1)]
+    remaining = [_fleet_remains(g, ctx, p) for p in (0, 1)]
     if spec.fleet_wipe_floor is not None:
         for p in (0, 1):
             if not remaining[1 - p]:

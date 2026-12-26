@@ -7,15 +7,20 @@ from types import MappingProxyType
 
 import pytest
 
+from armada.data.cards import load_ship_card
+from armada.data.config import PlayArea, load_measurements
 from armada.engine.observation import determinize
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.rules.compiler import load_ruleset
-from armada.rules.flow.end import GameResult, result
+from armada.geometry.primitives import Pose
+from armada.rules.flow.end import OVER, GameResult, check_fleets, result
 from armada.rulesets.loader import load_raw_ruleset
 from armada.scenarios.scenario import load_scenario
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import play
+from tests.rules.flow.test_maneuver import UP, X, place, start, steer, to_maneuver
+from tests.rules.flow.test_phases import _find
 
 BASE, TOURNAMENT = "amg-1.6.0", "tournament-2025"
 SCENARIO = "core_learn"
@@ -129,6 +134,60 @@ def test_mutual_destruction_gives_second_player_margin_zero(first_player):
     assert r.winner == 1 - first_player and r.margin == 0
     row = next(t for t in spec.mov_table if t[0] <= 0 <= t[1])
     assert r.tournament_points == ((row[2], row[3]) if r.winner == 0 else (row[3], row[2]))
+
+
+FLOTILLA, CORVETTE = "gr-75-medium-transports", "cr90-corvette-a"
+
+
+def _flotilla_game(ruleset):
+    """Player 0 has a corvette (uid 0) and a flotilla (uid 1), player 1 a corvette (uid 2)."""
+    sc = load_scenario(SCENARIO)
+    template = sc.fleets[0][0]
+    fleets = tuple(tuple(dataclasses.replace(template, card_id=c) for c in ids)
+                   for ids in ((CORVETTE, FLOTILLA), (CORVETTE,)))
+    return new_game(ruleset, dataclasses.replace(sc, fleets=fleets), 3)
+
+
+@pytest.mark.parametrize("ruleset,holds", [(BASE, True), (TOURNAMENT, False)])
+def test_whether_flotillas_hold_a_fleet(ruleset, holds):
+    assert load_ruleset(ruleset).scoring.flotillas_hold_fleet is holds
+    g = _flotilla_game(ruleset)
+    _destroy(g, 0, {0})  # only the flotilla is left of player 0's fleet
+    assert check_fleets(g.state, g.ctx) is not holds
+    assert (g.state.phase == OVER) is not holds
+
+
+@pytest.mark.parametrize("features", [None, {"flotillas": False}], ids=["flotillas_on", "flotillas_off"])
+def test_a_fleet_of_flotillas_has_lost_the_tournament_game(features):
+    """The tournament rule is data of its ruleset, not of the ``flotillas`` switch."""
+    g = _flotilla_game(load_ruleset(TOURNAMENT, features=features))
+    _destroy(g, 0, {0})
+    spec = g.ctx.ruleset.scoring
+    r = result(g.state, g.ctx)
+    assert r.winner == 1
+    real = g.ctx.cards[CORVETTE].points
+    assert real < spec.fleet_wipe_floor and r.scores == (0, spec.fleet_wipe_floor)
+
+
+def test_a_fleet_of_flotillas_plays_on_in_the_base_ruleset():
+    g = _flotilla_game(BASE)
+    _destroy(g, 0, {0})
+    assert result(g.state, g.ctx).scores == (0, g.ctx.cards[CORVETTE].points)
+    assert not check_fleets(g.state, g.ctx)
+
+
+@pytest.mark.parametrize("ruleset,over", [(BASE, False), (TOURNAMENT, True)])
+def test_destroying_the_last_non_flotilla_ends_the_game_at_once(ruleset, over):
+    """Through the engine: the corvette leaves the table and only the flotilla is left of its fleet."""
+    depth = PlayArea.from_preset(load_measurements(), "core").depth_mm
+    length = load_measurements().bases[load_ship_card(CORVETTE).size].length_mm
+    g = start([place(CORVETTE, Pose(X, depth - length, UP), 2), place(FLOTILLA, Pose(700.0, 200.0, UP))],
+              [place(CORVETTE, Pose(X + 300, 300, UP))], ruleset=ruleset)
+    to_maneuver(g)
+    steer(g, (0, 0), "left")
+    assert _find(g.state, 0).destroyed
+    assert (g.current() is None) is over
+    assert (g.state.phase == OVER) is over
 
 
 def test_determinized_tournament_game_preserves_each_decks_multiset():

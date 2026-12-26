@@ -97,6 +97,7 @@ def catalog() -> list[CardInfo]:
 class FleetRules:
     one_faction: bool  # every card belongs to the side the player chose
     factions: tuple[str, ...]  # the sides a player can choose
+    max_flotillas: int  # the most flotillas a fleet may hold; 0: no limit
 
     def to_json(self) -> dict[str, Any]:
         return {"one_faction": self.one_faction, "factions": list(self.factions)}
@@ -109,7 +110,10 @@ def _rules_from(table: dict[str, Any], name: str) -> FleetRules:
     if (not isinstance(factions, list) or not factions or len(set(factions)) != len(factions)
             or not all(isinstance(f, str) and f for f in factions)):
         raise ValueError(f"fleet rules [{name}]: factions must be a non-empty list of different names")
-    return FleetRules(one_faction=table["one_faction"], factions=tuple(factions))
+    most = table["max_flotillas"]
+    if type(most) is not int or most < 0:
+        raise ValueError(f"fleet rules [{name}]: max_flotillas must be a whole number, 0 or more")
+    return FleetRules(one_faction=table["one_faction"], factions=tuple(factions), max_flotillas=most)
 
 
 def load_fleet_rules(path: Path | None = None) -> dict[str, FleetRules]:
@@ -155,6 +159,9 @@ def check_fleet(card_ids: Sequence[str], faction: str, points_limit: int, rules:
     if rules.one_faction and faction in rules.factions:
         for card in dict.fromkeys(c for c in cards if c.faction != faction):
             problems.append(f"{card.name} belongs to the {card.faction}, not the {faction}.")
+    flotillas = sum(card.flotilla for card in cards)
+    if rules.max_flotillas and flotillas > rules.max_flotillas:
+        problems.append(f"A fleet may hold at most {rules.max_flotillas} flotillas; this one has {flotillas}.")
     total = sum(card.points for card in cards)
     if total > points_limit:
         problems.append(f"The fleet costs {total} points; the limit is {points_limit}.")

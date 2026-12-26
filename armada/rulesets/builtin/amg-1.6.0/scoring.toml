@@ -1,3 +1,4 @@
 [scoring]
 tie_winner = "second_player"
+flotillas_hold_fleet = true  # a fleet with only flotillas left is not destroyed (RRG: all ships)
 mov_table = []  # rows of [low, high, winner_tp, loser_tp]; empty in the base ruleset

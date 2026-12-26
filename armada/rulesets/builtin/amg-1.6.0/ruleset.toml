@@ -32,3 +32,9 @@ description = "A defender may spend salvo to shoot back with its rear battery af
 default = true
 rules = ["salvo_token.toml"]
 data = ["salvo_attack.toml"]
+
+[features.flotillas]
+title = "Flotilla overlaps"
+description = "When a flotilla overlaps a ship or is overlapped, only flotillas are dealt damage. Off: both ships are."
+default = true
+data = ["flotillas.toml"]

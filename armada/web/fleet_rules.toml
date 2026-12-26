@@ -6,3 +6,7 @@
 [default]
 one_faction = true                  # every card in a fleet belongs to the side the player chose
 factions = ["Galactic Empire", "Rebel Alliance"]  # the sides a player can choose, as the cards name them
+max_flotillas = 0                   # the most flotillas a fleet may hold; 0: no limit
+
+[tournament-2025]
+max_flotillas = 2                   # Tournament Regulations v4.0, Fleet Building

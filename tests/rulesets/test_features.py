@@ -40,9 +40,9 @@ def test_all_features_off_hash_equals_plain_ruleset(tmp_path):
 
 
 def test_builtin_hash_unchanged_with_all_features_off():
-    # Recorded when game.toml gained the ``attack_kinds`` table (until then: the hash from before the features work,
-    # main at 328c9c7). Adding a feature must not move it.
-    expected = "47aaee4d26890b719a0e6478ab0c5b3e9e4df1908ea1178514e857ce6daaf7cc"
+    # Recorded when game.toml gained ``overlap_spares_non_flotillas`` and scoring.toml ``flotillas_hold_fleet``
+    # (before that: the ``attack_kinds`` table; first, main at 328c9c7). Adding a feature must not move it.
+    expected = "f6baaa9341cc742835de149efa03766db536fd7e451850da664b2fc851422a0e"
     off = {f.name: False for f in list_features("amg-1.6.0")}
     assert load_raw_ruleset("amg-1.6.0", features=off).content_hash == expected
 
@@ -120,6 +120,12 @@ def test_builtin_token_features(token):
     assert {f.name: f.default for f in list_features("amg-1.6.0")}[name] is True
     assert token in load_raw_ruleset("amg-1.6.0").rules["defense_token"]
     assert token not in load_raw_ruleset("amg-1.6.0", features={name: False}).rules["defense_token"]
+
+
+def test_builtin_flotillas_feature():
+    assert {f.name: f.default for f in list_features("amg-1.6.0")}["flotillas"] is True
+    assert load_ruleset("amg-1.6.0").rules.overlap_spares_non_flotillas is True
+    assert load_ruleset("amg-1.6.0", features={"flotillas": False}).rules.overlap_spares_non_flotillas is False
 
 
 def test_raw_ruleset_is_hashable():
