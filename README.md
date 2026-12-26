@@ -44,11 +44,20 @@ second per decision). Their numbers live in `armada/data/bots/*.toml`.
 ```bash
 python -m armada.seats.runner --seats terminal beginner   # you are player 0; also: habit, random
 python -m armada.bots.arena beginner habit --games 20 --seed 0   # many games, sides alternating: wins, margin,
-                                                                 # mean points destroyed and lost, damage dealt
+                                                                 # mean points destroyed and lost, damage dealt,
+                                                                 # ships off the table, games nobody scored in
+python -m armada.bots.arena beginner habit --benchmark mixed     # a test set: every match-up from both sides
 .venv/bin/pytest -m slow     # routine strength checks, about 8 min (thresholds: tests/bots/data/strength.toml)
 .venv/bin/pytest -m styles   # play-style ordering, about 40 min: run before merging and after retuning a style
 ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benchmark-only   # beginner speed
 ```
+
+One scenario says little about a bot, and there the better fleet or side can decide a match. A test set is a list of
+match-ups in `armada/data/bots/benchmarks.toml`; `--benchmark NAME` plays each one twice on the same seed with the seats
+swapped (`--games` and `--scenario` are then ignored) and adds the paired margin: the average over the match-ups of the
+first seat's margin from both sides, with its standard error, and in how many match-ups it came out ahead. The set
+`mixed` holds the core learning game and generated 400 point match-ups on the standard table, with ships of every size
+and faction.
 
 ### Play styles
 

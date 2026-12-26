@@ -1,0 +1,122 @@
+# Test sets for the arena: python -m armada.bots.arena SEAT_A SEAT_B --benchmark NAME (armada/bots/benchmarks.py).
+# Each [[sets.NAME]] entry is one match-up, played twice on one seed with the seats swapped. It is either a scenario
+# by name (scenario = "core_learn") or a recipe: random_scenario places the obstacles and the two fleets with
+# placement_seed, the same way every run. play_area is a preset of measurements.toml; damage card effects and the
+# other feature switches stay at the ruleset's defaults.
+
+[limits]  # fleet points of the generated match-ups (checked by tests/bots/test_arena_benchmarks.py)
+min_fleet_points = 380
+max_fleet_points = 400
+
+# mixed: the core learning game, and 400 point match-ups on the standard table that between them use every ship size,
+# every faction and all five flotilla cards. Each faction plays four of the sixteen fleets.
+[[sets.mixed]]
+label = "core"
+scenario = "core_learn"
+
+[[sets.mixed]]
+label = "empire-rebels"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 1
+fleets = [  # 381 and 381 points
+  ["imperial-ii-class-star-destroyer", "imperial-star-destroyer-cymoon-1-refit",
+   "gladiator-ii-class-star-destroyer", "arquitens-class-command-cruiser", "gozanti-class-assault-carriers"],
+  ["starhawk-class-battleship-mark-ii", "assault-frigate-mark-ii-a", "mc30c-scout-frigate",
+   "nebulon-b-escort-frigate", "gr-75-combat-retrofits"],
+]
+
+[[sets.mixed]]
+label = "empire-republic"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 2
+fleets = [  # 385 and 383 points
+  ["imperial-i-class-star-destroyer", "victory-ii-class-star-destroyer", "victory-i-class-star-destroyer",
+   "quasar-fire-ii-class-cruiser-carrier", "gladiator-i-class-star-destroyer"],
+  ["venator-ii-class-star-destroyer", "venator-i-class-star-destroyer", "victory-i-class-star-destroyer-republic",
+   "acclamator-ii-class-assault-ship", "pelta-class-medical-frigate"],
+]
+
+[[sets.mixed]]
+label = "separatists-empire"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 3
+fleets = [  # 380 and 384 points
+  ["providence-class-carrier", "providence-class-dreadnought", "munificent-class-star-frigate",
+   "munificent-class-comms-frigate", "gozanti-class-cruisers-separatist"],
+  ["imperial-star-destroyer-kuat-refit", "interdictor-combat-refit", "arquitens-class-command-cruiser",
+   "raider-i-class-corvette", "raider-ii-class-corvette", "gozanti-class-assault-carriers"],
+]
+
+[[sets.mixed]]
+label = "rebels-republic"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 4
+fleets = [  # 387 and 383 points
+  ["mc80-assault-cruiser", "mc75-ordnance-cruiser", "assault-frigate-mark-ii-b", "cr90-corvette-a",
+   "cr90-corvette-b", "gr-75-medium-transports"],
+  ["venator-i-class-star-destroyer", "acclamator-ii-class-assault-ship", "acclamator-i-class-assault-ship",
+   "acclamator-i-class-assault-ship", "consular-class-charger-c70", "pelta-class-transport-frigate"],
+]
+
+[[sets.mixed]]
+label = "separatists-rebels"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 5
+fleets = [  # 397 and 381 points
+  ["recusant-class-support-destroyer", "recusant-class-light-destroyer", "munificent-class-star-frigate",
+   "munificent-class-comms-frigate", "hardcell-class-battle-refit", "gozanti-class-cruisers-separatist"],
+  ["mc80-command-cruiser", "mc30c-torpedo-frigate", "modified-pelta-class-command-ship",
+   "nebulon-b-support-refit", "hammerhead-scout-corvette", "hammerhead-torpedo-corvette",
+   "gr-75-combat-retrofits"],
+]
+
+[[sets.mixed]]
+label = "republic-separatists"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 6
+fleets = [  # 381 and 397 points
+  ["venator-ii-class-star-destroyer", "victory-i-class-star-destroyer-republic",
+   "victory-i-class-star-destroyer-republic", "pelta-class-medical-frigate", "pelta-class-medical-frigate",
+   "consular-class-armed-cruiser"],
+  ["providence-class-dreadnought", "munificent-class-star-frigate", "munificent-class-star-frigate",
+   "hardcell-class-battle-refit", "hardcell-class-transport", "hardcell-class-transport"],
+]
+
+[[sets.mixed]]
+label = "rebels-empire"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 7
+fleets = [  # 388 and 398 points
+  ["mc75-armored-cruiser", "mc80-star-cruiser", "providence-class-carrier-rebel", "nebulon-b-escort-frigate",
+   "hammerhead-torpedo-corvette"],
+  ["interdictor-suppression-refit", "victory-i-class-star-destroyer", "quasar-fire-i-class-cruiser-carrier",
+   "arquitens-class-light-cruiser", "gladiator-i-class-star-destroyer", "raider-ii-class-corvette",
+   "gozanti-class-cruisers"],
+]
+
+[[sets.mixed]]
+label = "republic-separatists-2"
+ruleset = "amg-1.6.0"
+play_area = "standard"
+obstacles = ["station", "asteroid_field_1", "debris_field_1"]
+placement_seed = 8
+fleets = [  # 390 and 380 points
+  ["venator-ii-class-star-destroyer", "venator-ii-class-star-destroyer", "acclamator-ii-class-assault-ship",
+   "consular-class-charger-c70", "consular-class-armed-cruiser", "consular-class-armed-cruiser"],
+  ["providence-class-carrier", "recusant-class-support-destroyer", "recusant-class-light-destroyer",
+   "munificent-class-star-frigate", "gozanti-class-cruisers-separatist"],
+]
