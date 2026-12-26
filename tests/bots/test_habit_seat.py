@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
+from armada.bots.profiles import load_habits
 from armada.bots.seats import HabitSeat, habit_seat
 from armada.data.config import PlayArea, load_measurements
+from armada.engine.observation import observe
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import main, play
+from tests.bots.placed_ships import ONE_COURSE, leaves_the_table, near_the_edge, no_way_out
 
 RS = "amg-1.6.0"
 BASE = load_scenario("core_learn")
@@ -57,3 +61,28 @@ def test_habit_seat_takes_no_play_style():
         habit_seat(seed=0, player=0, style="aggressive")
     with pytest.raises(TypeError, match="style"):
         HabitSeat(0, style="aggressive")
+
+
+def _choice(seat, g, d):
+    seat.begin_game(g.ctx, d.player)
+    return seat.choose(observe(g, d.player), d)
+
+
+def test_habit_seat_avoids_the_course_that_dooms_the_ship(ruleset):
+    g, d = near_the_edge(ruleset, ONE_COURSE)
+    unfiltered = HabitSeat(0, replace(load_habits(), table_safety_enabled=False))
+    assert leaves_the_table(g, _choice(unfiltered, g, d))
+    seat = HabitSeat(0)
+    assert not leaves_the_table(g, _choice(seat, g, d))
+    assert seat.forced_losses == 0
+
+
+def test_habit_seat_counts_forced_losses_per_game(ruleset):
+    g, d = no_way_out(ruleset)
+    seat = HabitSeat(0)
+    seat.begin_game(g.ctx, d.player)
+    for count in (1, 2):
+        assert seat.choose(observe(g, d.player), d) in {o.payload for o in d.options}
+        assert seat.forced_losses == count
+    seat.begin_game(g.ctx, d.player)
+    assert seat.forced_losses == 0

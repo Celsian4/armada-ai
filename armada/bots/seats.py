@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable, Hashable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from armada.bots.ismcts import pick, search
 from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.styles import NEUTRAL, styled_profile
+from armada.bots.table_safety import safe_options
 from armada.engine.observation import DialSampler, determinize
 
 if TYPE_CHECKING:
@@ -21,7 +23,34 @@ if TYPE_CHECKING:
     from armada.engine.steps import Decision
 
 
-class HabitSeat:
+class _TableSafeSeat:
+    """What the bot seats share: a random stream, the engine context, and the table safety filter that a decision goes
+    through before the seat chooses (design 5.2). ``forced_losses`` counts this game's decisions in which every option
+    dooms the ship."""
+
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+        self.filter_rng = random.Random(seed)  # its own stream, so the filter never shifts the draws of ``rng``
+        self.ctx: EngineContext | None = None
+        self.forced_losses = 0
+
+    def begin_game(self, ctx: EngineContext, player: int) -> None:
+        self.ctx = ctx
+        self.forced_losses = 0
+
+    def _filtered(self, obs: Observation, decision: Decision, cfg: HabitConfig,
+                  guesser: DialSampler | None = None) -> Decision:
+        """The decision with only the options the table safety check keeps; the decision itself if it keeps all."""
+        if self.ctx is None:
+            raise RuntimeError("begin_game was not called")
+        # One determinization will do: the check reads the seat's own ships and what is open to both players.
+        game = determinize(obs, self.ctx, self.filter_rng, guesser)
+        options, forced = safe_options(game, decision, cfg)
+        self.forced_losses += forced
+        return decision if len(options) == len(decision.options) else replace(decision, options=options)
+
+
+class HabitSeat(_TableSafeSeat):
     """Plays by the habit policy on a determinization of what it can see; no search.
 
     It takes no play style: styled habits measured as a label or inverted on this seat (see the spec, section 8).
@@ -29,16 +58,13 @@ class HabitSeat:
     """
 
     def __init__(self, seed: int, cfg: HabitConfig | None = None) -> None:
+        super().__init__(seed)
         self.cfg = load_habits() if cfg is None else cfg
-        self.rng = random.Random(seed)
-        self.ctx: EngineContext | None = None
-
-    def begin_game(self, ctx: EngineContext, player: int) -> None:
-        self.ctx = ctx
 
     def choose(self, obs: Observation, decision: Decision) -> Hashable:
-        if self.ctx is None:
-            raise RuntimeError("begin_game was not called")
+        decision = self._filtered(obs, decision, self.cfg)
+        if len(decision.options) == 1:
+            return decision.options[0].payload
         return habit_choice(determinize(obs, self.ctx, self.rng), decision, self.cfg, self.rng)
 
 
@@ -68,10 +94,11 @@ def _lookup(registry: dict, name: str, what: str) -> object:
         raise ValueError(f"unknown {what} {name!r}; known: {', '.join(sorted(registry))}") from None
 
 
-class SearchSeat:
+class SearchSeat(_TableSafeSeat):
     """Chooses by MO-ISMCTS over determinizations of its observation, with the budgets and policies of a profile.
 
-    Decision kinds in the profile's ``habit_only`` are answered by the habit policy, without search.
+    Decision kinds in the profile's ``habit_only`` are answered by the habit policy, without search. Either way the
+    choice is among the options the table safety check keeps; playouts are not filtered.
 
     ``style`` lays a play style over a named or file profile: the search's aggression and the bot's own habits change.
     The opponent is modelled with the unstyled profile's habits in playouts. A ready ``BotProfile`` takes no style
@@ -79,6 +106,7 @@ class SearchSeat:
     """
 
     def __init__(self, seed: int, profile: BotProfile | str | Path = "beginner", style: str | None = None) -> None:
+        super().__init__(seed)
         if isinstance(profile, BotProfile):
             if style not in (None, NEUTRAL):
                 raise ValueError("a play style needs a profile name or path, not a loaded profile")
@@ -92,21 +120,22 @@ class SearchSeat:
         self.guesser = _lookup(DIAL_GUESSERS, s.dial_guesser, "dial guesser")
         self.evaluator = get_evaluator(s.evaluator)
         check_weights(s.evaluator, s.weights)
-        self.rng = random.Random(seed)
-        self.ctx: EngineContext | None = None
-
-    def begin_game(self, ctx: EngineContext, player: int) -> None:
-        self.ctx = ctx
 
     def choose(self, obs: Observation, decision: Decision) -> Hashable:
-        if self.ctx is None:
-            raise RuntimeError("begin_game was not called")
         ctx, s, habits, neutral = self.ctx, self.profile.search, self.profile.habits, self.neutral_habits
+        asked, decision = decision, self._filtered(obs, decision, habits, self.guesser)
+        if len(decision.options) == 1:
+            return decision.options[0].payload
         if decision.kind in s.habit_only:
             return habit_choice(determinize(obs, ctx, self.rng, self.guesser), decision, habits, self.rng)
 
+        kept = None if decision is asked else {o.payload for o in decision.options}
+
         def root(rng: random.Random) -> EngineSearchGame:
-            return EngineSearchGame(determinize(obs, ctx, rng, self.guesser))
+            game = determinize(obs, ctx, rng, self.guesser)
+            if kept is None:
+                return EngineSearchGame(game)
+            return EngineSearchGame(game, tuple(o for o in game.current().options if o.payload in kept))
 
         def playout(g: EngineSearchGame, d: Decision, rng: random.Random) -> Hashable:
             return self.policy(g.game, d, habits if d.player == obs.player else neutral, rng)

@@ -13,7 +13,7 @@ from armada.seats.registry import make_seat
 from armada.seats.runner import DEFAULT_RULESET, play
 
 # Seeds whose games reach a damage card's choice (checked below, so a change that stops reaching one fails here).
-SEEDS = (2, 3)
+SEEDS = (4, 5)
 # The block choices damage cards ask (Comm Noise, Projector Misaligned's tie, ...): the rules the
 # habit bot reads its damage card thresholds for.
 DAMAGE_CARD_PROMPTS = frozenset(CONFIGURED_BLOCK_RULES)

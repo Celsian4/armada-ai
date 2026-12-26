@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import random
 import shutil
+from dataclasses import replace
 
 import pytest
 
 from armada.bots import seats as seats_module
+from armada.bots.evaluate import get_evaluator
+from armada.bots.habits import habit_choice
+from armada.bots.ismcts import pick, search
 from armada.bots.profiles import BOTS_DIR, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.seats import (
@@ -18,10 +22,11 @@ from armada.bots.seats import (
     beginner_seat,
 )
 from armada.bots.styles import style_names, styled_habits
-from armada.engine.observation import observe
+from armada.engine.observation import determinize, observe
 from armada.engine.steps import Chance, Decision
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import main, play
+from tests.bots.placed_ships import ONE_COURSE, SOME_COURSES, leaves_the_table, near_the_edge, no_way_out
 
 RS = "amg-1.6.0"
 TEST_ITERATIONS = 8  # the tests' own small search budget, so whole games stay quick
@@ -297,3 +302,107 @@ def test_opponent_playouts_use_neutral_habits(game_at, small_path, monkeypatch):
     assert {p for p, _ in calls} == {0, 1}
     for player, cfg in calls:
         assert cfg == (seat.profile.habits if player == d.player else seat.neutral_habits)
+
+
+# ---- the table safety filter ----
+
+def _without_filter(profile):
+    return replace(profile, habits=replace(profile.habits, table_safety_enabled=False))
+
+
+def _choice(seat, g, d):
+    seat.begin_game(g.ctx, d.player)
+    return seat.choose(observe(g, d.player), d)
+
+
+@pytest.mark.parametrize("habit_only", (False, True))
+@pytest.mark.parametrize("room", (ONE_COURSE, SOME_COURSES))
+def test_search_seat_avoids_the_course_that_dooms_the_ship(ruleset, small_profile, room, habit_only):
+    if habit_only:
+        small_profile = replace(small_profile, search=replace(small_profile.search, habit_only=("course",)))
+    g, d = near_the_edge(ruleset, room)
+    if not (habit_only and room == SOME_COURSES):  # there the habit rule finds a way out by itself
+        assert leaves_the_table(g, _choice(SearchSeat(0, _without_filter(small_profile)), g, d))
+    seat = SearchSeat(0, small_profile)
+    assert not leaves_the_table(g, _choice(seat, g, d))
+    assert seat.forced_losses == 0
+
+
+def test_search_runs_on_the_kept_options_only_and_not_for_one(ruleset, small_profile, monkeypatch):
+    roots = []
+
+    def spy(*args, **kwargs):
+        roots.append(search(*args, **kwargs))
+        return roots[-1]
+
+    monkeypatch.setattr(seats_module, "search", spy)
+    g, d = near_the_edge(ruleset, SOME_COURSES)
+    _choice(SearchSeat(0, small_profile), g, d)
+    (visits,) = roots
+    assert list(visits) == [o.payload for o in d.options if not leaves_the_table(g, o.payload)]
+    assert 1 < len(visits) < len(d.options)
+    g, d = near_the_edge(ruleset, ONE_COURSE)
+    _choice(SearchSeat(0, small_profile), g, d)
+    assert len(roots) == 1
+
+
+def test_search_seat_counts_forced_losses_per_game(ruleset, small_profile):
+    g, d = no_way_out(ruleset)
+    seat = SearchSeat(0, small_profile)
+    assert seat.forced_losses == 0
+    seat.begin_game(g.ctx, d.player)
+    for count in (1, 2):
+        assert seat.choose(observe(g, d.player), d) in {o.payload for o in d.options}
+        assert seat.forced_losses == count
+    seat.begin_game(g.ctx, d.player)
+    assert seat.forced_losses == 0
+
+
+class _HabitBefore(HabitSeat):
+    """The habit seat's choice as it was before the filter."""
+
+    def choose(self, obs, decision):
+        return habit_choice(determinize(obs, self.ctx, self.rng), decision, self.cfg, self.rng)
+
+
+class _SearchBefore(SearchSeat):
+    """The search seat's choice as it was before the filter, for an unstyled profile with the uniform dial guesser."""
+
+    def choose(self, obs, decision):
+        s, habits = self.profile.search, self.profile.habits
+        if decision.kind in s.habit_only:
+            return habit_choice(determinize(obs, self.ctx, self.rng), decision, habits, self.rng)
+        visits = search(
+            lambda rng: EngineSearchGame(determinize(obs, self.ctx, rng)), obs.player, s, self.rng,
+            lambda g, d, rng: habit_choice(g.game, d, habits, rng),
+            lambda g, p: get_evaluator(s.evaluator)(g.game, p, s.weights),
+        )
+        return pick(visits, s.temperature, self.rng)
+
+
+def test_disabled_filter_replays_main(small_profile):
+    off = _without_filter(small_profile)
+
+    def records(search_seat, habit_seat, profile):
+        return [play(RS, "core_learn", [search_seat(seed, profile), habit_seat(seed + 100, profile.habits)], seed)
+                for seed in range(2)]
+
+    before = records(_SearchBefore, _HabitBefore, off)
+    assert records(SearchSeat, HabitSeat, off) == before
+    assert records(SearchSeat, HabitSeat, small_profile) != before  # the premise: the filter matters in these games
+
+
+def test_engine_search_game_restricts_the_root_decision_only(game_at):
+    g, d = game_at("course", 0)
+    kept = d.options[1:]
+    sg = EngineSearchGame(g.clone(), kept)
+    plain = EngineSearchGame(g.clone())
+    assert sg.pending() == sg.pending() == replace(d, options=kept)
+    before = sg.clone()
+    for game in (sg, plain):
+        game.apply(kept[0].payload)
+    after = sg.clone()
+    assert sg.pending() == after.pending() == plain.pending()
+    assert before.pending() == replace(d, options=kept)  # nothing was applied to it
+    before.apply(kept[0].payload)
+    assert before.pending() == plain.pending()

@@ -13,10 +13,8 @@ from armada.bots.profiles import load_habits
 from armada.bots.table_safety import GRADED, Grade, _Planner, _start, grade_ship, has_moved, safe_options
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
-from armada.geometry.maneuver import final_pose
 from armada.geometry.overlap import inside_play_area
 from armada.geometry.primitives import Pose
-from armada.geometry.shapes import PlacedShip
 from armada.rules.blocks import CREW_PANIC_DAMAGE, CREW_PANIC_DISCARD, no_reveal
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN, ActivateShip, RevealDial
@@ -24,23 +22,26 @@ from armada.rules.flow.command_phase import CommandPhase
 from armada.rules.flow.maneuver import NO_YAW, added_yaw, course_options, move_end
 from armada.scenarios.scenario import load_scenario
 from tests.bots.conftest import RULESET, SCENARIO, advance_past_move
+from tests.bots.placed_ships import (
+    NAV,
+    OTHER,
+    activate,
+    alone,
+    face_edge,
+    last_rounds,
+    on_table,
+    ship_of,
+    top_speed,
+    travel,
+)
 
 CFG = load_habits()
 BUDGET = CFG.table_safety_node_budget
-NAV, OTHER = "navigate", "repair"
 LIFE_SUPPORT_FAILURE, THRUST_CONTROL = "life_support_failure", "thrust_control_malfunction"
 CREW_PANIC = "crew_panic"
 
 
 # ---- hand-placed ships ----
-
-def alone(g):
-    """The Victory (uid 0) alone in the open and the other ships out of its way in a corner."""
-    for s in g.state.ships[1:]:
-        shape = g.ctx.shapes[s.card_id]
-        s.pose = Pose(shape.length_mm, shape.length_mm, 0.0)
-    return g
-
 
 @pytest.fixture
 def game(ruleset):
@@ -48,37 +49,6 @@ def game(ruleset):
     g = new_game(ruleset, load_scenario(SCENARIO), 0)
     g.current()
     return alone(g)
-
-
-def ship_of(g):
-    return g.state.ships[0]
-
-
-def top_speed(g):
-    return max(g.ctx.cards[ship_of(g).card_id].speed_chart)
-
-
-def last_rounds(g, n):
-    """Leave ``n`` rounds, the current one included."""
-    g.state.round = g.ctx.ruleset.rules.rounds - n + 1
-
-
-def travel(g, speed):
-    """How far a straight move at ``speed`` takes the ship."""
-    at = PlacedShip(g.ctx.shapes[ship_of(g).card_id], Pose(0.0, 0.0, 0.0))
-    return final_pose(at, speed, (0,) * speed, "left", g.ctx.measurements.tool).x
-
-
-def face_edge(g, room, speed):
-    """Point the ship straight at the right table edge, its front ``room`` mm from it."""
-    ship, area = ship_of(g), g.ctx.play_area
-    ship.pose = Pose(area.width_mm - g.ctx.shapes[ship.card_id].length_mm / 2 - room, area.depth_mm / 2, 0.0)
-    ship.speed = speed
-
-
-def on_table(g, pose):
-    placed = PlacedShip(g.ctx.shapes[ship_of(g).card_id], pose)
-    return inside_play_area(placed, g.ctx.play_area, g.ctx.measurements.epsilon_mm)
 
 
 def grade(g, moved=False, budget=BUDGET, **kw):
@@ -283,23 +253,6 @@ def test_safe_path_replays_on_engine(game):
 
 
 # ---- the option filter ----
-
-def activate(g, dial, kind, *answers):
-    """Start the ship's activation with ``dial`` on top, give ``answers`` to its navigate decisions in order (another
-    command's dial is kept and never resolved), and return the pending decision, which must be a ``kind``."""
-    ship = ship_of(g)
-    ship.dials.insert(0, dial)
-    g.state.stack[:] = [ActivateShip(ship.uid)]
-    g._pending = None
-    left = list(answers)
-    while (d := g.current()).kind != kind or left or (d.kind == "use_command" and d.prompt != NAV):
-        if d.kind in ("dial_or_token", "use_command") and d.prompt != NAV:
-            g.apply(DIAL if d.kind == "dial_or_token" else NOT_NOW)
-        else:
-            g.apply(left.pop(0))
-    assert not has_moved(g, ship)
-    return d
-
 
 def filtered(g, d, cfg=CFG):
     kept, forced = safe_options(g, d, cfg)
