@@ -43,7 +43,8 @@ where the rules or the design left it open. Design: `docs/superpowers/specs/2026
 ## Records
 
 - A record keeps a hash of the cards, hulls and measurements of its game. A record without it, or with another, is
-  refused, also when only a hull's name or drawing changed.
+  refused. What only the display reads is left out of the hash: a card's name and upgrade slots, a hull's name and
+  drawing.
 - The attack's log line names its kind `attack_kind`; the attack sent to the browser calls it `kind`.
 
 ## Bots

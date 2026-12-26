@@ -125,3 +125,37 @@ def test_hash_changes_with_a_measurement(data_copy, card_ids):
     before = ship_data_hash(card_ids)
     path.write_text(path.read_text() + "\n[added_table]\nvalue = 1\n")
     assert ship_data_hash(card_ids) != before
+
+
+def _rewrite_card(own, card_id, change):
+    """Change the file of ``card_id`` in our (copied) card folder, or put a changed copy of the vendored one there."""
+    source = cards.card_sources()[card_id]
+    raw = json.loads(source.read_text())
+    change(raw[0] if isinstance(raw, list) else raw)
+    (source if source.is_relative_to(own) else own / source.name).write_text(json.dumps(raw))
+    _clear()
+
+
+@pytest.mark.parametrize("key, value", [("name", "Another name"), ("slots", ["Turbolasers", "Title"])])
+def test_hash_ignores_a_cards_display_fields(data_copy, card_ids, key, value):
+    before = ship_data_hash(card_ids)
+    _rewrite_card(data_copy[1], card_ids[0], lambda card: card.update({key: value}))
+    assert getattr(cards.load_ship_card(card_ids[0]), key) == (tuple(value) if key == "slots" else value)
+    assert ship_data_hash(card_ids) == before
+
+
+def test_hash_ignores_the_drawing_a_hull_uses(data_copy, card_ids):
+    before = ship_data_hash(card_ids)
+    hull = config.load_ship_geometry(card_ids[0]).hull
+    path = data_copy[0] / f"{hull}.toml"
+    lines = [line for line in path.read_text().split("\n") if not line.startswith("art =")]
+    path.write_text("\n".join(['art = "another"', *lines]))
+    _clear()
+    assert config.load_ship_geometry(card_ids[0]).art == "another"
+    assert ship_data_hash(card_ids) == before
+
+
+def test_hash_changes_with_a_cards_hull_points(data_copy, card_ids):
+    before = ship_data_hash(card_ids)
+    _rewrite_card(data_copy[1], card_ids[0], lambda card: card.update(hull=int(card["hull"]) + 1))
+    assert ship_data_hash(card_ids) != before

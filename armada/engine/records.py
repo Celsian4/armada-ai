@@ -93,13 +93,25 @@ def _decode(v: Any) -> Any:
     return tuple(_decode(x) for x in v) if isinstance(v, list) else v
 
 
+# Left out of the ship data hash: the fields of a card and of its geometry that only the display reads. Every other
+# field, also one added later, is hashed. (``slots``: the engine has no upgrades.)
+UNHASHED_CARD_FIELDS = frozenset({"name", "slots"})
+UNHASHED_GEOMETRY_FIELDS = frozenset({"hull", "art"})
+
+
+def _hashed(data: Any, unhashed: frozenset[str]) -> dict[str, Any]:
+    return {name: value for name, value in asdict(data).items() if name not in unhashed}
+
+
 def ship_data_hash(card_ids: Iterable[str]) -> str:
     """A sha256 (hex) of the card and geometry of each distinct card in ``card_ids``, and of the measurements:
     the ship data outside the ruleset that decides how a game goes. Neither the order nor the number of times a
-    card is named changes it, and only the files' content does, not their layout or comments."""
+    card is named changes it, and only the files' content does, not their layout or comments. Display-only fields
+    (``UNHASHED_CARD_FIELDS``, ``UNHASHED_GEOMETRY_FIELDS``) do not change it either."""
     with (config.DATA_DIR / "measurements.toml").open("rb") as f:
         measurements = tomllib.load(f)
-    ships = [[asdict(load_ship_card(i)), asdict(config.load_ship_geometry(i))] for i in sorted(set(card_ids))]
+    ships = [[_hashed(load_ship_card(i), UNHASHED_CARD_FIELDS),
+              _hashed(config.load_ship_geometry(i), UNHASHED_GEOMETRY_FIELDS)] for i in sorted(set(card_ids))]
     text = json.dumps({"ships": ships, "measurements": measurements}, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()
 
