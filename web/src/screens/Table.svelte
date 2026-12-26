@@ -642,6 +642,8 @@
     display: grid;
     flex: none;
     gap: var(--space-2);
+    /* A ship's name may be one long word: whatever holds it here breaks within it, and never widens the page. */
+    overflow-wrap: anywhere;
   }
 
   .turn:focus-visible {
@@ -657,9 +659,9 @@
     font-weight: var(--weight-body-strong);
   }
 
-  /* Without words it takes no room of its own, the gap to the next thing included. */
+  /* Without words it is out of the grid: no row, and no gap for one. Still displayed, so a screen reader keeps it. */
   .out-of-time:empty {
-    margin-bottom: calc(-1 * var(--space-2));
+    position: absolute;
   }
 
   .waiting {

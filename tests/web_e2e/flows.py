@@ -47,6 +47,7 @@ class Seat:
         self.page = page
         self.ws: Any = None
         self.view: dict[str, Any] | None = None  # the latest game view
+        self.first_view: dict[str, Any] | None = None  # the first one: the game as it started
         self.summary: dict[str, Any] | None = None
         self.refusals: list[str] = []
         self.leaks: list[str] = []  # an opponent's dials, as they reached this page
@@ -72,6 +73,7 @@ class Seat:
                 view = message["view"]
                 self._check_dials(view)
                 self.view = view
+                self.first_view = self.first_view or view
             elif message.get("type") == "summary":
                 self.summary = message["summary"]
             elif message.get("type") == "error":

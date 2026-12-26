@@ -40,8 +40,10 @@ game stuck or makes an illegal move, or an unattended game plays itself out.
 - The fleet screen's list shows each ship on its own line with an optional name box and its points. The catalog's
   add/remove buttons work as now; "Remove" takes the last ship of that card, with its name. *Call:* each line also has
   its own remove button, since lines now differ.
-- A name is trimmed like a player's name and cut to `ship_name_max_chars` (24). Two ships of one fleet may not share a
-  name (ignoring case): a fleet problem, which blocks "ready" and says so. Both fleets may use the same name.
+- A name is trimmed like a player's name and cut to `ship_name_max_chars` (24). Characters that set the direction of
+  text are dropped, so a name cannot turn the words around it; a name with nothing in it to see is no name. Two ships
+  of one fleet may not share a name (ignoring case): a fleet problem, which blocks "ready" and says so. Both fleets may
+  use the same name.
 - Changing a name counts as changing the fleet ("ready" is taken back). Names are fixed once setup starts. A rematch
   keeps them.
 - A named ship is called by its name everywhere: setup list and table, ship tabs, decisions, battle log, summary,
@@ -95,7 +97,7 @@ An attack already declared when time runs out is finished this way; no new one i
 
 Forced answers are ordinary answers in the record, so reloading, replays and statistics need nothing new. Which answers
 began a timeout is saved beside the record (`timeouts.json`, a list of answer indexes) for the log line only. Missing
-or damaged, the game loads without those lines.
+or damaged, the game loads without those lines; beside a game without a move timer the file is not read.
 
 ## 6. Damage card text
 

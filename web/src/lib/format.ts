@@ -91,16 +91,20 @@ export function tidyPasscode(typed: string): string {
 /** Every blank the server knows: what the browser calls white space, and a few control characters. */
 const BLANKS = /[\s\x1c-\x1f\x85]+/u
 /** Only characters that show nothing by themselves: blanks, control and zero-width ones, a few letters and marks. */
-const NOTHING_TO_SEE = /^[\p{Z}\p{Cc}\p{Cf}\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f]*$/u
+const NOTHING_TO_SEE =
+  /^[\p{Z}\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]*$/u
+/** What sets the direction of the text after it, a name's even beyond its end: embeddings, overrides, isolates. */
+const DIRECTIONS = /[\u202a-\u202e\u2066-\u2069]/gu
 
 /**
- * A ship's name as the server will keep it (`_ship_name` in armada/web/lobby.py): composed, no blanks
- * around it, single ones within, at most `maxChars` characters; '' when there is nothing in it to see.
+ * A ship's name as the server will keep it (`_ship_name` in armada/web/lobby.py): without marks that set the
+ * text's direction, composed, no blanks around it, single ones within, at most `maxChars` characters; '' when
+ * there is nothing in it to see.
  * The fleet screen sends names in this form, since it knows the server's answer by the names in it: what
  * this gives, the server must leave as it is.
  */
 export function tidyShipName(typed: string, maxChars: number | undefined): string {
-  const words = typed.normalize('NFC').split(BLANKS).filter((word) => word !== '')
+  const words = typed.replace(DIRECTIONS, '').normalize('NFC').split(BLANKS).filter((word) => word !== '')
   const name = Array.from(words.join(' ')).slice(0, maxChars).join('').trimEnd()
   return NOTHING_TO_SEE.test(name) ? '' : name
 }

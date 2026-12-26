@@ -6,6 +6,8 @@ import { durationText, moveTimerText, tidyShipName } from './format'
 const MAX = OPTIONS.ship_name_max_chars
 const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}' // one emoji: three joined by zero-width joiners
 const HEART = '\u2764\ufe0f' // one emoji: a character and the mark that has it drawn in colour
+/** What gives the text after it a direction: embeddings, overrides, isolates. */
+const DIRECTIONS = Array.from('\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')
 
 describe('tidyShipName', () => {
   // The server's own examples (tests/web/test_lobby.py): the fleet screen knows the answer to its message by its names.
@@ -19,6 +21,12 @@ describe('tidyShipName', () => {
     ['\x1cHome\x85One', 'Home One'],
     [FAMILY, FAMILY], [HEART, HEART], [`  ${FAMILY}  One `, `${FAMILY} One`],
     [`${'\u200b'.repeat(30)}A`, ''],
+    ['\u202eenO\u202c emoH', 'enO emoH'], ['\u2067Home\u2069 One', 'Home One'],
+    ...DIRECTIONS.map((mark) => [`Ho${mark}me`, 'Home']), [DIRECTIONS.join(''), ''],
+    ['E\u202a\u0301toile', '\u00c9toile'], ['Home \u202d One', 'Home One'],
+    [`${'\u202a'.repeat(30)}A`, 'A'],
+    ['\u17b4', ''], ['\u17b5', ''], ['\u{e0100}', ''], ['\u{e01ef}', ''],
+    ['\u17b3', '\u17b3'], ['A\u{e0100}', 'A\u{e0100}'],
     ['"><b>x</b> 🚀', '"><b>x</b> 🚀'],
     ['🚀'.repeat(30), '🚀'.repeat(MAX)], // counted in characters, as the server does, never cut within one
   ])('makes %j into %j, and leaves that as it is', (typed, tidied) => {

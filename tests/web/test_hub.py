@@ -1265,7 +1265,8 @@ def test_names_reach_the_summary_the_replay_and_the_rematch(cfg, tmp_path, pool)
 def test_timeouts_reach_the_saved_game_and_the_replay(cfg, tmp_path, pool):
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        passcode, tokens, _ = await two_people_playing(hub, cfg)
+        timed = {**settings(cfg), "move_seconds": cfg.move_timer_max_s}
+        passcode, tokens, _ = await two_people_playing(hub, cfg, timed)
         room, pick = hub.room(passcode), random.Random(SEED)
         room.time_out(room.waiting_on, "squadron")
         while not room.over:

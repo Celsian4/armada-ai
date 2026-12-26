@@ -302,6 +302,11 @@
   const pressing = () => (pressed = !me?.ready)
   const notPressing = () => (pressed = null)
 
+  /** Only the button that clicks: a right or middle press opens a menu or scrolls, and ends in no click. */
+  function pointerPressing(event: PointerEvent): void {
+    if (event.button === 0) pressing()
+  }
+
   /** Only the keys that press a button, and not again while one is held down: the press began with the first. */
   function keyPressing(event: KeyboardEvent): void {
     if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) pressing()
@@ -500,7 +505,7 @@
           <Button
             variant={me.ready ? 'secondary' : 'primary'}
             disabled={me.ready ? !connected : !canBeReady}
-            onpointerdown={pressing}
+            onpointerdown={pointerPressing}
             onkeydown={keyPressing}
             onpointercancel={notPressing}
             onblur={notPressing}

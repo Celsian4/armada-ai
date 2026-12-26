@@ -34,7 +34,11 @@ CUSTOM_AREA_SIDES = 2  # a custom table is (width, length)
 # A character of a ship's name that shows nothing by itself: by its Unicode category (blanks, line ends, control
 # characters, zero-width ones), or one of the few letters, symbols and marks that are drawn as nothing.
 _UNSEEN_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
-_UNSEEN_CHARACTERS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
+_UNSEEN_CHARACTERS = (frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+                      | {chr(c) for c in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))})
+# What sets the direction of the text after it (embeddings, overrides, isolates and their ends): in a ship's name it
+# would turn the words around the name on the other player's screen too. ``str.translate`` drops what maps to None.
+_DIRECTIONS = dict.fromkeys((*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
 class LobbyError(Exception):
@@ -89,9 +93,11 @@ class Settings:
     def from_json(cls, data: dict[str, Any]) -> Settings:
         area = data["play_area"]
         features = data.get("features")
+        move_seconds = data.get("move_seconds")  # none in a lobby saved before there were move timers
+        if not _is_whole_number(move_seconds) or move_seconds <= 0:  # off, or damaged: the game is whole without one
+            move_seconds = None
         return cls(data["ruleset"], data["points_limit"], area if isinstance(area, str) else tuple(area),
-                   None if features is None else dict(features),
-                   data.get("move_seconds"))  # none in a lobby saved before there were move timers
+                   None if features is None else dict(features), move_seconds)
 
 
 @dataclass
@@ -319,11 +325,12 @@ def _clean_name(name: object, cfg: WebConfig) -> str:
 
 
 def _ship_name(name: str, cfg: WebConfig) -> str:
-    """A ship's name: composed (NFC), tidied and cut to the config's length; "" (unnamed) with nothing in it to see.
+    """A ship's name: without marks that set the text's direction, composed (NFC), tidied and cut to the config's
+    length; "" (unnamed) with nothing in it to see.
 
     A name it gives is given back as it is. The page tidies a name the same way before it sends it
     (``tidyShipName`` in web/src/lib/format.ts), since it knows the answer to its message by the names in it."""
-    tidied = _tidied(unicodedata.normalize("NFC", name), cfg.ship_name_max_chars)
+    tidied = _tidied(unicodedata.normalize("NFC", name.translate(_DIRECTIONS)), cfg.ship_name_max_chars)
     seen = any(unicodedata.category(c) not in _UNSEEN_CATEGORIES and c not in _UNSEEN_CHARACTERS for c in tidied)
     return tidied if seen else ""
 

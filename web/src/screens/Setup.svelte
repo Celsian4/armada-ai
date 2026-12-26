@@ -525,6 +525,14 @@
     font-weight: var(--weight-display);
   }
 
+  /* What holds a ship's name, which may be one long word: it breaks within, and never widens the page on a phone. */
+  .turn,
+  .ship,
+  .waiting {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .refusal {
     color: var(--color-alert);
     font-weight: var(--weight-body-strong);

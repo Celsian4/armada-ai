@@ -763,6 +763,17 @@ describe('Fleets', () => {
         expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
       })
 
+      it.each([['right', 2], ['middle', 1]])('the %s mouse button presses nothing', async (_which, which) => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        await fireEvent.pointerDown(pressed, { button: which, clientX: 1, clientY: 1 })
+        await fireEvent.pointerUp(pressed, { button: which, clientX: 1, clientY: 1 })
+        await renamed()
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
       it('a press let go on the button counts, wherever on it', async () => {
         await fleets(ready)
         const pressed = button('Not ready')

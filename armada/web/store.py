@@ -18,7 +18,8 @@ be rebuilt (the rules changed under it in a deploy, or its files are damaged) is
 stage is saved, so it stays ended. A finished game that cannot be rebuilt stays finished when its summary was
 saved: the players keep their result, though the game can no longer be replayed. A summary that cannot be read
 counts as not saved. Timeouts that cannot be read, or that were never saved, count as none: the game is whole without
-them. A disk error while tidying a lobby's folder or saving a corrected stage is reported too.
+them. Those beside a game without a move timer are not its own and are not read. A disk error while tidying a lobby's
+folder or saving a corrected stage is reported too.
 A game's ships take their names from its lobby; a lobby saved before ships could be named has none. A lobby saved
 before its settings held the rules' feature switches takes those of its game's record when it has a game that can be
 rebuilt, and the rules' defaults otherwise. One saved before games could have a move timer has none.
@@ -258,8 +259,11 @@ class Store:
         elif stage in _WITH_GAME:
             try:
                 record = GameRecord.from_json(_read(folder / RECORD_FILE))
+                # Without a timer nobody's time ran out: a file there is the last game's, left by a rematch started
+                # under a version that did not know of timeouts.
+                timeouts = () if lobby.settings.move_seconds is None else _read_timeouts(folder)
                 room = GameRoom.from_record(record, _read(folder / SCENARIO_FILE), names=ship_names(lobby),
-                                            timeouts=_read_timeouts(folder))
+                                            timeouts=timeouts)
             except Exception as error:  # changed rules or answers that no longer fit (ValueError), damaged files
                 summary = _read_summary(folder) if stage is Stage.FINISHED else None
                 if summary is not None:  # the players keep their result

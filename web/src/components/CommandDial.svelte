@@ -294,6 +294,8 @@
 
   /* ---- the list of commands ---- */
   .faces {
+    /* The commands' own words stay whole; only a ship's name may break within a word (the table's `.turn`). */
+    overflow-wrap: normal;
     display: grid;
     flex: 1 1 var(--stat-width);
     gap: var(--space-1);

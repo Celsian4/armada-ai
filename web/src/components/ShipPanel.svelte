@@ -69,7 +69,7 @@
 <div class="ship" role="tabpanel" {id} aria-labelledby={labelledby} tabindex="-1" data-panel-ship={ship.uid}>
   {#if showing}<p class="showing" data-showing>{showing}</p>{/if}
   <div class="head">
-    <div>
+    <div class="title">
       <h2>{title}</h2>
       {#if ship.given_name}<p class="small muted">{ship.class_title}</p>{/if}
     </div>
@@ -189,8 +189,13 @@
     gap: var(--space-2);
   }
 
+  .title {
+    min-width: 0;
+  }
+
   h2 {
     font-size: var(--text-md);
+    overflow-wrap: anywhere;
   }
 
   .head :global(.button) {

@@ -717,6 +717,29 @@ def test_a_game_saved_before_there_were_timers_is_played_on_and_replayed(cfg, tm
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("damaged", ["abc", [1], 0, -5])
+def test_a_damaged_timer_in_one_saved_lobby_stops_neither_it_nor_the_others(cfg, tmp_path, pool, damaged):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool, clock=Clock())
+        games = [await two_people_playing(hub, cfg, timed(cfg)) for _ in range(2)]
+        await hub.shutdown()
+        (broken, tokens, _), (sound, others, _) = games
+        path = tmp_path / "data" / broken / LOBBY_FILE
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved["settings"]["move_seconds"] = damaged
+        path.write_text(json.dumps(saved), encoding="utf-8")
+
+        again = new_hub(cfg, tmp_path, pool, clock=Clock())
+        await again.start()
+        back = await connected(again, broken, tokens[0])
+        assert back.last("lobby")["lobby"]["settings"]["move_seconds"] is None and back.last("game")["clock"] is None
+        await answer(again, broken, tokens)  # the game goes on, without a timer
+        assert again.room(broken).answered == 1 and await tasks() == 0
+        assert (await connected(again, sound, others[0])).last("game")["clock"]["seconds"] == SECONDS
+
+    asyncio.run(go())
+
+
 # ---- the scheduled task ----
 
 async def nearly_due(hub: Hub, cfg, clock: Clock) -> tuple[str, list[str], list[Client]]:

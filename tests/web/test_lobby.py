@@ -302,6 +302,14 @@ def test_a_lobby_saved_before_there_were_move_timers_has_none(settings, cfg, rng
     assert Lobby.from_storage(saved) == lobby and Lobby.from_storage(saved).settings.move_seconds is None
 
 
+@pytest.mark.parametrize("damaged", ["abc", "60", [1], {"a": 1}, 0, -5, True, False, 60.0, 0.5, float("nan")])
+def test_a_saved_move_timer_that_is_not_a_positive_whole_number_is_read_as_none(settings, cfg, rng, damaged):
+    lobby, _host = new_lobby(_with_timer(settings, cfg.move_timer_min_s), "Carter", cfg, rng)
+    saved = lobby.to_storage()
+    saved["settings"]["move_seconds"] = damaged
+    assert Lobby.from_storage(saved).settings == _with_timer(lobby.settings, None)
+
+
 def test_unknown_ruleset_refused(settings, cfg, rng):
     for ruleset in ("no-such-rules", "", "../builtin/" + cfg.default_ruleset, None):
         with pytest.raises(LobbyError):
@@ -658,6 +666,7 @@ def test_a_ship_name_is_trimmed_cut_and_otherwise_kept(settings, cfg, rng, rules
 
 FAMILY = "\N{MAN}\u200d\N{WOMAN}\u200d\N{GIRL}"  # one emoji: three joined by zero-width joiners
 HEART = "\N{HEAVY BLACK HEART}\ufe0f"  # one emoji: a character and the mark that has it drawn in colour
+DIRECTIONS = [chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))]  # embeddings, overrides, isolates
 
 
 # The page tidies a name the same way before it sends it (web/src/lib/format.ts, ``tidyShipName``), and knows the
@@ -668,6 +677,13 @@ HEART = "\N{HEAVY BLACK HEART}\ufe0f"  # one emoji: a character and the mark tha
     ("\x1cHome\x85One", "Home One"),
     (FAMILY, FAMILY), (HEART, HEART), (f"  {FAMILY}  One ", f"{FAMILY} One"),
     ("\u200b" * 30 + "A", ""),  # nothing to see in what is left once it is cut
+    # The marks that give the text after them a direction are dropped: they would turn the words around the name too.
+    ("\u202eenO\u202c emoH", "enO emoH"), ("\u2067Home\u2069 One", "Home One"),
+    *((f"Ho{mark}me", "Home") for mark in DIRECTIONS), ("".join(DIRECTIONS), ""),
+    ("E\u202a\u0301toile", "\u00c9toile"), ("Home \u202d One", "Home One"),  # as if they had never been there
+    ("\u202a" * 30 + "A", "A"),
+    ("\u17b4", ""), ("\u17b5", ""), ("\U000e0100", ""), ("\U000e01ef", ""),  # marks that show nothing by themselves
+    ("\u17b3", "\u17b3"), ("A\U000e0100", "A\U000e0100"),
 ])
 def test_a_ship_name_is_composed_and_has_something_to_see(settings, cfg, rng, rules, pair, typed, kept):
     lobby, host = new_lobby(settings, "Carter", cfg, rng)

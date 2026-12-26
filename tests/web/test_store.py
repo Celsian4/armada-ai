@@ -6,6 +6,7 @@ import json
 import os
 import random
 import stat
+from dataclasses import replace
 
 import pytest
 
@@ -49,7 +50,7 @@ def _fleet(lobby: Lobby, faction: str) -> tuple[str, ...]:
 
 
 def _lobby(cfg, seed: int = SEED) -> tuple[Lobby, str]:
-    """A lobby waiting for its second player, and the host's token."""
+    """A lobby waiting for its second player, and the host's token. It has no move timer."""
     settings = Settings(cfg.default_ruleset, cfg.points_presets[0], cfg.play_area_presets[0])
     return new_lobby(settings, "Carter", cfg, random.Random(seed))
 
@@ -232,8 +233,9 @@ def test_saving_a_summary_again_replaces_it(cfg, store):
 
 
 def _timed_out_lobby(cfg, store) -> tuple[Lobby, GameRoom]:
-    """A game in play, saved, in which both people ran out of time setting their first dials."""
+    """A game with a move timer in play, saved, in which both people ran out of time setting their first dials."""
     lobby, setup, room = _playing_lobby(cfg)
+    lobby.settings = replace(lobby.settings, move_seconds=cfg.move_timer_min_s)
     for _ in room.seats:
         room.time_out(room.waiting_on, "squadron")
     assert len(room.timeouts) == 2
@@ -273,6 +275,20 @@ def test_a_game_whose_timeouts_cannot_be_read_loads_without_any(cfg, store, dama
     back = _only(store)
     assert back.problem is None and back.lobby.stage is Stage.PLAYING
     assert back.room.timeouts == () and back.room.record() == room.record()
+
+
+def test_a_game_without_a_move_timer_loads_without_timeouts(cfg, store):
+    """A rematch started under the version before move timers: it saved the lobby without one, and left the last
+    game's timeouts, which it did not know, beside the new record."""
+    lobby, room = _timed_out_lobby(cfg, store)
+    path = _folder(store, lobby) / LOBBY_FILE
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["settings"]["move_seconds"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    assert (path.parent / TIMEOUTS_FILE).exists()
+    back = _only(store)
+    assert back.problem is None and back.room.record() == room.record()
+    assert back.room.timeouts == () and not any(line["kind"] == "time_ran_out" for line in back.room.view(0)["log"])
 
 
 def test_rematch_drops_the_old_game(cfg, store):
