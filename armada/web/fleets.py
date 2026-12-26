@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import armada.rules.flow  # noqa: F401  (registers the built-in flow modules a ruleset names)
 from armada.data.cards import BATTERY_COLORS, load_ship_card
 from armada.data.config import load_measurements, load_ship_geometry, playable_ship_ids
 from armada.rules.compiler import load_ruleset
@@ -144,6 +145,11 @@ def _packaged_rules() -> dict[str, FleetRules]:
     return load_fleet_rules()
 
 
+@lru_cache(maxsize=None)
+def _flotillas_hold_fleet(ruleset_id: str) -> bool:
+    return load_ruleset(ruleset_id).scoring.flotillas_hold_fleet
+
+
 def fleet_rules(ruleset_id: str) -> FleetRules:
     """The fleet rules of a ruleset: its own table when it has one, otherwise the default; for a builtin ruleset,
     also what its scoring says about a fleet of only flotillas."""
@@ -151,7 +157,7 @@ def fleet_rules(ruleset_id: str) -> FleetRules:
     rules = tables.get(ruleset_id, tables[DEFAULT_RULES])
     if not (BUILTIN_DIR / ruleset_id).is_dir():
         return rules
-    return replace(rules, flotillas_hold_fleet=load_ruleset(ruleset_id).scoring.flotillas_hold_fleet)
+    return replace(rules, flotillas_hold_fleet=_flotillas_hold_fleet(ruleset_id))
 
 
 def check_fleet(card_ids: Sequence[str], faction: str, points_limit: int, rules: FleetRules) -> list[str]:

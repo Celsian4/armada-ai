@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -246,3 +249,13 @@ def test_auto_fleet_with_no_legal_fleet(rules):
     too_small = min(c.points for c in catalog() if c.faction == faction) - 1
     with pytest.raises(ValueError, match=faction):
         auto_fleet(faction, too_small, rules)
+
+
+def test_fleet_rules_load_with_only_the_fleets_module_imported():
+    # Fresh interpreter: the test session has already registered the rule blocks and flow modules.
+    code = ("from armada.web.fleets import fleet_rules\n"
+            "for ruleset in ('amg-1.6.0', 'tournament-2025'):\n"
+            "    fleet_rules(ruleset)\n")
+    repo = Path(__file__).resolve().parents[2]
+    done = subprocess.run([sys.executable, "-c", code], cwd=repo, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
