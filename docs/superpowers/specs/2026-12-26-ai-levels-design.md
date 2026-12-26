@@ -105,7 +105,9 @@ How the beginner is made to fight:
   and keeps the option with the best score; ties go to the habits' choice, then to list order.
 - **Every other decision** by the habits, as the habit bot does.
 
-Score of a position for the player: the existing `material` evaluator with the profile's weights. When the drive
+Score of a position for the player: the profile's evaluator with the profile's weights. Hard and Medium use
+`material_capped`: the beginner's `material`, except that a threatened attack counts for no more than its target has
+left (added during the build: `material` could rate a crippled enemy above a destroyed one). When the drive
 applies (5.2) it subtracts `drive.close` times the summed closing distance of the player's surviving ships: for
 each, the distance to the nearest enemy beyond that ship's own longest attack range (never below 0, capped at
 `drive.distance_cap_mm`). So the drive only pulls ships into range; once a ship can shoot, the term is 0 and the
