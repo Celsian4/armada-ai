@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ART, ART_BOX, artFor, squadronArtFor, type ShipArt } from './art'
+import { ellipse } from './art/draw'
 import { SQUADRON_ART } from './art/squadrons'
 import catalog from './fixtures/catalog'
 
@@ -32,10 +33,14 @@ interface Shape {
   closed: boolean
 }
 
+/** How many steps an arc is checked in: two degrees each, and even, so the middle one is its top or bottom. */
+const ARC_STEPS = 90
+
 /**
  * The shapes of a path string, with every point named in it (the handles of a curve too, which
- * the curve never passes). An arc is half an ellipse, so its top and bottom are added. A command
- * the drawings do not use is an error, not a point that goes unchecked.
+ * the curve never passes). An arc is half an ellipse, so points all along it are added, its top or
+ * bottom among them: the one farthest from 0,0 can be anywhere on it. A command the drawings do
+ * not use is an error, not a point that goes unchecked.
  */
 function shapesOf(d: string): Shape[] {
   const shapes: Shape[] = []
@@ -51,7 +56,11 @@ function shapesOf(d: string): Shape[] {
       const [x, y] = shape.points[shape.points.length - 1]
       if (Math.abs(dx) !== 2 * rx || dy !== 0) throw new Error(`not half an ellipse: "${command}${rest}"`)
       const over = sweep === 1 ? -Math.sign(dx) * ry : Math.sign(dx) * ry
-      shape.points.push([x + dx / 2, y + over], [x + dx, y])
+      for (let step = 1; step < ARC_STEPS; step++) {
+        const angle = (Math.PI * step) / ARC_STEPS
+        shape.points.push([x + (dx / 2) * (1 - Math.cos(angle)), y + over * Math.sin(angle)])
+      }
+      shape.points.push([x + dx, y])
     } else if (command === 'Z') {
       shape.closed = true
     } else {
@@ -69,6 +78,30 @@ const turn = (points: Point[]): number =>
     const [nextX, nextY] = points[(i + 1) % points.length]
     return sum + x * nextY - nextX * y
   }, 0)
+
+describe('shapesOf, which the checks below measure with', () => {
+  it('sees the point of an off-centre circle farthest from 0,0, which lies on a diagonal', () => {
+    const points = shapesOf(ellipse(10.5, 10.5, 4.5, 4.5)).flatMap((shape) => shape.points)
+    expect(Math.max(...points.map(([x, y]) => Math.hypot(x, y)))).toBeCloseTo(Math.hypot(10.5, 10.5) + 4.5, 2)
+  })
+
+  // Sweep 1 runs clockwise on the screen: over the top from left to right, and underneath from right to left.
+  it.each([
+    { across: 10, sweep: 1, side: -1 },
+    { across: 10, sweep: 0, side: 1 },
+    { across: -10, sweep: 1, side: 1 },
+    { across: -10, sweep: 0, side: -1 },
+  ])('follows an arc $across across with sweep $sweep on the side it runs', ({ across, sweep, side }) => {
+    const [{ points }] = shapesOf(`M0 0 a5 5 0 1 ${sweep} ${across} 0`)
+    expect(Math.max(...points.map(([, y]) => side * y))).toBe(5) // its top or bottom
+    expect(points[points.length - 1]).toEqual([across, 0])
+    const between = points.slice(1, -1)
+    expect(between.filter(([, y]) => Math.sign(y) !== side)).toEqual([])
+    for (const quarter of [across / 4, (3 * across) / 4]) {
+      expect(between.some(([x]) => Math.abs(x - quarter) < 0.1), `a point near x = ${quarter}`).toBe(true)
+    }
+  })
+})
 
 describe('artFor', () => {
   it('finds a ship drawing by the art the card names', () => {
