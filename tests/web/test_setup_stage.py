@@ -192,6 +192,27 @@ def test_overlap_refused(cfg, pa):
         place(state, first, x, y, _facing_deg(first), _speed(SMALL))
 
 
+def test_a_refusal_calls_a_named_ship_by_its_name(cfg, pa):
+    """The state knows no names: ``place`` and ``auto_place`` are given them, in fleet order, as ``to_json`` is."""
+    state = _start(cfg, pa, fleets=((SMALL, SMALL), (SMALL, SMALL)))
+    first = state.first_player
+    x, y = _free_spot(state, first)
+    state = _place_next(_place_next(state))
+    names = [["", ""], ["", ""]]
+    names[first] = ["Tantive IV", "{name} <b>"]
+    names[1 - first] = ["Not This One", ""]
+    with pytest.raises(LobbyError) as refusal:
+        place(state, first, x, y, _facing_deg(first), _speed(SMALL), names=names)
+    assert str(refusal.value) == "That overlaps Tantive IV."
+    with pytest.raises(LobbyError) as refusal:
+        place(state, first, x, y, _facing_deg(first), 99, names=names)
+    assert str(refusal.value) == "That speed is not on {name} <b>'s speed chart."
+    names[first] = ["", "Tantive IV"]  # the ship in the way has no name: it is its card's, as without names
+    with pytest.raises(LobbyError) as refusal:
+        place(state, first, x, y, _facing_deg(first), _speed(SMALL), names=names)
+    assert str(refusal.value) == f"That overlaps {load_ship_card(SMALL).name}."
+
+
 def test_overlapping_an_obstacle_refused(cfg, pa):
     # The setup rules keep obstacles out of the deployment zones, so this table is made by hand.
     state = _start(cfg, pa)
@@ -255,6 +276,10 @@ def test_auto_place_with_no_room_left(cfg, pa):
             state = auto_place(state, state.to_place, SEED)
     assert str(refusal.value) == f"There is no room left in your deployment zone for {name}."
     assert state.to_place == 0 and 0 < len(state.placed[0]) < too_many
+    names = [[f"Ship {index}" for index in range(too_many)], [""]]
+    with pytest.raises(LobbyError) as refusal:
+        auto_place(state, 0, SEED, names=names)
+    assert str(refusal.value) == f"There is no room left in your deployment zone for Ship {len(state.placed[0])}."
 
 
 def test_to_json(cfg, pa):

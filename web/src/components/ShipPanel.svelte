@@ -1,5 +1,6 @@
 <!--
-  One ship, as the reader may know it: whose it is, speed, hull, shields by hull zone drawn
+  One ship, as the reader may know it: what it is called (with its class and number under a name its
+  player gave it), whose it is, speed, hull, shields by hull zone drawn
   around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
   stack of set dials. Everything is the scene's own ship, its card's numbers included (`hull`,
   `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
@@ -22,7 +23,7 @@
 
   interface Props {
     ship: SceneShip
-    /** The ship's name with its number ("Nebulon-B Escort Frigate 2"). */
+    /** What the ship is called: the name its player gave it, or its class and number ("Nebulon-B Escort Frigate 2"). */
     title: string
     /** Its owner as the panel names them, and the owner's colour. */
     owner: TablePlayer
@@ -60,7 +61,10 @@
 <div class="ship" role="tabpanel" {id} aria-labelledby={labelledby} tabindex="-1" data-panel-ship={ship.uid}>
   {#if showing}<p class="showing" data-showing>{showing}</p>{/if}
   <div class="head">
-    <h2>{title}</h2>
+    <div>
+      <h2>{title}</h2>
+      {#if ship.given_name}<p class="small muted">{ship.class_title}</p>{/if}
+    </div>
     {#if onfind && !ship.destroyed}<Button size="small" variant="quiet" onclick={onfind}>Find on table</Button>{/if}
   </div>
   <p class="facts">

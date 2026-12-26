@@ -13,7 +13,7 @@ const uids = () => tabs().map((one) => Number(one.dataset.uid))
 function shown(ships = SHIPS, over: Record<string, unknown> = {}) {
   const onselect = vi.fn()
   render(ShipTabs, {
-    ships, players: PLAYERS, numberOf: () => '', selected: ships[0].uid, onselect, panelId: 'panel', tabId: (uid: number) => `tab-${uid}`, you: 0, ...over,
+    ships, players: PLAYERS, selected: ships[0].uid, onselect, panelId: 'panel', tabId: (uid: number) => `tab-${uid}`, you: 0, ...over,
   })
   return onselect
 }
@@ -47,10 +47,21 @@ describe('ShipTabs', () => {
   })
 
   it('captions each fleet and writes a ship\'s number apart from its name', () => {
-    shown(SHIPS, { numberOf: (uid: number) => (uid === 1 ? '2' : ''), players: [PLAYERS[0], { name: 'Beginner bot (neutral)', tone: 'rebels' }] })
+    shown([{ ...SHIPS[0], class_title: SHIPS[0].name }, ...SHIPS.slice(1)], { players: [PLAYERS[0], { name: 'Beginner bot (neutral)', tone: 'rebels' }] })
     expect(document.body.textContent).toContain('Your ships')
     expect(document.body.textContent).toContain('Ships of Beginner bot (neutral)')
     expect(tabs()[1].querySelector('.number')!.textContent!.trim()).toBe('2')
     expect(tabs()[0].querySelector('.number')).toBeNull()
+  })
+  it('writes a named ship\'s name, as text and with no number, whatever is in it', () => {
+    const called = (given_name: string) => ({ ...SHIPS[1], given_name, title: given_name })
+    for (const name of ['Tantive IV', SHIPS[1].class_title, '<b>x</b> 🚀']) {
+      shown([SHIPS[0], called(name)])
+      const [, tab] = tabs()
+      expect(tab.querySelector('.name')!.textContent).toBe(name)
+      expect(tab.querySelector('.number')).toBeNull()
+      expect(tab.querySelector('b')).toBeNull()
+      document.body.innerHTML = ''
+    }
   })
 })

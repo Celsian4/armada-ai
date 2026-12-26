@@ -385,3 +385,29 @@ describe('playing by itself', () => {
     expect(button('Play')).toBeTruthy()
   })
 })
+
+describe('ships with names', () => {
+  it('calls a named ship by its name in every line about it, on the table and in the hidden information', async () => {
+    const uid = 0
+    const rename = <T extends { uid: number; title: string; given_name: string | null }>(ships: T[]) =>
+      ships.map((ship) => (ship.uid === uid ? { ...ship, title: 'Tantive IV', given_name: 'Tantive IV' } : ship))
+    const answer: ReplayAnswer = {
+      ...REPLAY,
+      steps: STEPS.map((step) => ({
+        ...step,
+        scene: { ...step.scene, ships: rename(step.scene.ships) },
+        open: { ...step.open, ships: rename(step.open.ships) },
+      })),
+    }
+    const index = STEPS.findIndex(
+      (step) => step.open.ships[uid].dials.length > 0 && step.log.some((entry) => 'ship' in entry && entry.ship === uid),
+    )
+    expect(index).toBeGreaterThan(0)
+    await replay({ status: 200, body: answer })
+    await fireEvent.input(slider(), { target: { value: String(index) } })
+    expect(told().join(' ')).toContain('Your Tantive IV')
+    expect(document.querySelector('[data-ship-label] .name')!.textContent).toBe('Tantive IV')
+    await fireEvent.click(screen.getByRole('checkbox', { name: TEXT.replayShowHidden }))
+    expect(words(document.querySelector('[data-hidden]'))).toContain('Your Tantive IV: dials')
+  })
+})

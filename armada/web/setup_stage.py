@@ -3,9 +3,9 @@
 Pure model, no networking. ``start_setup`` makes the table, ``place`` and ``auto_place`` each put one ship
 down for the player whose turn it is, and ``to_scenario`` turns the finished table into the engine's
 ``Scenario``. Players alternate from the first player; a player with no ships left is skipped, and a
-player's ships go down in fleet order. The state knows nothing of the names players give their ships; ``to_json``
-is given them. Every refusal is a ``LobbyError`` whose text is a whole sentence a player can read: the page shows
-it as it is.
+player's ships go down in fleet order. The state knows nothing of the names players give their ships: ``to_json``,
+``place`` and ``auto_place`` are given them (``Names``). Every refusal is a ``LobbyError`` whose text is a whole
+sentence a player can read: the page shows it as it is.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ NO_ROOM_LEFT = "There is no room left in your deployment zone for {name}."
 OWN_FRAME = Pose(0.0, 0.0, 0.0)  # the pose at which a ship's shapes on the table are its shapes in its own frame
 
 Fleets = tuple[tuple[str, ...], tuple[str, ...]]  # each player's ship card ids, in the order they are placed
+Names = Sequence[Sequence[str]]  # each player's ship names, one for each card of their fleet; "" for an unnamed ship
 Placed = tuple[tuple[ShipPlacement, ...], tuple[ShipPlacement, ...]]  # each player's ships on the table so far
 
 
@@ -74,12 +75,11 @@ class SetupState:
         player = self.to_place
         return None if player is None else (player, len(self.placed[player]))
 
-    def to_json(self, names: Sequence[Sequence[str]] | None = None) -> dict[str, Any]:
+    def to_json(self, names: Names | None = None) -> dict[str, Any]:
         """The table for the page. Nothing here is hidden: both players watch the same setup.
 
-        ``names`` is each player's ship names, one for each card of their fleet ("" for an unnamed ship); None
-        when no ship has one. A ship's ``given_name`` is its name or None, its ``name`` always its card's;
-        ``unplaced_names`` goes with ``unplaced``, as ``names`` spells them.
+        ``names`` is None when no ship has one. A ship's ``given_name`` is its name or None, its ``name`` always
+        its card's; ``unplaced_names`` goes with ``unplaced``, as ``names`` spells them.
 
         Each placed ship carries ``base``, ``zones``, ``arcs`` and ``targeting`` exactly as the game scene sends
         them (``ship_geometry``), in table coordinates. ``next.local`` is the same four for the ship to place
@@ -167,10 +167,17 @@ def _obstacle_label(o: Obstacle) -> str:
     return "the " + o.name.replace("_", " ")
 
 
-def _taken(state: SetupState, m: Measurements) -> list[tuple[str, Obstacle | PlacedShip]]:
+def _ship_label(state: SetupState, player: int, index: int, names: Names | None) -> str:
+    """What a refusal calls a ship of ``player``'s fleet: the name its player gave it, or else its card's."""
+    given = names[player][index] if names is not None else ""
+    return given or load_ship_card(state.fleets[player][index]).name
+
+
+def _taken(state: SetupState, m: Measurements, names: Names | None) -> list[tuple[str, Obstacle | PlacedShip]]:
     """Everything on the table a new ship may not overlap, each with the name a refusal gives it."""
     obstacles = [(_obstacle_label(o), o) for o in _placed_obstacles(state)]
-    ships = [(load_ship_card(p.card_id).name, _placed_ship(p, m)) for fleet in state.placed for p in fleet]
+    ships = [(_ship_label(state, player, index, names), _placed_ship(p, m))
+             for player, fleet in enumerate(state.placed) for index, p in enumerate(fleet)]
     return [*obstacles, *ships]
 
 
@@ -231,43 +238,44 @@ def start_setup(ruleset: str, play_area: PlayArea, fleets: Sequence[Sequence[str
     return SetupState(ruleset, play_area, obstacles, (tuple(fleets[0]), tuple(fleets[1])), ((), ()), first)
 
 
-def place(state: SetupState, player: int, x: object, y: object, heading_deg: object, speed: object) -> SetupState:
+def place(state: SetupState, player: int, x: object, y: object, heading_deg: object, speed: object, *,
+          names: Names | None = None) -> SetupState:
     """``state`` with ``player``'s next ship at the given pose (mm, degrees anticlockwise from +x) and speed.
 
-    The values come from a browser, so anything is possible; ``LobbyError`` says what is wrong.
+    The values come from a browser, so anything is possible; ``LobbyError`` says what is wrong, calling the ships
+    by their ``names`` (None when no ship has one).
     """
     card_id = _card_to_place(state, player)
     m = load_measurements()
     pose = Pose(_number(x, "x position"), _number(y, "y position"), math.radians(_number(heading_deg, "heading")))
-    card = load_ship_card(card_id)
-    if type(speed) is not int or speed not in card.speed_chart:
-        raise LobbyError(SPEED_NOT_ON_CHART.format(name=card.name))
+    if type(speed) is not int or speed not in load_ship_card(card_id).speed_chart:
+        raise LobbyError(SPEED_NOT_ON_CHART.format(name=_ship_label(state, player, len(state.placed[player]), names)))
     placement = ShipPlacement(card_id, pose, speed)
     ship = _placed_ship(placement, m)
     if not inside_play_area(ship, state.play_area, m.epsilon_mm):
         raise LobbyError(OFF_THE_TABLE)
     if not in_deployment_zone(ship, state.play_area, player, m):
         raise LobbyError(OUTSIDE_ZONE)
-    for label, other in _taken(state, m):
+    for label, other in _taken(state, m, names):
         if components_overlap(ship, other, m.epsilon_mm):
             raise LobbyError(OVERLAPS.format(what=label))
     return _with_ship(state, player, placement)
 
 
-def auto_place(state: SetupState, player: int, seed: int) -> SetupState:
+def auto_place(state: SetupState, player: int, seed: int, *, names: Names | None = None) -> SetupState:
     """``state`` with ``player``'s next ship at a random legal place: one ship, as the players still alternate.
 
     The same state and seed give the same place. ``LobbyError`` when it is not ``player``'s turn, or no
-    room is found for the ship.
+    room is found for the ship, which it calls by its name in ``names`` (None when no ship has one).
     """
     card_id = _card_to_place(state, player)
     m = load_measurements()
     rng = random.Random(f"{seed}:auto:{sum(len(fleet) for fleet in state.placed)}")
-    taken = [component for _, component in _taken(state, m)]
+    taken = [component for _, component in _taken(state, m, names)]
     try:
         placement, _ = random_ship_placement(card_id, player, state.play_area, rng, m, taken)
     except ValueError:
-        name = load_ship_card(card_id).name
+        name = _ship_label(state, player, len(state.placed[player]), names)
         raise LobbyError(NO_ROOM_LEFT.format(name=name)) from None
     return _with_ship(state, player, placement)
 

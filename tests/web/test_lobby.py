@@ -610,10 +610,40 @@ def test_a_ship_name_is_trimmed_cut_and_otherwise_kept(settings, cfg, rng, rules
         return lobby.seats[HOST_SEAT].names
 
     assert kept("x" * 40, "  Home \t  One ") == ("x" * cfg.ship_name_max_chars, "Home One")
+    assert kept("\N{ROCKET}" * 40, "")[0] == "\N{ROCKET}" * cfg.ship_name_max_chars  # counted in characters
     assert kept("   ", "\n") == ("", "")  # only blanks: unnamed, and two unnamed ships do not share a name
     assert kept(AWKWARD_NAME, "") == (AWKWARD_NAME, "")
     card = next(c for c in catalog() if c.id == pair[0])
     assert kept(f"{card.name} 2", "")[0] == f"{card.name} 2"[:cfg.ship_name_max_chars].rstrip()
+
+
+FAMILY = "\N{MAN}\u200d\N{WOMAN}\u200d\N{GIRL}"  # one emoji: three joined by zero-width joiners
+HEART = "\N{HEAVY BLACK HEART}\ufe0f"  # one emoji: a character and the mark that has it drawn in colour
+
+
+# The page tidies a name the same way before it sends it (web/src/lib/format.ts, ``tidyShipName``), and knows the
+# answer to its message by the names in it: the same examples are in format.test.ts.
+@pytest.mark.parametrize("typed, kept", [
+    ("E\u0301toile", "\u00c9toile"),  # a letter and its accent as one character
+    ("\u200b", ""), ("\u200d \u2060\ufeff", ""), ("\x00\x07", ""), ("\u3164", ""), ("\ufe0f", ""),  # nothing to see
+    ("\x1cHome\x85One", "Home One"),
+    (FAMILY, FAMILY), (HEART, HEART), (f"  {FAMILY}  One ", f"{FAMILY} One"),
+    ("\u200b" * 30 + "A", ""),  # nothing to see in what is left once it is cut
+])
+def test_a_ship_name_is_composed_and_has_something_to_see(settings, cfg, rng, rules, pair, typed, kept):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=[typed, ""])
+    assert lobby.seats[HOST_SEAT].names == (kept, "")
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=[kept, ""])
+    assert lobby.seats[HOST_SEAT].names == (kept, "")  # a tidied name is kept as it is
+
+
+def test_two_ways_to_write_one_name_are_one_name(settings, cfg, rng, rules, pair):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["E\u0301toile", "\u00c9toile"])
+    assert len(lobby.to_json(host)["problems"]) == 1
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["\u200b", "\u200b"])  # two unnamed ships
+    assert lobby.to_json(host)["problems"] == []
 
 
 def test_two_ships_of_a_fleet_may_not_share_a_name(settings, cfg, rng, rules, pair):
@@ -668,6 +698,16 @@ def test_a_lobby_saved_before_ships_had_names_loads_with_none(settings, cfg, rng
     old = Lobby.from_storage(saved)
     assert old == lobby and old.seats[HOST_SEAT].names == ("", "")
     assert ship_names(old) == {}
+
+
+@pytest.mark.parametrize("damaged", [[], ["Tantive IV"], ["a", "b", "c"], "ab", None, ["a", 2], ["a", None],
+                                     {"a": 1, "b": 2}, 7])
+def test_saved_names_that_do_not_fit_the_fleet_are_read_as_none(settings, cfg, rng, rules, pair, damaged):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    saved = lobby.to_storage()
+    saved["seats"][HOST_SEAT]["names"] = damaged
+    assert Lobby.from_storage(saved).seats[HOST_SEAT].names == ("", "")
 
 
 def test_ship_names_run_through_both_fleets_as_the_game_numbers_its_ships(settings, cfg, rng, rules, pair):

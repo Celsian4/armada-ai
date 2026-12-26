@@ -20,7 +20,7 @@ from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
 from armada.web.config import load_web_config
-from armada.web.fleets import auto_fleet, fleet_rules
+from armada.web.fleets import auto_fleet, catalog, fleet_rules
 from armada.web import hub as hub_module
 from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub,
                             HubError, NotFound, RateLimited)
@@ -1214,6 +1214,28 @@ def test_names_show_to_both_players_from_setup_on(cfg, tmp_path, pool):
             assert _titles(client.last("game")["view"]["scene"]) == before
 
     asyncio.run(restarted())
+
+
+def test_a_setup_refusal_calls_a_ship_by_its_name(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            faction = factions(cfg)[seat]
+            card = min((c for c in catalog() if c.kind == "ship" and c.faction == faction), key=lambda c: c.points)
+            fleet = {"type": "fleet", "faction": faction, "cards": [card.id] * 2, "names": [f"Leader {seat}", ""]}
+            await hub.handle(passcode, tokens[seat], fleet)
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        for _ in PLAYERS:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        shown = clients[0].last("setup")["setup"]
+        player = shown["to_place"]
+        first = next(ship for ship in shown["ships"] if ship["owner"] == player)
+        await hub.handle(passcode, tokens[player], {"type": "place", "x": first["x"], "y": first["y"],
+                                                    "heading_deg": first["heading_deg"], "speed": first["speed"]})
+        assert clients[player].last("error")["message"] == f"That overlaps Leader {player}."
+
+    asyncio.run(go())
 
 
 def test_names_reach_the_summary_the_replay_and_the_rematch(cfg, tmp_path, pool):

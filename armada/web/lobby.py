@@ -12,6 +12,7 @@ import itertools
 import math
 import random
 import secrets
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -29,6 +30,10 @@ SEED_BITS = 64  # size of a game's random seed, as the engine draws its own seed
 HOST_SEAT = 0  # the seat of the player who made the lobby
 GUEST_SEAT = 1
 CUSTOM_AREA_SIDES = 2  # a custom table is (width, length)
+# A character of a ship's name that shows nothing by itself: by its Unicode category (blanks, line ends, control
+# characters, zero-width ones), or one of the few letters, symbols and marks that are drawn as nothing.
+_UNSEEN_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+_UNSEEN_CHARACTERS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
 
 
 class LobbyError(Exception):
@@ -109,9 +114,9 @@ class Seat:
     @classmethod
     def from_storage(cls, data: dict[str, Any]) -> Seat:
         fleet = tuple(data["fleet"])
+        names = data.get("names")  # none in a lobby saved before ships had names
         return cls(name=data["name"], token=data["token"], bot=data["bot"], faction=data["faction"], fleet=fleet,
-                   names=tuple(data.get("names", _unnamed(fleet))),  # none in a lobby saved before ships had names
-                   ready=data["ready"])
+                   names=tuple(names) if _names_fit(names, fleet) else _unnamed(fleet), ready=data["ready"])
 
 
 @dataclass
@@ -183,6 +188,12 @@ def _name_problems(names: Sequence[str]) -> list[str]:
 def _unnamed(fleet: Sequence[str]) -> tuple[str, ...]:
     """The names of a fleet whose ships have none."""
     return ("",) * len(fleet)
+
+
+def _names_fit(names: object, fleet: Sequence[str]) -> bool:
+    """Whether ``names`` (from a browser or a file: any value at all) is a list with one text for each card."""
+    return (isinstance(names, Sequence) and not isinstance(names, str) and len(names) == len(fleet)
+            and all(isinstance(name, str) for name in names))
 
 
 def ship_names(lobby: Lobby) -> dict[int, str]:
@@ -285,6 +296,16 @@ def _clean_name(name: object, cfg: WebConfig) -> str:
     return cleaned
 
 
+def _ship_name(name: str, cfg: WebConfig) -> str:
+    """A ship's name: composed (NFC), tidied and cut to the config's length; "" (unnamed) with nothing in it to see.
+
+    A name it gives is given back as it is. The page tidies a name the same way before it sends it
+    (``tidyShipName`` in web/src/lib/format.ts), since it knows the answer to its message by the names in it."""
+    tidied = _tidied(unicodedata.normalize("NFC", name), cfg.ship_name_max_chars)
+    seen = any(unicodedata.category(c) not in _UNSEEN_CATEGORIES and c not in _UNSEEN_CHARACTERS for c in tidied)
+    return tidied if seen else ""
+
+
 def normalise_passcode(text: str, cfg: WebConfig) -> str:
     """A typed passcode in its stored form: upper case, no blanks or dashes. ``LobbyError`` if it cannot be one."""
     code = "".join(c for c in text.upper() if not c.isspace() and c != "-") if isinstance(text, str) else ""
@@ -347,8 +368,8 @@ def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], c
     """Save a player's side, cards and the ships' names; the seat is no longer ready.
 
     The fleet may still be illegal (over the points limit), but not longer than the config's card limit.
-    ``names`` has one name for each card ("" or blanks: unnamed), which is tidied and cut to the config's length;
-    None leaves every ship unnamed.
+    ``names`` has one name for each card ("" or nothing to see: unnamed), which is tidied and cut to the config's
+    length; None leaves every ship unnamed.
     """
     seat = lobby.seats[rejoin(lobby, token)]
     _require_open(lobby, "Fleets can no longer be changed.")
@@ -366,11 +387,10 @@ def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], c
             raise LobbyError(f"{card_id!r} is not a card you can play.")
     if names is None:
         names = _unnamed(card_ids)
-    if (isinstance(names, str) or not isinstance(names, Sequence) or len(names) != len(card_ids)
-            or not all(isinstance(name, str) for name in names)):
+    if not _names_fit(names, card_ids):
         raise LobbyError("A fleet's names are a list with one name for each of its cards.")
     seat.faction, seat.fleet, seat.ready = faction, tuple(card_ids), False
-    seat.names = tuple(_tidied(name, cfg.ship_name_max_chars) for name in names)
+    seat.names = tuple(_ship_name(name, cfg) for name in names)
 
 
 def set_ready(lobby: Lobby, token: str, ready: bool) -> None:

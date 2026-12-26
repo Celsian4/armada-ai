@@ -65,9 +65,9 @@ export function ownedBy(who: Speaker, player: PlayerIndex, thing: string): strin
 }
 
 /**
- * A ship's name on its own: the scene's `title` (the card's name, numbered by the server when the
- * fleet holds several of that card: "Nebulon-B Escort Frigate 2"). A list of ships without titles
- * (not a table's scene) is numbered here by the same rule.
+ * A ship's name on its own: the scene's `title` (the name its player gave it, or else the card's name,
+ * numbered by the server when the fleet holds several of that card: "Nebulon-B Escort Frigate 2"). A list
+ * of ships without titles (not a table's scene) is numbered here by the same rule.
  */
 export function shipTitle(scene: { ships: Pick<Scene['ships'][number], 'uid' | 'owner' | 'name'>[] }, uid: number): string {
   const ship = scene.ships.find((one) => one.uid === uid)
@@ -77,11 +77,27 @@ export function shipTitle(scene: { ships: Pick<Scene['ships'][number], 'uid' | '
   return alike.length > 1 ? `${ship.name} ${alike.indexOf(ship) + 1}` : ship.name
 }
 
-/** What a ship's title says after its card's name (its number among its fleet's ships of that card); '' when nothing. */
-export function shipNumber(scene: Pick<Scene, 'ships'>, uid: number): string {
-  const ship = scene.ships.find((one) => one.uid === uid)
-  const title = shipTitle(scene, uid)
-  return ship && title.startsWith(ship.name) ? title.slice(ship.name.length).trim() : ''
+/**
+ * A ship as a tab and a label over the table write it: its name and, apart from it, the number that tells
+ * it from its fleet's others of the same card (a long name is cut short there; the number never is).
+ * A ship its player named has no number. A ship of the setup message has no `class_title` and so none either.
+ */
+export function shipLabel(
+  ship: Pick<Scene['ships'][number], 'name' | 'given_name'> & { class_title?: string },
+): { name: string; number: string } {
+  if (ship.given_name) return { name: ship.given_name, number: '' }
+  return { name: ship.name, number: (ship.class_title ?? ship.name).slice(ship.name.length).trim() }
+}
+
+/**
+ * The ships of one fleet, given by their cards' names in fleet order, numbered where the fleet has several of a
+ * card: the `class_title` the scene will give them, for the screens before the game.
+ */
+export function classTitles(cards: readonly string[]): string[] {
+  return cards.map((card, index) => {
+    const several = cards.filter((other) => other === card).length > 1
+    return several ? `${card} ${cards.slice(0, index + 1).filter((other) => other === card).length}` : card
+  })
 }
 
 /** A ship with its owner: "your Victory II-class Star Destroyer", "Grace's CR90 Corvette A". */

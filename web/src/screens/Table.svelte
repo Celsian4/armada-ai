@@ -72,7 +72,7 @@
   import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
   import type { ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
-  import { type Speaker, logSentence, owned, plain, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
+  import { type Speaker, logSentence, owned, plain, playerName, sentence, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, game, thinking, lastError, status, preview: previewed } = $derived(connection)
@@ -428,7 +428,6 @@
       <ShipTabs
         {ships}
         {players}
-        numberOf={(uid) => shipNumber(scene, uid)}
         {selected}
         onselect={select}
         {notes}

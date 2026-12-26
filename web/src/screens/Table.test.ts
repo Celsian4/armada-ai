@@ -1012,3 +1012,38 @@ describe('the way out and the narrow layout', () => {
     expect(scale()).toBeCloseTo(TABLE_WHEEL.perNotch)
   })
 })
+
+describe('ships with names', () => {
+  const VIEW = gameFaceup.view // the real server's: Ada's second ship is Relentless, Grace's last Redemption
+  const RELENTLESS = VIEW.scene.ships.find((ship) => ship.given_name === 'Relentless')!
+
+  it('calls a named ship by its name in its tab, on the table and in the panel, over its class and number', async () => {
+    await table(VIEW)
+    const named = screen.getAllByRole('tab').find((one) => Number(one.dataset.uid) === RELENTLESS.uid)!
+    expect(named.textContent).toContain('Relentless')
+    expect(named.textContent).not.toContain(RELENTLESS.name)
+    expect(labelOf(RELENTLESS.uid, VIEW).textContent!.replace(/\s+/g, ' ')).toContain('Relentless')
+    await fireEvent.click(named)
+    expect(within(shipPanel()).getByRole('heading').textContent).toBe('Relentless')
+    expect(within(shipPanel()).getByText(RELENTLESS.class_title)).toBeTruthy()
+  })
+
+  it('shows an unnamed ship as before: its title once, and no class under it', async () => {
+    await table(VIEW)
+    const unnamed = VIEW.scene.ships.find((ship) => ship.owner === VIEW.you && !ship.given_name)!
+    await fireEvent.click(screen.getAllByRole('tab').find((one) => Number(one.dataset.uid) === unnamed.uid)!)
+    expect(within(shipPanel()).getAllByText(unnamed.class_title)).toHaveLength(1)
+    expect(within(shipPanel()).getByRole('heading').textContent).toBe(unnamed.class_title)
+  })
+
+  it('offers its activation and writes the battle log by its name', async () => {
+    const log = [{ kind: 'ship_activated', ship: RELENTLESS.uid }] as GameView['log']
+    const view = withDecision({ ...VIEW, you: 0, log }, {
+      kind: 'activate_ship', prompt: 'activate a ship', player: 0,
+      options: [option(0, 'x', { kind: 'ship', ship: RELENTLESS.uid })],
+    })
+    await table(view)
+    expect(button('Activate Relentless')).toBeTruthy()
+    expect(document.querySelector('.log')!.textContent).toContain('Your Relentless activated.')
+  })
+})

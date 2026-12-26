@@ -488,8 +488,8 @@ FACE_UP_GAMES = 8  # games played, at most, until a damage card is dealt face up
 
 
 async def _face_up_card(play: Play) -> None:
-    """More games, some of whose ships have names, played until a ship has a face-up damage card. The players answer at random, except that
-    an attacker always takes the standard critical effect (the first damage card face up)."""
+    """More games, some of whose ships have names, played until a ship has a face-up damage card. The players answer
+    at random, except that an attacker always takes the standard critical effect (the first damage card face up)."""
     hub = play.hub
     pick = random.Random(SEED)
     for _ in range(FACE_UP_GAMES):

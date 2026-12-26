@@ -222,6 +222,11 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     return kind, fields
 
 
+def _fleet_names(lobby: Lobby) -> list[tuple[str, ...]]:
+    """Each player's ship names in fleet order, as the setup stage takes them."""
+    return [seat.names for seat in lobby.seats]
+
+
 def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, str]) -> tuple[bytes, ...]:
     """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
     executor: a long game's is megabytes before it is compressed."""
@@ -648,10 +653,12 @@ class Hub:
 
     def _on_place(self, entry: _Entry, player: int, token: str, *, x: Any, y: Any, heading_deg: Any,
                   speed: Any) -> None:
-        entry.setup = setup_stage.place(self._table(entry), player, x, y, heading_deg, speed)
+        entry.setup = setup_stage.place(self._table(entry), player, x, y, heading_deg, speed,
+                                        names=_fleet_names(entry.lobby))
 
     def _on_auto_place(self, entry: _Entry, player: int, token: str) -> None:
-        entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed)
+        entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed,
+                                             names=_fleet_names(entry.lobby))
 
     def _on_answer(self, entry: _Entry, player: int, token: str, *, option: Any, answered: Any) -> None:
         self._game(entry).answer(player, option, answered)
@@ -817,7 +824,7 @@ class Hub:
         if with_lobby or stage in _OPEN:
             out.append({"type": "lobby", "lobby": lobby.to_json(lobby.seats[seat].token)})
         if stage is Stage.SETUP and entry.setup is not None:
-            out.append({"type": "setup", "setup": entry.setup.to_json(names=[one.names for one in lobby.seats])})
+            out.append({"type": "setup", "setup": entry.setup.to_json(names=_fleet_names(lobby))})
         elif stage in _WITH_GAME:
             room = entry.room
             if room is not None:  # a finished game that can no longer be replayed has only its summary
