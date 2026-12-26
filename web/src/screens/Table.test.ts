@@ -6,13 +6,14 @@ import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, RECONNECT_DELAYS_MS, REDUCED_
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
   gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice,
+  catalog as CATALOG,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import { centreOf, tableView, toSvg } from '../lib/table'
 import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
 import { groupRepeats, logSentence, plain, sentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
-import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
+import { type ApiAnswer, FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Table from './Table.svelte'
 
 const SEAT = { passcode: 'ABC234', token: 'secret-token' }
@@ -46,8 +47,10 @@ const refuse = async (message: string) => {
 }
 
 let requests: { path: string }[] = []
+/** What the server says of the cards: the real server's catalog, unless a test has it fail. */
+let catalogAnswer: ApiAnswer = { status: 200, body: CATALOG }
 async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true } = {}) {
-  requests = installFakeApi({ '/options': { status: 200, body: OPTIONS } })
+  requests = installFakeApi({ '/options': { status: 200, body: OPTIONS }, '/catalog': catalogAnswer })
   enter(SEAT)
   const rendered = render(Table, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -103,7 +106,10 @@ const DEFENDING = withDecision(gameCourse.view, {
   ],
 })
 
-beforeEach(installFakeSocket)
+beforeEach(() => {
+  installFakeSocket()
+  catalogAnswer = { status: 200, body: CATALOG }
+})
 afterEach(() => {
   leave()
   removeFakeSocket()
@@ -505,13 +511,13 @@ describe('ship by ship', () => {
     expect(panel.textContent).toContain(`Speed ${ship.speed}`)
   })
 
-  it('takes hull and shield limits from the scene\'s own ship, and asks the server for no catalog', async () => {
+  it('takes hull and shield limits from the scene\'s own ship, not the catalog\'s', async () => {
     const ships = gameDecision.view.scene.ships.map((ship) => (ship.uid === 2 ? { ...ship, hull: 9, max_shields: ship.max_shields.map(([zone]) => [zone, 7] as [string, number]) } : ship))
     await table({ ...gameDecision.view, scene: { ...gameDecision.view.scene, ships } })
     const text = shipPanel().textContent!.replace(/\s+/g, ' ')
     expect(text).toContain('Hull 9 of 9')
     expect(shipPanel().querySelector('[data-shield="front"]')!.textContent!.replace(/\s+/g, ' ')).toMatch(/3 ?of ?\/7/)
-    expect(requests.map((request) => request.path)).toEqual(['/options'])
+    expect(requests.map((request) => request.path).sort()).toEqual(['/catalog', '/options'])
   })
 
   it('draws the opponent\'s unrevealed dials face down, with no command named', async () => {
@@ -577,6 +583,32 @@ describe('ship by ship', () => {
     expect(within(within(panel).getByRole('list', { name: 'Damage cards' })).getByText(sentence(plain(card)))).toBeTruthy()
     expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${ship.hull - (ship.faceup.length + ship.facedown_count)} of ${ship.hull}`)
     expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent).toContain(`face-up damage card: ${plain(card)}`)
+  })
+
+  it('says what a face-up damage card does, and that its effects are off when the game has them off', async () => {
+    const lobby = lobbyOf(1)
+    const off = { ...lobby, settings: { ...lobby.settings, features: { ...lobby.settings.features, damage_effects: false } } }
+    await table(gameFaceup.view, { lobby: off })
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
+    const text = screen.getByRole('tooltip').textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain('You cannot have any command tokens.')
+    expect(text).toContain(TEXT.damageEffectsOff)
+  })
+
+  it('does not say a card is off in a game with the effects on', async () => {
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
+    expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
+  })
+
+  it('shows the plain chip while the catalog has not come', async () => {
+    catalogAnswer = { status: 500, body: { error: 'No.' } }
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    expect(within(shipPanel()).getByRole('list', { name: 'Damage cards' }).textContent).toContain('Life support failure')
+    expect(within(shipPanel()).queryByRole('button', { name: 'Life support failure' })).toBeNull()
   })
 
   it('asks the choice a face-up damage card leaves to you in words of its own, with every option it offers', async () => {

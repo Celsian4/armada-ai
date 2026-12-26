@@ -2,8 +2,8 @@
   One ship, as the reader may know it: what it is called (with its class and number under a name its
   player gave it), whose it is, speed, hull, shields by hull zone drawn
   around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
-  stack of set dials. Everything is the scene's own ship, its card's numbers included (`hull`,
-  `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
+  stack of set dials. A face-up damage card says what it does (`DamageCard`). Everything is the
+  scene's own ship, its card's numbers included (`hull`, `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
   An opponent's ship shows its public state the same way; its dials are the server's `null`, so
   they are drawn face down and counted, never named.
 
@@ -13,9 +13,10 @@
 <script lang="ts">
   import { commandLabel } from '../lib/commands'
   import { type TablePlayer, baseSize, poseOf } from '../lib/table'
-  import type { SceneShip } from '../lib/types'
+  import type { DamageCardInfo, SceneShip } from '../lib/types'
   import { Button } from '../lib/ui'
   import { owned, plain, sentence } from '../lib/wording'
+  import DamageCard from './DamageCard.svelte'
   import DialDisc from './DialDisc.svelte'
   import DialStack from './DialStack.svelte'
   import ShipSilhouette from './ShipSilhouette.svelte'
@@ -31,6 +32,10 @@
     mine: boolean
     /** The side the owner flies (the lobby's seat), for the drawing's colour; '' when not known. */
     faction?: string
+    /** The catalog's damage cards under this game's rules, by the name `faceup` gives them; null until it has come. */
+    cards?: Record<string, DamageCardInfo> | null
+    /** The game's switches (the lobby's settings). */
+    features?: Record<string, boolean>
     /** Why this ship is shown, when it is not the one chosen in the tabs; said before everything else. */
     showing?: string | null
     id: string
@@ -40,7 +45,9 @@
     onfind?: () => void
   }
 
-  let { ship, title, owner, mine, faction = '', showing = null, id, labelledby, onfind }: Props = $props()
+  let {
+    ship, title, owner, mine, faction = '', cards = null, features = {}, showing = null, id, labelledby, onfind,
+  }: Props = $props()
 
   /** The ship as `ShipSilhouette` draws one: its card's drawing on a base of the size the scene's outline has. */
   const drawn = $derived.by(() => {
@@ -127,7 +134,10 @@
         <div>
           <span class="label" id="{id}-damage">Damage cards</span>
           <ul class="chips" aria-labelledby="{id}-damage">
-            {#each ship.faceup as card, index (index)}<li class="chip hurt">{sentence(plain(card))}</li>{/each}
+            {#each ship.faceup as card, index (index)}
+              {const info = $derived(cards?.[card] ?? null)}
+              <DamageCard name={sentence(plain(card))} card={info} on={features[info?.switch ?? ''] !== false} />
+            {/each}
             {#if ship.facedown_count}<li class="chip hurt">{ship.facedown_count} face down</li>{/if}
           </ul>
         </div>

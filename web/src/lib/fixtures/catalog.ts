@@ -1336,6 +1336,276 @@ const fixture: Catalog = {
       "factions": ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"],
       "max_flotillas": 2
     }
+  },
+  "damage_cards": {
+    "amg-1.6.0": {
+      "blinded_gunners": {
+        "title": "Blinded Gunners",
+        "text": "While attacking, you cannot spend accuracy icons.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "capacitor_failure": {
+        "title": "Capacitor Failure",
+        "text": "If a hull zone has no remaining shields, you cannot recover shields in it nor move shields to it. If that hull zone is defending, you cannot spend redirect tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "comm_noise": {
+        "title": "Comm Noise",
+        "text": "Your opponent may either reduce your speed by 1 or choose a new command on your top command dial. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "compartment_fire": {
+        "title": "Compartment Fire",
+        "text": "You cannot ready your defense tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "coolant_discharge": {
+        "title": "Coolant Discharge",
+        "text": "Only one attack you perform each round can target a ship.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "crew_panic": {
+        "title": "Crew Panic",
+        "text": "Before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard it, do not reveal a dial this round.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "damaged_controls": {
+        "title": "Damaged Controls",
+        "text": "When you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all other obstacle effects).",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "damaged_munitions": {
+        "title": "Damaged Munitions",
+        "text": "When attacking a ship, before you roll your attack pool, remove 1 die of your choice.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "depowered_armament": {
+        "title": "Depowered Armament",
+        "text": "You cannot attack at long range.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "disengaged_fire_control": {
+        "title": "Disengaged Fire Control",
+        "text": "When declaring the target of an attack, you cannot choose a target against whom the attack would be obstructed.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "faulty_countermeasures": {
+        "title": "Faulty Countermeasures",
+        "text": "You cannot spend exhausted defense tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "injured_crew": {
+        "title": "Injured Crew",
+        "text": "Choose and discard 1 of your defense tokens. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "life_support_failure": {
+        "title": "Life Support Failure",
+        "text": "Discard all of your command tokens.\nYou cannot have any command tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "point_defense_failure": {
+        "title": "Point-Defense Failure",
+        "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
+        "switch": null,
+        "works": false
+      },
+      "power_failure": {
+        "title": "Power Failure",
+        "text": "Your engineering value is reduced to half its value, rounded down.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "projector_misaligned": {
+        "title": "Projector Misaligned",
+        "text": "Your hull zone with the most remaining shields loses all of its shields. If multiple hull zones are tied, choose between the tied hull zones. Then flip this card face down.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "ruptured_engine": {
+        "title": "Ruptured Engine",
+        "text": "After you execute a maneuver, if the speed on your speed dial is greater than \"1,\" suffer 1 damage.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "shield_failure": {
+        "title": "Shield Failure",
+        "text": "Your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "structural_damage": {
+        "title": "Structural Damage",
+        "text": "Deal 1 facedown damage card to your ship. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "targeter_disruption": {
+        "title": "Targeter Disruption",
+        "text": "While attacking, you cannot resolve critical effects.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "thrust_control_malfunction": {
+        "title": "Thrust-Control Malfunction",
+        "text": "The yaw value for the last adjustable joint at your current speed is reduced by 1.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "thruster_fissure": {
+        "title": "Thruster Fissure",
+        "text": "When you change your speed by 1 or more, suffer 1 damage.",
+        "switch": "damage_effects",
+        "works": true
+      }
+    },
+    "tournament-2025": {
+      "blinded_gunners": {
+        "title": "Blinded Gunners",
+        "text": "While attacking, you cannot spend accuracy icons.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "capacitor_failure": {
+        "title": "Capacitor Failure",
+        "text": "If a hull zone has no remaining shields, you cannot recover shields in it nor move shields to it. If that hull zone is defending, you cannot spend redirect tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "comm_noise": {
+        "title": "Comm Noise",
+        "text": "Your opponent may either reduce your speed by 1 or choose a new command on your top command dial. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "compartment_fire": {
+        "title": "Compartment Fire",
+        "text": "You cannot ready your defense tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "coolant_discharge": {
+        "title": "Coolant Discharge",
+        "text": "Only one attack you perform each round can target a ship.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "crew_panic": {
+        "title": "Crew Panic",
+        "text": "Before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard it, do not reveal a dial this round.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "damaged_controls": {
+        "title": "Damaged Controls",
+        "text": "When you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all other obstacle effects).",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "damaged_munitions": {
+        "title": "Damaged Munitions",
+        "text": "When attacking a ship, before you roll your attack pool, remove 1 die of your choice.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "depowered_armament": {
+        "title": "Depowered Armament",
+        "text": "You cannot attack at long range.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "disengaged_fire_control": {
+        "title": "Disengaged Fire Control",
+        "text": "When declaring the target of an attack, you cannot choose a target against whom the attack would be obstructed.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "faulty_countermeasures": {
+        "title": "Faulty Countermeasures",
+        "text": "You cannot spend exhausted defense tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "injured_crew": {
+        "title": "Injured Crew",
+        "text": "Choose and discard 1 of your defense tokens. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "life_support_failure": {
+        "title": "Life Support Failure",
+        "text": "Discard all of your command tokens.\nYou cannot have any command tokens.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "point_defense_failure": {
+        "title": "Point-Defense Failure",
+        "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
+        "switch": null,
+        "works": false
+      },
+      "power_failure": {
+        "title": "Power Failure",
+        "text": "Your engineering value is reduced to half its value, rounded down.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "projector_misaligned": {
+        "title": "Projector Misaligned",
+        "text": "Your hull zone with the most remaining shields loses all of its shields. If multiple hull zones are tied, choose between the tied hull zones. Then flip this card face down.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "ruptured_engine": {
+        "title": "Ruptured Engine",
+        "text": "After you execute a maneuver, if the speed on your speed dial is greater than \"1,\" suffer 1 damage.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "shield_failure": {
+        "title": "Shield Failure",
+        "text": "Your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "structural_damage": {
+        "title": "Structural Damage",
+        "text": "Deal 1 facedown damage card to your ship. Then flip this card facedown.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "targeter_disruption": {
+        "title": "Targeter Disruption",
+        "text": "While attacking, you cannot resolve critical effects.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "thrust_control_malfunction": {
+        "title": "Thrust-Control Malfunction",
+        "text": "The yaw value for the last adjustable joint at your current speed is reduced by 1.",
+        "switch": "damage_effects",
+        "works": true
+      },
+      "thruster_fissure": {
+        "title": "Thruster Fissure",
+        "text": "When you change your speed by 1 or more, suffer 1 damage.",
+        "switch": "damage_effects",
+        "works": true
+      }
+    }
   }
 }
 

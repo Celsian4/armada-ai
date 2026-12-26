@@ -147,6 +147,18 @@ export interface Catalog {
   cards: CardInfo[]
   /** By ruleset id. */
   fleet_rules: Record<string, FleetRules>
+  /** By ruleset id, then by the name a scene's `faceup` calls the card. */
+  damage_cards: Record<string, Record<string, DamageCardInfo>>
+}
+
+/** What one damage card says, and whether the rules give it an effect. */
+export interface DamageCardInfo {
+  title: string
+  text: string
+  /** The rules' switch whose being off takes the effect away; null when no switch does. */
+  switch: string | null
+  /** False when the rules give the card no effect even with every switch on. */
+  works: boolean
 }
 
 /** A preset's name, or `[width, length]` in inches for a custom table. */

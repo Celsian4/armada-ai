@@ -145,7 +145,10 @@ NULLABLE = {
     "preview: result.option_index",
     "preview: result.planned",
     "preview: result.actual",
+    "catalog: damage_cards[][].switch",
 }
+# Objects whose keys are names (rulesets, cards): their values are one place, like the items of a list.
+BY_NAME = (("catalog", "damage_cards"), ("catalog", "damage_cards", "[]"))
 # Lists that no example fills, each with why that is right: the type of their items is then not checked.
 ALWAYS_EMPTY: dict[str, str] = {
     "game: view.scene.attack.locked": "no rule of the rulesets locks a die of the pool (the engine has the field "
@@ -785,7 +788,7 @@ def _sides(value: Any, path: tuple[str, ...], seen: dict[str, set[str]]) -> None
     seen.setdefault(at, set()).add(NULL if value is None else VALUE)
     if isinstance(value, dict):
         for key, item in value.items():
-            _sides(item, (*path, key), seen)
+            _sides(item, (*path, "[]" if path in BY_NAME else key), seen)
 
 
 def _seen(made: dict[str, Any]) -> dict[str, set[str]]:

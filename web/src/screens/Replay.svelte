@@ -25,11 +25,15 @@
 
   The table is the game table's `PlayArea`, turned the reader's way, with its zoom; the ship the
   step's decision was about is outlined.
+
+  Face-up damage cards are public: each ship holding one at this step is listed under the step with its cards,
+  which say what they do (`DamageCard`).
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { get } from 'svelte/store'
 
+  import DamageCard from '../components/DamageCard.svelte'
   import PhaseTracker from '../components/PhaseTracker.svelte'
   import PlayArea from '../components/PlayArea.svelte'
   import SideMark from '../components/SideMark.svelte'
@@ -40,7 +44,7 @@
   import { sentenceOf } from '../lib/format'
   import { seat } from '../lib/session'
   import type { TablePlayer } from '../lib/table'
-  import type { OpenReplayScene, Replay, ReplayScene } from '../lib/types'
+  import type { Catalog, OpenReplayScene, Replay, ReplayScene, Settings } from '../lib/types'
   import { Button } from '../lib/ui'
   import {
     type Speaker,
@@ -60,6 +64,8 @@
     who: Speaker
     /** Back to the summary. */
     onclose: () => void
+    /** The game's settings (the lobby's): which rules' damage cards these are, and which switches were on. */
+    settings?: Settings
     /**
      * The server's answer once it has come (bindable): given, it is shown without asking again. The
      * summary keeps it for as long as it is shown, so watching again does not fetch it again.
@@ -67,7 +73,7 @@
     replay?: Replay | null
   }
 
-  let { players, who, onclose, replay = $bindable(null) }: Props = $props()
+  let { players, who, onclose, settings, replay = $bindable(null) }: Props = $props()
   const uid = $props.id()
 
   // ---- the steps ----
@@ -87,6 +93,10 @@
     )
   }
   if (!replay) load()
+
+  let catalog = $state.raw<Catalog | null>(null)
+  void api.catalog().then((answer) => (catalog = answer), () => undefined) // a damage card is then only its name
+  const cards = $derived(catalog?.damage_cards[settings?.ruleset ?? ''])
 
   /** Both sides' hidden information is shown: each step's `open` scene in place of the reader's own. */
   let open = $state(false)
@@ -215,6 +225,7 @@
   })
 
   const onTable = $derived((scene?.ships ?? []).filter((ship) => !ship.destroyed))
+  const damaged = $derived(onTable.filter((ship) => ship.faceup.length > 0))
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (keys that repeat what the buttons and the slider inside do, while focus is anywhere in the replay) -->
@@ -316,6 +327,22 @@
       <div class="told" aria-live={playing ? 'off' : 'polite'} data-told>
         {#each told as line, at (at)}<p>{line}</p>{/each}
       </div>
+      {#if damaged.length}
+        <section class="damage" aria-label={TEXT.replayFaceup}>
+          <span class="label">{TEXT.replayFaceup}</span>
+          {#each damaged as ship (ship.uid)}
+            <div class="damaged">
+              <span id="{uid}-damage-{ship.uid}">{sentence(ownedBy(who, ship.owner, shipTitle(scene, ship.uid)))}</span>
+              <ul aria-labelledby="{uid}-damage-{ship.uid}">
+                {#each ship.faceup as card, at (at)}
+                  {const info = $derived(cards?.[card] ?? null)}
+                  <DamageCard name={sentence(plain(card))} card={info} on={settings?.features[info?.switch ?? ''] !== false} />
+                {/each}
+              </ul>
+            </div>
+          {/each}
+        </section>
+      {/if}
       {#if open}
         <section class="secrets" aria-label="Hidden information at this step" data-hidden>
           {#if secrets.length}
@@ -413,6 +440,28 @@
     gap: var(--space-2);
     font-size: var(--text-sm);
     accent-color: var(--color-accent);
+  }
+
+  .damage {
+    display: grid;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+  }
+
+  .damaged {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .damaged ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
   .secrets ul {

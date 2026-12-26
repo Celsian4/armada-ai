@@ -144,6 +144,7 @@ describe('Fleets', () => {
   const FOUR: Catalog = {
     cards: HULLS,
     fleet_rules: { [RULESET]: { one_faction: true, factions: [EMPIRE, REBELS, REPUBLIC, 'Separatist Alliance'], max_flotillas: 2 } },
+    damage_cards: {},
   }
 
   it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {

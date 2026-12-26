@@ -166,7 +166,7 @@
 
 <div class={['after', { watching }]} bind:this={root}>
   {#if watching && scene}
-    <Replay {players} {who} bind:replay onclose={() => watch(false)} />
+    <Replay {players} {who} settings={$lobby?.settings} bind:replay onclose={() => watch(false)} />
   {:else}
     <header class="top">
       <div class="result">

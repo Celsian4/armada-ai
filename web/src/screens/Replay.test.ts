@@ -1,12 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/svelte'
+import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REDUCED_MOTION_QUERY, REPLAY as SETTINGS, TEXT } from '../config'
+import { catalog, lobbyWithBot } from '../lib/fixtures'
 import { enter, leave } from '../lib/session'
 import type { TablePlayer } from '../lib/table'
 import type { Replay as ReplayAnswer } from '../lib/types'
 import { type ApiAnswer, FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
-import { logSentence } from '../lib/wording'
+import { logSentence, shipTitle } from '../lib/wording'
 import REPLAY from '../testing/replay'
 import Replay from './Replay.svelte'
 
@@ -59,7 +60,7 @@ describe('getting the replay', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Replay')
     await settle()
     await settle()
-    expect(requests).toEqual([{ path: '/replay', body: SEAT }])
+    expect(requests.filter((request) => request.path !== '/catalog')).toEqual([{ path: '/replay', body: SEAT }])
     expect(screen.queryByText('Loading the replay…')).toBeNull()
     expect(where()).toBe(at(0))
     expect(FakeSocket.last.sent).toEqual([]) // watching sends the game nothing
@@ -409,5 +410,42 @@ describe('ships with names', () => {
     expect(document.querySelector('[data-ship-label] .name')!.textContent).toBe('Tantive IV')
     await fireEvent.click(screen.getByRole('checkbox', { name: TEXT.replayShowHidden }))
     expect(words(document.querySelector('[data-hidden]'))).toContain('Your Tantive IV: dials')
+  })
+})
+
+describe('face-up damage cards', () => {
+  /** The replay with a face-up card (and one the catalog does not know) on its first ship at the first step. */
+  const dealt = (): ReplayAnswer => {
+    const answer = structuredClone(REPLAY)
+    answer.steps[0].scene.ships[0].faceup = ['life_support_failure', 'a_card_since_dropped']
+    return answer
+  }
+  const SETTINGS_ON = lobbyWithBot.lobby.settings
+
+  async function watch(settings = SETTINGS_ON, answer = dealt()) {
+    installFakeApi({ '/replay': { status: 200, body: answer }, '/catalog': { status: 200, body: catalog } })
+    enter(SEAT)
+    render(Replay, { players: PLAYERS, who: WHO, settings, onclose: () => undefined })
+    await settle()
+    await settle()
+  }
+
+  it('are listed under their ship at that step, and say what they do', async () => {
+    await watch()
+    const list = screen.getByRole('list', { name: new RegExp(shipTitle(STEPS[0].scene, STEPS[0].scene.ships[0].uid)) })
+    await fireEvent.click(within(list).getByRole('button', { name: 'Life support failure' }))
+    expect(screen.getByRole('tooltip').textContent).toContain('You cannot have any command tokens.')
+    expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
+    // A card the catalog no longer knows is still named, and is no control.
+    expect(list.textContent).toContain('A card since dropped')
+    expect(within(list).getAllByRole('button')).toHaveLength(1)
+    await fireEvent.click(button('Next'))
+    expect(screen.queryByRole('region', { name: TEXT.replayFaceup })).toBeNull()
+  })
+
+  it('say that the effects are off when the game had them off', async () => {
+    await watch({ ...SETTINGS_ON, features: { ...SETTINGS_ON.features, damage_effects: false } })
+    await fireEvent.click(button('Life support failure'))
+    expect(screen.getByRole('tooltip').textContent).toContain(TEXT.damageEffectsOff)
   })
 })

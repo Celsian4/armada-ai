@@ -74,6 +74,7 @@
   --focus-ring-color: var(--color-maneuver); /* unlike any control's own colour, so it shows on all of them */
   --control-height: 2.75rem; /* buttons and inputs: a comfortable touch target */
   --control-height-small: 2rem;
+  --popup-width: 18rem; /* the widest a text shown over the page grows (a damage card's) */
   --content-width: 72rem; /* the widest a screen's content grows */
   --content-width-narrow: 34rem; /* a single column of text or a form */
   --column-main-min: 30rem; /* a screen's main column: narrower than this and the side column goes below it */

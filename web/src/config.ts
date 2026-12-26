@@ -38,6 +38,9 @@ export const FIELD_OF_ERROR = {
   size: /\b(width|length)\b/i,
 } as const
 
+/** How close to the window's edge a damage card's text may come, in CSS pixels. */
+export const CARD_POPUP = { edgePx: 8 } as const
+
 /** How long "Invite link copied." stays after a copy. */
 export const COPY_NOTE_MS = 4000
 
@@ -311,6 +314,10 @@ export const TEXT = {
   /** How the lobby says whether one of the rules' switches is on. */
   switchOn: 'On',
   switchOff: 'Off',
+  /** Why a face-up damage card does nothing, said with its text. */
+  damageEffectsOff: 'Damage card effects are switched off in this game.',
+  cardNotYet: 'This card is about squadrons, which are not in the game yet.',
+  replayFaceup: 'Face-up damage cards',
   replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {
     connecting: 'Connecting',

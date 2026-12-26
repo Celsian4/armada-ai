@@ -70,7 +70,7 @@
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
-  import type { ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
+  import type { Catalog, ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
   import { type Speaker, logSentence, owned, plain, playerName, sentence, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
@@ -80,6 +80,8 @@
   // ---- what the game's messages do not say: how the server labels its bots ----
   let options = $state<Options | null>(null)
   void api.options().then((answer) => (options = answer), () => undefined) // a bot is then called by its id
+  let catalog = $state<Catalog | null>(null)
+  void api.catalog().then((answer) => (catalog = answer), () => undefined) // a damage card is then only its name
 
   // ---- who is who ----
   const view = $derived($game)
@@ -477,6 +479,8 @@
           owner={players[shown.owner] ?? { name: `Player ${shown.owner + 1}`, tone: 'plain' }}
           mine={shown.owner === you}
           faction={seats[shown.owner]?.faction ?? ''}
+          cards={catalog?.damage_cards[$lobby?.settings.ruleset ?? '']}
+          features={$lobby?.settings.features}
           {showing}
           id={PANEL_ID}
           labelledby={tabId(shown.uid)}

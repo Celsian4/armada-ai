@@ -124,6 +124,7 @@ export const CATALOG: Catalog = {
     'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
     'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
   },
+  damage_cards: {},
 }
 
 export interface ApiAnswer {
