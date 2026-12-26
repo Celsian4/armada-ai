@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +21,7 @@ FLEET_SHIPS = 2  # each side's fleet: its catalog's first ship this many times (
 MAX_ANSWERS = 5000  # a game that needs more answers than this is stuck
 MAX_SETTINGS = 50  # a course decision that needs more joint clicks than this before Move ship opens is stuck
 STEP_MS = 30_000  # the longest one page may take to show what it is waiting for (a bot's turn, a placement)
+POLL_MS = 50  # how often a wait for a socket message looks at what has arrived
 
 # What the decision panel offers that steers a control and does not answer: the dial's arrows, the speed dial's
 # steps and the maneuver tool's joints (accessible names, as the page gives them).
@@ -122,19 +124,26 @@ class Seat:
         return moved
 
     def wait_past(self, answered: int) -> None:
-        """Wait until this page hears of an answer after the first ``answered`` (a bot's or the other player's)."""
+        """Wait until this page hears of an answer after the first ``answered`` (a bot's or the other player's),
+        of the game's summary or of a refusal."""
         assert self.view is not None
-        if self.over() or self.view["answered"] > answered:
-            return
-        self.ws.wait_for_event("framereceived", predicate=self._past(answered), timeout=STEP_MS)
+        refused = len(self.refusals)
+        self._wait_until(lambda: self.over() or self.view["answered"] > answered or len(self.refusals) > refused,
+                         f"an answer after the first {answered}")
 
     def wait_for_view(self) -> None:
         """Wait until this page's socket has brought a game view. The page may draw it a moment before Playwright
         tells of the frame that carried it."""
-        if self.view is None:
-            self.ws.wait_for_event("framereceived", predicate=lambda payload: any(
-                m.get("type") == "game" for m in self.messages(payload)), timeout=STEP_MS)
-        assert self.view is not None
+        self._wait_until(lambda: self.view is not None, "a game view")
+
+    def _wait_until(self, arrived: Callable[[], bool], what: str) -> None:
+        """Wait until ``arrived()`` holds of what the socket has brought. It looks at what ``_frame`` has stored
+        and not for the next frame: the frame waited for can come in while such a wait is still being set up,
+        and then no other follows."""
+        deadline = time.monotonic() + STEP_MS / 1000
+        while not arrived():
+            assert time.monotonic() < deadline, f"the page's socket did not bring {what} in {STEP_MS} ms"
+            self.page.wait_for_timeout(POLL_MS)  # lets Playwright hand over the frames
 
     # ---- the page ----
 
@@ -214,19 +223,46 @@ def add_bot(seat: Seat, cfg: WebConfig, bot: str) -> None:
     page.get_by_role("button", name="Add bot").click()
 
 
+def _open_fleet_screen(seat: Seat) -> None:
+    expect(seat.page.get_by_role("heading", name="Build your fleet")).to_be_visible(timeout=STEP_MS)
+
+
+def _catalog_list(seat: Seat) -> Any:
+    return seat.page.get_by_role("list", name=re.compile("^Ships of"))
+
+
+def _ready(seat: Seat) -> None:
+    page = seat.page
+    expect(page.get_by_role("list", name="What is wrong with your fleet")).to_have_count(0, timeout=STEP_MS)
+    page.get_by_role("button", name="Ready", exact=True).click()
+
+
 def build_fleet(seat: Seat, side: int) -> None:
     """Take the ``side``-th side offered, add its first ship ``FLEET_SHIPS`` times, and say Ready."""
     page = seat.page
-    expect(page.get_by_role("heading", name="Build your fleet")).to_be_visible(timeout=STEP_MS)
+    _open_fleet_screen(seat)
     page.get_by_role("group", name="Your side").get_by_role("button").nth(side).click()
-    catalog = page.get_by_role("list", name=re.compile("^Ships of"))
+    catalog = _catalog_list(seat)
     # A card's row: a list item with no list of its own (the others are the hulls its cards are grouped under).
     first = catalog.get_by_role("listitem").filter(has_not=page.get_by_role("list")).first
     for count in range(1, FLEET_SHIPS + 1):
         first.get_by_role("button", name=re.compile("^Add .* to fleet$")).click()
         expect(first).to_contain_text(f"{count} in your fleet", timeout=STEP_MS)
-    expect(page.get_by_role("list", name="What is wrong with your fleet")).to_have_count(0, timeout=STEP_MS)
-    page.get_by_role("button", name="Ready", exact=True).click()
+    _ready(seat)
+
+
+def build_named_fleet(seat: Seat, faction: str, names: list[str]) -> None:
+    """Take the side ``faction``, add one of each card in ``names`` (by the name the catalog shows), and say Ready."""
+    page = seat.page
+    _open_fleet_screen(seat)
+    page.get_by_role("group", name="Your side").get_by_role("button", name=re.compile(re.escape(faction))).click()
+    for name in names:
+        add = page.get_by_role("button", name=f"Add {name} to fleet", exact=True)
+        add.click()
+        # The card's row: the list item with the button and no list of its own.
+        row = _catalog_list(seat).get_by_role("listitem").filter(has=add).filter(has_not=page.get_by_role("list"))
+        expect(row).to_contain_text("1 in your fleet", timeout=STEP_MS)
+    _ready(seat)
 
 
 def deploy_heading(seat: Seat) -> Any:
