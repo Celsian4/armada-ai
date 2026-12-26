@@ -2,7 +2,8 @@
 
 ``grade_ship`` answers for one ship: from its pose, at its speed, with its command dials and tokens, is there a legal
 maneuver for every round left that ends with the whole base on the table? ``safe_options`` grades each option of a
-decision that affects where a ship can go, and keeps the best graded ones.
+decision that affects where a ship can go, and keeps the best graded ones. ``options_without_token`` is a stricter check
+for the planner: it counts on no navigate token in the rounds after the move at hand.
 
 The search is depth first over rounds. A round's move is one of the courses the ship's yaw chart allows, taken from a
 table of end poses relative to the ship (built once per shape, speed and chart), and "on the table" is the engine's own

@@ -7,8 +7,9 @@ dial set, or the game ends. A later maneuver decision of the same activation is 
 navigate is judged by the best speed, yaw and course it leads to. (The engine answers a decision with one option by
 itself, so a playout runs on through the activation of a player with one ship left to activate.)
 
-A position is rated by the profile's evaluator, plus the drive when it applies: credit for what both sides have earned,
-less the distance from each ship to its nearest enemy. Without it two planners never close with each other.
+A position is rated by the profile's evaluator, less the drive when it applies: a cost for each ship's distance to the
+nearest enemy beyond its own longest attack range. It only pulls ships into range. Whether it applies is decided once
+for a decision, before any option is tried, so that no option can switch it off.
 
 Only options that the table check keeps are tried. Unless the profile says ``rely_on_navigate_token``, options that keep
 the ship on the table only by a navigate token held for a later round are left out too, while there are others: a damage
@@ -23,17 +24,19 @@ from dataclasses import replace
 from pathlib import Path
 from statistics import fmean
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from armada.bots.evaluate import check_weights, get_evaluator
 from armada.bots.habits import habit_choice, nearest_enemy_distance
 from armada.bots.profiles import DRIVE_WHEN, PlannerProfile, load_planner_profile
 from armada.bots.seats import _TableSafeSeat
 from armada.bots.table_safety import NAVIGATE, options_without_token, safe_options
+from armada.data.cards import BATTERY_COLORS
 from armada.engine.observation import determinize
 from armada.engine.steps import Chance
 from armada.rules.blocks import CHANGE_SPEED
 from armada.rules.flow.activation import USE_COMMAND
+from armada.rules.flow.attack import _dice_at
 from armada.rules.flow.command_phase import SET_DIAL
 from armada.rules.flow.maneuver import ADD_YAW, COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
@@ -71,14 +74,57 @@ def drive_applies(game: Game, player: int, when: str) -> bool:
     return result.scores[player] <= result.scores[1 - player]
 
 
-def position_score(game: Game, player: int, cfg: PlannerConfig, evaluator: Evaluator) -> float:
-    """How good the position is for ``player``: the evaluator's rating, and the drive when it applies."""
-    difference, total = evaluator(game, player, cfg.weights)
-    if not drive_applies(game, player, cfg.drive_when):
+# ids of (card, dice data, ruler) -> (those three, longest range)
+_LONGEST_RANGE: dict[tuple[int, int, int], tuple[tuple, float | None]] = {}
+
+
+def longest_range(ctx: EngineContext, card_id: str) -> float | None:
+    """The farthest distance (mm) at which any battery die of the ship can attack; None for a ship without dice. Cached
+    per card."""
+    card, ruler = ctx.cards[card_id], ctx.measurements.ruler
+    source = (card, ctx.ruleset.dice, ruler)
+    key = tuple(map(id, source))
+    if key not in _LONGEST_RANGE:  # an entry keeps its source alive, so an id is never reused under it
+        colors = tuple(c for counts in card.battery.values() for c, n in zip(BATTERY_COLORS, counts) if n)
+        ends = {"close": ruler.close_mm, "medium": ruler.medium_mm, "long": ruler.long_mm}
+        reach = max((end for band, end in ends.items() if _dice_at(ctx, colors, band)), default=None)
+        _LONGEST_RANGE[key] = source, reach
+    return _LONGEST_RANGE[key][1]
+
+
+def closing_distance(game: Game, player: int, cap: float) -> float:
+    """How far (mm) the player's surviving ships are from having an enemy in range, in all: for each, the distance to
+    the nearest enemy, at most ``cap``, beyond the ship's longest attack range. A ship without dice adds nothing, nor
+    does any when no enemy is left.
+
+    The distance is between bases, arcs aside; the range of an attack is measured from a hull zone to what is in its
+    arc, so it can be a little longer."""
+    if all(s.destroyed for s in game.state.ships if s.owner != player):
+        return 0.0
+    total = 0.0
+    for ship in game.state.ships:
+        if ship.owner == player and not ship.destroyed:
+            reach = longest_range(game.ctx, ship.card_id)
+            if reach is not None:
+                total += max(0.0, min(nearest_enemy_distance(game, ship.uid), cap) - reach)
+    return total
+
+
+def position_score(game: Game, player: int, cfg: PlannerConfig, evaluator: Evaluator, drive: bool) -> float:
+    """How good the position is for ``player``: the evaluator's rating, less the cost of the closing distance when the
+    ``drive`` applies."""
+    difference, _ = evaluator(game, player, cfg.weights)
+    if not drive:
         return difference
-    distance = sum(min(nearest_enemy_distance(game, s.uid), cfg.drive_distance_cap_mm)
-                   for s in game.state.ships if s.owner == player and not s.destroyed)
-    return difference + cfg.drive_fight * total - cfg.drive_close * distance
+    return difference - cfg.drive_close * closing_distance(game, player, cfg.drive_distance_cap_mm)
+
+
+class _Plan(NamedTuple):
+    """What holds for a whole decision, the later ones inside its playouts included."""
+
+    ship: Hashable  # the uid of the ship whose maneuver is planned
+    drive: bool  # whether the drive applies
+    deadline: float | None  # when to stop trying options, by ``perf_counter``
 
 
 class PlannerSeat(_TableSafeSeat):
@@ -114,16 +160,20 @@ class PlannerSeat(_TableSafeSeat):
         started = perf_counter()
         decision = self._filtered(obs, decision, self.profile.habits)
         uid = _maneuvering(decision)
-        plan = uid is not None and self._plans_activation(obs.round, uid)
+        planning = uid is not None and self._plans_activation(obs.round, uid)
         if len(decision.options) == 1:
             return decision.options[0].payload
-        if not plan:
+        if not planning:
             return self._habit_answer(obs, decision, self.profile.habits)
         cfg = self.profile.planner
         game = determinize(obs, self.ctx, self.rng)
+        decision = self._without_token(game, decision)
+        if len(decision.options) == 1:
+            return decision.options[0].payload
         seeds = [self.rng.getrandbits(64) for _ in range(cfg.samples)]  # the same dice for every option
         deadline = None if cfg.time_cap_s is None else started + cfg.time_cap_s
-        payload, _ = self._best(game, decision, uid, deadline, seeds)
+        plan = _Plan(uid, drive_applies(game, obs.player, cfg.drive_when), deadline)
+        payload, _ = self._best(game, decision, plan, seeds)
         took = perf_counter() - started
         self.planned += 1
         self.plan_seconds += took
@@ -137,18 +187,22 @@ class PlannerSeat(_TableSafeSeat):
             self._planning = self.share_rng.random() < self.profile.planner.plan_share
         return self._planning
 
-    def _best(self, game: Game, decision: Decision, uid: Hashable, deadline: float | None,
+    def _without_token(self, game: Game, decision: Decision) -> Decision:
+        """The decision with only the options that count on no navigate token later, unless the profile relies on it."""
+        if self.profile.planner.rely_on_navigate_token:
+            return decision
+        return replace(decision, options=options_without_token(game, decision, self.profile.habits))
+
+    def _best(self, game: Game, decision: Decision, plan: _Plan,
               seeds: Iterable[int | None] = (None,)) -> tuple[Hashable, float]:
         """The best of the decision's options and its score, the mean over ``seeds``: what each playout's dice are
         seeded with (None: they go on from ``game``'s own generator). Of equals the first tried is kept. Past the
-        ``deadline`` no further option is tried."""
-        if not self.profile.planner.rely_on_navigate_token:
-            decision = replace(decision, options=options_without_token(game, decision, self.profile.habits))
+        plan's deadline no further option is tried."""
         best: tuple[Hashable, float] | None = None
         for payload in self._to_try(game, decision):
-            if best is not None and deadline is not None and perf_counter() >= deadline:
+            if best is not None and plan.deadline is not None and perf_counter() >= plan.deadline:
                 break
-            score = fmean(self._value(game, payload, decision.player, uid, deadline, seed) for seed in seeds)
+            score = fmean(self._value(game, payload, decision.player, plan, seed) for seed in seeds)
             if best is None or score > best[1]:
                 best = payload, score
         assert best is not None  # a decision has options
@@ -164,8 +218,7 @@ class PlannerSeat(_TableSafeSeat):
             payloads = [payloads[i * len(payloads) // cap] for i in range(cap)]
         return [habit, *(p for p in payloads if p != habit)]
 
-    def _value(self, game: Game, payload: Hashable, player: int, uid: Hashable, deadline: float | None,
-               seed: int | None) -> float:
+    def _value(self, game: Game, payload: Hashable, player: int, plan: _Plan, seed: int | None) -> float:
         """The score of the position ``payload`` leads to, by the best maneuver decisions still to come in this
         activation."""
         game = game.clone()
@@ -178,9 +231,9 @@ class PlannerSeat(_TableSafeSeat):
                 game.resolve_chance()
             elif pending.kind in STOPS:
                 break
-            elif pending.player == player and _maneuvering(pending) == uid:
+            elif pending.player == player and _maneuvering(pending) == plan.ship:
                 kept, _ = safe_options(game, pending, habits)
-                return self._best(game, replace(pending, options=kept), uid, deadline)[1]
+                return self._best(game, self._without_token(game, replace(pending, options=kept)), plan)[1]
             else:
                 game.apply(habit_choice(game, pending, habits, game.state.rng))
-        return position_score(game, player, self.profile.planner, self.evaluator)
+        return position_score(game, player, self.profile.planner, self.evaluator, plan.drive)

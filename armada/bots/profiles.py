@@ -95,8 +95,7 @@ class PlannerConfig:
     course_cap: int  # the most courses tried in one decision, besides the habits' choice
     time_cap_s: float | None  # no further option is tried once a decision has taken this long
     drive_when: str  # one of ``DRIVE_WHEN``
-    drive_fight: float  # weight of what both sides have earned
-    drive_close: float  # cost of each mm between a ship and its nearest enemy
+    drive_close: float  # cost of each mm between a ship and its nearest enemy beyond the ship's longest range
     drive_distance_cap_mm: float  # a ship farther away than this counts as this far
 
 
@@ -279,7 +278,7 @@ def build_planner(raw: dict, path: Path) -> PlannerConfig:
     drive = raw["drive"]
     if not isinstance(drive, dict):
         raise ValueError(f"{path}: key 'planner.drive' must be a table")  # noqa: TRY004
-    _check_keys(drive, path, "planner.drive.", {"when", "fight", "close", "distance_cap_mm"})
+    _check_keys(drive, path, "planner.drive.", {"when", "close", "distance_cap_mm"})
     cfg = PlannerConfig(
         evaluator=_typed(raw, path, "evaluator", str, "planner."),
         weights=_weights(raw, path, "planner."),
@@ -289,7 +288,6 @@ def build_planner(raw: dict, path: Path) -> PlannerConfig:
         course_cap=_typed(raw, path, "course_cap", int, "planner."),
         time_cap_s=_typed(raw, path, "time_cap_s", float, "planner.") if "time_cap_s" in raw else None,
         drive_when=_typed(drive, path, "when", str, "planner.drive."),
-        drive_fight=_typed(drive, path, "fight", float, "planner.drive."),
         drive_close=_typed(drive, path, "close", float, "planner.drive."),
         drive_distance_cap_mm=_typed(drive, path, "distance_cap_mm", float, "planner.drive."),
     )
@@ -303,8 +301,6 @@ def build_planner(raw: dict, path: Path) -> PlannerConfig:
         raise ValueError(f"{path}: key 'planner.time_cap_s' must be >= 0")
     if cfg.drive_when not in DRIVE_WHEN:
         raise ValueError(f"{path}: key 'planner.drive.when' must be one of {DRIVE_WHEN}, got {cfg.drive_when!r}")
-    if cfg.drive_fight < 0:
-        raise ValueError(f"{path}: key 'planner.drive.fight' must be >= 0")
     if cfg.drive_close < 0:
         raise ValueError(f"{path}: key 'planner.drive.close' must be >= 0")
     if cfg.drive_distance_cap_mm <= 0:

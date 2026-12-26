@@ -251,7 +251,7 @@ def test_unknown_profile_kind_rejected(tmp_path, load):
         (r"^rely_on_navigate_token = \S+", "rely_on_navigate_token = 0", "planner.*rely_on_navigate_token"),
         (r"^course_cap = \S+", "course_cap = 0", "planner.course_cap"),
         (r"^time_cap_s = \S+", "time_cap_s = -1.0", "planner.time_cap_s"),
-        (r"^fight = \S+", "fight = -1.0", "planner.drive.fight"),
+        (r"^close = ", "fight = 0.5\nclose = ", "unknown key planner.drive.*fight"),
         (r"^close = \S+", "close = -1.0", "planner.drive.close"),
         (r"^distance_cap_mm = \S+", "distance_cap_mm = 0.0", "planner.drive.distance_cap_mm"),
         (r"^damage = \S+", 'damage = "much"', "planner.weights.*damage"),

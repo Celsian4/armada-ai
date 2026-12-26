@@ -6,8 +6,7 @@ habits = "habits"
 
 [planner]
 plan_share = 0.5                  # a placeholder until it is measured between beginner and hard
-rely_on_navigate_token = false    # measured 2026-12-26 with hard: none lost off the table in 80 core games, 5 with true
-                                  # (margin against habit +6.5, with true +18.6); see hard.toml
+rely_on_navigate_token = false    # measured with hard, 2026-12-26: see hard.toml
 samples = 1
 course_cap = 400
 time_cap_s = 4.0
@@ -20,6 +19,5 @@ threat = 2.0
 
 [planner.drive]
 when = "not_ahead"
-fight = 0.5
 close = 0.02
 distance_cap_mm = 2000.0

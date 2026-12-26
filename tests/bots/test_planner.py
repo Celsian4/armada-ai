@@ -9,15 +9,13 @@ from dataclasses import replace
 import pytest
 
 import armada.bots.planner as planner_module
-from armada.bots.arena import off_table
 from armada.bots.evaluate import material_rating, threat
 from armada.bots.habits import habit_choice, nearest_enemy_distance
-from armada.bots.planner import PlannerSeat, drive_applies, position_score
+from armada.bots.planner import PlannerSeat, closing_distance, drive_applies, longest_range, position_score
 from armada.bots.profiles import DRIVE_WHEN, load_planner_profile, load_profile
 from armada.bots.seats import HabitSeat, hard_seat, medium_seat
-from armada.bots.table_safety import options_without_token, safe_options
+from armada.bots.table_safety import Grade, grade_ship, options_without_token, safe_options
 from armada.engine.observation import determinize, observe
-from armada.engine.records import replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
@@ -25,7 +23,7 @@ from armada.rules.flow.activation import DIAL, NOT_NOW, ActivateShip
 from armada.scenarios.scenario import load_scenario
 from armada.seats.registry import make_seat, seat_styles
 from armada.seats.runner import play
-from tests.bots.conftest import RULESET, SCENARIO
+from tests.bots.conftest import RULESET, SCENARIO, advance_past_move
 from tests.bots.placed_ships import (
     NAV,
     ONE_COURSE,
@@ -153,7 +151,7 @@ def test_a_speed_is_rated_by_the_best_yaw_and_course_it_leads_to(ruleset, monkey
         if p is not None and is_maneuver(p):
             kept = safe_options(game, p, HARD.habits)[0]
             return max(best(after(game, o.payload)) for o in kept)
-        return position_score(finish(game), d.player, PLAIN.planner, material_rating)
+        return position_score(finish(game), d.player, PLAIN.planner, material_rating, drive=False)
 
     values = {o.payload: best(after(g, o.payload)) for o in d.options}
     worst = min(values, key=values.get)  # what the habits are made to want: the planner has to find better by itself
@@ -227,37 +225,124 @@ def test_drive_rejects_an_unknown_setting(ruleset):
         drive_applies(start(ruleset), 0, "sometimes")
 
 
-def test_score_adds_the_drive_only_when_it_applies(ruleset):
+def test_longest_range_is_the_farthest_band_any_die_reaches(ruleset):
     g = start(ruleset)
-    ship, enemy, other = g.state.ships
-    ship.shields = {z: 0 for z in ship.shields}  # something earned
-    cfg = replace(HARD.planner, drive_fight=0.5, drive_close=0.25)
+    ruler = g.ctx.measurements.ruler
+    card_id = ship_of(g).card_id
+    victory = g.ctx.cards[card_id]
+    none = {zone: (0, 0, 0) for zone in victory.battery}
 
-    def score(player, **changes):
-        return position_score(g, player, replace(cfg, **changes), material_rating)
+    def reach(**zones):
+        cards = {card_id: replace(victory, battery={**none, **zones})}
+        return longest_range(replace(g.ctx, cards=cards), card_id)
 
-    difference, total = material_rating(g, 1, cfg.weights)
-    assert total > 0
-    near = [nearest_enemy_distance(g, s.uid) for s in (enemy, other)]
-    assert score(1, drive_when="never") == difference
-    assert score(1, drive_when="always") == pytest.approx(difference + 0.5 * total - 0.25 * sum(near))
-    cap = (near[0] + near[1]) / 2
-    assert near[0] != near[1]
-    assert score(1, drive_when="always", drive_distance_cap_mm=cap) == pytest.approx(
-        difference + 0.5 * total - 0.25 * (min(near) + cap))
+    assert longest_range(g.ctx, card_id) == ruler.long_mm
+    assert reach(front=(0, 0, 3), rear=(1, 0, 0)) == ruler.long_mm
+    assert reach(front=(0, 0, 3), left=(0, 1, 0)) == ruler.medium_mm
+    assert reach(front=(0, 0, 3)) == ruler.close_mm
+    assert reach() is None
+
+
+def test_closing_distance_is_what_lies_beyond_the_longest_range(ruleset):
+    g = start(ruleset)
+    victory, enemy, other = g.state.ships
     other.destroyed = True
-    difference, total = material_rating(g, 1, cfg.weights)
-    assert score(1, drive_when="always") == pytest.approx(difference + 0.5 * total - 0.25 * near[0])
-    ship.destroyed = True  # no enemy left: the cap stands in for the distance
-    difference, total = material_rating(g, 1, cfg.weights)
-    assert score(1, drive_when="always") == pytest.approx(
-        difference + 0.5 * total - 0.25 * cfg.drive_distance_cap_mm)
+    reach, cap = g.ctx.measurements.ruler.long_mm, 700.0
+    victory.pose = Pose(100.0, 450.0, 0.0)
+
+    def closing(x, player=0):
+        enemy.pose = Pose(x, 450.0, 0.0)
+        return closing_distance(g, player, cap), nearest_enemy_distance(g, 0)
+
+    beyond, near = closing(300.0)
+    assert beyond == 0 and near < reach
+    (nearer, d1), (farther, d2) = closing(600.0), closing(700.0)
+    assert reach < d1 < d2 < cap
+    assert (nearer, farther) == (pytest.approx(d1 - reach), pytest.approx(d2 - reach))
+    far, d = closing(1500.0)
+    assert d > cap and far == pytest.approx(cap - reach)
+    enemy.destroyed = True
+    assert closing(1500.0)[0] == 0  # nobody left to close with
+    assert closing(1500.0, player=1)[0] == 0  # nor a ship of its own
+    enemy.destroyed = other.destroyed = False
+    other.pose = Pose(1400.0, 450.0, 0.0)
+    each = [nearest_enemy_distance(g, uid) for uid in (1, 2)]
+    assert closing(1500.0, player=1)[0] == pytest.approx(sum(min(d, cap) - reach for d in each))
+
+
+def test_an_unarmed_ship_has_nothing_to_close_for(ruleset):
+    g = start(ruleset)
+    card_id = ship_of(g).card_id
+    card = g.ctx.cards[card_id]
+    unarmed = replace(card, battery={zone: (0, 0, 0) for zone in card.battery})
+    assert closing_distance(g, 0, 2000.0) > 0
+    g.ctx = replace(g.ctx, cards={**g.ctx.cards, card_id: unarmed})
+    assert closing_distance(g, 0, 2000.0) == 0
+
+
+def test_score_subtracts_the_closing_distance_only_with_the_drive(ruleset):
+    g = start(ruleset)
+    cfg = replace(HARD.planner, drive_close=0.25)
+    difference, _ = material_rating(g, 1, cfg.weights)
+    beyond = closing_distance(g, 1, cfg.drive_distance_cap_mm)
+    assert beyond > 0
+    assert position_score(g, 1, cfg, material_rating, drive=False) == difference
+    assert position_score(g, 1, cfg, material_rating, drive=True) == pytest.approx(difference - 0.25 * beyond)
+
+
+@pytest.mark.parametrize("uid", (1, 2))
+def test_with_the_drive_a_destroyed_enemy_scores_above_one_at_its_last_hull_point(ruleset, uid):
+    g = start(ruleset)
+    victory, target, other = g.state.ships[0], g.state.ships[uid], g.state.ships[3 - uid]
+    victory.pose = Pose(900.0, 300.0, math.pi / 2)
+    target.pose, other.pose = Pose(900.0, 480.0, -math.pi / 2), Pose(1100.0, 500.0, -math.pi / 2)
+    target.shields = {zone: 0 for zone in target.shields}
+    target.facedown = ["structural_damage"] * (g.ctx.cards[target.card_id].hull - 1)
+    crippled = position_score(g, 0, HARD.planner, material_rating, drive=True)
+    target.destroyed = True
+    assert position_score(g, 0, HARD.planner, material_rating, drive=True) > crippled
+
+
+def test_the_drive_is_decided_before_any_option_is_tried(ruleset, monkeypatch):
+    """The Victory can ram the CR90, one card from destruction, and go ahead; the Nebulon-B is out of its range."""
+    g = start(ruleset)
+    victory, target, other = g.state.ships
+    victory.pose, victory.speed = Pose(300.0, 300.0, 0.0), 2
+    target.pose, other.pose = Pose(60.0, 850.0, 0.0), Pose(300.0, 860.0, 0.0)
+    d = course_of(g, victory)
+    target.pose = Pose(480.0, 370.0, math.pi / 2)  # only now, so that the attack is over
+    deck = g.state.decks[g.state.deck_of_player[target.owner]]
+    target.facedown = [deck.draw.pop() for _ in range(g.ctx.cards[target.card_id].hull - 1)]
+    assert g.result().scores == (0, 0)
+
+    def drives(position):
+        """For each position scored: whether the player is ahead in it, and whether the drive counted."""
+        seen = []
+
+        def spy(game, player, cfg, evaluator, drive):
+            score = position_score(game, player, cfg, evaluator, drive)
+            closing = cfg.drive_close * closing_distance(game, player, cfg.drive_distance_cap_mm)
+            ahead = not drive_applies(game, player, "not_ahead")
+            assert (closing > 0) == ahead  # with the CR90 gone, the nearest enemy is out of range
+            assert score == pytest.approx(evaluator(game, player, cfg.weights)[0] - drive * closing)
+            seen.append((ahead, drive))
+            return score
+
+        monkeypatch.setattr(planner_module, "position_score", spy)
+        choice(PlannerSeat(0, HARD), position, d)
+        return set(seen)
+
+    assert drives(g) == {(True, True), (False, True)}
+    won = g.clone()  # ahead before the move: no option gets it
+    won.state.ships[1].destroyed = True
+    assert drives(won) == {(True, False)}
 
 
 # ---- plan share ----
 
 class Watched(PlannerSeat):
-    """Notes each maneuver decision left with a choice: its round, its ship and whether it was planned."""
+    """Notes each maneuver decision that both table checks leave a choice: its round, its ship and whether it was
+    planned."""
 
     def begin_game(self, ctx, player):
         super().begin_game(ctx, player)
@@ -267,6 +352,9 @@ class Watched(PlannerSeat):
     def _filtered(self, *args):
         decision = super()._filtered(*args)
         self.left = len(decision.options)
+        if is_maneuver(decision):
+            game = determinize(args[0], self.ctx, random.Random(0))
+            self.left = len(options_without_token(game, decision, HARD.habits))
         return decision
 
     def choose(self, obs, decision):
@@ -397,6 +485,42 @@ def test_the_table_check_also_covers_decisions_inside_a_playout(ruleset, monkeyp
     assert len(scored) == checked.count("course") + 1  # speed 0 has one course, which the engine takes by itself
 
 
+@pytest.mark.parametrize(("uid", "lost", "others"), [(1, (), {0, 2}), (0, (1,), {2})])
+def test_the_habits_move_every_other_ship_in_a_playout(ruleset, monkeypatch, uid, lost, others):
+    """Player 1's CR90 moves first in the round: with one ship left to activate a side, the playout goes on through the
+    opponent's Victory and its own Nebulon-B. Then the same for the Victory, with only the Nebulon-B to follow."""
+    g = start(ruleset)
+    for ship in g.state.ships:
+        ship.destroyed = ship.uid in lost
+    g.state.first_player = g.state.turn_player = g.state.ships[uid].owner
+    while (d := g.current()).kind != "course":
+        if isinstance(d, Chance):
+            g.resolve_chance()
+        elif d.kind == "activate_ship":
+            g.apply(("ship", uid))
+        else:
+            g.apply(habits_pick(g, d))
+    assert dict(d.context)["ship"] == uid
+    searched, asked = [], []
+    seat = PlannerSeat(0, PLAIN)
+    best = seat._best
+
+    def spy_best(game, decision, *args):
+        searched.append((decision.player, dict(decision.context)["ship"]))
+        return best(game, decision, *args)
+
+    def spy_habits(game, decision, *args):
+        if is_maneuver(decision):
+            asked.append(dict(decision.context)["ship"])
+        return habit_choice(game, decision, *args)
+
+    seat._best = spy_best
+    monkeypatch.setattr(planner_module, "habit_choice", spy_habits)
+    choice(seat, g, d)
+    assert set(searched) == {(d.player, uid)}
+    assert set(asked) == {uid} | others
+
+
 # ---- not counting on a navigate token ----
 
 def token_or_no_token(ruleset):
@@ -469,15 +593,37 @@ def test_the_token_setting_covers_the_decision_and_those_in_its_playouts(ruleset
     assert checked == (set() if rely else set(MANEUVER))
 
 
-@pytest.mark.parametrize("seed", (6, 14))
-def test_hard_keeps_its_ship_when_a_damage_card_takes_its_token(seed):
-    """Counting on the token, hard lost the Victory off the table in these games: Life Support Failure took it."""
-    lost = {}
-    for rely in (True, False):
-        seat = PlannerSeat(seed * 2, with_settings(rely_on_navigate_token=rely))
-        record = play(RULESET, SCENARIO, [seat, HabitSeat(seed * 2 + 1)], seed)
-        lost[rely] = off_table(replay(record, load_scenario(SCENARIO)), 0), seat.forced_losses > 0
-    assert lost == {True: (1, True), False: (0, False)}
+def test_one_course_left_by_the_token_check_is_answered_at_once(ruleset):
+    g, d = near_the_edge(ruleset, ONE_COURSE)
+    only, = (o.payload for o in d.options if not leaves_the_table(g, o.payload))
+    ship_of(g).command_tokens = [NAV]
+    assert len(safe_options(g, d, HARD.habits)[0]) > 1
+    seat, scored = PlannerSeat(0, HARD), []
+    spy_on_scores(seat, scored)
+    assert choice(seat, g, d) == only
+    assert (seat.planned, scored) == (0, [])
+
+
+def test_the_position_that_cost_hard_a_ship_off_the_table(ruleset):
+    """Round 3 of two core games (seeds 6 and 14) in which hard, counting on its token, took this course; Life Support
+    Failure then took the token, and the Victory left the table."""
+    g = start(ruleset)
+    g.state.round = 3
+    ship = ship_of(g)
+    ship.pose, ship.speed, ship.dials = Pose(392.3, 367.0, 2.7), 2, ["concentrate_fire", "repair"]
+    d = course_of(g, ship)
+    ship.command_tokens = [NAV]
+    taken = ("course", (0, 0), "left")
+    after_token = after(g, taken)
+    advance_past_move(after_token, ship.uid)
+    budget = HARD.habits.table_safety_node_budget
+    grades = [grade_ship(after_token, ship.uid, moved_this_round=True, navigate_token=held, budget=budget)
+              for held in (True, False)]
+    assert grades == [Grade.SAFE, Grade.DOOMED]
+    assert taken in {o.payload for o in safe_options(g, d, HARD.habits)[0]}
+    kept = {o.payload for o in options_without_token(g, d, HARD.habits)}
+    assert taken not in kept
+    assert choice(PlannerSeat(0, HARD), g, d) in kept
 
 
 # ---- Review Focus 1: one option, and ships lost in their own playout ----
