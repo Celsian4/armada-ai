@@ -57,11 +57,13 @@ threat = [2.0, 3.0, 4.0, 6.0, 10.0]
 [style_ordering]   # each style of the seat against the plain (neutral) seat, in style order
 # Measured 2026-12-26 (ships kept on the table, aggressive re-tuned), mean total score (destroyed + lost) per style,
 # hyperpassive to hyperaggressive, these 20 games (seed 0): 17.95, 26.65, 35.15, 49.2, 49.45 (steps 8.7, 8.5, 14.05,
-# 0.25). The least steps are about half of those. The last step is far smaller than chance, so the check holds the order
-# but does not show that hyperaggressive is above aggressive. Seeds 20-59: 24.75, 26.82, 26.0, 41.45, 46.88.
+# 0.25). Seeds 20-59: 24.75, 26.82, 26.0, 41.45, 46.88. The first three steps are pinned at about half their measured
+# size. The top two styles cannot be told apart by measurement (over 60 games: +3.7, standard error 5.5), so the last
+# value only guards against hyperaggressive falling clearly below aggressive: it may not be lower by more than 11.0,
+# twice that standard error.
 # Before the bots kept their ships on the table (2026-12-02): 7.1, 15.25, 53.25, 74.6, 91.3; the least steps were 4, 25,
-# 10 and 8. Fewer games are too noisy. 20 games per style take about 21 minutes.
+# 10 and 8. Fewer games are too noisy. 20 games per style take about 24 minutes.
 seat = "beginner"
 games = 20
 seed = 0
-min_total_step = [4.0, 4.0, 7.0, 0.1]   # least rise in mean total score from each style to the next
+min_total_step = [4.0, 4.0, 7.0, -11.0]   # least change in mean total score from each style to the next

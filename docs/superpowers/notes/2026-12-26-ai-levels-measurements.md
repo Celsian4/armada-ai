@@ -7,16 +7,17 @@ Step 1's numbers are in `2026-12-26-ai-foundations-measurements.md`.
 
 ### In short
 
-- **The beginner does not fight more than before.** Half its core games against itself still end with nothing
-  destroyed. The goal was at most 20%, and no setting we tried reached it.
-- **So its settings stay as they were.** The two settings with fewer such games were clearly weaker against the habit
-  bot, and the better of them showed no gain on new games.
+- **The beginner does not fight more than before.** No setting we tried made it fight more without making it much
+  weaker, so its settings are unchanged. Half its games against itself on the small table still end with nothing
+  destroyed. The goal was at most 20%.
 - **On the bigger fleets this problem does not show.** In the 18 mixed set games against the habit bot, something was
   destroyed every time. (The beginner against itself was not measured there.)
-- **The play styles are in order again**, and their check is no longer marked as an expected failure. Only aggressive
-  changed.
-- **But aggressive and hyperaggressive are almost the same now**, and aggressive loses more: 2 wins in 20 against the
-  neutral beginner, where it had 7.
+- **Four of the five play styles are in order again on the check's games:** hyperpassive, passive, neutral,
+  aggressive. Aggressive and hyperaggressive cannot be told apart. The check is no longer marked as an expected
+  failure. Only aggressive changed.
+- **Aggressive now wins less often than before against the neutral beginner.** On the check's games (seeds 0 to 19)
+  it won 2 of 20, where it had won 7. There it destroys 2.2 points a game and loses 47. On 40 new games (seeds 20 to
+  59) it won 16, where it had won 19, and it destroys 8.35 points a game and loses 33.1.
 
 ### Before and after
 
@@ -50,7 +51,7 @@ No ship left the table in any of these games. More aggression did not bring more
 
 The best pairs then played the habit bot on the mixed set. Third place was a tie, so both were measured.
 
-| Aggression, threat | Nothing destroyed, of 20 | Margin against habit (standard error) | Ahead in |
+| Aggression, threat | Nothing destroyed, of 20 core games against itself | Margin against habit (standard error) | Ahead in |
 | --- | --- | --- | --- |
 | 0, 3 | 7 | +10.4 (33.2) | 4 of 9 |
 | 0.3, 3 | 9 | -26.1 (33.6) | 3 of 9 |
@@ -59,7 +60,8 @@ The best pairs then played the habit bot on the mixed set. Third place was a tie
 | 0.75, 2 | 10 | -31.4 (20.3) | 3 of 9 |
 
 The rule was: take the pair with the fewest such games that is not worse against habit than today's by more than the
-standard error. Only today's pair passes. Both better ones trail it by more than twice that.
+standard error. Only today's pair passes. The two pairs that fought more often both fell short of today's beginner by more than the
+standard error: their margins were +10.4 and -26.1, against +79.7 today.
 
 The best of 25 is partly luck, so 0 with 3 and today's pair also played 40 new games each (seeds 20 to 59). Both ended
 with nothing destroyed in 22 of 40. This extra run did not decide anything, but it agrees with the choice.
@@ -109,21 +111,28 @@ How sure is the order? Over all 60 games:
 - On the 40 new games passive (26.82) and neutral (26.00) are level too.
 
 The check always plays the same games, so it passes every time. But a small change to the bots could turn the order
-around. The least steps it asks for went from 4, 25, 10 and 8 to 4, 4, 7 and 0.1, about half of what was measured.
+around. The least steps it asks for went from 4, 25, 10 and 8. The first three are now 4, 4 and 7, about half of what
+was measured. The last step is different: the check only asks that hyperaggressive does not score more than 11 points
+below aggressive, which is twice the standard error of that difference.
 
-"Aggressive" does not mean it hits harder. It flies in and loses ships: it destroys 2.2 points a game and loses 47.
+The new aggressive setting was the only one of 15 candidates that passed on the check's own games, so part of its
+result may be luck.
+
+"Aggressive" does not mean that it hits harder. It flies in and loses ships.
 
 ### What happened to each check
 
 | Check | Result |
 | --- | --- |
 | Beginner against itself, share with nothing destroyed (new) | Pinned at 0.50; the goal of 0.20 was not reached |
-| Play style order | No longer an expected failure; smaller steps, see above |
+| Play style order | No longer an expected failure; smaller steps, and the last one only catches a clear fall |
 | Beginner matches habit, mixed set | Same limit, 57.2 points; the beginner did not change |
 | No ship leaves the table | Same checks, with the new aggressive style |
 
 ### For Carter to decide
 
-1. Is a beginner that often finishes a small game without a kill acceptable? These two settings cannot repair it. The
-   design's other way is to give the beginner the "drive" to close in that Hard will get.
+1. Can you accept a beginner that is passive against itself, often finishing a small game with nothing destroyed? Of
+   the two settings we were allowed to change, no pair we tried repairs it (25 pairs, 20 games each). The other choice
+   is to reopen a decision in the design. The design looked at giving the beginner the "drive" to close in that Hard
+   will get, and decided against it, because it mixes two designs in the level meant to stay simple.
 2. Do we need five styles? In these measurements they behave more like three.

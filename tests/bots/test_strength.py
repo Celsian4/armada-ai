@@ -201,9 +201,10 @@ def test_a_total_score_step_for_every_neighbouring_pair_of_styles():
     assert len(STRENGTH["style_ordering"]["min_total_step"]) == len(style_names()) - 1
 
 
-@pytest.mark.styles  # about 20 minutes: the pre-merge / retune check, not part of -m slow
+@pytest.mark.styles  # about 24 minutes: the pre-merge / retune check, not part of -m slow
 def test_styles_ordered_by_total_score():
-    """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
+    """Each style against the neutral beginner: the total score (destroyed plus lost) changes from each style to the next
+    by at least the pinned step (a negative step is a tolerated fall, not a required rise)."""
     t = STRENGTH["style_ordering"]
     names = style_names()
     totals = []
