@@ -22,6 +22,8 @@
 import { line, type ShipArt } from './art/draw'
 import { EMPIRE_ART } from './art/empire'
 import { REBEL_ART } from './art/rebels'
+import { REPUBLIC_ART } from './art/republic'
+import { SEPARATIST_ART } from './art/separatists'
 import { SQUADRON_ART } from './art/squadrons'
 
 export type { ShipArt } from './art/draw'
@@ -32,7 +34,8 @@ export const ART_BOX = {
   squadron: { radius: 19 },
 } as const
 
-const ART: Record<string, ShipArt> = { ...EMPIRE_ART, ...REBEL_ART }
+/** Every ship drawing, by the name of its hull. */
+export const ART: Record<string, ShipArt> = { ...EMPIRE_ART, ...REBEL_ART, ...REPUBLIC_ART, ...SEPARATIST_ART }
 
 /**
  * For a ship nobody has drawn yet, on the table: an arrowhead in the ship's box that shows which

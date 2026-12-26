@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
-import { ART_BOX, artFor, squadronArtFor, type ShipArt } from './art'
+import { ART, ART_BOX, artFor, squadronArtFor, type ShipArt } from './art'
 import catalog from './fixtures/catalog'
 
-/** Every hull of the Empire and the Rebels, by the name of its drawing. */
-const HULLS = [
+/** Every hull there is a ship card for, by the name of its drawing. */
+const EXPECTED = [
   'cr90', 'nebulon-b', 'victory',
   'imperial', 'arquitens', 'gladiator', 'gozanti', 'interdictor', 'quasar-fire', 'raider', 'venator',
   'assault-frigate', 'gr-75', 'hammerhead', 'mc30c', 'mc75', 'mc80-home-one', 'mc80-liberty', 'pelta', 'starhawk',
   'providence',
+  'acclamator', 'consular',
+  'munificent', 'hardcell', 'recusant',
 ]
+const HULLS = Object.keys(ART)
+/** The hulls whose card is two small ships on one base. */
+const FLOTILLAS = ['gozanti', 'gr-75']
 const SQUADRONS = ['tie-fighter', 'x-wing']
 
 type Point = [number, number]
@@ -74,12 +79,14 @@ describe('artFor', () => {
     expect(squadronArtFor({ id: 'nope' })).toBeNull()
   })
 
-  it('has a drawing for every Empire and Rebel ship in the catalog', () => {
-    const ships = catalog.cards.filter(
-      ({ kind, faction }) => kind === 'ship' && ['Galactic Empire', 'Rebel Alliance'].includes(faction),
-    )
+  it('has a drawing for every ship in the catalog', () => {
+    const ships = catalog.cards.filter(({ kind }) => kind === 'ship')
     expect(ships).not.toHaveLength(0)
     for (const card of ships) expect(artFor(card), card.id).not.toBeNull()
+  })
+
+  it('has exactly the drawings of the expected hulls', () => {
+    expect([...HULLS].sort()).toEqual([...EXPECTED].sort())
   })
 })
 
@@ -95,6 +102,22 @@ describe.each(HULLS)('the drawing of %s', (hull) => {
       expect(outside, layer).toEqual([])
     }
     expect(shapesOf(art.hull).filter((shape) => !shape.closed)).toEqual([])
+  })
+})
+
+describe.each(FLOTILLAS)('the flotilla %s', (hull) => {
+  it('is drawn as two ships of one kind, one on each side of the centre line', () => {
+    const shapes = shapesOf(artFor({ art: hull })!.hull).map((shape) => shape.points)
+    const left = shapes.filter((points) => points.every(([x]) => x < 0))
+    const right = shapes.filter((points) => points.every(([x]) => x > 0))
+    expect(left).not.toHaveLength(0)
+    expect(left.length + right.length).toBe(shapes.length)
+    // The same ship at another place: its points measured from its first one are the same.
+    const fromItsStart = (ship: Point[][]): Point[] => {
+      const [x0, y0] = ship[0][0]
+      return ship.flat().map(([x, y]) => [Number((x - x0).toFixed(1)) + 0, Number((y - y0).toFixed(1)) + 0])
+    }
+    expect(fromItsStart(left)).toEqual(fromItsStart(right))
   })
 })
 

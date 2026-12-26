@@ -2,8 +2,10 @@
  * What the drawings are made with: the shape of a drawing and helpers that write SVG path data.
  * The box, the layers and which way is front are explained in ../art.ts.
  *
- * Every closed shape is written clockwise, so shapes that overlap within one path merge (under
- * SVG's non-zero fill rule, two that run opposite ways would cut a hole where they overlap).
+ * List the points of every closed shape clockwise as seen on the screen (the front is up): the
+ * helpers keep the order they are given and do not put it right, and art.test.ts fails a filled
+ * shape that runs the other way. Shapes that overlap within one path then merge (under SVG's
+ * non-zero fill rule, two that run opposite ways would cut a hole where they overlap).
  */
 
 export interface ShipArt {
