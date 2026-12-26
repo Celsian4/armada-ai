@@ -100,7 +100,7 @@ or damaged, the game loads without those lines.
 ## 6. Damage card text
 
 - In the ship panel each face-up card is a control: hovering, focusing or tapping it shows the card's title and text;
-  Escape, moving away or tapping elsewhere closes it. Face-down cards stay a plain count. The same panel serves the replay.
+  Escape, moving away or tapping elsewhere closes it. Face-down cards stay a plain count. The replay screen has no ship panel, so it lists the face-up cards of the step shown, with the same popup.
 - The text is the vendored card text. `[Redirect]` is written "redirect". Blinded Gunners' misprint ("[Scatter] icons")
   is corrected to "accuracy icons" by an override file of the website's own.
 - When the card has no effect in this game the popup says why: damage card effects are switched off for this game, or
