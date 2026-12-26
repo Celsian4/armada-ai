@@ -329,7 +329,8 @@ export const TEXT = {
   /** How the lobby says whether one of the rules' switches is on. */
   switchOn: 'On',
   switchOff: 'Off',
-  noMoveTimer: 'No move timer',
+  /** What a game without a move timer has, beside the words "Move timer". */
+  moveTimerOff: 'Off',
   /** Why a face-up damage card does nothing, said with its text. */
   damageEffectsOff: 'Damage card effects are switched off in this game.',
   cardNotYet: 'This card is about squadrons, which are not in the game yet.',

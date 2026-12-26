@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { options as OPTIONS } from './fixtures'
-import { durationText, moveTimerLabel, tidyShipName } from './format'
+import { durationText, moveTimerText, tidyShipName } from './format'
 
 const MAX = OPTIONS.ship_name_max_chars
 const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}' // one emoji: three joined by zero-width joiners
@@ -37,9 +37,9 @@ describe('durationText', () => {
   })
 })
 
-describe('moveTimerLabel', () => {
+describe('moveTimerText', () => {
   it('says what timer a game has, and that it has none', () => {
-    expect(moveTimerLabel(120)).toBe('Move timer: 2 minutes')
-    expect(moveTimerLabel(null)).toBe('No move timer')
+    expect(moveTimerText(120)).toBe('2 minutes')
+    expect(moveTimerText(null)).toBe('Off')
   })
 })

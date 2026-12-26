@@ -29,7 +29,7 @@
   import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, moveTimerLabel, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, titled } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
@@ -300,16 +300,34 @@
    */
   let pressed: boolean | null = null
   const pressing = () => (pressed = !me?.ready)
+  const notPressing = () => (pressed = null)
+
+  /** Only the keys that press a button, and not again while one is held down: the press began with the first. */
+  function keyPressing(event: KeyboardEvent): void {
+    if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) pressing()
+  }
+
+  let readyArea = $state<HTMLElement>()
+  /**
+   * A press let go beside the button never becomes a click. By place, not by the event's target: a finger's release
+   * is told to the button it went down on, wherever it was lifted.
+   */
+  function letGo({ clientX, clientY }: PointerEvent): void {
+    const box = readyArea?.querySelector('button')?.getBoundingClientRect()
+    if (!box || clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) notPressing()
+  }
 
   function sayReady(): void {
     outbox.send({ type: 'ready', ready: pressed ?? !me?.ready })
-    pressed = null
+    notPressing()
   }
   const readyLine = $derived(
     `You are ready. The game moves on to deployment when ${other?.taken ? seatName(other) : 'your opponent'} is ready too.`,
   )
   const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
 </script>
+
+<svelte:window onpointerup={letGo} />
 
 <div class="fleets">
   <header class="top">
@@ -320,7 +338,7 @@
           Game {$lobby.passcode} ·
           {options?.rulesets.find((r) => r.id === $lobby.settings.ruleset)?.title ?? $lobby.settings.ruleset} ·
           {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)} ·
-          {moveTimerLabel($lobby.settings.move_seconds)}
+          Move timer: {moveTimerText($lobby.settings.move_seconds)}
           {#if rules?.max_flotillas}
             · at most {rules.max_flotillas} {rules.max_flotillas === 1 ? 'flotilla' : 'flotillas'}
           {/if}
@@ -459,7 +477,7 @@
           </Panel>
         {/if}
 
-        <div class="ready">
+        <div class="ready" bind:this={readyArea}>
           {#if checking && side && $lobby.problems.length}
             <p class="muted">Checking your fleet with the game server…</p>
           {:else if problems.length && fleet.length}
@@ -483,8 +501,9 @@
             variant={me.ready ? 'secondary' : 'primary'}
             disabled={me.ready ? !connected : !canBeReady}
             onpointerdown={pressing}
-            onkeydown={pressing}
-            onblur={() => (pressed = null)}
+            onkeydown={keyPressing}
+            onpointercancel={notPressing}
+            onblur={notPressing}
             onclick={sayReady}
           >
             {me.ready ? 'Not ready' : 'Ready'}

@@ -68,9 +68,9 @@ export function durationText(seconds: number, short = false): string {
   return [...part(minutes, 'minute', 'min'), ...part(seconds % SECONDS_PER_MINUTE, 'second', 's')].join(' ')
 }
 
-/** What a game's settings say of its move timer (`Settings.move_seconds`; null: it has none). */
-export function moveTimerLabel(seconds: number | null): string {
-  return seconds === null ? TEXT.noMoveTimer : `Move timer: ${durationText(seconds)}`
+/** The move timer in a game's settings (`Settings.move_seconds`; null: it has none), beside the words "Move timer". */
+export function moveTimerText(seconds: number | null): string {
+  return seconds === null ? TEXT.moveTimerOff : durationText(seconds)
 }
 
 /** A time in minutes, to two decimals: near enough to give the same whole seconds back (`secondsOf`). */

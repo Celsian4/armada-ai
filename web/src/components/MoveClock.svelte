@@ -70,7 +70,8 @@
   /* One under the other: side by side, two names and times do not fit in the row beside all else it holds. */
   .clocks {
     display: grid;
-    min-width: 0;
+    /* Where the row is tight the names are cut short, down to nothing: the mark and the time stay whole. */
+    min-width: calc(var(--side-mark-size) + var(--clock-width) + 2 * var(--space-2));
     margin: 0;
     padding: 0;
     font-size: var(--text-sm);

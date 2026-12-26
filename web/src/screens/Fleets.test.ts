@@ -334,8 +334,7 @@ describe('Fleets', () => {
     await fleets({ ...state, settings: { ...state.settings, move_seconds: 120 } })
     expect(screen.getByText(/Move timer: 2 minutes/)).toBeTruthy()
     await say(state)
-    expect(screen.getByText(/No move timer/)).toBeTruthy()
-    expect(screen.queryByText(/Move timer:/)).toBeNull()
+    expect(screen.getByText(/Move timer: Off/)).toBeTruthy()
   })
 
   it('ready and not ready are one button, so keyboard focus stays on it', async () => {
@@ -731,15 +730,48 @@ describe('Fleets', () => {
         expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
       })
 
-      it('a press that was let go elsewhere is forgotten', async () => {
+      it('a key held down does not change what its press began with', async () => {
         await fleets(ready)
         const pressed = button('Not ready')
-        pressed.focus()
-        await fireEvent.pointerDown(pressed)
-        field(DESTROYER.name).focus()
+        await fireEvent.keyDown(pressed, { key: ' ' })
         await renamed()
+        await fireEvent.keyDown(pressed, { key: ' ', repeat: true })
         await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+      })
+
+      /** The button from (0, 0) to (100, 40), as the browser would lay it out. */
+      const laidOut = (on: HTMLElement) =>
+        vi.spyOn(on, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 100, bottom: 40 } as DOMRect)
+
+      it.each([
+        ['the focus went elsewhere', async () => field(DESTROYER.name).focus()],
+        ['the browser took it (a scroll)', async (on: HTMLElement) => fireEvent.pointerCancel(on)],
+        ['it was let go beside the button', async () => fireEvent.pointerUp(document.body, { clientX: 50, clientY: 41 })],
+        // A finger's release is told to the button it went down on, wherever it was.
+        ['a finger was lifted beside the button', async (on: HTMLElement) => fireEvent.pointerUp(on, { clientX: 101, clientY: 20 })],
+        ['the key was one that presses nothing', async (on: HTMLElement) => fireEvent.keyDown(on, { key: 'Shift' }), 'key'],
+      ])('a press that came to nothing is forgotten: %s', async (_how, end, by = 'pointer') => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        pressed.focus()
+        if (by === 'pointer') await fireEvent.pointerDown(pressed)
+        await end(pressed)
+        await renamed()
+        await fireEvent.click(pressed) // by a screen reader: no pointer or key comes before it
         expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it('a press let go on the button counts, wherever on it', async () => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        await fireEvent.pointerDown(pressed, { clientX: 1, clientY: 1 })
+        await renamed()
+        await fireEvent.pointerUp(pressed, { clientX: 99, clientY: 39 })
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
       })
 
       it('the button stays where it is: the room of the line above it is kept while there is nothing to say', async () => {

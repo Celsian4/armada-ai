@@ -47,10 +47,11 @@ const refuse = async (message: string) => {
 }
 
 let requests: { path: string }[] = []
-/** What the server says of the cards: the real server's catalog, unless a test has it fail. */
+/** What the server says of the cards and of what it offers: the real server's answers, unless a test has them fail. */
 let catalogAnswer: ApiAnswer = { status: 200, body: CATALOG }
+let optionsAnswer: ApiAnswer = { status: 200, body: OPTIONS }
 async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true, clock = null as GameClock | null } = {}) {
-  requests = installFakeApi({ '/options': { status: 200, body: OPTIONS }, '/catalog': catalogAnswer })
+  requests = installFakeApi({ '/options': () => optionsAnswer, '/catalog': () => catalogAnswer })
   enter(SEAT)
   const rendered = render(Table, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -109,6 +110,7 @@ const DEFENDING = withDecision(gameCourse.view, {
 beforeEach(() => {
   installFakeSocket()
   catalogAnswer = { status: 200, body: CATALOG }
+  optionsAnswer = { status: 200, body: OPTIONS }
 })
 afterEach(() => {
   leave()
@@ -165,7 +167,7 @@ describe('whose decision it is', () => {
       const view: GameView = { ...gameDecision.view, scene: { ...gameDecision.view.scene, pending: pending as unknown as Pending } }
       const { unmount } = await table(view)
       expect(decisionArea()).toBeNull()
-      expect(within(document.querySelector<HTMLElement>('.turn')!).getByRole('status').textContent).toBe('The game is working out what happens next…')
+      expect(document.querySelector('.turn .waiting')!.textContent).toBe('The game is working out what happens next…')
       expect(screen.getAllByRole('tab')).toHaveLength(view.scene.ships.length)
       expect(shipsOnTable().length).toBeGreaterThan(0)
       unmount()
@@ -1019,7 +1021,8 @@ describe('the move timer', () => {
     await vi.advanceTimersByTimeAsync(ms)
     await settle()
   }
-  const lockLine = () => decisionArea() && within(decisionArea()!).queryByText(TEXT.outOfTime)
+  /** Not the battle log's line, which says the same. */
+  const lockLine = () => within(document.querySelector<HTMLElement>('.turn')!).queryByText(TEXT.outOfTime)
   const again = (view: GameView, clock: GameClock) => tell(view, { clock, ready: false })
 
   /** You (Ada) set a command dial; and the game waits for Grace. */
@@ -1119,6 +1122,28 @@ describe('the move timer', () => {
     expect(said()).toEqual(['Grace has less than 15 seconds left.'])
   })
 
+  it('asks again what the server warns at when the connection opens, if it was not told', async () => {
+    const asked = (path: string) => requests.filter((request) => request.path === path).length
+    optionsAnswer = { status: 503, body: {} }
+    catalogAnswer = { status: 503, body: {} }
+    await table(MINE, { ready: false, clock: clockOf([warn - 1, 42], 0) })
+    expect(asked('/options')).toBe(1)
+    expect(warned()).toEqual([])
+    optionsAnswer = { status: 200, body: OPTIONS }
+    catalogAnswer = { status: 200, body: CATALOG }
+    const reconnect = async () => {
+      FakeSocket.last.drop()
+      await pass(RECONNECT_DELAYS_MS[0])
+      FakeSocket.last.open()
+      await again(MINE, clockOf([warn - 1, 42], 0))
+    }
+    await reconnect()
+    expect(warned()).toEqual(['0'])
+    expect([asked('/options'), asked('/catalog')]).toEqual([2, 2])
+    await reconnect() // it knows by now
+    expect([asked('/options'), asked('/catalog')]).toEqual([2, 2])
+  })
+
   describe('at zero', () => {
     const lock = () => button('Lock in dial')
 
@@ -1146,6 +1171,89 @@ describe('the move timer', () => {
       await table(MINE, { clock: clockOf([0, 42], 0) })
       expect(lockLine()).toBeTruthy()
       expect(radio('Navigate').closest('fieldset')!.disabled).toBe(true)
+    })
+
+    it('the sentence comes into a place that was there before it, so that a screen reader says it', async () => {
+      await table(THEIRS, { clock: clockOf([1, 42], 1) })
+      const places = [...document.querySelectorAll('.turn [role="status"]')]
+      await again(next(MINE), clockOf([1, 42], 0))
+      expect(lockLine()).toBeNull()
+      await pass(1000)
+      const line = lockLine()!
+      expect(places).toContain(line.closest('[role="status"]'))
+      await again(next(THEIRS, 2), clockOf([0, 42], 1))
+      expect(line.isConnected && line.textContent).toBe('')
+      await again(next(MINE, 3), clockOf([0, 42], 0)) // a decision that comes too late from the start
+      expect(lockLine()).toBe(line)
+    })
+
+    it('a ship clicked on the table is only looked at', async () => {
+      const view = gameAttackTarget.view // you (Ada) choose between Grace's ships 2 and 4
+      const click = (uid: number) =>
+        fireEvent.click(shipsOnTable()[view.scene.ships.filter((ship) => !ship.destroyed).findIndex((ship) => ship.uid === uid)])
+      await table(view, { lobby: lobbyOf(0), clock: clockOf([1, 42], 0) })
+      await pass(1000)
+      await click(4)
+      expect(sent()).toEqual([])
+      expect(selectedTab().id).toBe('ship-tab-4')
+      await again(view, clockOf([60, 42], 0))
+      await click(4)
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('"Move ship" does not go out, even from a button that forgot to disable itself', async () => {
+      const courses = () => sent().filter((message) => message.type === 'course')
+      await table(gameCourse.view, { clock: clockOf([42, 1], 1) })
+      FakeSocket.last.receive({ ...previewLegal, ...straight() })
+      await settle()
+      expect(button('Move ship').disabled).toBe(false)
+      await pass(1000)
+      expect(button('Move ship').disabled).toBe(true)
+      button('Move ship').disabled = false
+      await press('Move ship')
+      expect(courses()).toEqual([])
+      await again(gameCourse.view, clockOf([42, 60], 1))
+      await press('Move ship')
+      expect(courses()).toHaveLength(1)
+    })
+
+    it('an answer that was on its way and is refused leaves the choices locked, with both sentences and the focus kept', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      lock().focus()
+      await fireEvent.click(lock())
+      lock().blur() // a browser drops the focus of a control that is disabled
+      await pass(1500)
+      expect(lockLine()).toBeNull()
+      await refuse('That decision has already been answered.')
+      await settle()
+      expect(screen.getByRole('alert').textContent).toBe('That decision has already been answered.')
+      expect(lockLine()).toBeTruthy()
+      expect(lock().disabled).toBe(true)
+      expect(document.activeElement).toBe(document.querySelector('.turn'))
+      lock().disabled = false
+      await fireEvent.click(lock())
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('stays locked when the connection is lost and comes back, until the server gives more time', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      await pass(1000)
+      FakeSocket.last.drop()
+      await settle()
+      expect(lock().disabled).toBe(true)
+      await pass(RECONNECT_DELAYS_MS[0])
+      FakeSocket.last.open()
+      await settle()
+      expect(lock().disabled).toBe(true) // connected, and the server has not spoken yet
+      expect(lockLine()).toBeTruthy()
+      await again(MINE, clockOf([0, 42], 0))
+      expect(lock().disabled).toBe(true)
+      expect(lockLine()).toBeTruthy()
+      await again(MINE, clockOf([60, 42], 0))
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
     })
 
     it('a choice already sent is not called too late: its answer is waited for', async () => {

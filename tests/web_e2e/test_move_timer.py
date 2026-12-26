@@ -1,0 +1,87 @@
+"""The move timer in two browsers: how its clocks fit into the table's top row."""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("playwright")
+from playwright.sync_api import expect
+
+from armada.web.config import load_web_config
+from tests.web_e2e import flows
+
+pytestmark = pytest.mark.e2e
+
+# A short and a long name beside the clocks: each player sees "You" and the other's.
+SHORT_NAME, LONG_NAME = "Bo", "Wilhelmina Featherstone"
+LONG_TIMER = "5 min"  # the button of a timer that does not run out during a test
+BAR_WIDTHS = (961, 1000, 1100, 1280)  # from the narrowest window with everything in one row (config.ts)
+BAR_HEIGHT = 800
+# What of the row's parts can be seen: the text of each (cut off where an element around it cuts it off), its
+# buttons and its marks; and which of two different parts lie over each other, or past the row's end.
+COLLISIONS = """bar => {
+  const seen = (box, from) => {
+    let {left, right, top, bottom} = box
+    for (let el = from; el && el !== bar; el = el.parentElement)
+      if (getComputedStyle(el).overflowX !== 'visible') {
+        const cut = el.getBoundingClientRect()
+        left = Math.max(left, cut.left); right = Math.min(right, cut.right)
+      }
+    return {left, right, top, bottom}
+  }
+  const parts = [...bar.children].flatMap((part, index) => {
+    const boxes = [...part.querySelectorAll('button, svg')].map(el => [el.getBoundingClientRect(), el, el.tagName])
+    const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT)
+    for (let node; (node = texts.nextNode());) {
+      if (!node.data.trim() || node.parentElement.closest('.visually-hidden')) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const box of range.getClientRects()) boxes.push([box, node.parentElement, node.data.trim()])
+    }
+    return boxes.map(([box, el, what]) => ({index, what, ...seen(box, el)})).filter(one => one.right > one.left)
+  })
+  const end = bar.getBoundingClientRect().right
+  const over = parts.filter(one => one.right > end + 0.5).map(one => `${one.what} is past the end`)
+  for (const a of parts) for (const b of parts)
+    if (a.index < b.index && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
+        && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
+      over.push(`${a.what} lies ${Math.round(Math.min(a.right, b.right) - Math.max(a.left, b.left))} px over ${b.what}`)
+  return over
+}"""
+
+
+def to_the_table(host: flows.Seat, guest: flows.Seat) -> None:
+    """From the deployment screen: place every ship automatically, and wait for the table."""
+    for seat in (host, guest):
+        expect(flows.deploy_heading(seat)).to_be_visible(timeout=flows.STEP_MS)
+    first = flows.first_to_place([host, guest])
+    for seat in (first, guest if first is host else host):
+        flows.place_rest_automatically(seat)
+    for seat in (host, guest):
+        flows.wait_for_table(seat)
+
+
+def test_nothing_in_the_top_row_lies_over_the_clocks(site, new_seat):
+    cfg = load_web_config()
+    host, guest = new_seat(), new_seat()
+    passcode = flows.create_game(host, site, cfg, SHORT_NAME, timer=LONG_TIMER)
+    flows.join_game(guest, site, passcode, LONG_NAME)
+    flows.build_fleet(host, 0)
+    flows.build_fleet(guest, 1)
+    to_the_table(host, guest)
+
+    found = []
+    for seat in (host, guest):
+        page = seat.page
+        bar = page.locator("header", has=page.get_by_role("heading", name="Game table"))
+        clocks = page.get_by_role("list", name="Move timer")
+        expect(clocks.get_by_role("timer")).to_have_count(2, timeout=flows.STEP_MS)
+        for asking in (False, True):
+            if asking:
+                page.get_by_role("button", name="Leave game").click()
+                expect(page.get_by_text("Leave the game?")).to_be_visible(timeout=flows.STEP_MS)
+            for width in BAR_WIDTHS:
+                page.set_viewport_size({"width": width, "height": BAR_HEIGHT})
+                over = bar.evaluate(COLLISIONS)
+                found += [f"{width} px, {'asking' if asking else 'not asking'}: {one}" for one in over]
+    assert not found, "\n".join(found)

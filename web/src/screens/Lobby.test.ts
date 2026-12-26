@@ -87,7 +87,7 @@ describe('Lobby', () => {
     expect(said()).toBe('1 minute 30 seconds')
     FakeSocket.last.receive({ type: 'lobby', lobby: timed })
     await settle()
-    expect(said()).toBe('No move timer')
+    expect(said()).toBe('Off')
   })
 
   it('shows which of the rules\' switches the game runs with, by their titles', async () => {

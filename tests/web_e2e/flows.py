@@ -195,13 +195,16 @@ class Seat:
         expect(clicks).not_to_have_text(shown, timeout=STEP_MS)
 
 
-def create_game(seat: Seat, site: str, cfg: WebConfig, name: str) -> str:
-    """Create a lobby on the core set's table with the smallest points preset; return its passcode."""
+def create_game(seat: Seat, site: str, cfg: WebConfig, name: str, timer: str | None = None) -> str:
+    """Create a lobby on the core set's table with the smallest points preset, and with the move timer whose button
+    says ``timer`` (None: none); return its passcode."""
     page = seat.page
     page.goto(site)
     page.get_by_role("textbox", name="Your name").fill(name)
     pick(page.get_by_role("radio", name=str(min(cfg.points_presets)), exact=True))
     pick(page.get_by_role("radio", name=re.compile("^" + re.escape(cfg.play_area_labels[CORE]))))
+    if timer is not None:
+        pick(page.get_by_role("group", name="Move timer").get_by_role("radio", name=timer, exact=True))
     page.get_by_role("button", name="Create game").click()
     expect(page.get_by_role("heading", name="Game lobby")).to_be_visible(timeout=STEP_MS)
     link = page.get_by_role("textbox", name="Invite link").input_value()
