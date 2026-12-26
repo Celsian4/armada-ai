@@ -351,7 +351,7 @@ describe('logSentence (the battle log: view.log)', () => {
     expect(line(declared)).toBe(`${N2} fires back at your Victory II-class Star Destroyer 1 (salvo): rear hull zone against left hull zone, at long range.`)
     const pending = gameDefenseToken.view.scene.pending as PendingDecision
     const attack = gameDefenseToken.view.scene.attack!
-    const wording: Wording = { scene: { ...gameDefenseToken.view.scene, attack: { ...attack, kind: 'salvo' } }, who: { you: 1, names: ['Ada', 'You'] } }
+    const wording: Wording = { scene: { ...gameDefenseToken.view.scene, attack: { ...attack, kind: 'salvo' } }, who: { you: 0, names: ['You', 'Grace'] } }
     const usual = decisionTitle(pending, { ...wording, scene: gameDefenseToken.view.scene })
     expect(usual).not.toContain('salvo')
     const fires = `${sentence(shipOf(wording, attack.attacker))} fires back at ${shipOf(wording, attack.defender)} (salvo)`

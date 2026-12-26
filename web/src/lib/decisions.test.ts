@@ -9,7 +9,7 @@ import SpeedDial from '../components/SpeedDial.svelte'
 import YawControl from '../components/YawControl.svelte'
 import { option } from '../testing/decisions'
 import { controlFor, decisionShip, hasOwnControl, optionAt, optionTarget } from './decisions'
-import { gameAttack, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
+import { gameAttack, gameAttackDamage, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
 import type { Point, PendingDecision, Polygon } from './types'
 
 describe('controlFor', () => {
@@ -63,6 +63,8 @@ describe('what a decision points at on the table', () => {
     const accuracy = pendingOf(gameAttack.view)
     expect(optionTarget(accuracy, accuracy.options![0], ATTACK)).toEqual({ ship: 1, zone: 'front' })
     expect(optionTarget(accuracy, accuracy.options!.at(-1)!, ATTACK)).toBeNull() // "done"
+    // An attack from one zone on another (ship 2's left on ship 1's front): it is the defender's.
+    expect(optionTarget(accuracy, accuracy.options![0], gameAttackDamage.view.scene)).toEqual({ ship: 1, zone: 'front' })
     const dial = pendingOf(gameDecision.view)
     expect(optionTarget(dial, dial.options![0], NO_ATTACK)).toBeNull()
   })

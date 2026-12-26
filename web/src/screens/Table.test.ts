@@ -815,6 +815,8 @@ describe('what a decision points at', () => {
     expect(text).not.toContain('Damage so far')
     expect(text).toContain('Defense tokens spent: brace, redirect.')
     expect(text).toContain('Critical effect: standard.')
+    // Ship 2's left on ship 1's front: each zone is marked on its own ship.
+    expect([...document.querySelectorAll('[data-target-zone]')].map((one) => `${one.getAttribute('data-of-ship')}:${one.getAttribute('data-target-zone')}`).sort()).toEqual(['1:front', '2:left'])
   })
 
   it('shows no attack summary when no attack is being resolved', async () => {
@@ -933,7 +935,7 @@ describe('the table as a control, and what is drawn on it', () => {
   it('draws the last course moved, faintly, until switched off', async () => {
     const view = gameAttack.view
     const trace = view.scene.trace!
-    await table(view, { lobby: lobbyOf(0) })
+    await table(view, { lobby: lobbyOf(1) })
     const drawn = document.querySelector('[data-course="trace"]')!
     expect(drawn.querySelectorAll('[data-course-tool]')).toHaveLength(trace.tool.length)
     expect(drawn.querySelector('[data-course-start]')!.getAttribute('points')).toBe(trace.start.map(([x, y]) => `${x},${y}`).join(' '))
@@ -944,7 +946,7 @@ describe('the table as a control, and what is drawn on it', () => {
 
   it('a speed is set on the speed dial', async () => {
     const view = gameSpeed.view
-    await table(view, { lobby: lobbyOf(0) })
+    await table(view, { lobby: lobbyOf(1) })
     await press('Faster')
     await press('Set speed 2')
     expect(sent()).toEqual([{ type: 'answer', option: pendingOf(view).options!.find((one) => one.kind === 'speed' && one.speed === 2)!.index, answered: view.answered }])

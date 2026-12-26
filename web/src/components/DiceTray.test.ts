@@ -22,6 +22,11 @@ describe('DiceTray', () => {
     expect(text(within(tray()).getByTestId('dice-count'))).toBe(`${attack.pool.length} dice: ${counts.join(', ')}`)
   })
 
+  it('counts several dice of one colour together', () => {
+    trayOf(gameAttack.view) // three red dice
+    expect(text(within(tray()).getByTestId('dice-count'))).toBe('3 dice: 3 red')
+  })
+
   it('shows each die with its colour as a shape and a word, and its face as icons and words', () => {
     const shapes = new Map<string, string | null>()
     for (const [view, faces] of [
@@ -68,6 +73,14 @@ describe('DiceTray', () => {
     expect(words).not.toContain('Damage so far')
     expect(words).toContain('Defense tokens spent: brace, redirect.')
     expect(words).toContain('Critical effect: standard.')
+    // This attack goes from one zone to another, so the two cannot be taken for each other.
+    expect(words).toMatch(/left hull zone attacks .*front hull zone/)
+  })
+
+  it('lists the spent tokens in the order they were spent', () => {
+    const view = gameAttackDamage.view
+    trayOf({ ...view, scene: { ...view.scene, attack: { ...view.scene.attack!, spent_types: ['redirect', 'brace'] } } })
+    expect(text(tray())).toContain('Defense tokens spent: redirect, brace.')
   })
 
   it('says no dice are left when a defense token cancelled them all', () => {

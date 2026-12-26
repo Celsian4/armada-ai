@@ -283,6 +283,13 @@ describe('the damage chart', () => {
     expect(words(tile('Damage dealt by ships'))).toContain('Damage from obstacles and collisions is counted in the chart below.')
   })
 
+  it('says so when obstacles and collisions did one side no damage', async () => {
+    await summary({ stats: { ...STATS, other_damage: [5, 0] } })
+    const last = rows().at(-1)!
+    await fireEvent.pointerEnter(last)
+    expect(words(last.querySelector('[data-tooltip]'))).toContain("did 0 damage to Grace's ships.")
+  })
+
   it('leaves the group out when all damage came from attacks', async () => {
     await summary({ stats: { ...STATS, other_damage: [0, 0] } })
     expect(within(chart('damage')).getAllByRole('group')).toHaveLength(2)
