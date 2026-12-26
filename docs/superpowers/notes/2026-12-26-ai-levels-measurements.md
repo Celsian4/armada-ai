@@ -146,8 +146,10 @@ result may be luck.
 - **It passed narrowly.** The lead is 4.2 points more than the rule asks. There are only nine match-ups, and one of
   them going differently could have failed it. Hard was ahead in 7 of the 9 and won 11 of the 18 games.
 - **No other setting of the drive did better than the shipped one** by more than the standard error.
-- **Medium may not fit in between with proof.** Two steps that each clear twice their standard error need a wider gap
-  than the one measured. The design says what to do then: order the three levels and say the middle step is not proven.
+- **Medium may not fit in between with proof.** Two steps that each clear twice their standard error would probably need
+  a wider gap than the one measured; Medium's steps have not been measured yet. So far only Hard over the beginner is
+  measured. If the two steps cannot both be proven, the design says to keep Medium between them and say that the middle
+  step is not proven.
 - **Hard is fast enough**, but a few decisions run into its time limit of 4 seconds (see below).
 
 ### How it was measured
@@ -183,11 +185,12 @@ For comparison, the beginner against the habit bot on this set is +79.7 (standar
 
 ### What the tables say about the drive
 
-- Against the beginner, the drive matters: without it (`never`) Hard's margin is 58.7 points lower. Compared match-up
-  by match-up, the standard error of that difference is 42.5, so this is not proven.
-- On the small table we had found no gain from the drive: there `never` did as well. The mixed set is the first place
-  where it seems to help.
-- Against the habit bot `never` and `always` are 12.5 and 5.8 points above `not_ahead`. Both are well inside chance.
+- Against the beginner, Hard did 58.7 points better with the drive than without (`never`). Compared match-up by
+  match-up, the standard error of that difference is 42.5, so this is not proven.
+- Against the habit bot the drive did not help. `never` and `always` are 12.5 and 5.8 points above `not_ahead`, and
+  neither is more than one standard error of the difference (54.3 and 5.8).
+- On the small table we had found no gain from the drive either. That was measured on an earlier version of Hard, and
+  the run without the drive was not repeated.
 - `never` lost one ship off the table. It is not the shipped setting, but it shows that the table rule is not a
   guarantee.
 
@@ -195,7 +198,7 @@ For comparison, the beginner against the habit bot on this set is +79.7 (standar
 
 With the shipped drive, nothing was destroyed in 2 of 18 games (0.11), and no ship left the table. Each match-up's two
 games are identical here, because both sides are the same bot, so these are really nine games and 1 of the 9 ended with
-nothing destroyed. On the small table the same figure was 0.57.
+nothing destroyed. On the small table the same figure was 0.57, over 40 games of Hard against itself.
 
 ### Speed
 
