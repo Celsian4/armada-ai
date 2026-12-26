@@ -1,6 +1,13 @@
-"""The move timer in two browsers: how its clocks fit into the table's top row."""
+"""A named ship and the move timer in two browsers.
+
+The host names a ship and chooses a short timer (a server with settings of its own); after setup both players see
+the ship by its name, and a clock left to run out moves the game on, which both logs tell. A second test measures
+that the clocks fit into the table's top row.
+"""
 
 from __future__ import annotations
+
+from collections.abc import Iterator
 
 import pytest
 
@@ -9,9 +16,13 @@ from playwright.sync_api import expect
 
 from armada.web.config import load_web_config
 from tests.web_e2e import flows
+from tests.web_e2e.conftest import changed_config, serve
 
 pytestmark = pytest.mark.e2e
 
+HOST, GUEST = "Ada", "Grace"
+SHIP_NAME = "Old Reliable"
+SHORT_TIMER_S = 8  # time enough to see the clocks run, and soon over
 # A short and a long name beside the clocks: each player sees "You" and the other's.
 SHORT_NAME, LONG_NAME = "Bo", "Wilhelmina Featherstone"
 LONG_TIMER = "5 min"  # the button of a timer that does not run out during a test
@@ -59,6 +70,44 @@ def to_the_table(host: flows.Seat, guest: flows.Seat) -> None:
         flows.place_rest_automatically(seat)
     for seat in (host, guest):
         flows.wait_for_table(seat)
+
+
+@pytest.fixture
+def quick_site(built_page, tmp_path) -> Iterator[str]:
+    """A server that offers a timer of ``SHORT_TIMER_S``, shorter than the real settings allow."""
+    config = changed_config(tmp_path / "web.toml", move_timer_presets_s=[SHORT_TIMER_S], move_timer_min_s=SHORT_TIMER_S)
+    with serve(tmp_path / "data", "--config", str(config)) as address:
+        yield address
+
+
+def test_a_named_ship_and_a_clock_that_runs_out(quick_site, new_seat):
+    cfg = load_web_config()
+    host, guest = new_seat(), new_seat()
+    passcode = flows.create_game(host, quick_site, cfg, HOST, timer=f"{SHORT_TIMER_S} s")
+    flows.join_game(guest, quick_site, passcode, GUEST)
+    flows.build_fleet(host, 0, ship_name=SHIP_NAME)
+    expect(guest.page.get_by_text("Ready: 2 ships")).to_be_visible(timeout=flows.STEP_MS)
+    expect(guest.page.get_by_text(SHIP_NAME)).to_have_count(0)  # hidden like the rest of the fleet until setup
+    flows.build_fleet(guest, 1)
+    to_the_table(host, guest)
+    for seat in (host, guest):
+        expect(flows.ship_tab(seat, SHIP_NAME)).to_have_count(1, timeout=flows.STEP_MS)
+
+    seats = {host.me: (host, HOST), guest.me: (guest, GUEST)}
+    first = host.pending_player()
+    (slow, slow_name), (other, _) = seats[first], seats[1 - first]
+    asked = slow.view["scene"]["pending"]
+    # Nobody answers: the clock of the player who is asked runs out, and the server answers for them.
+    expect(flows.log_line(slow, "Your time ran out.")).to_have_count(1, timeout=flows.STEP_MS)
+    expect(flows.log_line(other, f"{slow_name}'s time ran out.")).to_have_count(1, timeout=flows.STEP_MS)
+    expect(other.decision()).to_be_visible(timeout=flows.STEP_MS)  # the game has gone on to the other player
+    expect(slow.decision()).to_have_count(0, timeout=flows.STEP_MS)
+    mine = [ship for ship in slow.view["scene"]["ships"] if ship["owner"] == slow.me]
+    assert asked["kind"] == "set_dial" and all(ship["dials"] for ship in mine), "dials were set for all their ships"
+    assert not slow.refusals and not other.refusals
+    # The other player's own clock was full when they were asked: they can answer, and the log says nothing of them.
+    other.answer_first()
+    expect(flows.log_line(other, "Your time ran out.")).to_have_count(0)
 
 
 def test_nothing_in_the_top_row_lies_over_the_clocks(site, new_seat):

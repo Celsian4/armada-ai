@@ -204,7 +204,32 @@ npm --prefix web run build               # or build the pages once; the Python s
 
 .venv/bin/pytest tests/web               # server tests
 npm --prefix web test                    # front end tests
+.venv/bin/pytest -m e2e tests/web_e2e    # whole games in a real browser, about 5 min (needs Playwright and Chromium)
 ```
+
+For players:
+
+- **Ship names:** give a ship a name in the fleet list (optional, one of a kind in its fleet). It is called that from
+  setup to the replay; your opponent sees it once setup starts. A rematch keeps the names.
+- **Move timer:** chosen when a game is made, off by default. Each person's clock is full at the start of every turn (a
+  ship's whole activation, or setting the dials) and runs only while the game waits for them. At zero the server answers
+  for them for the rest of that turn, doing as little as the rules allow: no new attacks, no tokens, the straightest
+  course that stays on the table. Bots and placing ships have no clock, and all clocks stand still while nobody is
+  connected.
+- **Damage card text:** point at, tap or Tab to a face-up damage card in the ship panel or the replay to read what it
+  does. The text is the vendored card's; corrections go in `armada/web/damage_text.toml`.
+
+Their settings in `web.toml` (on a deployed site: the `[web]` part of your site file):
+
+| Setting | What it does |
+|---|---|
+| `ship_name_max_chars` | The longest ship name. |
+| `move_timer_presets_s` | The times offered as buttons, in seconds. |
+| `move_timer_min_s`, `move_timer_max_s` | Bounds of a custom time. |
+| `default_move_timer_s` | What a new game starts from: 0 is off. |
+| `move_timer_grace_seconds` | How long past zero the server still takes an answer. |
+| `move_timer_warn_seconds` | The page draws attention to a clock with less than this left. |
+| `timeout_dial` | The command dial set for a person out of time. |
 
 Putting it on a server (HTTPS, one command to deploy, backups, going back a version) is described step by step
 in [deploy/README.md](deploy/README.md).

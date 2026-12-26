@@ -7,7 +7,8 @@ when ``armada/web/static/index.html`` is missing; nothing is built and no server
 
 The server runs in its own process on a free port with a fresh data dir (the engine's placeholder-measurement
 warnings are filtered there, nothing else); a traceback in its output fails the run. Each test gets new browser
-contexts (each its own localStorage, so its own seats): ``new_seat`` makes one (``flows.Seat``).
+contexts (each its own localStorage, so its own seats): ``new_seat`` makes one (``flows.Seat``). A test that needs
+other settings than web.toml's starts a server of its own with ``serve`` and a copy made by ``changed_config``.
 """
 
 from __future__ import annotations
@@ -19,12 +20,13 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from armada.web.config import DATA_DIR_ENV
+from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "web"
@@ -61,11 +63,28 @@ def built_page(browser: Any) -> Path:
     return BUILT_PAGE
 
 
+def changed_config(path: Path, **settings: object) -> Path:
+    """Write a copy of web.toml with other values for some settings to ``path``."""
+    text = DEFAULT_CONFIG.read_text(encoding="utf-8")
+    for key, value in settings.items():
+        text, found = re.subn(rf"(?m)^{key} = .*$", f"{key} = {value}", text)
+        assert found == 1, f"web.toml has no line for {key}"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 @pytest.fixture(scope="session")
 def site(built_page: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """The address of a live server (its own process, any free port, an empty data dir)."""
-    env = {**os.environ, DATA_DIR_ENV: str(tmp_path_factory.mktemp("web_data"))}
-    proc = subprocess.Popen([sys.executable, "-c", _SERVER, "--port", "0"], cwd=REPO, env=env,
+    """The address of a live server with the settings of web.toml."""
+    with serve(tmp_path_factory.mktemp("web_data")) as address:
+        yield address
+
+
+@contextmanager
+def serve(data_dir: Path, *flags: str) -> Iterator[str]:
+    """Run a server (its own process, any free port) that saves to ``data_dir``; give its address."""
+    env = {**os.environ, DATA_DIR_ENV: str(data_dir)}
+    proc = subprocess.Popen([sys.executable, "-c", _SERVER, "--port", "0", *flags], cwd=REPO, env=env,
                             stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
     assert proc.stderr is not None
     lines: list[str] = []
@@ -86,13 +105,15 @@ def site(built_page: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator
     if not found.wait(SERVER_START_S) or not address:
         proc.kill()
         pytest.fail("the server did not start:\n" + "".join(lines))
-    yield address[0]
-    proc.terminate()
     try:
-        proc.wait(SERVER_STOP_S)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-    reader.join(SERVER_STOP_S)
+        yield address[0]
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(SERVER_STOP_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        reader.join(SERVER_STOP_S)
     output = "".join(lines)
     assert _TRACEBACK not in output, "the server logged a traceback:\n" + output
 
