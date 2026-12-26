@@ -9,6 +9,7 @@ import pytest
 from armada.bots.habits import (
     RULES,
     _attack_damage,
+    _course_score,
     _useful_commands,
     expected_damage,
     habit_choice,
@@ -16,15 +17,20 @@ from armada.bots.habits import (
 )
 from armada.bots.profiles import load_habits
 from armada.data.cards import BATTERY_COLORS
+from armada.engine.game import Game
+from armada.engine.setup import new_game
 from armada.engine.steps import Chance, Decision, Option
 from armada.geometry.ranges import distance_band_of
 from armada.rules.attack import ATTACK
 from armada.rules.blocks import BLOCK_CHOICE, CHOOSE_NONE
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_CRITICAL, STANDARD, SpendDefenseToken
+from armada.rules.flow.maneuver import Move, ShipOverlap
 from armada.rules.flow.ship_phase import PASS
 from armada.rules.registry import TOKEN_OPTION
 from armada.rules.windows import DONE
+from armada.scenarios.scenario import load_scenario
+from tests.bots.conftest import SCENARIO
 
 CFG = load_habits()
 
@@ -322,9 +328,6 @@ def test_every_rule_names_a_registered_kind(ruleset):
 
 
 def play_with_habits(ruleset, seed, rng_seed, limit=None):
-    from armada.engine.setup import new_game
-    from armada.scenarios.scenario import load_scenario
-
     g = new_game(ruleset, load_scenario("core_learn"), seed)
     rng, made, kinds = random.Random(rng_seed), [], set()
     while (p := g.current()) is not None and (limit is None or len(made) < limit):
@@ -463,20 +466,62 @@ def test_die_damage_is_cached_per_ruleset(game_at):
     assert die_expected_damage(g.ctx, "red") == first
 
 
-def test_course_lookahead_rejects_a_top_step_that_is_not_the_move(game_at):
-    from armada.bots.habits import _course_score
+COURSE_DECISIONS = 30
+
+
+def course_score_on_a_clone(g, uid, payload, cfg):
+    """The course score as it was before ``move_end``: play the payload and its Move on a clone, then measure there."""
+    c = g.clone()
+    c.apply(payload)
+    step = c.state.stack.pop()
+    assert isinstance(step, Move)
+    assert step.run(c.state, c.ctx) is None
+    ship = ship_by(c, uid)
+    area = c.ctx.play_area
+    gap = min(min(x, y, area.width_mm - x, area.depth_mm - y) for x, y in ship.placed(c.ctx.shapes).base)
+    penalty = cfg.offboard_penalty * (ship.destroyed or gap < cfg.edge_margin_mm)
+    penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
+    return -penalty - (d if (d := nearest_enemy_distance(c, uid)) != math.inf else 0.0)
+
+
+def course_decisions(ruleset, limit):
+    """The first ``limit`` course decisions of seeded games whose every decision is answered at random (random
+    courses lead ships to the table edge and onto each other, which the habits avoid)."""
+    found, seed = 0, 0
+    while True:
+        g, rng = new_game(ruleset, load_scenario(SCENARIO), seed), random.Random(seed)
+        while (p := g.current()) is not None:
+            if isinstance(p, Chance):
+                g.resolve_chance()
+                continue
+            if p.kind == "course":
+                yield g, p
+                found += 1
+                if found == limit:
+                    return
+            g.apply(rng.choice(p.options).payload)
+        seed += 1
+
+
+def test_course_score_does_not_clone(game_at, monkeypatch):
     g, d = game_at("course", seed=0)
-    uid = dict(d.context)["ship"]
-    real_clone = g.clone
 
-    def clone_with_other_top_step():
-        c = real_clone()
-        c.apply = lambda payload: c.state.stack.append(object())  # a step that is not the Move
-        return c
+    def no_clone(self):
+        raise AssertionError("scoring a course copied the game")
 
-    g.clone = clone_with_other_top_step
-    with pytest.raises(RuntimeError, match="Move"):
-        _course_score(g, uid, d.options[0].payload, CFG)
+    monkeypatch.setattr(Game, "clone", no_clone)
+    ask(g, d)
+
+
+def test_course_choice_unchanged(ruleset):
+    penalties = set()
+    for g, d in course_decisions(ruleset, COURSE_DECISIONS):
+        uid = dict(d.context)["ship"]
+        scores = [course_score_on_a_clone(g, uid, o.payload, CFG) for o in d.options]
+        assert [_course_score(g, uid, o.payload, CFG) for o in d.options] == scores
+        assert ask(g, d) == d.options[scores.index(max(scores))].payload
+        penalties |= {round(-s / CFG.offboard_penalty) for s in scores}  # distances are far below one penalty
+    assert {0, 1} <= penalties  # clear and penalised courses are both compared
 
 
 # ---- damage card choices (built decisions: a ship of a live game, the card's choice asked of the right player) ----

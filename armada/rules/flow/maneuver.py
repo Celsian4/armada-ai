@@ -52,6 +52,7 @@ from armada.rules.windows import OpenMoment
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
     from armada.engine.state import GameState, ShipState
+    from armada.geometry.primitives import Pose
 
 ADD_YAW = registry.decision_kind("add_yaw")
 COURSE = registry.decision_kind("course")
@@ -144,6 +145,25 @@ def _others(g: GameState, uid: int) -> list[ShipState]:
     return [s for s in g.ships if s.uid != uid and not s.destroyed]
 
 
+def move_end(g: GameState, ctx: EngineContext, ship: ShipState, clicks: tuple[int, ...],
+             side: str | None) -> tuple[Pose, tuple[int, ...]]:
+    """Where ``ship`` ends its move on this course (module docstring, step 3) and the sorted uids of the ships it
+    overlapped on the way down to that speed. Changes nothing."""
+    start = ship.placed(ctx.shapes)
+    others = _others(g, ship.uid)
+    tool = ctx.measurements.tool
+    overlapped: set[int] = set()
+    pose = start.pose
+    for speed in range(len(clicks), -1, -1):
+        pose = final_pose(start, speed, clicks[:speed], side, tool)  # type: ignore[arg-type]
+        end = PlacedShip(start.shape, pose)
+        hit = [o.uid for o in others if components_overlap(end, o.placed(ctx.shapes), _eps(ctx))]
+        if not hit:
+            break
+        overlapped.update(hit)
+    return pose, tuple(sorted(overlapped))
+
+
 @dataclass(frozen=True)
 class Move(Step):
     """Take the course's final pose, reducing the speed of the move by one while it ends overlapping a ship."""
@@ -156,22 +176,9 @@ class Move(Step):
         ship = _ship(g, self.ship)
         if ship.destroyed:
             return None
-        start = ship.placed(ctx.shapes)
-        shape = ctx.shapes[ship.card_id]
-        others = _others(g, ship.uid)
-        overlapped: set[int] = set()
-        pose = start.pose
-        for speed in range(len(self.clicks), -1, -1):
-            tool = ctx.measurements.tool
-            pose = final_pose(start, speed, self.clicks[:speed], self.side, tool)  # type: ignore[arg-type]
-            end = PlacedShip(shape, pose)
-            hit = [o.uid for o in others if components_overlap(end, o.placed(ctx.shapes), _eps(ctx))]
-            if not hit:
-                break
-            overlapped.update(hit)
-        ship.pose = pose
+        ship.pose, overlapped = move_end(g, ctx, ship, self.clicks, self.side)
         if overlapped:
-            g.stack.append(ShipOverlap(self.ship, tuple(sorted(overlapped))))
+            g.stack.append(ShipOverlap(self.ship, overlapped))
         return None
 
 

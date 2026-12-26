@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from armada.data.cards import BATTERY_COLORS
 from armada.geometry.ranges import component_distance, distance_band_of
+from armada.geometry.shapes import PlacedShip
 from armada.rules import checks
 from armada.rules.attack import ATTACK, AttackState
 from armada.rules.blocks import (
@@ -28,7 +29,7 @@ from armada.rules.blocks import (
 )
 from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_MORE, STANDARD
-from armada.rules.flow.maneuver import NO_YAW, Move, ShipOverlap
+from armada.rules.flow.maneuver import NO_YAW, move_end
 from armada.rules.flow.ship_phase import PASS
 from armada.rules.windows import DONE
 
@@ -49,11 +50,12 @@ def ship_by_uid(game: Game, uid: int) -> ShipState:
     return next(s for s in game.state.ships if s.uid == uid)
 
 
-def nearest_enemy_distance(game: Game, uid: int) -> float:
-    """Distance in mm from ship ``uid`` to the closest surviving enemy ship; ``inf`` if none remains."""
+def nearest_enemy_distance(game: Game, uid: int, at: PlacedShip | None = None) -> float:
+    """Distance in mm from ship ``uid`` (as if placed ``at``, when given) to the closest surviving enemy ship; ``inf``
+    if none remains."""
     shapes = game.ctx.shapes
     me = ship_by_uid(game, uid)
-    mine = me.placed(shapes)
+    mine = me.placed(shapes) if at is None else at
     return min((component_distance(mine, s.placed(shapes)) for s in game.state.ships
                 if s.owner != me.owner and not s.destroyed), default=math.inf)
 
@@ -135,28 +137,22 @@ def _first(decision: Decision) -> Hashable:
 
 # ---- movement ----
 
-def _edge_gap(game: Game, ship: ShipState) -> float:
-    """Distance in mm from the ship's base to the nearest table edge (negative where it hangs over)."""
+def _edge_gap(game: Game, placed: PlacedShip) -> float:
+    """Distance in mm from the placed ship's base to the nearest table edge (negative where it hangs over)."""
     area = game.ctx.play_area
-    pts = ship.placed(game.ctx.shapes).base
-    return min(min(x, y, area.width_mm - x, area.depth_mm - y) for x, y in pts)
+    return min(min(x, y, area.width_mm - x, area.depth_mm - y) for x, y in placed.base)
 
 
 def _course_score(game: Game, uid: int, payload: Hashable, cfg: HabitConfig) -> float:
     """Score of the ship's end position after ``payload``: nearer the enemy is better; ending near the table edge
-    or overlapping a ship costs ``offboard_penalty`` each. Only the move itself is run on the clone."""
-    c = game.clone()
-    c.apply(payload)  # the ship's Move is now the top step and nothing past it has run
-    step = c.state.stack.pop()
-    if not isinstance(step, Move):
-        raise RuntimeError(f"course lookahead expected the maneuver Move on top of the stack, found {step!r}")
-    # Move takes the pose and pushes ShipOverlap if the ship ended on another
-    if (pending := step.run(c.state, c.ctx)) is not None:
-        raise RuntimeError(f"course lookahead expected Move.run to finish without a decision, got {pending!r}")
-    ship = ship_by_uid(c, uid)
-    penalty = cfg.offboard_penalty * (ship.destroyed or _edge_gap(c, ship) < cfg.edge_margin_mm)
-    penalty += cfg.offboard_penalty * isinstance(c.state.stack[-1] if c.state.stack else None, ShipOverlap)
-    return -penalty - (d if (d := nearest_enemy_distance(c, uid)) != math.inf else 0.0)
+    or overlapping a ship costs ``offboard_penalty`` each. Only the move itself is looked at, not what follows it."""
+    _, clicks, side = payload  # type: ignore[misc]
+    ship = ship_by_uid(game, uid)
+    pose, overlapped = move_end(game.state, game.ctx, ship, clicks, side)
+    end = PlacedShip(game.ctx.shapes[ship.card_id], pose)
+    penalty = cfg.offboard_penalty * (_edge_gap(game, end) < cfg.edge_margin_mm)
+    penalty += cfg.offboard_penalty * bool(overlapped)
+    return -penalty - (d if (d := nearest_enemy_distance(game, uid, end)) != math.inf else 0.0)
 
 
 # ---- rules ----
