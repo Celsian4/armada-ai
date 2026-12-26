@@ -11,9 +11,10 @@ table of end poses relative to the ship (built once per shape, speed and chart),
 A grade is about what the owner can do, so it holds only while the owner's own choices keep to a way out. The choices
 filtered are those of ``GRADED``: setting a dial, keeping the revealed navigate dial or taking its token, discarding a
 command token over the cap, Crew Panic's damage or dial, resolving navigate (which halves, the speed, the joint for the
-yaw) and the course. No other choice of the owner is filtered. Two of those can matter here: keeping another command's
+yaw) and the course. No other choice of the owner is filtered. Some of those can matter here: keeping another command's
 dial as a token can use up the room for a navigate token (the ship may still keep one by discarding another, but the
-model does not count on it), and the order of activations and the attacks change which ships are in the way.
+model does not count on it); the order of activations and the attacks change which ships are in the way; and the hull
+zone chosen for Crew Panic's damage can destroy the ship.
 
 Left out so that the model sees fewer ways out than there are: keeping a navigate dial as a token when another token
 would have to go, and yaw already added this round (``grade_ship`` only; ``safe_options`` counts it). Left out although
@@ -23,7 +24,11 @@ it can take away a way out the model counts on:
 - in the ship's own activation, changes before it moves: the coming move is the engine's own (``move_end``), ships in
   the way included, but as they stand at the decision, and an attack in between could still destroy one;
 - what opponents, and damage cards not yet dealt, may do to the ship's speed, dials, tokens or yaw, or to the ship.
-  Damage chosen for Crew Panic counts only when it is certain to destroy the ship.
+  Damage chosen for Crew Panic counts only when it is certain to destroy the ship;
+- in rounds to come, the damage that face-up damage cards attach to a way out (Thruster Fissure when the speed changes,
+  Crew Panic when a dial is kept, and cards like them), an accepted limit (design 8): a ship one damage card from
+  destruction can be graded SAFE on a path it would not survive. Such a ship is lost on every branch, so the grade
+  changes no outcome.
 """
 
 from __future__ import annotations
