@@ -26,6 +26,7 @@ from tests.rules.flow.test_phases import CR90, _find
 
 CARRIER = "providence-class-carrier"  # a rear battery with a die of each color
 ACCLAMATOR = "acclamator-i-class-assault-ship"  # one rear die at long range
+FLOTILLA = "gr-75-medium-transports"
 REAR = "rear"
 
 
@@ -283,6 +284,27 @@ def test_a_destroyed_last_ship_still_fires_then_the_game_ends(flow):
     assert finish_attack(g) is None
     assert attacker.shields["front"] < shields and not attacker.destroyed
     assert defender.destroyed and g.state.phase == OVER and g.state.stack == []
+    r = result(g.state, g.ctx)
+    assert (r.scores, r.winner) == ((load_ship_card(CARRIER).points, 0), 0)
+
+
+def test_a_destroyed_last_non_flotilla_still_fires_then_its_side_loses(flow):
+    """Flotillas do not hold a fleet here, so the flotilla left beside the salvo ship does not keep the game going."""
+    def prepare(g):
+        _doomed(g)
+        scoring = replace(g.ctx.ruleset.scoring, flotillas_hold_fleet=False)
+        g.ctx = replace(g.ctx, ruleset=replace(g.ctx.ruleset, scoring=scoring))
+    spare = place(FLOTILLA, X + 3 * gap(CR90, CR90, "long"), Y, UP)
+    g = attacked(prepare=prepare, extra1=(spare,))
+    fire(g)
+    defender, attacker, flotilla = (_find(g.state, uid) for uid in (1, 0, 2))
+    assert flotilla.owner == 1 and g.ctx.cards[FLOTILLA].flotilla
+    assert not defender.destroyed and g.state.phase != OVER
+    shields = attacker.shields["front"]
+    roll(g, lambda c: best_face(g, c))
+    assert finish_attack(g) is None
+    assert attacker.shields["front"] < shields and not attacker.destroyed
+    assert defender.destroyed and not flotilla.destroyed and g.state.phase == OVER and g.state.stack == []
     r = result(g.state, g.ctx)
     assert (r.scores, r.winner) == ((load_ship_card(CARRIER).points, 0), 0)
 

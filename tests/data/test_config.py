@@ -2,6 +2,7 @@ import tomllib
 import warnings
 
 import pytest
+import shapely
 
 from armada.data import config
 from armada.data.cards import load_ship_card, ship_ids
@@ -86,6 +87,8 @@ def test_every_hull_file_is_sound(path):
     shape = ShipShape.build(config.ShipGeometry(path.stem, path.stem, path.stem, raw["base_size"], **points), m)
     for zone in ZONES:
         assert polygon_area(shape.zones[zone]) > 0, zone
+        hull_area = shapely.Polygon(shape.zones[zone]).convex_hull.area
+        assert hull_area == pytest.approx(polygon_area(shape.zones[zone])), f"{zone} is not convex"
         assert point_in_polygon(shape.targeting[zone], shape.zones[zone], m.epsilon_mm), zone
     assert sum(polygon_area(z) for z in shape.zones.values()) == pytest.approx(polygon_area(shape.token))
     tolerance = sources["settings"]["mirror_tolerance"]
@@ -164,6 +167,15 @@ def test_hull_that_is_not_its_files_name_is_an_error(geometry_dir):
     _hull_file(geometry_dir, "one", ["cr90-corvette-a"])
     (geometry_dir / "one.toml").rename(geometry_dir / "other.toml")
     with pytest.raises(ValueError, match="other.toml"):
+        hull_index()
+
+
+@pytest.mark.parametrize("key", ["hull", "cards"])
+def test_hull_file_without_a_key_is_an_error_naming_the_file(geometry_dir, key):
+    _hull_file(geometry_dir, "one", ["cr90-corvette-a"])
+    path = geometry_dir / "one.toml"
+    path.write_text("\n".join(line for line in path.read_text().split("\n") if not line.startswith(f"{key} =")))
+    with pytest.raises(ValueError, match=f"one.toml: {key} is missing"):
         hull_index()
 
 

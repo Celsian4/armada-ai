@@ -7,6 +7,7 @@ features added for them off, and replay each game's record.
 
 import dataclasses
 import random
+from functools import lru_cache
 
 import pytest
 from hypothesis import given, settings
@@ -16,6 +17,7 @@ from armada.data.config import PlayArea, load_measurements, playable_ship_ids
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
+from armada.rules.attack import ATTACK, attack_state
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
@@ -109,7 +111,16 @@ class ActivationTracker:
         pending = {uid for uid in set(self.starts) - flagged if not s.ships[uid].destroyed}
         assert len(pending) <= 1, pending
 
-def play_checked(seed, scenario=None, ruleset=RULESET):
+def note_reached(g, pending, payload, reached):
+    """Add to ``reached`` what this answer shows the game got to: a salvo attack, or the type of a token spent."""
+    attack = g.state.bindings.get(ATTACK)
+    if attack is not None and attack.kind == "salvo":
+        reached.add("salvo_attack")
+    if pending.kind == "spend_defense_token" and payload[0] == "token":
+        reached.add(g.state.ships[attack_state(g.state).defender].tokens[payload[1]][0])
+
+
+def play_checked(seed, scenario=None, ruleset=RULESET, reached=None):
     """A whole random-seat game, checked after every answer: of ``scenario``, or of a random one of the three
     ships."""
     scenario = scenario or random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
@@ -123,6 +134,8 @@ def play_checked(seed, scenario=None, ruleset=RULESET):
         else:
             payload = seats[pending.player].choose(g.observe(pending.player), pending)
             tracker.note_answer(g, pending, payload)
+            if reached is not None:
+                note_reached(g, pending, payload, reached)
             g.apply(payload)
         check_state(g, g.ctx, tracker)
     ctx = g.ctx
@@ -163,12 +176,26 @@ def test_new_off_switches_off_exactly_the_new_features():
     assert {name for name, on in ruleset.raw.features if not on} == set(NEW_FEATURES)
 
 
+@lru_cache(maxsize=None)
+def play_dealt(game, switches):
+    """Dealt game ``game`` under ``switches``, played once: the ruleset, scenario, finished game and what it
+    reached (``note_reached``)."""
+    ruleset = load_ruleset(RS, features=RULESETS[switches])
+    scenario = random_scenario(RS, DEALT[game], PA, random.Random(game), KINDS)
+    reached = set()
+    played = play_checked(game, scenario, ruleset, reached)
+    return ruleset, scenario, played, frozenset(reached)
+
+
+def test_the_dealt_games_reach_the_new_tokens():
+    reached = frozenset().union(*(play_dealt(game, "all_on")[3] for game in range(len(DEALT))))
+    assert {"salvo_attack", "contain", "scatter"} <= reached
+
+
 @pytest.mark.parametrize("switches", RULESETS)
 @pytest.mark.parametrize("game", range(len(DEALT)))
 def test_every_card_plays_and_replays(game, switches):
-    ruleset = load_ruleset(RS, features=RULESETS[switches])
-    scenario = random_scenario(RS, DEALT[game], PA, random.Random(game), KINDS)
-    played = play_checked(game, scenario, ruleset)
+    ruleset, scenario, played, _ = play_dealt(game, switches)
     assert played.is_over()
     record = make_record(played, ruleset, INLINE_SCENARIO, game)
     again = replay(GameRecord.from_json(record.to_json()), scenario)

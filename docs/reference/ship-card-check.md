@@ -28,6 +28,7 @@ Sources of the official values: the two older data sources (the vendored data an
 changelog at https://armada.wiki/changelog (read 2026-12-25). The vendored data has only the first two of these cards,
 and Flagship agrees with it on both. The other four are only in Flagship. For
 `victory-i-class-star-destroyer-republic` Flagship says 75 and the changelog's official baseline says 73; 73 is used.
+The 73 comes from the armada.wiki changelog as read by the build's coordinator on 2026-12-25; no local source confirms it.
 `tests/data/official_points.toml` holds the six values, and a test compares the card files with it.
 
 - "Vendored data": `vendor/star-wars-armada-data`. A card that matches is used from there, unless it is a flotilla
