@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from armada.bots.arena import ArenaResult, arena, damage_dealt, main
+from armada.bots.profiles import load_profile
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
 from armada.geometry import compiled
@@ -177,10 +178,23 @@ def test_no_ship_leaves_the_table_on_mixed(seat_a, seat_b):
 
 @pytest.mark.slow
 def test_neutral_beginner_engages_itself():
-    """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships)."""
+    """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships), and
+    no more games than measured end with nothing destroyed (a longer run: a share needs more games than a mean)."""
     t = STRENGTH["beginner_mirror"]
     result = arena("beginner", "beginner", games=t["games"], seed=t["seed"], without=OFF)
     assert sum(result.damage_dealt) >= t["min_mean_damage"], result
+    result = arena("beginner", "beginner", games=t["standoff_games"], seed=t["seed"], without=OFF, jobs=t["jobs"])
+    assert result.standoffs <= t["max_standoff_share"], result
+
+
+def test_beginner_grid_holds_todays_values():
+    """The values the beginner was chosen from: small lists that include the ones it plays with."""
+    grid, search = STRENGTH["beginner_grid"], load_profile("beginner").search
+    assert set(grid) == {"aggression", "threat"}
+    for values, today in ((grid["aggression"], search.aggression), (grid["threat"], search.weights["threat"])):
+        assert 0 < len(values) <= 5
+        assert values == sorted(set(values))
+        assert today in values
 
 
 def test_a_total_score_step_for_every_neighbouring_pair_of_styles():
@@ -188,9 +202,6 @@ def test_a_total_score_step_for_every_neighbouring_pair_of_styles():
 
 
 @pytest.mark.styles  # about 20 minutes: the pre-merge / retune check, not part of -m slow
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
-    "with ships kept on the table the styles hardly differ: measured 2026-12-26, total scores 17.95, 26.65, "
-    "35.15, 29.6, 49.45 (steps 8.7, 8.5, -5.55, 19.85, wanted 4, 25, 10, 8); repaired in step 2 of the AI redesign"))
 def test_styles_ordered_by_total_score():
     """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
     t = STRENGTH["style_ordering"]

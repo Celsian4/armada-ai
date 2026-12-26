@@ -91,8 +91,7 @@ Each style is a small file in `armada/data/bots/styles/` that overrides the sear
 the total score of both sides counts besides the margin) and some habit and search values; the measurements behind
 the values are in each file's comments. Adding a style is adding a file. The styles are ordered by total score
 (points destroyed plus lost), not by damage dealt: the aggressive ones mostly trade worse rather than hit harder.
-Since bots stopped flying off the table (2026-12-26) the order no longer holds between neutral and aggressive; the check
-is marked as an expected failure until the styles are tuned again.
+Aggressive and hyperaggressive were measured almost equal (2026-12-26).
 The habit bot has no styles (measured, they made no difference or the opposite one), so `habit@aggressive` is
 rejected.
 
