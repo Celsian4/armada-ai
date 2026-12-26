@@ -113,7 +113,8 @@ Anti-goals:
   `docs/reference/squadron-card-check.md` records what each card was checked against and corrected. An unreadable card
   is left out and reported, not guessed. Pictures stay out of the repository.
 - **Known differences.** Stamped COMMUNITY, picture ignored: TIE Phantom (14 points, no Dodge), Lambda (15), VCX-100
-  (15), Delta-7 (17), Belbullab (15). Not stamped, marked as printed by AMG, and cheaper than in both data sources, so
+  (15), Delta-7 (17), Belbullab (15), YV-666 (keeps Heavy), Wat Tambor (20). Flagship gives Dagger Squadron two braces;
+  its unstamped picture shows no tokens, so it has none. Not stamped, marked as printed by AMG, and cheaper than in both data sources, so
   the picture is used: Aggressor (15, not 16), Mandalorian Gauntlet (18, not 20), E-wing (14, not 15), Lancer (14, not
   15). No official list was found that confirms those four; the check document says so.
 - Rules on a picture that the Rules Reference has replaced (Intel on HWK-290 and JumpMaster) follow the Rules Reference.
