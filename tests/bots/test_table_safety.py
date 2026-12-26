@@ -5,22 +5,28 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+from armada.bots.arena import off_table
 from armada.bots.habits import habit_choice
 from armada.bots.profiles import load_habits
 from armada.bots.table_safety import GRADED, Grade, _Planner, _start, grade_ship, has_moved, safe_options
+from armada.engine.records import GameRecord, apply_answers
 from armada.engine.setup import new_game
-from armada.engine.steps import Chance
-from armada.geometry.overlap import inside_play_area
+from armada.engine.steps import Chance, Option
+from armada.geometry.overlap import components_overlap, inside_play_area
 from armada.geometry.primitives import Pose
+from armada.geometry.shapes import PlacedShip
 from armada.rules.blocks import CREW_PANIC_DAMAGE, CREW_PANIC_DISCARD, no_reveal
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN, ActivateShip, RevealDial
 from armada.rules.flow.command_phase import CommandPhase
 from armada.rules.flow.maneuver import NO_YAW, added_yaw, course_options, move_end
+from armada.rules.flow.ship_phase import PASS
 from armada.scenarios.scenario import load_scenario
+from armada.seats.registry import make_seat
 from tests.bots.conftest import RULESET, SCENARIO, advance_past_move
 from tests.bots.placed_ships import (
     NAV,
@@ -28,9 +34,12 @@ from tests.bots.placed_ships import (
     activate,
     alone,
     face_edge,
+    heads_for,
     last_rounds,
     on_table,
+    one_way_out,
     ship_of,
+    ship_turn,
     top_speed,
     travel,
 )
@@ -677,3 +686,181 @@ def test_habits_with_the_filter_keep_every_ship_on_the_table(ruleset, seed):
         g.apply(habit_choice(g, replace(d, options=kept), CFG, rng))
     ends = [s.placed(g.ctx.shapes) for s in g.state.ships]
     assert all(inside_play_area(p, g.ctx.play_area, g.ctx.measurements.epsilon_mm) for p in ends)
+
+
+# ---- the owner's other ships: whose turn it is, and boxing one in ----
+
+SHIP_A, SHIP_B = ("ship", 1), ("ship", 2)  # player 1's ships in ``one_way_out``: the mate, and the one with one way out
+FRAGILE = replace(CFG, table_safety_fragile_courses=1)
+HEAD_ON = math.pi  # straight away from the edge the ship of ``one_way_out`` heads for
+
+
+def blocked(ruleset):
+    """The mate stands where the only way out ends, and can fly off it."""
+    g, end = one_way_out(ruleset)
+    g.state.ships[1].pose = end._replace(heading=HEAD_ON)
+    return g
+
+
+def test_a_ship_whose_way_out_is_blocked_waits_for_its_mate(ruleset):
+    g = blocked(ruleset)
+    d = ship_turn(g)
+    assert payloads(d) == [SHIP_A, SHIP_B]
+    assert filtered(g, d) == ([SHIP_A], False)
+
+
+def test_any_ship_may_go_first_when_nothing_is_blocked(ruleset):
+    g, _ = one_way_out(ruleset)
+    d = ship_turn(g)
+    assert safe_options(g, d, CFG) == (d.options, False)
+
+
+def test_a_pass_is_never_removed(ruleset):
+    g = blocked(ruleset)
+    d = ship_turn(g)
+    d = replace(d, options=(*d.options, Option(PASS, "pass")))
+    assert filtered(g, d) == ([SHIP_A, PASS], False)
+    d = replace(d, options=d.options[1:])  # the blocked ship or a pass: nothing is forced yet
+    assert filtered(g, d) == ([SHIP_B, PASS], False)
+
+
+def test_only_doomed_ships_to_activate_is_a_forced_loss(ruleset):
+    g = blocked(ruleset)
+    d = ship_turn(g)
+    d = replace(d, options=d.options[1:])
+    assert filtered(g, d) == ([SHIP_B], True)
+
+
+def test_the_activation_counts_the_navigate_the_ship_has_this_round(ruleset):
+    g = blocked(ruleset)
+    ship, d = g.state.ships[2], ship_turn(g)
+    ship.pose = ship.pose._replace(x=g.ctx.play_area.width_mm - 160.0)  # closer to the edge: it must slow down now
+    ship.dials = [OTHER, NAV]
+    assert filtered(g, d) == ([SHIP_A], False)
+    ship.dials = [NAV, OTHER]
+    assert filtered(g, d) == ([SHIP_A, SHIP_B], False)
+
+
+def test_other_players_activations_and_a_disabled_check_are_untouched(ruleset):
+    g = blocked(ruleset)
+    d = ship_turn(g)
+    for decision, cfg in ((replace(d, player=0), CFG), (d, replace(CFG, table_safety_enabled=False))):
+        kept, forced = safe_options(g, decision, cfg)
+        assert kept is decision.options and not forced
+
+
+def on_exit(g, d, end):
+    """The courses of the pending decision that end on the spot where the mate's one way out ends."""
+    ship, shape = g.state.ships[1], g.ctx.shapes[g.state.ships[2].card_id]
+    ends = {p: move_end(g.state, g.ctx, ship, *p[1:])[0] for p in payloads(d)}
+    return [p for p, e in ends.items() if components_overlap(
+        PlacedShip(g.ctx.shapes[ship.card_id], e), PlacedShip(shape, end), g.ctx.measurements.epsilon_mm)]
+
+
+def dooms_the_mate(g, payload):
+    """Whether, after this course, the ship with one way out has none (graded as if it activated next)."""
+    g = g.clone()
+    ship = g.state.ships[1]
+    ship.pose = move_end(g.state, g.ctx, ship, *payload[1:])[0]
+    d = ship_turn(g)
+    return filtered(g, replace(d, options=d.options[1:])) == ([SHIP_B], True)
+
+
+def beside_the_exit(ruleset):
+    """The mate has courses that end on the only way out and courses that do not; all are safe for itself."""
+    g, end = one_way_out(ruleset)
+    d = heads_for(g, g.state.ships[1], end, 1, HEAD_ON, aside=60.0)
+    taken = on_exit(g, d, end)
+    assert 0 < len(taken) < len(d.options)
+    return g, d, taken
+
+
+def test_a_course_onto_a_mates_only_way_out_is_removed(ruleset):
+    g, d, taken = beside_the_exit(ruleset)
+    kept, forced = filtered(g, d, FRAGILE)
+    assert kept == [p for p in payloads(d) if p not in taken] and not forced
+    assert {p for p in payloads(d) if dooms_the_mate(g, p)} == set(taken)  # it really is lost then, and only then
+
+
+def test_a_ship_takes_its_only_safe_course_even_if_it_dooms_a_mate(ruleset):
+    g, end = one_way_out(ruleset)
+    d = heads_for(g, g.state.ships[1], end, 2, -math.pi / 4)
+    kept, forced = filtered(g, d, FRAGILE)
+    assert kept == filtered(g, d, replace(CFG, table_safety_fragile_courses=0))[0]  # as without mates
+    assert 0 < len(kept) < len(d.options) and set(kept) <= set(on_exit(g, d, end)) and not forced
+
+
+@pytest.mark.parametrize("change", ("moved", "destroyed", "enemy", "not fragile", "can stop", "switched off"))
+def test_courses_are_free_when_no_mate_is_boxed_in(ruleset, change):
+    g, d, _ = beside_the_exit(ruleset)
+    ship, cfg = g.state.ships[2], FRAGILE
+    if change == "moved":
+        ship.activated = True
+    elif change == "destroyed":
+        ship.destroyed = True
+    elif change == "enemy":
+        ship.owner = 0
+    elif change == "not fragile":
+        ship.dials = [OTHER]  # next round's dial is not set: it may be navigate, and then more courses do
+    elif change == "can stop":
+        ship.speed, ship.dials = 1, [NAV, OTHER]
+    else:
+        cfg = replace(CFG, table_safety_fragile_courses=0)
+    assert safe_options(g, d, cfg) == (d.options, False)
+
+
+def test_the_mates_share_the_budget_of_the_decision(ruleset, monkeypatch):
+    planners = []
+    init = _Planner.__init__
+    monkeypatch.setattr(_Planner, "__init__", lambda self, *a, **k: (init(self, *a, **k), planners.append(self))[0])
+    g, d, taken = beside_the_exit(ruleset)
+    planners.clear()
+    assert len(filtered(g, d, FRAGILE)[0]) == len(d.options) - len(taken)
+    needed = sum(p.nodes for p in planners)
+    assert len(planners) == 2 and all(p.nodes for p in planners)
+    planners.clear()
+    cfg = replace(FRAGILE, table_safety_node_budget=needed - 1)
+    assert safe_options(g, d, cfg) == (d.options, False)  # the mate's ways out are not known: nothing is removed for it
+    assert sum(p.nodes for p in planners) == needed - 1
+
+    g = blocked(ruleset)
+    d = ship_turn(g)
+    planners.clear()
+    filtered(g, d)
+    needed = sum(p.nodes for p in planners)
+    planners.clear()
+    safe_options(g, d, replace(CFG, table_safety_node_budget=needed - 1))
+    assert len(planners) == 2 and sum(p.nodes for p in planners) == needed - 1
+
+
+# ---- the four games in which a ship was lost to its own fleet mate (Task 8) ----
+
+LOST = Path(__file__).parent / "data" / "own_fleet_block"  # the games' records and scenarios
+
+
+@pytest.mark.parametrize(("name", "answers", "seats", "activations"), [
+    # how many answers come before the activation that decided it; the ships the owner could activate
+    ("core-seed0", 131, ("beginner@hyperpassive", "beginner"), (SHIP_A, SHIP_B)),
+    ("empire-rebels-seed28", 465, ("habit", "habit"), (("ship", 0), ("ship", 1))),
+    ("empire-rebels-seed109", 463, ("habit", "habit"), (("ship", 0), ("ship", 1))),
+    ("empire-rebels-seed190", 464, ("habit", "habit"), (("ship", 0), ("ship", 1))),
+])
+def test_a_ship_once_lost_to_its_own_fleet_mate_is_not_lost_again(name, answers, seats, activations):
+    record = GameRecord.from_json((LOST / f"{name}.json").read_text())
+    scenario = load_scenario(LOST / f"{name}.scenario.toml")
+    # Fed to a new game, not to ``replay``, which refuses a record made with other data files.
+    g = new_game(load_ruleset(record.ruleset_id, features=dict(record.features)), scenario, record.seed,
+                 auto_single=False)
+    for _ in apply_answers(g, record.answers[:answers], partial=True):
+        pass
+    d = g.current()
+    assert d.kind == "activate_ship" and tuple(payloads(d)) == activations
+    players = [make_seat(seat, record.seed, player) for player, seat in enumerate(seats)]
+    for player, seat in enumerate(players):
+        seat.begin_game(g.ctx, player)
+    while (d := g.current()) is not None:
+        if isinstance(d, Chance):
+            g.resolve_chance()
+        else:
+            g.apply(players[d.player].choose(g.observe(d.player), d))
+    assert [off_table(g, player) for player in (0, 1)] == [0, 0]

@@ -143,6 +143,7 @@ def test_extreme_aggression_allowed(tmp_path, value):
 def test_table_safety_settings_are_read(tmp_path):
     habits = load_habits()
     assert habits.table_safety_enabled is True and habits.table_safety_node_budget >= 1
+    assert habits.table_safety_fragile_courses >= 1
     path = tmp_path / "habits.toml"
     good = (BOTS_DIR / "habits.toml").read_text()
     path.write_text(re.sub(r"^enabled = true", "enabled = false", good, flags=re.M))
@@ -158,6 +159,9 @@ def test_table_safety_settings_are_read(tmp_path):
         ("node_budget", "node_budget = 0", "table_safety.*node_budget"),
         ("node_budget", "node_budget = 2.5", "table_safety.*node_budget"),
         ("node_budget", "node_budget = 5\nnode_bugdet = 5", "table_safety.*node_bugdet"),
+        ("fragile_courses", "", "table_safety.*fragile_courses"),
+        ("fragile_courses", "fragile_courses = -1", "table_safety.*fragile_courses"),
+        ("fragile_courses", "fragile_courses = 2.5", "table_safety.*fragile_courses"),
         (r"\[table_safety\]", "table_safety = 3", "table_safety"),
         (r"\[table_safety\]", "", "table_safety|enabled"),
     ],

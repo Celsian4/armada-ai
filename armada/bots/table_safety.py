@@ -8,13 +8,23 @@ The search is depth first over rounds. A round's move is one of the courses the 
 table of end poses relative to the ship (built once per shape, speed and chart), and "on the table" is the engine's own
 ``inside_play_area``. Navigate changes speed and adds yaw as the ruleset's ``command.navigate`` says.
 
+Ships of one fleet can also take each other's way out. Two rules keep the owner from doing that to itself:
+
+- ``activate_ship``: each ship offered is graded as if it activated now, stopped by the ships in its way as the engine
+  would stop it. A ship whose way out is blocked waits while a fleet mate can still go first.
+- ``course``: a course that ends on every way out of a fleet mate still to move this round counts as ``DOOMED``, unless
+  every course that keeps the ship itself on the table does so: the moving ship comes first. Only mates with at most
+  ``fragile_courses`` courses left are looked at. This is on the careful side: a ship that is stopped short on its way
+  out may still stay on the table.
+
 A grade is about what the owner can do, so it holds only while the owner's own choices keep to a way out. The choices
-filtered are those of ``GRADED``: setting a dial, keeping the revealed navigate dial or taking its token, discarding a
-command token over the cap, Crew Panic's damage or dial, resolving navigate (which halves, the speed, the joint for the
-yaw) and the course. No other choice of the owner is filtered. Some of those can matter here: keeping another command's
-dial as a token can use up the room for a navigate token (the ship may still keep one by discarding another, but the
-model does not count on it); the order of activations and the attacks change which ships are in the way; and the hull
-zone chosen for Crew Panic's damage can destroy the ship.
+filtered are the ship to activate and those of ``GRADED``: setting a dial, keeping the revealed navigate dial or taking
+its token, discarding a command token over the cap, Crew Panic's damage or dial, resolving navigate (which halves, the
+speed, the joint for the yaw) and the course. No other choice of the owner is filtered. Some of those can matter here:
+keeping another command's dial as a token can use up the room for a navigate token (the ship may still keep one by
+discarding another, but the model does not count on it); the attacks change which ships are in the way; a pass gives
+the opponent the next move; and the hull zone chosen for Crew Panic's damage can destroy the ship. A ship's navigate and
+speed are weighed for itself only, not for the fleet mates its course may then box in.
 
 Left out so that the model sees fewer ways out than there are: keeping a navigate dial as a token when another token
 would have to go, and yaw already added this round (``grade_ship`` only; ``safe_options`` counts it). Left out although
@@ -35,13 +45,13 @@ from __future__ import annotations
 
 import enum
 import math
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
 
 from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_final
-from armada.geometry.overlap import inside_play_area
+from armada.geometry.overlap import components_overlap, inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import PlacedShip
 from armada.rules.blocks import (
@@ -79,6 +89,8 @@ from armada.rules.flow.maneuver import (
     move_end,
     yaw_chart,
 )
+from armada.rules.flow.ship_phase import ACTIVATE_SHIP
+from armada.rules.registry import SHIP_OPTION
 
 if TYPE_CHECKING:
     from armada.bots.profiles import HabitConfig
@@ -174,8 +186,11 @@ class _Planner:
     """Finds ways to stay on the table for one ship, looking at no more than ``budget`` positions in all its checks;
     positions found hopeless are remembered across them."""
 
-    def __init__(self, game: Game, ship: ShipState, budget: int) -> None:
-        self.g, self.ctx, self.ship, self.budget = game.state, game.ctx, ship, budget
+    def __init__(self, game: Game, ship: ShipState, budget: int, *, without: int | None = None) -> None:
+        """``without`` names a ship to leave out: one that will not be where it stands when ``ship`` moves."""
+        g = game.state
+        self.g = g if without is None else replace(g, ships=[s for s in g.ships if s.uid != without])
+        self.ctx, self.ship, self.budget = game.ctx, ship, budget
         self.nodes = 0  # positions looked at so far
         self.shape = self.ctx.shapes[ship.card_id]
         self.eps = self.ctx.measurements.epsilon_mm
@@ -336,6 +351,26 @@ class _Planner:
             return self._step(start.pose, start.turns, rounds, room, start.mover)
         return self._stay(start.pose, start.speed, start.token, rounds, room)
 
+    def ways_out(self, start: _Start, limit: int) -> tuple[Pose, ...] | None:
+        """Where the ship's coming move can end with a way left to stay on the table (dials not yet set may be
+        navigate), one pose for each course; None if there are more than ``limit`` such courses, if the ship may stop
+        instead (then no ship can take its place), or if the budget runs out."""
+        if any(turn.speed == 0 for turn in start.turns):
+            return None
+        rounds, room = self._rounds(start, True), self.may_bank(start.tokens)
+        found: dict[tuple, Pose] = {}
+        try:
+            for turn in start.turns:
+                for end, course in self.moves_now(self.ship, turn):
+                    if course[1:] in found or self._stay(end, turn.speed, turn.token, rounds, room) is None:
+                        continue
+                    found[course[1:]] = end
+                    if len(found) > limit:
+                        return None
+        except _OutOfBudget:
+            return None
+        return tuple(found.values())
+
     @staticmethod
     def _rounds(start: _Start, unset_navigate: bool) -> tuple[bool, ...]:
         known = tuple(d == NAVIGATE for d in start.dials[:start.rounds])
@@ -425,6 +460,14 @@ def grade_ship(game: Game, uid: int, *, pose: Pose | None = None, speed: int | N
 
 # ---- the option filter: the start of the check for each option ----
 
+def _activated_now(game: Game, p: _Planner) -> _Start:
+    """The ship has still to reveal this round's dial, the first in its queue, and then moves."""
+    ship = p.ship
+    turns = p.round_turns(ship.speed, NAVIGATE in ship.command_tokens, ship.dials[:1] == [NAVIGATE],
+                          p.may_bank(p.tokens))
+    return _before_move(game, p, turns, dials=ship.dials[1:])
+
+
 def _after_course(game: Game, p: _Planner, payload: Hashable) -> _Start:
     _, clicks, side = payload  # type: ignore[misc]
     pose, _ = move_end(game.state, game.ctx, p.ship, clicks, side)
@@ -491,14 +534,10 @@ def _crew_panic_destroys(p: _Planner) -> bool:
 
 def _after_crew_panic(game: Game, p: _Planner, payload: Hashable) -> _Start | None:
     """Asked before the reveal: this round's dial, the first in the queue, is discarded or still to be revealed."""
-    ship, token = p.ship, NAVIGATE in p.ship.command_tokens
-    if payload == CREW_PANIC_DISCARD:
-        turns = p.ways(ship.speed, token, False)
-    elif _crew_panic_destroys(p):
-        return None
-    else:
-        turns = p.round_turns(ship.speed, token, ship.dials[:1] == [NAVIGATE], p.may_bank(p.tokens))
-    return _before_move(game, p, turns, dials=ship.dials[1:])
+    if payload != CREW_PANIC_DISCARD:
+        return None if _crew_panic_destroys(p) else _activated_now(game, p)
+    turns = p.ways(p.ship.speed, NAVIGATE in p.ship.command_tokens, False)
+    return _before_move(game, p, turns, dials=p.ship.dials[1:])
 
 
 def _after_set_dial(game: Game, p: _Planner, payload: Hashable) -> _Start:
@@ -521,24 +560,95 @@ GRADED = {
 PROMPTS = {USE_COMMAND: NAVIGATE, DIAL_OR_TOKEN: NAVIGATE, BLOCK_CHOICE: CREW_PANIC}
 
 
-def _graded_ship(game: Game, decision: Decision, cfg: HabitConfig) -> ShipState | None:
+def _graded_ship(game: Game, decision: Decision) -> ShipState | None:
     """The ship whose way this decision affects, if the deciding player's own; None: the decision is not filtered."""
-    if not cfg.table_safety_enabled or decision.kind not in GRADED or game.ctx.play_area is None:
-        return None
-    if decision.prompt != PROMPTS.get(decision.kind, decision.prompt):
+    if decision.kind not in GRADED or decision.prompt != PROMPTS.get(decision.kind, decision.prompt):
         return None
     ship = _ship(game, dict(decision.context).get("ship"))
     return None if ship is None or ship.destroyed or ship.owner != decision.player else ship
 
 
-def safe_options(game: Game, decision: Decision, cfg: HabitConfig) -> tuple[tuple[Option, ...], bool]:
-    """The options to choose from: those with the best grade present (all of them if they grade equal), and whether
-    this was a forced loss (every option ``DOOMED``). Decisions the check does not cover come back unchanged."""
-    ship = _graded_ship(game, decision, cfg)
+def _offered_ship(game: Game, decision: Decision, payload: Hashable) -> ShipState | None:
+    """The deciding player's own ship that this answer to ``activate_ship`` activates; None for a pass."""
+    if not isinstance(payload, tuple) or payload[0] != SHIP_OPTION:
+        return None
+    ship = _ship(game, payload[1])
+    return None if ship is None or ship.destroyed or ship.owner != decision.player else ship
+
+
+def _activation_grades(game: Game, decision: Decision, cfg: HabitConfig) -> list[Grade | None]:
+    """The grade of each ship offered as if it activated now, other ships where they stand; None for other options."""
+    left = cfg.table_safety_node_budget
+    each: list[Grade | None] = []
+    for option in decision.options:
+        ship = _offered_ship(game, decision, option.payload)
+        if ship is None:
+            each.append(None)
+            continue
+        planner = _Planner(game, ship, left)
+        each.append(planner.grade(_activated_now(game, planner)))
+        left -= planner.nodes
+    return each
+
+
+def _boxed_in(game: Game, planner: _Planner, ends: list[Pose], cfg: HabitConfig) -> list[bool]:
+    """For each of these end poses of ``planner``'s ship, whether it covers every way out of a fleet mate that has
+    still to move this round and has few (``fragile_courses``) left. The ways out are found once, with the mover gone
+    from where it stands; a mate that has none already is not counted."""
+    mover, left = planner.ship, planner.budget - planner.nodes
+    blocked = [False] * len(ends)
+    for mate in game.state.ships:
+        if mate.owner != mover.owner or mate.uid == mover.uid or mate.destroyed or has_moved(game, mate):
+            continue
+        p = _Planner(game, mate, left, without=mover.uid)
+        ways = p.ways_out(_activated_now(game, p), cfg.table_safety_fragile_courses)
+        left -= p.nodes
+        if ways:
+            spots = [PlacedShip(p.shape, pose) for pose in ways]
+            for i, end in enumerate(ends):
+                placed = PlacedShip(planner.shape, end)
+                blocked[i] = blocked[i] or all(components_overlap(placed, spot, p.eps) for spot in spots)
+    return blocked
+
+
+def _sparing_mates(game: Game, planner: _Planner, ends: list[Pose], each: list[Grade],
+                   cfg: HabitConfig) -> list[Grade]:
+    """The grades of a ship's courses, with each course that boxes in a fleet mate as ``DOOMED``. The ship itself comes
+    first: if every course that keeps it on the table boxes one in, the grades stay as they are."""
+    alive = [i for i, grade in enumerate(each) if grade >= Grade.NEEDS_NAVIGATE]
+    if len(alive) < 2 or not cfg.table_safety_fragile_courses:
+        return each  # nothing to choose between, or switched off
+    blocked = {i for i, b in zip(alive, _boxed_in(game, planner, [ends[i] for i in alive], cfg)) if b}
+    if len(blocked) == len(alive):
+        return each
+    return [Grade.DOOMED if i in blocked else grade for i, grade in enumerate(each)]
+
+
+def _grades(game: Game, decision: Decision, cfg: HabitConfig) -> Sequence[Grade | None]:
+    """The grade of each option; None for one that is not graded and always stays."""
+    if decision.kind == ACTIVATE_SHIP:
+        return _activation_grades(game, decision, cfg)
+    ship = _graded_ship(game, decision)
     if ship is None:
-        return decision.options, False
+        return [None] * len(decision.options)
     planner = _Planner(game, ship, cfg.table_safety_node_budget)
-    start_of = GRADED[decision.kind]
-    each = [planner.grade(start_of(game, planner, o.payload)) for o in decision.options]
-    best = max(each)
-    return tuple(o for o, g in zip(decision.options, each) if g == best), best == Grade.DOOMED
+    starts = [GRADED[decision.kind](game, planner, o.payload) for o in decision.options]
+    each = [planner.grade(start) for start in starts]
+    if decision.kind == COURSE:
+        return _sparing_mates(game, planner, [start.pose for start in starts if start is not None], each, cfg)
+    return each
+
+
+def safe_options(game: Game, decision: Decision, cfg: HabitConfig) -> tuple[tuple[Option, ...], bool]:
+    """The options to choose from: those with the best grade present (all of them if they grade equal) and those that
+    are not graded, and whether this was a forced loss (every option ``DOOMED``). Decisions the check does not cover
+    come back unchanged."""
+    if not cfg.table_safety_enabled or game.ctx.play_area is None:
+        return decision.options, False
+    each = _grades(game, decision, cfg)
+    graded = [g for g in each if g is not None]
+    if not graded:
+        return decision.options, False
+    best = max(graded)
+    kept = tuple(o for o, g in zip(decision.options, each) if g is None or g == best)
+    return kept, best == Grade.DOOMED and len(graded) == len(each)

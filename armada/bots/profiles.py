@@ -22,7 +22,7 @@ LISTED, POLICY_FIRST = EXPANSIONS = ("listed", "policy_first")
 DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
 DAMAGE_CARD_KEYS = {"injured_crew_token_order", "projector_tie_zone_order", "crew_panic_discard_when_shields_below"}
 TABLE_SAFETY = "table_safety"  # the habits.toml table of the table safety check
-TABLE_SAFETY_KEYS = {"enabled", "node_budget"}
+TABLE_SAFETY_KEYS = {"enabled", "node_budget", "fragile_courses"}
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,7 @@ class HabitConfig:
     crew_panic_discard_when_shields_below: int  # Crew Panic: discard the dial once no zone holds this many shields
     table_safety_enabled: bool  # remove options that doom a ship to leave the table (armada/bots/table_safety.py)
     table_safety_node_budget: int  # positions the check looks at in one decision before it gives up
+    table_safety_fragile_courses: int  # do not block a fleet mate that has at most this many courses left (0: never)
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,9 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     _typed(raw[TABLE_SAFETY], path, "node_budget", int, f"{TABLE_SAFETY}.")
     if raw[TABLE_SAFETY]["node_budget"] < 1:
         raise ValueError(f"{path}: key '{TABLE_SAFETY}.node_budget' must be >= 1")
+    _typed(raw[TABLE_SAFETY], path, "fragile_courses", int, f"{TABLE_SAFETY}.")
+    if raw[TABLE_SAFETY]["fragile_courses"] < 0:
+        raise ValueError(f"{path}: key '{TABLE_SAFETY}.fragile_courses' must be >= 0")
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
@@ -188,6 +192,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         crew_panic_discard_when_shields_below=raw[DAMAGE_CARDS]["crew_panic_discard_when_shields_below"],
         table_safety_enabled=raw[TABLE_SAFETY]["enabled"],
         table_safety_node_budget=raw[TABLE_SAFETY]["node_budget"],
+        table_safety_fragile_courses=raw[TABLE_SAFETY]["fragile_courses"],
     )
 
 

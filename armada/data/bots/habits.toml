@@ -45,3 +45,7 @@ node_budget = 90000               # ship positions the check may look at in one 
                                   # About 20 times the most a decision needed: 4629 over 45 different games of the mixed
                                   # test set (2026-12-26; the longest check took 0.5 s with 4 games at once). No
                                   # measured decision came near it; made to use it all, one took 2.5 to 34 s
+fragile_courses = 4               # a ship does not end its move where it takes every way out of a fleet mate still to
+                                  # move, if that mate has at most this many safe courses left (0: not looked at). 4 is
+                                  # the most ways out seen on a mate that really was lost by it, in 1170 habit games of
+                                  # the mixed test set (2026-12-26); with more, a mate stopped short stayed on the table
