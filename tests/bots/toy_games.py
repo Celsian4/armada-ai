@@ -11,8 +11,8 @@ from collections.abc import Hashable
 from armada.engine.steps import Chance, Decision, Option
 
 
-def _decision(player: int, kind: str, payloads: tuple[str, ...], hidden: bool = False) -> Decision:
-    return Decision(player, kind, kind, tuple(Option(p, p) for p in payloads), hidden_from_opponent=hidden)
+def _decision(player: int, kind: str, payloads: tuple[Hashable, ...], hidden: bool = False) -> Decision:
+    return Decision(player, kind, kind, tuple(Option(p, str(p)) for p in payloads), hidden_from_opponent=hidden)
 
 
 class _Toy:
@@ -120,6 +120,21 @@ class ImmediateEndGame(_Toy):
 
     def scores(self) -> tuple[float, float]:
         return (0.0, 0.0)
+
+
+class ManyOptionsGame(_Toy):
+    """Player 0 picks one of the options 0 to ``n - 1``, then the game is over. ``best`` wins 1, all others nothing."""
+
+    def __init__(self, n: int, best: int | None = None, unit: float = 1.0) -> None:
+        super().__init__(unit)
+        self.n = n
+        self.best = best
+
+    def pending(self) -> Decision | None:
+        return None if self.moves else _decision(0, "pick", tuple(range(self.n)))
+
+    def scores(self) -> tuple[float, float]:
+        return (self.unit if self.moves[0] == self.best else 0.0, 0.0)
 
 
 class CoinGame(_Toy):

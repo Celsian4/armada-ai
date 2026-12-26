@@ -23,6 +23,12 @@ opponent_aggression = 0.0         # the aggression the search assumes for its op
 habit_only = ["set_dial"]         # decision kinds answered by the habit policy without search. set_dial takes effect
                                   # in later rounds, past the round-end cutoff: searching it lost to the habit bot
                                   # (4-16, margin -50) where the habit dial did better (8-12, -24), both at temperature 0.5
+expansion = "policy_first"        # "listed": a node tries its options in the engine's order; "policy_first": the
+                                  # playout policy's choice first, then the rest at random, and ties go to the
+                                  # better mean reward. Measured 2026-12-26 against "listed" on the mixed test set (9
+                                  # match-ups, both sides, seed 0): paired margin +17.9 (standard error 24.6), ahead in
+                                  # 5 of 9: not worse, but not shown to be stronger. 0.60 s per searched decision either
+                                  # way, with 4 games running at once
 # time_cap_s is optional: leave it out for no wall-clock cap
 
 [search.weights]                  # evaluator weights

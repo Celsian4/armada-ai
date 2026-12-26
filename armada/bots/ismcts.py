@@ -5,7 +5,7 @@ Each player has a tree keyed by what that player saw: ``(decider, payload)`` for
 from the other's equal payloads when a hidden choice changes who decides under the same path. All trees descend in
 step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every
 determinization. Chance is resolved by the game itself and is not a tree level (open loop). Every budget
-and constant comes from the ``SearchConfig``.
+and constant comes from the ``SearchConfig``; its ``expansion`` says in which order a node's options are first tried.
 
 Each tree is backed up with its owner's own reward (spec 3 of the play styles design), so the search is not zero-sum
 unless both aggressions are 0.
@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 
-from armada.bots.profiles import SearchConfig
+from armada.bots.profiles import POLICY_FIRST, SearchConfig
 from armada.bots.search_game import SearchGame
 from armada.engine.steps import Decision
 
@@ -50,14 +50,16 @@ class Node:
     edges: dict[Hashable, Edge] = field(default_factory=dict)
 
 
-def _select(node: Node, d: Decision, exploration: float) -> tuple[Hashable, bool]:
-    """Count availability for every legal option; return the first unvisited option (expansion) or the UCB best."""
+def _select(node: Node, d: Decision, exploration: float,
+            expand: Callable[[list[Hashable]], Hashable]) -> tuple[Hashable, bool]:
+    """Count availability for every legal option; return an unvisited option (expansion; ``expand`` chooses which when
+    there are several) or, when all are visited, the UCB best."""
     edges = [node.edges.setdefault((d.player, o.payload), Edge()) for o in d.options]
     for e in edges:
         e.available += 1
-    for o, e in zip(d.options, edges, strict=True):
-        if e.visits == 0:
-            return o.payload, True
+    unvisited = [o.payload for o, e in zip(d.options, edges, strict=True) if e.visits == 0]
+    if unvisited:
+        return unvisited[0] if len(unvisited) == 1 else expand(unvisited), True
     best, best_score = None, -math.inf
     for o, e in zip(d.options, edges, strict=True):
         score = e.total / e.visits + exploration * math.sqrt(math.log(e.available) / e.visits)
@@ -76,12 +78,22 @@ def _reward(diff: float, total: float, aggression: float) -> float:
 
 
 def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Random, playout: Playout,
-             evaluate: Evaluate, player: int, aggression: tuple[float, float]) -> None:
+             evaluate: Evaluate, player: int, aggression: tuple[float, float]) -> Hashable:
+    """One iteration; returns the root option it took."""
     root_round = g.round()
     cursors: list[Node | None] = list(trees)
     paths: list[list[Edge]] = [[], []]
     grown = [False, False]  # each tree gains at most one node per iteration
     selecting = True
+
+    def expand(unvisited: list[Hashable]) -> Hashable:
+        """The next option to try at the decision ``d`` being selected (``cfg.expansion``)."""
+        if cfg.expansion != POLICY_FIRST:
+            return unvisited[0]
+        choice = playout(g, d, rng)
+        return choice if choice in unvisited else rng.choice(unvisited)
+
+    taken = None  # at the root
     while (d := g.pending()) is not None:
         if cfg.cutoff == "round_end" and g.round() > root_round:
             break
@@ -94,7 +106,9 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
         if not selecting:
             g.apply(playout(g, d, rng))
             continue
-        payload, expanded = _select(cursors[q], d, cfg.exploration)
+        payload, expanded = _select(cursors[q], d, cfg.exploration, expand)
+        if not paths[player]:
+            taken = payload
         g.apply(payload)
         for p in (0, 1):
             if cursors[p] is None:
@@ -121,14 +135,17 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
         for edge in paths[p]:
             edge.visits += 1
             edge.total += r
+    return taken
 
 
-def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
-                 rng: random.Random, playout: Playout, evaluate: Evaluate,
-                 aggression: tuple[float, float] = (0.0, 0.0)) -> tuple[dict[Hashable, int], list[Node]]:
-    """``search``, also returning both players' trees (for tests)."""
+def _run(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
+         rng: random.Random, playout: Playout, evaluate: Evaluate,
+         aggression: tuple[float, float]) -> tuple[dict[Hashable, Edge], list[Hashable], list[Node]]:
+    """The search itself: every root option's edge in first-seen canonical order, the options tried in the order they
+    were first tried, and both players' trees."""
     trees = [Node(), Node()]
     order: dict[Hashable, None] = {}  # root options in first-seen canonical order
+    tried: dict[Hashable, None] = {}
     start = time.perf_counter()
     for i in range(cfg.iterations):
         if cfg.time_cap_s is not None and i > 0 and time.perf_counter() - start > cfg.time_cap_s:
@@ -139,9 +156,17 @@ def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int
             raise ValueError(f"root determinization is not a decision for player {player}: {d!r}")
         for o in d.options:
             order.setdefault(o.payload)
-        _iterate(g, trees, cfg, rng, playout, evaluate, player, aggression)
+        tried.setdefault(_iterate(g, trees, cfg, rng, playout, evaluate, player, aggression))
     root = trees[player].edges
-    return {k: root[(player, k)].visits if (player, k) in root else 0 for k in order}, trees
+    return {k: root[(player, k)] for k in order}, list(tried), trees
+
+
+def _search_trees(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
+                 rng: random.Random, playout: Playout, evaluate: Evaluate,
+                 aggression: tuple[float, float] = (0.0, 0.0)) -> tuple[dict[Hashable, int], list[Node]]:
+    """``search``, also returning both players' trees (for tests)."""
+    edges, _, trees = _run(root_games, player, cfg, rng, playout, evaluate, aggression)
+    return {k: e.visits for k, e in edges.items()}, trees
 
 
 def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig, rng: random.Random,
@@ -150,20 +175,35 @@ def search(root_games: Callable[[random.Random], SearchGame], player: int, cfg: 
     every root option, in the root decision's option order.
 
     ``root_games(rng)`` returns a fresh determinized game whose pending decision is the root decision for ``player``.
-    ``playout`` answers decisions past the tree; ``evaluate(g, p)`` estimates, at a cut-off, p's earned-score
-    difference and both players' earned total (once the game is over the final scores are used instead). Tree q's
-    reward is its own difference plus ``aggression[q]`` (in -1..1) times the total; (0, 0) is the zero-sum search.
+    ``playout`` answers decisions past the tree and, with ``"policy_first"`` expansion, names the option a node tries
+    first; ``evaluate(g, p)`` estimates, at a cut-off, p's earned-score difference and both players' earned total (once
+    the game is over the final scores are used instead). Tree q's reward is its own difference plus ``aggression[q]``
+    (in -1..1) times the total; (0, 0) is the zero-sum search.
     """
     return _search_trees(root_games, player, cfg, rng, playout, evaluate, aggression)[0]
 
 
-def pick(visits: dict[Hashable, int], temperature: float, rng: random.Random) -> Hashable:
-    """The most-visited option (first on ties) at temperature 0, else one drawn with weight visits ** (1/temperature).
-    All-zero visits pick the first option."""
+def search_stats(root_games: Callable[[random.Random], SearchGame], player: int, cfg: SearchConfig,
+                 rng: random.Random, playout: Playout, evaluate: Evaluate,
+                 aggression: tuple[float, float] = (0.0, 0.0)) -> dict[Hashable, tuple[int, float]]:
+    """``search``, giving each root option's visits and the mean reward of ``player`` over them (0.0 without visits).
+
+    The options come in the order the search first tried them, then the untried ones in the root decision's order.
+    """
+    edges, tried, _ = _run(root_games, player, cfg, rng, playout, evaluate, aggression)
+    ordered = {k: edges[k] for k in [*tried, *edges]}  # a key keeps its first place
+    return {k: (e.visits, e.total / e.visits if e.visits else 0.0) for k, e in ordered.items()}
+
+
+def pick(visits: dict[Hashable, int], temperature: float, rng: random.Random,
+         means: dict[Hashable, float] | None = None) -> Hashable:
+    """The most-visited option at temperature 0, else one drawn with weight visits ** (1/temperature). Ties at
+    temperature 0 go to the highest of ``means`` (when given), then to the first. All-zero visits pick likewise."""
     options = list(visits)
     most = max(visits.values())
     if most == 0 or temperature == 0:
-        return next(k for k in options if visits[k] == most)
+        tied = [k for k in options if visits[k] == most]
+        return tied[0] if means is None else max(tied, key=means.__getitem__)  # max keeps the first of equals
     weights = [(visits[k] / most) ** (1 / temperature) for k in options]  # scaled by the max so it cannot overflow
     x = rng.random() * sum(weights)
     for k, w in zip(options, weights, strict=True):

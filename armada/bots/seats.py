@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from armada.bots.evaluate import check_weights, get_evaluator
 from armada.bots.habits import habit_choice
-from armada.bots.ismcts import pick, search
-from armada.bots.profiles import BotProfile, HabitConfig, load_habits, load_profile
+from armada.bots.ismcts import pick, search_stats
+from armada.bots.profiles import POLICY_FIRST, BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
 from armada.bots.styles import NEUTRAL, styled_profile
 from armada.bots.table_safety import safe_options
@@ -43,6 +43,8 @@ class _TableSafeSeat:
         """The decision with only the options the table safety check keeps; the decision itself if it keeps all."""
         if self.ctx is None:
             raise RuntimeError("begin_game was not called")
+        if not cfg.table_safety_enabled:
+            return decision
         # One determinization will do: the check reads the seat's own ships and what is open to both players.
         game = determinize(obs, self.ctx, self.filter_rng, guesser)
         options, forced = safe_options(game, decision, cfg)
@@ -145,8 +147,9 @@ class SearchSeat(_TableSafeSeat):
 
         aggression = [s.opponent_aggression, s.opponent_aggression]  # indexed by player
         aggression[obs.player] = s.aggression
-        visits = search(root, obs.player, s, self.rng, playout, evaluate, (aggression[0], aggression[1]))
-        return pick(visits, s.temperature, self.rng)
+        stats = search_stats(root, obs.player, s, self.rng, playout, evaluate, (aggression[0], aggression[1]))
+        means = {k: mean for k, (_, mean) in stats.items()} if s.expansion == POLICY_FIRST else None
+        return pick({k: visits for k, (visits, _) in stats.items()}, s.temperature, self.rng, means)
 
 
 def beginner_seat(*, seed: int, player: int, style: str | None = None) -> SearchSeat:

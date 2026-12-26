@@ -16,6 +16,7 @@ from armada.data.config import DATA_DIR
 
 BOTS_DIR = DATA_DIR / "bots"
 CUTOFFS = ("round_end", "game_end")
+LISTED, POLICY_FIRST = EXPANSIONS = ("listed", "policy_first")
 
 
 DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
@@ -63,6 +64,9 @@ class SearchConfig:
     habit_only: tuple[str, ...]
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
+    # Which of a node's untried options comes next: the first the engine lists, or the playout policy's choice and then
+    # the others at random. With "policy_first" the seat also breaks ties among the most visited by the mean reward.
+    expansion: str = LISTED
 
     def __hash__(self) -> int:  # the weights mapping is not hashable
         return hash((self.iterations, self.playout_policy, self.evaluator, self.cutoff))
@@ -187,8 +191,8 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
 
 def build_search(raw: dict, path: Path) -> SearchConfig:
     """Validate a raw ``[search]`` table (``path`` only names it in errors) and build the config."""
-    fields = set(SearchConfig.__dataclass_fields__)
-    _check_keys(raw, path, "search.", fields - {"time_cap_s"}, frozenset({"time_cap_s"}))
+    fields, optional = set(SearchConfig.__dataclass_fields__), frozenset({"time_cap_s", "expansion"})
+    _check_keys(raw, path, "search.", fields - optional, optional)
     _typed(raw, path, "iterations", int, "search.")
     for key in ("exploration", "temperature", "reward_scale", "aggression", "opponent_aggression"):
         _typed(raw, path, key, float, "search.")
@@ -205,6 +209,9 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         raise ValueError(f"{path}: key 'search.reward_scale' must be > 0")
     if raw["cutoff"] not in CUTOFFS:
         raise ValueError(f"{path}: key 'search.cutoff' must be one of {CUTOFFS}, got {raw['cutoff']!r}")
+    expansion = _typed(raw, path, "expansion", str, "search.") if "expansion" in raw else LISTED
+    if expansion not in EXPANSIONS:
+        raise ValueError(f"{path}: key 'search.expansion' must be one of {EXPANSIONS}, got {expansion!r}")
     time_cap = _typed(raw, path, "time_cap_s", float, "search.") if "time_cap_s" in raw else None
     if time_cap is not None and time_cap <= 0:
         raise ValueError(f"{path}: key 'search.time_cap_s' must be > 0")
@@ -227,6 +234,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         habit_only=_strings(raw, path, "habit_only", "search."),
         time_cap_s=time_cap,
         weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
+        expansion=expansion,
     )
 
 

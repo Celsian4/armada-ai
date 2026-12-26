@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from armada.bots.profiles import BOTS_DIR, load_habits, load_profile
+from armada.bots.profiles import BOTS_DIR, EXPANSIONS, load_habits, load_profile
 from armada.rules.compiler import load_ruleset
 
 
@@ -64,6 +64,19 @@ def test_out_of_range_values_rejected(tmp_path, old, new, key):
 def test_time_cap_optional_and_read(tmp_path):
     bad = _copy_profile(tmp_path, lambda t: t.replace("[search.weights]", "time_cap_s = 2.5\n\n[search.weights]"))
     assert load_profile(bad).search.time_cap_s == 2.5
+
+
+def test_expansion_optional_and_checked(tmp_path):
+    def with_line(line):
+        return _copy_profile(tmp_path, lambda t: re.sub(r"^expansion = .*\n(\s+#.*\n)*", line, t, flags=re.M))
+
+    assert load_profile("beginner").search.expansion in EXPANSIONS
+    assert load_profile(with_line("")).search.expansion == "listed"
+    for name in EXPANSIONS:
+        assert load_profile(with_line(f'expansion = "{name}"\n')).search.expansion == name
+    for wrong in ('"habit_first"', "3"):
+        with pytest.raises(ValueError, match="search.*expansion"):
+            load_profile(with_line(f"expansion = {wrong}\n"))
 
 
 def test_token_order_names_ruleset_tokens():
