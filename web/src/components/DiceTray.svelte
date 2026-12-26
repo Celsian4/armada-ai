@@ -109,6 +109,9 @@
     <p class="faces small" aria-hidden="true" data-faces>
       {#each faces as { colour, words } (colour)}<span><strong>{sentence(colour)}:</strong> {words}</span>{/each}
     </p>
+  {:else if attack.spent_types.length}
+    <!-- Tokens are spent after the roll, so an empty pool here was cancelled, not unrolled. -->
+    <p class="small muted">No dice left.</p>
   {:else}
     <p class="small muted">The dice have not been rolled yet.</p>
   {/if}

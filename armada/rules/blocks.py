@@ -511,6 +511,25 @@ class CancelDie(BlockImpl):
         return Outcome()
 
 
+@block("cancel_all_dice", {}, frozenset({"pool"}))
+class CancelAllDice(BlockImpl):
+    """Empty the attack pool, locked dice included (such as scatter)."""
+
+    def do(self, r, g, ctx, args, env):
+        set_attack(g, replace(attack_state(g), pool=(), locked=(), spent_dice=()))
+        return Outcome()
+
+
+@block("prevent_critical", {"effect": ParamType.STR}, frozenset({"defender"}))
+class PreventCritical(BlockImpl):
+    """The attacker cannot resolve the critical effect ``effect`` in this attack (such as contain)."""
+
+    def do(self, r, g, ctx, args, env):
+        a = attack_state(g)
+        set_attack(g, replace(a, prevented_criticals=a.prevented_criticals + (args.get("effect"),)))
+        return Outcome()
+
+
 # ---- damage blocks ----
 
 def _damage(g: GameState) -> AttackState:

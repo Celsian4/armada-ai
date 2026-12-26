@@ -23,6 +23,7 @@ from armada.geometry.sight import line_of_sight
 from armada.rules import registry
 from armada.rules.attack import ATTACK, attack_state
 from armada.rules.blocks import CHOOSE_NONE
+from armada.rules.compiler import load_ruleset
 from armada.rules.conditions import RANGE_BANDS
 from armada.rules.entries import entries_for
 from armada.rules.flow.end import OVER, GameResult, result
@@ -92,11 +93,11 @@ def facing(attacker, defender, band, *, extra0=(), extra1=()):
                                                    *extra1))
 
 
-def start(fleets, first_player=0, seed=1):
+def start(fleets, first_player=0, seed=1, ruleset=BASE):
     """A game at the first activate_ship decision; every dial is set to navigate (it resolves at the stubbed
     maneuver, so it never asks during these tests)."""
     s = Scenario(BASE, PlayArea.from_preset(load_measurements(), "core"), fleets, (), first_player)
-    g = new_game(BASE, s, seed, auto_single=False)
+    g = new_game(ruleset, s, seed, auto_single=False)
     assert "navigate" in g.ctx.ruleset.rules.commands
     while isinstance(p := g.current(), Decision) and p.kind == "set_dial":
         g.apply("navigate")
@@ -517,6 +518,123 @@ def test_evade_with_no_die_to_choose_skips(flow):
     assert ask(g, "attack_zone")  # no die to choose, no other token to spend, no damage: the attack ended
 
 
+# ---- scatter and contain ----
+
+def _attacked(tokens, pick=lambda g, c: face(g, c, crit=1), *, band="close", ruleset=BASE):
+    """A CR90 attacks a CR90 holding ``tokens`` (ready) at ``band``, with no front shields; the dice are rolled."""
+    g = start(facing(CR90, CR90, band), ruleset=ruleset)
+    defender = _find(g.state, 1)
+    defender.tokens = [(t, "ready") for t in tokens]
+    defender.shields["front"] = 0
+    activate(g)
+    declare(g)
+    faces = roll(g, lambda c: pick(g, c))
+    return g, defender, faces
+
+
+def _watch(g):
+    """Finish the attack as ``finish_attack`` does, returning the decision kinds asked on the way."""
+    kinds = []
+    while (p := g.current()) is not None and not (isinstance(p, Decision) and p.kind == "attack_zone"):
+        if isinstance(p, Chance):
+            g.resolve_chance()
+            continue
+        kinds.append(p.kind)
+        g.apply(DONE if DONE in payloads(p) else p.options[0].payload)
+    return kinds
+
+
+def _undamaged(defender):
+    return (defender.faceup, defender.facedown) == ([], [])
+
+
+def test_scatter_cancels_every_die(flow):
+    g, defender, faces = _attacked(("scatter", "brace"))
+    assert damage_of(g, faces) > 0
+    to_tokens(g)
+    scatter = _spend(g, "scatter")
+    ask(g, "spend_defense_token")
+    a = attack_state(g.state)
+    assert (a.pool, a.locked, a.spent_dice) == ((), (), ())
+    assert defender.tokens[scatter] == ("scatter", "exhausted")
+    answer(g, "spend_defense_token", DONE)
+    assert "critical_effect" not in _watch(g)
+    assert _undamaged(defender)
+
+
+def test_scatter_after_an_accuracy_was_spent(flow):
+    first = []
+
+    def pick(g, c):
+        first.append(c)
+        return face(g, c, accuracy=1) if len(first) == 1 else face(g, c, crit=1)
+    g, defender, _ = _attacked(("brace", "scatter", "redirect"), pick, band="medium")
+    answer(g, "spend_accuracy", ("token", 0))
+    assert attack_state(g.state).spent_dice == (0,)
+    _spend(g, "scatter")
+    assert payloads(ask(g, "spend_defense_token")) == (("token", 2), DONE)  # brace is locked
+    a = attack_state(g.state)
+    assert (a.pool, a.spent_dice) == ((), ())
+    answer(g, "spend_defense_token", DONE)
+    assert "critical_effect" not in _watch(g)
+    assert _undamaged(defender)
+
+
+@pytest.mark.parametrize("band", ["medium", "long"])
+def test_scatter_then_evade_skips_the_evade(flow, band):
+    g, defender, _ = _attacked(("scatter", "evade"), band=band)
+    to_tokens(g)
+    _spend(g, "scatter")
+    _spend(g, "evade")
+    assert "block_choice" not in _watch(g)  # no die left to choose
+    assert [s for _, s in defender.tokens] == ["exhausted", "exhausted"]
+    assert _undamaged(defender)
+
+
+@pytest.mark.parametrize("band", ["medium", "long"])
+def test_evade_then_scatter(flow, band):
+    g, defender, _ = _attacked(("scatter", "evade", "brace"), band=band)
+    to_tokens(g)
+    _spend(g, "evade")
+    answer(g, "block_choice", 0)
+    if band == "medium":
+        g.resolve_chance()  # the reroll
+    _spend(g, "scatter")
+    ask(g, "spend_defense_token")
+    assert attack_state(g.state).pool == ()
+    answer(g, "spend_defense_token", DONE)
+    assert "critical_effect" not in _watch(g)
+    assert _undamaged(defender)
+
+
+@pytest.mark.parametrize("spend", [True, False])
+def test_contain_prevents_the_standard_critical(flow, spend):
+    g, defender, faces = _attacked(("contain", "brace"))
+    total = damage_of(g, faces)
+    assert 0 < total < load_ship_card(CR90).hull
+    to_tokens(g)
+    if spend:
+        contain = _spend(g, "contain")
+        assert defender.tokens[contain] == ("contain", "exhausted")
+        ask(g, "spend_defense_token")  # runs contain's blocks
+        assert attack_state(g.state).prevented_criticals == ("standard",)
+        answer(g, "spend_defense_token", DONE)
+    else:
+        answer(g, "spend_defense_token", DONE)
+    assert ("critical_effect" in _watch(g)) is not spend  # _watch takes the first option: standard
+    assert len(defender.faceup) == (0 if spend else 1)
+    assert len(defender.faceup) + len(defender.facedown) == total
+
+
+@pytest.mark.parametrize("token", ["scatter", "contain"])
+def test_token_with_its_feature_off_is_never_offered(flow, token):
+    rs = load_ruleset(BASE, features={f"{token}_token": False})
+    assert f"defense_token.{token}" not in rs.entries
+    g, _, _ = _attacked((token, "brace"), ruleset=rs)
+    to_tokens(g)
+    assert payloads(ask(g, "spend_defense_token")) == (("token", 1), DONE)
+
+
 # ---- damage ----
 
 @pytest.mark.parametrize("effect", ["standard", "none"])
@@ -666,5 +784,5 @@ def test_both_fleets_destroyed_higher_score_then_tie_winner(flow, first_player):
 def test_defense_token_entries(flow):
     g = start(facing(CR90, CR90, "close"))
     entries = g.ctx.ruleset.entries
-    for t in ("brace", "redirect", "evade"):
+    for t in ("brace", "redirect", "evade", "scatter", "contain"):
         assert entries[f"defense_token.{t}"].when == "attack.spend_defense_tokens"

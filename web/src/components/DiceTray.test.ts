@@ -61,4 +61,12 @@ describe('DiceTray', () => {
     expect(words).toContain('Defense tokens spent: redirect, brace.')
     expect(words).toContain('Critical effect: standard.')
   })
+
+  it('says no dice are left when a defense token cancelled them all', () => {
+    const view = gameAttack.view
+    const attack = { ...view.scene.attack!, pool: [], pool_damage: 0, spent_types: ['scatter'] }
+    render(DiceTray, { attack, wording: { scene: view.scene, who: speakerOf(view.you) } })
+    expect(text(tray())).toContain('No dice left.')
+    expect(text(tray())).not.toContain('not been rolled')
+  })
 })

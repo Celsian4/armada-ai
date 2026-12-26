@@ -14,6 +14,8 @@ from armada.seats.registry import HUMAN, make_seat
 from armada.seats.runner import play
 
 RS = "amg-1.6.0"
+DEFAULTS = {f.name: f.default for f in list_features(RS)}
+ALL_OFF = dict.fromkeys(DEFAULTS, False)  # what a record without switches replays as
 SCEN = "core_learn"
 SEED = 3
 TINY_SNAPSHOTS = 3
@@ -331,13 +333,13 @@ def test_loads_from_different_save_points_reseed_differently(tiny):
 
 def test_session_new_with_features(tiny):
     off = Session.new(RS, SCEN, SEED, ("random", "random"), tiny, features={"damage_effects": False})
-    assert off.record().features == (("damage_effects", False),)
+    assert dict(off.record().features) == {**DEFAULTS, "damage_effects": False}
     default = _random(tiny)
-    assert default.record().features == (("damage_effects", True),)
+    assert dict(default.record().features) == DEFAULTS
 
 
 def _off_record(tiny):
-    s = Session.new(RS, SCEN, SEED, ("random", "random"), tiny, features={"damage_effects": False})
+    s = Session.new(RS, SCEN, SEED, ("random", "random"), tiny, features=ALL_OFF)
     for _ in range(40):
         assert s.advance()
     return s.record()
@@ -345,7 +347,7 @@ def _off_record(tiny):
 
 def test_from_record_opens_a_record_made_with_a_feature_off(tiny):
     rec = _off_record(tiny)
-    assert rec.features == (("damage_effects", False),)
+    assert dict(rec.features) == ALL_OFF
     loaded = Session.from_record(GameRecord.from_json(rec.to_json()), tiny)
     assert loaded.length == len(rec.answers)
     assert loaded.record().features == rec.features

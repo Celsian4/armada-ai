@@ -7332,6 +7332,7 @@ const fixture: Replay = {
           "spent_tokens": [],
           "spent_types": [],
           "critical": null,
+          "prevented_criticals": [],
           "damage": null,
           "pool_damage": 0,
           "redirects": []
@@ -8017,6 +8018,7 @@ const fixture: Replay = {
           "spent_tokens": [],
           "spent_types": [],
           "critical": null,
+          "prevented_criticals": [],
           "damage": null,
           "pool_damage": 0,
           "redirects": []

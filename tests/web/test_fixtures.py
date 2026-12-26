@@ -145,6 +145,8 @@ ALWAYS_EMPTY: dict[str, str] = {
                                       "for rules to come), so every die's `locked` is false too",
     "game: view.scene.attack.redirects": "damage is redirected at the last decision of an attack: it is suffered "
                                          "and the attack is over before a browser is sent another view",
+    "game: view.scene.attack.prevented_criticals": "only a contain token fills it, and no ship of the examples' "
+                                                   "fleets has one",
 }
 HEADER = ("// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:\n"
           f"//   {WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_fixtures.py\n")

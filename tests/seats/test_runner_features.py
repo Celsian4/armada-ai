@@ -4,21 +4,23 @@ import pytest
 
 from armada.bots.arena import arena_games
 from armada.engine.records import replay
+from armada.rulesets.loader import list_features
 from armada.seats.runner import main
 
 FEATURE = "damage_effects"
+DEFAULTS = {f.name: f.default for f in list_features("amg-1.6.0")}
 
 
 def test_runner_without_flag_records_switch(tmp_path):
     path = tmp_path / "game.json"
     assert main(["--seats", "random", "random", "--without", FEATURE, "--record", str(path)]) == 0
-    assert json.loads(path.read_text())["features"] == {FEATURE: False}
+    assert json.loads(path.read_text())["features"] == {**DEFAULTS, FEATURE: False}
 
 
 def test_runner_with_flag_records_switch(tmp_path):
     path = tmp_path / "game.json"
     assert main(["--seats", "random", "random", "--with", FEATURE, "--record", str(path)]) == 0
-    assert json.loads(path.read_text())["features"] == {FEATURE: True}
+    assert json.loads(path.read_text())["features"] == {**DEFAULTS, FEATURE: True}
 
 
 def test_runner_unknown_switch_is_a_usage_error(capsys):

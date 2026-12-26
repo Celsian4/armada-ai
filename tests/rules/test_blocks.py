@@ -362,6 +362,26 @@ def test_cancel_die_shifts_spent_dice(tmp_path):
     assert gm.state.bindings["attack"].spent_dice == (0,)
 
 
+def test_cancel_all_dice_empties_the_pool(tmp_path):
+    gm = run("defense_token", "attack.spend_defense_tokens", "{ cancel_all_dice = {} }", ATTACK, tmp_path,
+             atk=attack(pool=(("red", "hit"), ("blue", "accuracy"), ("black", "hit")), locked=(2,), spent_dice=(1,)))
+    assert gm.current() is None
+    a = gm.state.bindings["attack"]
+    assert (a.pool, a.locked, a.spent_dice) == ((), (), ())
+
+
+def test_prevent_critical_records_the_effect(tmp_path):
+    gm = run("defense_token", "attack.spend_defense_tokens", '{ prevent_critical = { effect = "standard" } }',
+             ATTACK, tmp_path, atk=attack())
+    assert gm.current() is None
+    assert gm.state.bindings["attack"].prevented_criticals == ("standard",)
+
+
+def test_prevent_critical_needs_an_effect(tmp_path):
+    with pytest.raises(RulesetError, match="effect"):
+        compiled(tmp_path, entry("defense_token", "attack.spend_defense_tokens", "{ prevent_critical = {} }"))
+
+
 def test_locked_die_cannot_be_rerolled(tmp_path):
     gm = game(tmp_path, entry("defense_token", "attack.spend_defense_tokens", '{ reroll_die = "defending_zone" }'),
               atk=attack(pool=(("red", "hit"),), locked=(0,)),

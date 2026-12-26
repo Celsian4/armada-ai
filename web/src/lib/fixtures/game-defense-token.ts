@@ -781,6 +781,7 @@ const fixture: ServerMessageOf<'game'> = {
         "spent_tokens": [],
         "spent_types": [],
         "critical": null,
+        "prevented_criticals": [],
         "damage": null,
         "pool_damage": 3,
         "redirects": []

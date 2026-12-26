@@ -402,6 +402,8 @@ export interface Attack {
   spent_types: string[]
   /** The critical effect the attacker chose (`standard`); null before the choice and when none is taken. */
   critical: string | null
+  /** The critical effects the attacker cannot resolve in this attack (`standard`, after contain). */
+  prevented_criticals: string[]
   /** The engine's damage total, once it has totaled it (defense tokens then change it); null before. */
   damage: number | null
   /** What the engine would total from the pool as it lies now: the hits and criticals of the dice not spent. */

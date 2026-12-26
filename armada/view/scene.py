@@ -157,6 +157,7 @@ def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
                   "locked": i in a.locked} for i, (color, face) in enumerate(a.pool)],
         "spent_dice": list(a.spent_dice), "locked": list(a.locked), "locked_tokens": list(a.locked_tokens),
         "spent_tokens": list(a.spent_tokens), "spent_types": list(a.spent_types), "critical": a.critical,
+        "prevented_criticals": list(a.prevented_criticals),
         "damage": a.damage, "pool_damage": pool_damage(ctx, a), "redirects": _encode(a.redirects),
     }
 

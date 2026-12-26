@@ -148,6 +148,7 @@ def test_attack_is_the_engines_attack_state():
                 "spent_dice": list(a.spent_dice), "locked": list(a.locked),
                 "locked_tokens": list(a.locked_tokens), "spent_tokens": list(a.spent_tokens),
                 "spent_types": list(a.spent_types), "critical": a.critical, "damage": a.damage,
+                "prevented_criticals": list(a.prevented_criticals),
                 "pool_damage": pool_damage(s.ctx, a), "redirects": [list(r) for r in a.redirects],
             }
             json.dumps(got)

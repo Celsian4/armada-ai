@@ -7,7 +7,7 @@ const fixture: ServerMessageOf<'lobby'> = {
   "lobby": {
     "passcode": "WCU9DK",
     "stage": "fleets",
-    "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core", "features": {"damage_effects": true}},
+    "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core", "features": {"damage_effects": true, "scatter_token": true, "contain_token": true}},
     "seats": [
       {
         "taken": true,

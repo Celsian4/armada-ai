@@ -349,11 +349,11 @@ class SpendDefenseToken(Step):
 @dataclass(frozen=True)
 class CriticalEffect(Step):
     """With a critical icon in the pool, the attacker may resolve the standard critical effect (unless its standing
-    rules say it cannot)."""
+    rules say it cannot, or the effect is prevented in this attack)."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        if not _icons(ctx, a, "crit") or not checks.may_resolve_critical(g, ctx, _ship(g, a.attacker)):
+        if STANDARD in a.prevented_criticals or not _icons(ctx, a, "crit") or not checks.may_resolve_critical(g, ctx, _ship(g, a.attacker)):
             return None
         options = (Option(STANDARD, "standard: the first damage card face up"), Option(NO_CRITICAL, "none"))
         return Decision(_ship(g, a.attacker).owner, CRITICAL_EFFECT, "critical effect", options,

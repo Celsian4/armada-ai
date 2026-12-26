@@ -20,9 +20,11 @@ from armada.engine.records import GameRecord
 from armada.engine.steps import Chance, Decision
 from armada.geometry import compiled
 from armada.rules.flow.maneuver import COURSE
+from armada.rulesets.loader import list_features
 from armada.seats.registry import HUMAN, seat_names, seat_styles
 
 RS = "amg-1.6.0"
+ALL_OFF = {f.name: False for f in list_features(RS)}  # what a record without switches replays as
 SCEN = "core_learn"
 BOTS = ["random", "random"]
 HUMANS = [HUMAN, HUMAN]
@@ -324,7 +326,7 @@ def test_new_game_with_features(server):
                                             "view": "all", "features": {"damage_effects": False}})
     assert status == 200, out
     _, rec = call(server, "/api/record")
-    assert rec["features"] == {"damage_effects": False}
+    assert rec["features"] == {**{f.name: f.default for f in list_features(RS)}, "damage_effects": False}
 
 
 def test_new_game_rejects_bad_features(server):
@@ -344,7 +346,7 @@ def test_page_lists_feature_checkboxes(server):
 
 
 def _feature_off_record(config):
-    s = Session.new(RS, SCEN, 1, BOTS, config, features={"damage_effects": False})
+    s = Session.new(RS, SCEN, 1, BOTS, config, features=ALL_OFF)
     for _ in range(20):
         assert s.advance()
     return s.record()
@@ -368,7 +370,7 @@ def test_main_record_opens_a_feature_off_record(tmp_path, config, monkeypatch):
 
     monkeypatch.setattr(cli, "serve", stop)
     assert cli.main(["--record", str(path), "--no-browser", "--port", "0"]) == 0
-    assert opened["features"] == (("damage_effects", False),)
+    assert dict(opened["features"]) == ALL_OFF
 
 
 @pytest.mark.parametrize("flag", ["--with", "--without"])
