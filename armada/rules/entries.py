@@ -7,6 +7,7 @@ is the entry's name within its kind (``("brace", ship_uid, token_index)`` finds 
 
 How an entry runs is per kind too: a kind may register a step builder with ``registry.entry_steps(kind)`` (the
 command flow does, so commands ask which halves to spend); any other entry runs its ``cost`` then its ``steps``.
+A kind with names of its own (``registry.entry_kind``) has them bound for its entries, worked out from the object.
 """
 
 from __future__ import annotations
@@ -23,6 +24,14 @@ if TYPE_CHECKING:
     from armada.engine.state import GameState
 
 
+def _with_own_names(g: GameState, ctx: EngineContext, kind: str, key: tuple, bound: Bindings) -> Bindings:
+    """``bound`` with the names that entry kind ``kind`` binds for the object ``key``."""
+    names = registry.ENTRY_KINDS.get(kind)
+    if not names:
+        return bound
+    return tuple(sorted((*bound, *zip(names, registry.ENTRY_BINDINGS[kind](g, ctx, key), strict=True))))
+
+
 def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings) -> tuple[MomentEntry, ...]:
     """For each gatherer kind (sorted), the gathered objects' entries at ``moment`` whose ``if`` holds.
 
@@ -31,7 +40,6 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
     step builder.
     """
     bound = tuple(sorted(bindings))
-    env = dict(bound)
     out = []
     for kind in sorted(registry.GATHERERS):
         for owner, key in registry.GATHERERS[kind](g, ctx, moment, bound):
@@ -40,12 +48,13 @@ def entries_for(g: GameState, ctx: EngineContext, moment: str, bindings: Binding
             t = ctx.ruleset.entries.get(f"{kind}.{key[0]}")
             if t is None or moment not in t.moments:
                 continue
-            if t.condition is not None and not holds(t.condition, g, ctx, env):
+            names = _with_own_names(g, ctx, kind, key, bound)
+            if t.condition is not None and not holds(t.condition, g, ctx, dict(names)):
                 continue
             entry_key: Hashable = (t.id, key)
             build = registry.ENTRY_STEPS.get(kind)
-            steps = (build(t, key, bound) if build is not None
-                     else (RunBlocks(t.id, "cost" if t.cost else "steps", 0, bound),))
+            steps = (build(t, key, names) if build is not None
+                     else (RunBlocks(t.id, "cost" if t.cost else "steps", 0, names),))
             out.append(MomentEntry(key=entry_key, owner=owner, optional=t.optional, limit=t.limit, label=t.id,
                                    steps=steps))
     return tuple(out)

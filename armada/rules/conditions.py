@@ -1,8 +1,8 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``attacker_is``, ``defender_is``, ``has_token``, ``hull_lost``, ``saved``, ``attack_kind``,
-``can_salvo``) or a combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
+``attacker_size``, ``attacker_is``, ``defender_is``, ``own_is``, ``has_token``, ``hull_lost``, ``saved``,
+``attack_kind``, ``can_salvo``) or a combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
 ``{ half = <value>, round = "up" | "down" }``. There are no formulas. Everything here registers at import;
 ``eval_condition`` / ``eval_value`` are the only entry points the compiler and blocks need.
 
@@ -13,6 +13,7 @@ Conditions and quantities about "the ship" read the ``ship`` binding if bound, e
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from armada.rules import checks
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 RANGE_BANDS = ("close", "medium", "long", "extreme")
 SIZE_RELATIONS = ("larger", "smaller", "same")
 UNIT_KINDS = ("ship", "squadron")
+ATTACK_ROLES = ("attacker", "defender")
 ROUNDINGS = ("up", "down")
 
 
@@ -89,9 +91,14 @@ def _check_attacker_size(arg: Any, field: str) -> None:
         raise _bad(f"attacker_size must be one of {SIZE_RELATIONS}, got {arg!r}", field)
 
 
-def _check_unit_kind(arg: Any, field: str) -> None:
-    if arg not in UNIT_KINDS:
-        raise _bad(f"attacker_is and defender_is must be one of {UNIT_KINDS}, got {arg!r}", field)
+def _check_one_of(condition: str, allowed: tuple[str, ...], arg: Any, field: str) -> None:
+    if arg not in allowed:
+        raise _bad(f"{condition} must be one of {allowed}, got {arg!r}", field)
+
+
+_check_attacker_is = partial(_check_one_of, "attacker_is", UNIT_KINDS)
+_check_defender_is = partial(_check_one_of, "defender_is", UNIT_KINDS)
+_check_own_is = partial(_check_one_of, "own_is", ATTACK_ROLES)
 
 
 def _check_has_token(arg: Any, field: str) -> None:
@@ -160,19 +167,23 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
     return {"larger": a > d, "smaller": a < d, "same": a == d}[arg]
 
 
-def _is_kind(g: GameState, uid: int, arg: Any) -> bool:
-    _check_unit_kind(arg, "if")
-    return is_squadron(g, uid) == (arg == "squadron")
-
-
 @condition("attacker_is", {"attacker_is": ParamType.STR}, needs=frozenset({"attacker"}))
 def _attacker_is(g, ctx, bindings, arg) -> bool:
-    return _is_kind(g, bindings["attacker"], arg)
+    _check_attacker_is(arg, "if")
+    return is_squadron(g, bindings["attacker"]) == (arg == "squadron")
 
 
 @condition("defender_is", {"defender_is": ParamType.STR}, needs=frozenset({"defender"}))
 def _defender_is(g, ctx, bindings, arg) -> bool:
-    return _is_kind(g, bindings["defender"], arg)
+    _check_defender_is(arg, "if")
+    return is_squadron(g, bindings["defender"]) == (arg == "squadron")
+
+
+@condition("own_is", {"own_is": ParamType.STR}, needs=frozenset({"own", *ATTACK_ROLES}))
+def _own_is(g, ctx, bindings, arg) -> bool:
+    """Whether the squadron whose entry this is (``own``) is the attacker, or the defender."""
+    _check_own_is(arg, "if")
+    return bindings["own"] == bindings[arg]
 
 
 @condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
@@ -231,8 +242,8 @@ def _not(g, ctx, bindings, arg) -> bool:
 
 # Each checks its argument; ``saved`` also gives the name it reads.
 _ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "speed_above": _check_speed,
-               "attacker_size": _check_attacker_size, "attacker_is": _check_unit_kind, "defender_is": _check_unit_kind,
-               "has_token": _check_has_token, "saved": _check_saved}
+               "attacker_size": _check_attacker_size, "attacker_is": _check_attacker_is, "defender_is": _check_defender_is,
+               "own_is": _check_own_is, "has_token": _check_has_token, "saved": _check_saved}
 
 
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:
@@ -286,6 +297,8 @@ def _stat_quantity(stat_name: str):
 
 for _name in ("engineering", "command", "squadron"):
     quantity(_name, _stat_quantity(_name), needs=frozenset({SUBJECT}))
+# The value of the keyword whose entry reads it.
+quantity("x", lambda g, ctx, bindings: bindings["x"], needs=frozenset({"x"}))
 quantity("speed", lambda g, ctx, bindings: _subject(g, bindings).speed, needs=frozenset({SUBJECT}))
 
 

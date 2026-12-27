@@ -114,7 +114,10 @@ QUANTITY_NEEDS: dict[str, frozenset[str]] = {}  # quantity name -> the context n
 DECISION_KINDS: dict[str, str] = {}
 CHOICES: dict[str, ChoiceSpec] = {}
 # Entry kinds the engine looks up (``[defense_token.brace]`` is of kind defense_token); the compiler rejects others.
-ENTRY_KINDS: dict[str, str] = {}
+# The value is the names the kind binds for its own entries, besides those of the moment (``entry_kind``).
+ENTRY_KINDS: dict[str, tuple[str, ...]] = {}
+# Entry kind with such names -> (g, ctx, object_key) -> their values for a gathered object, in the kind's order.
+ENTRY_BINDINGS: dict[str, Callable[..., tuple]] = {}
 # Entry limits a flow clears (such as once_per_attack); the compiler rejects others.
 LIMITS: dict[str, str] = {}
 # Entry kind -> gatherer (g, ctx, moment, bindings) -> ((owner, object_key), ...): the objects of that kind
@@ -125,6 +128,8 @@ GATHERERS: dict[str, Callable[..., tuple]] = {}
 ENTRY_STEPS: dict[str, Callable[..., tuple]] = {}
 # Standing rule name -> its parameter names: what ``standing = { cannot = <name>, <param> = ... }`` may say.
 STANDING: dict[str, tuple[str, ...]] = {}
+# The same for ``standing = { may = <name>, <param> = ... }``, which allows what the rules otherwise do not.
+PERMISSIONS: dict[str, tuple[str, ...]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -137,9 +142,11 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "choice": CHOICES,
     "entry kind": ENTRY_KINDS,
     "limit": LIMITS,
+    "entry bindings": ENTRY_BINDINGS,
     "entry gatherer": GATHERERS,
     "entry step builder": ENTRY_STEPS,
     "standing rule": STANDING,
+    "standing permission": PERMISSIONS,
 })
 
 
@@ -192,9 +199,22 @@ def choice(name: str, needs: frozenset[str] = frozenset()) -> Callable[[Callable
     return register
 
 
-def entry_kind(name: str) -> str:
-    _add("entry kind", name, name)
+def entry_kind(name: str, extra: tuple[str, ...] = ()) -> str:
+    """Register an entry kind. ``extra`` are names that every entry of the kind can read besides those its moment binds;
+    ``entry_bindings`` gives their values. No moment may bind them."""
+    clash = sorted({n for n in extra for m in MOMENTS.values() if n in m.context})
+    if clash:
+        raise ValueError(f"entry kind {name!r}: a moment binds {clash} already")
+    _add("entry kind", name, tuple(extra))
     return name
+
+
+def entry_bindings(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., tuple]]:
+    """Register the function that gives the values of ``kind``'s own names for a gathered object."""
+    def register(fn: Callable[..., tuple]) -> Callable[..., tuple]:
+        _add("entry bindings", kind, fn)
+        return fn
+    return register
 
 
 def limit(name: str) -> str:
@@ -204,6 +224,11 @@ def limit(name: str) -> str:
 
 def standing(name: str, *params: str) -> str:
     _add("standing rule", name, tuple(params))
+    return name
+
+
+def permission(name: str, *params: str) -> str:
+    _add("standing permission", name, tuple(params))
     return name
 
 

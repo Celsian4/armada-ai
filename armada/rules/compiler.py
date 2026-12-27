@@ -2,7 +2,7 @@
 
 An entry is a table such as ``[defense_token.brace]``. The compiler checks its keys, its moment,
 every block, condition and quantity it uses, parameter types, and that every name it reads is in
-its moment's context or was bound earlier by ``save_as``. Errors are ``RulesetError`` naming the
+its moment's context, is one its kind binds itself (``registry.entry_kind``) or was bound earlier by ``save_as``. Errors are ``RulesetError`` naming the
 file, the entry (``"kind.name"``) and the field path (``steps[0].zone``, ``then[0].menu[2].do``).
 
 Control blocks ``choose``, ``if`` and ``at`` are compiled here rather than registered as blocks:
@@ -19,11 +19,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from armada.data.squadrons import squadron_keywords
 from armada.rules.checks import STATS, YAW_JOINTS
 from armada.rules.conditions import RANGE_BANDS, ROUNDINGS, check_condition, check_param
 from armada.rules.registry import (
-    ALL, BLOCKS, CHOICES, DERIVED_ROLES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, STANDING, ParamType, in_attack,
-    unmet,
+    ALL, BLOCKS, CHOICES, DERIVED_ROLES, ENTRY_KINDS, FLOW_MODULES, LIMITS, MOMENTS, PERMISSIONS, STANDING, ParamType,
+    in_attack, unmet,
 )
 from armada.rulesets.data import (
     ICON_NAMES, DamageDeckSpec, DiceSpec, GameRules, ScoringSpec, damage_deck_spec, dice_spec, game_rules, scoring_spec,
@@ -39,6 +40,10 @@ COMMAND_KEYS = frozenset({"dial", "token", "then"})
 COMMAND_ENTRY_KEYS = (ENTRY_KEYS - {"cost", "steps"}) | COMMAND_KEYS
 STEP_KEYS = ("cost", "steps", "dial", "token", "then")
 CONTROL_BLOCKS = ("choose", "if", "at")
+STANDING_HEADS = ("cannot", "may", "modify", "grant")
+# Who a standing ``grant`` gives a keyword to: the squadron whose entry it is, or each friendly one at distance 1 of it.
+TO_OWN, TO_FRIENDS = "own", "friends_at_distance_1"
+GRANT_TARGETS = (TO_OWN, TO_FRIENDS)
 
 
 class Table(tuple):
@@ -122,6 +127,7 @@ class _Checker:
 
     def __init__(self, file: str | None, entry: str, when: tuple[str, ...] = ()):
         self.file, self.entry, self.when = file, entry, when
+        self.own: frozenset[str] = frozenset()  # the names the entry's kind binds itself
 
     def err(self, message: str, field: str | None) -> RulesetError:
         return RulesetError(message, file=self.file, entry=self.entry, field=field)
@@ -268,7 +274,7 @@ class _Checker:
         clash = sorted(later.context & bound)
         if clash:
             raise self.err(f"save_as names {clash} clash with moment {later.name!r}", f"{f}.at")
-        do = self.steps(call["do"], f"{f}.do", later.context, bound)[0]
+        do = self.steps(call["do"], f"{f}.do", later.context | self.own, bound)[0]
         return BlockCall("at", Table((("at", later.name), ("do", do))))
 
 
@@ -294,41 +300,56 @@ def _when(c: _Checker, body: dict) -> str | tuple[str, ...] | None:
 
 
 def _standing(c: _Checker, spec: Any) -> tuple[Table, ...]:
-    """Check ``standing``: one rule table or a non-empty list of them; each says ``cannot`` (a registered standing
-    rule, with exactly its parameters) or ``modify`` (a card stat halved or added to, or a yaw joint added to)."""
+    """Check ``standing``: one rule table or a non-empty list of them; each says ``cannot`` or ``may`` (a registered
+    standing rule or permission, with exactly its parameters), ``modify`` (a card stat halved or added to, or a yaw
+    joint added to) or ``grant`` (a squadron keyword, for a value)."""
     rules = spec if isinstance(spec, list) else [spec]
     if not rules or not all(isinstance(r, dict) for r in rules):
         raise c.err(f"standing must be a table or a non-empty list of tables, got {spec!r}", "standing")
     for i, rule in enumerate(rules):
         f = f"standing[{i}]" if isinstance(spec, list) else "standing"
-        heads = [k for k in ("cannot", "modify") if k in rule]
+        heads = [k for k in STANDING_HEADS if k in rule]
         if len(heads) != 1:
-            raise c.err("a standing rule has exactly one of 'cannot' or 'modify'", f)
-        if heads == ["cannot"]:
-            _cannot(c, rule, f)
+            raise c.err(f"a standing rule has exactly one of {list(STANDING_HEADS)}", f)
+        (head,) = heads
+        if head in _NAMED_RULES:
+            _named_rule(c, rule, head, f)
         else:
-            c.keys(rule, f, {"modify"})
-            _modify(c, rule["modify"], f"{f}.modify")
+            c.keys(rule, f, {head})
+            (_modify if head == "modify" else _grant)(c, rule[head], f"{f}.{head}")
     return tuple(freeze(r) for r in rules)
 
 
-def _cannot(c: _Checker, rule: dict, f: str) -> None:
-    name = rule["cannot"]
-    if not isinstance(name, str) or name not in STANDING:
-        raise c.err(f"unknown standing rule {name!r}; rules are {sorted(STANDING)}", f"{f}.cannot")
-    c.keys(rule, f, {"cannot", *STANDING[name]})
-    for key in STANDING[name]:
-        if key not in _STANDING_PARAMS:
-            raise c.err(f"standing rule {name!r} has parameter {key!r}, which the compiler cannot check", f"{f}.{key}")
-        expected, ok = _STANDING_PARAMS[key]
-        if not ok(rule[key]):
-            raise c.err(f"{key} must be {expected}, got {rule[key]!r}", f"{f}.{key}")
+_NAMED_RULES = {"cannot": STANDING, "may": PERMISSIONS}
 
 
+def _named_rule(c: _Checker, rule: dict, head: str, f: str) -> None:
+    name, known = rule[head], _NAMED_RULES[head]
+    if not isinstance(name, str) or name not in known:
+        raise c.err(f"unknown standing rule {name!r}; rules are {sorted(known)}", f"{f}.{head}")
+    c.keys(rule, f, {head, *known[name]})
+    for key in known[name]:
+        _standing_param(c, key, rule[key], f"{f}.{key}")
+
+
+def _standing_param(c: _Checker, key: str, value: Any, f: str) -> None:
+    if key in STANDING_VALUES:
+        c.param(ParamType.VALUE, value, f, c.own)
+        return
+    if key not in _STANDING_PARAMS:
+        raise c.err(f"a standing rule has parameter {key!r}, which the compiler cannot check", f)
+    expected, ok = _STANDING_PARAMS[key]
+    if not ok(value):
+        raise c.err(f"{key} must be {expected}, got {value!r}", f)
+
+
+# Standing rule parameters that are values (``ParamType.VALUE``); they read the names the entry's kind binds.
+STANDING_VALUES = frozenset({"count"})
 # Standing rule parameter name -> (what it must be, its check). Values come from their sources: the range bands
 # conditions use and the icon names dice faces count.
 _STANDING_PARAMS: dict[str, tuple[str, Any]] = {
     "max": ("an integer", lambda v: isinstance(v, int) and not isinstance(v, bool)),
+    "distance": ("a distance band, counted from 1", lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0),
     "range": (f"a range band, one of {list(RANGE_BANDS)}", lambda v: isinstance(v, str) and v in RANGE_BANDS),
     "icon": (f"a die icon, one of {list(ICON_NAMES)}", lambda v: isinstance(v, str) and v in ICON_NAMES),
 }
@@ -353,10 +374,26 @@ def _modify(c: _Checker, m: Any, f: str) -> None:
         c.static(check_param, ParamType.INT, m["add"], f"{f}.add")
 
 
+def _grant(c: _Checker, m: Any, f: str) -> None:
+    if TO_OWN not in c.own:
+        raise c.err("only an entry that belongs to a squadron can grant a keyword", f)
+    if not isinstance(m, dict):
+        raise c.err(f"grant must be a table, got {m!r}", f)
+    c.keys(m, f, {"keyword", "value", "to"}, frozenset({"max"}))
+    if not isinstance(m["keyword"], str) or m["keyword"] not in squadron_keywords():
+        raise c.err(f"unknown keyword {m['keyword']!r}", f"{f}.keyword")
+    if m["to"] not in GRANT_TARGETS:
+        raise c.err(f"to must be one of {list(GRANT_TARGETS)}, got {m['to']!r}", f"{f}.to")
+    c.param(ParamType.VALUE, m["value"], f"{f}.value", c.own)
+    if "max" in m:
+        _standing_param(c, "max", m["max"], f"{f}.max")
+
+
 def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTemplate:
     c = _Checker(file, f"{kind}.{name}")
     if kind not in ENTRY_KINDS:
         raise c.err(f"unknown entry kind {kind!r}; kinds are {sorted(ENTRY_KINDS)}", None)
+    c.own = frozenset(ENTRY_KINDS[kind])
     if not isinstance(body, dict):
         raise c.err(f"an entry is a table, got {body!r}", None)
     allowed = COMMAND_ENTRY_KEYS if kind == "command" else ENTRY_KEYS
@@ -377,8 +414,8 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
         raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
     standing = _standing(c, body["standing"]) if "standing" in body else None
 
-    # Names every one of the entry's moments binds.
-    context = frozenset.intersection(*(MOMENTS[m].context for m in c.when)) if c.when else frozenset()
+    # Names every one of the entry's moments binds, and those its kind binds itself.
+    context = (frozenset.intersection(*(MOMENTS[m].context for m in c.when)) if c.when else frozenset()) | c.own
     condition = c.condition(body["if"], "if", context) if "if" in body else None
     cost, bound = c.steps(body.get("cost", []), "cost", context, frozenset())
     steps = c.steps(body.get("steps", []), "steps", context, bound)[0]  # names chosen while paying carry on

@@ -331,6 +331,66 @@ def test_add_dice_of_a_chosen_color(tmp_path):
     assert gm.state.bindings["attack"].pool[-1] == ("black", faces("black")[-1])
 
 
+def test_add_dice_takes_a_value(tmp_path):
+    gm = run("defense_token", "attack.resolve_attack_effects",
+             '{ add_dice = { count = { half = 3, round = "up" }, color = "red" } }', ATTACK, tmp_path, atk=attack())
+    while isinstance(gm.current(), Chance):
+        gm.resolve_chance()
+    assert [c for c, _ in gm.state.bindings["attack"].pool] == ["red", "red"]
+
+
+def rerolling(tmp_path, count, **kw):
+    """The defender (player 1) may reroll up to ``count`` dice of a pool of three."""
+    pool = (("red", "hit"), ("blue", "crit"), ("black", "hit"))
+    return run("defense_token", "attack.spend_defense_tokens",
+               f'{{ reroll_dice = {{ count = {count}, who = "defender" }} }}', ATTACK, tmp_path,
+               atk=attack(pool=pool, **kw))
+
+
+def test_reroll_dice_asks_for_one_at_a_time_and_then_rolls_all_of_them(tmp_path):
+    gm = rerolling(tmp_path, 2)
+    d = gm.current()
+    assert (d.kind, d.player, payloads(d)) == ("reroll_dice", 1, (0, 1, 2, DONE))
+    assert dict(d.context) == {**dict(ATTACK), "chosen": (), "left": 2}
+    gm.apply(2)
+    d = gm.current()
+    assert payloads(d) == (0, 1, DONE)  # no die twice
+    assert dict(d.context) == {**dict(ATTACK), "chosen": (2,), "left": 1}
+    assert gm.state.bindings["attack"].pool[2] == ("black", "hit")  # nothing is rolled before the last is chosen
+    gm.apply(0)
+    rolled = []
+    for color in ("black", "red"):
+        assert gm.current().sampler == f"die:{color}"
+        rolled.append((color, faces(color)[0]))
+        gm.resolve_chance(faces(color)[0])
+    assert gm.current() is None
+    assert gm.state.bindings["attack"].pool == (rolled[1], ("blue", "crit"), rolled[0])
+
+
+def test_reroll_dice_stops_when_the_player_is_done(tmp_path):
+    gm = rerolling(tmp_path, 3)
+    gm.current()
+    gm.apply(1)
+    gm.current()
+    gm.apply(DONE)
+    assert gm.current().sampler == "die:blue"
+    gm.resolve_chance()
+    assert gm.current() is None
+    gm = rerolling(tmp_path, 3)
+    gm.current()
+    gm.apply(DONE)
+    assert gm.current() is None
+
+
+def test_reroll_dice_offers_no_locked_or_spent_die_and_asks_nothing_without_one(tmp_path):
+    gm = rerolling(tmp_path, 3, locked=(0,), spent_dice=(1,))
+    assert payloads(gm.current()) == (2, DONE)
+    gm.apply(2)
+    assert gm.current().sampler == "die:black"  # none is left, so no more is asked
+    assert rerolling(tmp_path, 1, locked=(0, 1, 2)).current() is None
+    assert rerolling(tmp_path, 0).current() is None
+
+
 def test_reroll_die_replaces_the_face(tmp_path):
     steps = '{ choose = "attack_die", who = "defender", save_as = "die" }, { reroll_die = "die" }'
     gm = run("defense_token", "attack.spend_defense_tokens", steps, ATTACK, tmp_path,

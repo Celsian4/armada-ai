@@ -6,7 +6,7 @@ import pytest
 from armada.rules import compiler, registry
 from armada.rules.compiler import BlockCall, CompiledRuleset, EntryTemplate, Table, compile_ruleset, load_ruleset
 from armada.rules.registry import ParamType
-from armada.rulesets.loader import RulesetError, load_raw_ruleset
+from armada.rulesets.loader import RulesetError, list_features, load_raw_ruleset
 
 SPEC_EXAMPLES = """
 [defense_token.brace]
@@ -393,3 +393,84 @@ def test_standing_parameter_values_from_their_sources_compile(toy_blocks, tmp_pa
         '[damage_card.m]\nstanding = { cannot = "more_ship_attacks_per_round", max = 2 }\n')
     out = compile_ruleset(raw_with(tmp_path, rules))
     assert len(out.entries) == len(RANGE_BANDS) + len(ICON_NAMES) + 1
+
+
+# ---- every entry as it was ----
+
+@pytest.mark.parametrize("ref", ["amg-1.6.0", "tournament-2025"])
+def test_every_entry_from_before_the_keywords_compiles_to_what_it_did(ref):
+    """``compiled_entries.json`` holds the ``repr`` of each compiled entry, every feature on, as made at d94fdf3, before
+    entry kinds had names of their own and ``add_dice`` took a value. An entry added later is not in it."""
+    stored = json.loads((Path(__file__).parent / "compiled_entries.json").read_text())
+    entries = load_ruleset(ref, features={f.name: True for f in list_features(ref)}).entries
+    assert {i: repr(entries[i]) for i in stored} == stored
+
+
+# ---- the names an entry kind binds itself ----
+
+@pytest.fixture
+def toy_kind(toy_blocks):
+    """A kind ``toy`` whose entries know the names ``own`` and ``x``."""
+    toy_blocks.entry_kind("toy", ("own", "x"))
+    toy_blocks.block("toy_reads", {"n": ParamType.VALUE, "who": ParamType.NAME}, frozenset({"own"}))(type("R", (), {}))
+    toy_blocks.permission("toy_may")
+    toy_blocks.permission("toy_may_count", "count", "distance")
+    return toy_blocks
+
+
+def test_a_kinds_own_names_are_known_in_every_part_of_its_entries(toy_kind, tmp_path):
+    reads = '{ toy_reads = { n = "x", who = "own" } }'
+    out = compile_ruleset(raw_with(tmp_path, (
+        f'[toy.t]\nwhen = "attack.spend_defense_tokens"\nif = {{ own_is = "defender" }}\ncost = [ {reads} ]\n'
+        f'steps = [ {reads}, {{ if = {{ own_is = "attacker" }}, then = [ {reads} ] }},\n'
+        f'          {{ at = "attack.end", do = [ {reads} ] }} ]\n'
+        f'[toy.no_moment_names]\nwhen = "squadron_phase.end"\nsteps = [ {reads} ]\n')))
+    call = BlockCall("toy_reads", Table((("n", "x"), ("who", "own"))))
+    assert out.entries["toy.t"].cost == out.entries["toy.no_moment_names"].steps == (call,)
+    assert out.entries["toy.t"].steps[2].args.get("do") == (call,)
+
+
+def test_standing_rules_that_allow_and_grant(toy_kind, tmp_path):
+    out = compile_ruleset(raw_with(tmp_path, (
+        '[toy.t]\nstanding = [ { may = "toy_may" }, { may = "toy_may_count", count = "x", distance = 3 },\n'
+        '  { grant = { keyword = "dodge", value = "x", to = "own", max = 3 } },\n'
+        '  { grant = { keyword = "grit", value = 1, to = "friends_at_distance_1" } } ]\n')))
+    may, counted, own, friends = out.entries["toy.t"].standing
+    assert (may.get("may"), counted.get("count"), counted.get("distance")) == ("toy_may", "x", 3)
+    assert own.get("grant") == Table((("keyword", "dodge"), ("max", 3), ("to", "own"), ("value", "x")))
+    assert friends.get("grant").get("to") == "friends_at_distance_1"
+
+
+@pytest.mark.parametrize("rules, entry, field", [
+    ('[obstacle.t]\nwhen = "attack.end"\nsteps = [ { toy_reads = { n = 1, who = "attacker" } } ]\n',
+     "obstacle.t", "steps[0]"),
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { suffer_damage = { zone = "obstacle", amount = "x" } } ]\n',
+     "obstacle.t", "steps[0].amount"),
+    ('[toy.t]\nwhen = "squadron_phase.end"\nif = { own_is = "attacker" }\n', "toy.t", "if"),
+    ('[toy.t]\nwhen = "attack.end"\nif = { own_is = "ship" }\n', "toy.t", "if"),
+    ('[toy.t]\nwhen = "attack.end"\nsteps = [ { choose = "hull_zone", who = "own", save_as = "x" } ]\n',
+     "toy.t", "steps[0].save_as"),
+    ('[toy.t]\nstanding = { may = "toy_may", cannot = "resolve_critical" }\n', "toy.t", "standing"),
+    ('[toy.t]\nstanding = { may = "resolve_critical" }\n', "toy.t", "standing.may"),
+    ('[toy.t]\nstanding = { cannot = "toy_may" }\n', "toy.t", "standing.cannot"),
+    ('[toy.t]\nstanding = { may = "toy_may", max = 1 }\n', "toy.t", "standing.max"),
+    ('[toy.t]\nstanding = { may = "toy_may_count", count = 1 }\n', "toy.t", "standing.distance"),
+    ('[toy.t]\nstanding = { may = "toy_may_count", count = "y", distance = 3 }\n', "toy.t", "standing.count"),
+    ('[toy.t]\nstanding = { may = "toy_may_count", count = 1, distance = 0 }\n', "toy.t", "standing.distance"),
+    ('[obstacle.t]\nstanding = { may = "toy_may_count", count = "x", distance = 3 }\n', "obstacle.t", "standing.count"),
+    ('[obstacle.t]\nstanding = { grant = { keyword = "grit", value = 1, to = "own" } }\n', "obstacle.t",
+     "standing.grant"),
+    ('[toy.t]\nstanding = { grant = { keyword = "stealth", value = 1, to = "own" } }\n', "toy.t",
+     "standing.grant.keyword"),
+    ('[toy.t]\nstanding = { grant = { keyword = "grit", value = 1, to = "enemies" } }\n', "toy.t", "standing.grant.to"),
+    ('[toy.t]\nstanding = { grant = { keyword = "grit", value = "y", to = "own" } }\n', "toy.t",
+     "standing.grant.value"),
+    ('[toy.t]\nstanding = { grant = { keyword = "grit", to = "own" } }\n', "toy.t", "standing.grant.value"),
+    ('[toy.t]\nstanding = { grant = { keyword = "grit", value = 1, to = "own", max = "3" } }\n', "toy.t",
+     "standing.grant.max"),
+    ('[toy.t]\nstanding = { grant = { keyword = "grit", value = 1, to = "own", least = 3 } }\n', "toy.t",
+     "standing.grant.least"),
+])
+def test_errors_about_own_names_and_the_new_standing_rules(toy_kind, tmp_path, rules, entry, field):
+    err = compile_error(tmp_path, rules)
+    assert (err.entry, err.field) == (entry, field), str(err)
