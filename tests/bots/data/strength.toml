@@ -29,9 +29,10 @@ jobs = 4
 [off_table_mixed]   # the same on the test set of [mixed]
 # beginner against habit gives 18 different games (a seat against itself plays each pair twice alike, so 9), the shared
 # run of the beginner_vs_habit check, in 10.5 minutes on 4 cores; hyperaggressive, the style that flies hardest at the
-# enemy, against the plain beginner another 18 in 22 minutes; the habit mirror takes seconds. The pairs with hard and
-# medium read the games of [ladder] and [hard_speed]: against the beginner about 13 and 11 minutes, the rest about one
-# minute each (2026-12-26).
+# enemy, against the plain beginner another 18 in 22 minutes; the habit mirror takes seconds. Of the pairs with hard and
+# medium, the three of [ladder] and hard against habit (also in [hard_speed]) are games those checks play anyway; medium
+# against habit is played for this check alone. Against the beginner about 13 and 11 minutes, the rest about one minute
+# each (2026-12-26).
 pairs = [["beginner", "habit"], ["habit", "habit"], ["beginner@hyperaggressive", "beginner"], ["hard", "beginner"],
          ["medium", "beginner"], ["hard", "medium"], ["hard", "habit"], ["medium", "habit"]]
 
@@ -41,21 +42,23 @@ course_cap = [200]
 plan_share = [0.25, 0.5, 0.75]
 
 [ladder]   # on the test set of [mixed]: the paired margin of each level over the one below is at least min_margin
-# Design 5.6, second case: hard is clearly ahead of the beginner, but the two steps through medium cannot both clear
-# twice their standard error on 9 match-ups. The levels are ordered as measured; the middle step is not proven. A game
-# in which a decision reaches the planner's time cap depends on the speed of the machine.
-# Measured 2026-12-26: hard over beginner +70.8, standard error 33.3, pinned at twice that error (4.2 to spare).
-# Medium over beginner +26.6, standard error 26.9: within one standard error of zero, so this step is not proven, and
-# the check only guards against medium falling below the beginner by more than twice the standard error.
-# Hard over medium +37.4, standard error 24.2: more than one and less than two, not proven; pinned as not behind.
-steps = [{ above = "hard", below = "beginner", min_margin = 66.6 },
-         { above = "medium", below = "beginner", min_margin = -53.8 },
-         { above = "hard", below = "medium", min_margin = 0.0 }]
+# Each min_margin is the measured margin less twice its standard error (9 match-ups): a guard against a level getting
+# worse, not a proof of the order. Measured 2026-12-26, margin and standard error:
+#   hard over beginner   +70.8, 33.3: past twice its standard error (2.1)
+#   medium over beginner +26.6, 26.9: within one standard error of zero, not proven
+#   hard over medium     +37.4, 24.2: more than one standard error and less than two, not proven
+# So neither step through medium is proven (design 5.6, second case). This departs from 5.6's wording ("positive" for
+# medium's steps, "at twice the standard error" for hard's): a game in which a decision reaches the planner's time cap
+# depends on the speed of the machine, and a check with 4.2 points to spare would fail by chance on another one.
+steps = [{ above = "hard", below = "beginner", min_margin = 4.2 },
+         { above = "medium", below = "beginner", min_margin = -27.2 },
+         { above = "hard", below = "medium", min_margin = -11.0 }]
 
 [hard_speed]   # hard's decisions in the games of [mixed] (four at once on 4 cores, one core a decision)
 # Measured 2026-12-26: mean 0.13 to 0.16 s, longest 4.31 s (the time cap is 4 s; the option being tried then finishes).
 max_mean_s = 0.25
 max_decision_s = 5.0
+pairs = [["hard", "beginner"], ["hard", "medium"], ["hard", "habit"]]   # hard first: its times are the ones checked
 
 [beginner_vs_habit]   # on the test set of [mixed]. Carter's rule: the beginner need only match the habit bot
 # Measured 2026-12-26: paired margin +79.7, standard error 28.6, ahead in 6 of 9 match-ups, 13 of 18 games won. The

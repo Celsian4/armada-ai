@@ -143,17 +143,19 @@ def test_beginner_is_not_clearly_worse_than_habit():
 @pytest.mark.mixed
 @pytest.mark.parametrize("step", STRENGTH["ladder"]["steps"], ids=lambda s: f"{s['above']}-over-{s['below']}")
 def test_ladder_step(step):
+    """A guard against a level getting worse than measured, not a proof of the order: see [ladder]."""
     result = mixed_result(step["above"], step["below"])
     assert result.paired_margin >= step["min_margin"], result
 
 
 @pytest.mark.mixed
-@pytest.mark.parametrize(("seat_a", "seat_b"),
-                         [tuple(pair) for pair in STRENGTH["off_table_mixed"]["pairs"] if pair[0] == "hard"])
-def test_hard_is_fast_enough(seat_a, seat_b):
+@pytest.mark.parametrize("pair", STRENGTH["hard_speed"]["pairs"] or [[]],  # an empty list must fail, not skip
+                         ids="-".join)
+def test_hard_is_fast_enough(pair):
     """On the games the ladder and the off-table check play anyway, four at once: a decision uses one core."""
+    assert pair, "[hard_speed] pairs is empty"
     t = STRENGTH["hard_speed"]
-    result = mixed_result(seat_a, seat_b)
+    result = mixed_result(*pair)
     assert result.planned[0] > 0, result
     assert result.plan_mean_seconds[0] <= t["max_mean_s"], result
     assert result.plan_max_seconds[0] <= t["max_decision_s"], result
