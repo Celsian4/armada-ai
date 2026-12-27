@@ -6,7 +6,8 @@
 max_spots = 24
 
 # How many directions, evenly round the squadron, get a spot at full speed. More help it to flee or to cross open
-# table; they come last, so in a crowd they are the first to fall to max_spots.
+# table; they come last, so in a crowd they fall to max_spots early: right after the second spot for each enemy
+# squadron, the one clear of the other enemies.
 ring_directions = 8
 
 # How far a suggested base stays inside or outside each limit it is measured against (mm): from what it stands beside,

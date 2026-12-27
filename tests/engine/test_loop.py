@@ -54,6 +54,9 @@ class Roll(Step):
         g.bindings["runs"] = g.bindings.get("runs", 0) + 1
         return Chance("die", DIE_FACES if self.restricted else None, "die")
 
+    def validate(self, g, ctx, outcome):
+        pass  # any outcome can be supplied when they are not listed
+
     def answer(self, g, ctx, outcome):
         _log(g, ("rolled", outcome))
 
@@ -231,6 +234,9 @@ class Breaks(Step):
     def run(self, g, ctx):
         return Chance("die", None, "die")
 
+    def validate(self, g, ctx, outcome):
+        pass
+
     def answer(self, g, ctx, outcome):
         _log(g, ("half-done", outcome))
         g.stack.append(Note("child"))
@@ -313,6 +319,27 @@ def test_open_decision_refuses_an_illegal_answer_and_changes_nothing(payload, re
     with pytest.raises(ValueError, match=reason):
         g.apply(payload)
     assert g.current() is pending and _everything(g) == before
+
+
+@dataclass(frozen=True)
+class AskCarelessly(Step):
+    """An open decision whose step does not say what it accepts."""
+
+    def run(self, g, ctx):
+        return Decision(0, "number", "pick", (Option(LISTED[0], "one"),), open=True)
+
+    def answer(self, g, ctx, payload):
+        _log(g, ("picked", payload))
+
+
+def test_an_open_step_that_does_not_say_what_it_accepts_takes_only_what_it_lists():
+    g = make_game([AskCarelessly()])
+    pending, before = g.current(), _everything(g)
+    with pytest.raises(ValueError, match="AskCarelessly"):
+        g.apply(FREE)
+    assert g.current() is pending and _everything(g) == before
+    g.apply(LISTED[0])
+    assert g.state.history == [LISTED[0]]
 
 
 def test_closed_decision_never_asks_validate():

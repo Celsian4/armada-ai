@@ -121,8 +121,9 @@ class Game:
             raise ValueError("the game is over")
         if outcome is None:
             outcome = self.ctx.samplers[pending.sampler](self.state, self.state.rng)
-        elif pending.outcomes is not None and outcome not in pending.outcomes:
-            raise ValueError(f"outcome {outcome!r} not possible for {pending.kind}")
+        elif pending.outcomes is not None:
+            if outcome not in pending.outcomes:
+                raise ValueError(f"outcome {outcome!r} not possible for {pending.kind}")
         else:
             # Unlisted outcomes: the pending step checks a supplied outcome before anything changes.
             self.state.stack[-1].validate(self.state, self.ctx, outcome)

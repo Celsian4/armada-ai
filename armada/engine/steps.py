@@ -64,4 +64,5 @@ class Step:
 
     def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
         """Raise ValueError(reason) if ``payload`` is not a possible outcome of this step's unlisted Chance, or not
-        a legal answer to its open Decision. The default accepts everything."""
+        a legal answer to its open Decision. The default accepts none: a step has to say what it takes."""
+        raise ValueError(f"{type(self).__name__} accepts no payload that is not listed, got {payload!r}")
