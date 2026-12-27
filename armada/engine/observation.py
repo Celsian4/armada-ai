@@ -24,15 +24,21 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from armada.engine.events import Event
 from armada.engine.game import EngineContext, Game
-from armada.engine.state import DeckState, GameState, PlayerState, ShipState, SquadronState, TokenState
+from armada.engine.state import (
+    DeckState, GameState, PlayerState, ShipState, SquadronState, TokenState, _placed, _placed_squadron,
+)
 from armada.engine.steps import Chance, Decision, Step
 from armada.geometry.primitives import Pose
-from armada.geometry.shapes import Obstacle
+from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ShipShape
+
+if TYPE_CHECKING:
+    from armada.data.config import Measurements
 
 DialSampler = Callable[["Observation", "ShipView", random.Random], Sequence[str]]
 
@@ -57,6 +63,9 @@ class ShipView:
     destroyed: bool
     raid_tokens: tuple[str, ...]
 
+    def placed(self, shapes: Mapping[str, ShipShape]) -> PlacedShip:
+        return _placed(shapes[self.card_id], self.pose)
+
 
 @dataclass(frozen=True)
 class SquadronView:
@@ -70,6 +79,9 @@ class SquadronView:
     tokens: tuple[tuple[str, TokenState], ...]
     activated: bool
     destroyed: bool
+
+    def placed(self, m: Measurements) -> PlacedSquadron:
+        return _placed_squadron(self.centre, m)
 
 
 @dataclass(frozen=True)

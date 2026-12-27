@@ -21,6 +21,7 @@ from armada.rules.conditions import _squadron
 if TYPE_CHECKING:
     from armada.data.config import Measurements
     from armada.engine.game import EngineContext
+    from armada.engine.observation import Observation
     from armada.engine.state import GameState
 
 
@@ -61,7 +62,7 @@ def clear_engagement_cache() -> None:
     _remembered.cache_clear()
 
 
-def engaged_with(g: GameState, ctx: EngineContext, uid: int) -> tuple[int, ...]:
+def engaged_with(g: GameState | Observation, ctx: EngineContext, uid: int) -> tuple[int, ...]:
     """The enemy squadrons that squadron ``uid`` is engaged with, by uid; none for a destroyed one."""
     me, m = _squadron(g, uid), ctx.measurements
     if me.destroyed:
@@ -75,7 +76,7 @@ def engaged_with(g: GameState, ctx: EngineContext, uid: int) -> tuple[int, ...]:
     return _remembered()(me.centre, near, ships, g.obstacles, m)
 
 
-def held(g: GameState, ctx: EngineContext, uid: int) -> bool:
+def held(g: GameState | Observation, ctx: EngineContext, uid: int) -> bool:
     """Whether squadron ``uid`` is kept from moving: one that it is engaged with holds (``holds_engaged``), and its
     standing rules do not let it move while engaged with so many."""
     engaged = engaged_with(g, ctx, uid)
@@ -85,6 +86,6 @@ def held(g: GameState, ctx: EngineContext, uid: int) -> bool:
     return free is None or len(engaged) > free.get("max")
 
 
-def holds_engaged(g: GameState, ctx: EngineContext, uid: int) -> bool:
+def holds_engaged(g: GameState | Observation, ctx: EngineContext, uid: int) -> bool:
     """Whether squadron ``uid`` keeps those engaged with it from moving and from attacking ships."""
     return not checks.cannot(g, ctx, _squadron(g, uid), checks.HOLD_ENGAGED)

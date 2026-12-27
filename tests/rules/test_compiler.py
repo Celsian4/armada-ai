@@ -400,10 +400,24 @@ def test_standing_parameter_values_from_their_sources_compile(toy_blocks, tmp_pa
 @pytest.mark.parametrize("ref", ["amg-1.6.0", "tournament-2025"])
 def test_every_entry_from_before_the_keywords_compiles_to_what_it_did(ref):
     """``compiled_entries.json`` holds the ``repr`` of each compiled entry, every feature on, as made at d94fdf3, before
-    entry kinds had names of their own and ``add_dice`` took a value. An entry added later is not in it."""
+    entry kinds had names of their own and ``add_dice`` took a value, with the later field ``order`` written in at 0:
+    they state none. An entry added later is not in it."""
     stored = json.loads((Path(__file__).parent / "compiled_entries.json").read_text())
     entries = load_ruleset(ref, features={f.name: True for f in list_features(ref)}).entries
     assert {i: repr(entries[i]) for i in stored} == stored
+
+
+@pytest.mark.parametrize("order, wanted", [("", 0), ("order = 2\n", 2), ("order = -1\n", -1)])
+def test_an_entry_may_say_its_order(toy_blocks, tmp_path, order, wanted):
+    rules = f'[damage_card.t]\nwhen = "attack.end"\n{order}'
+    assert compile_ruleset(raw_with(tmp_path, rules)).entries["damage_card.t"].order == wanted
+
+
+@pytest.mark.parametrize("order", ["true", '"first"', "1.5"])
+def test_an_order_is_a_whole_number(toy_blocks, tmp_path, order):
+    with pytest.raises(RulesetError) as e:
+        compile_ruleset(raw_with(tmp_path, f'[damage_card.t]\nwhen = "attack.end"\norder = {order}\n'))
+    assert (e.value.entry, e.value.field) == ("damage_card.t", "order")
 
 
 # ---- the names an entry kind binds itself ----

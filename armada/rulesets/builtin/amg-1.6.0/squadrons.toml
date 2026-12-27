@@ -18,10 +18,12 @@ steps    = [ { recover_hull = { by = 1 } } ]
 # The keywords of the squadron cards (RRG Squadron Keywords), by the names of data/squadron_keywords.toml. An entry can
 # read "own", the squadron that has the keyword, and "x", its value: printed and granted together. A standing rule says
 # what the squadron cannot or may do, or what it grants. optional = false: the steps ask whether to use it.
+# "order" says which comes first of those that apply at one moment: dice are added before any is rerolled.
 # Not here yet, for they need an attack or a move of their own: assault, cloak, counter, snipe.
 
 [keyword.adept]
 when     = "attack.resolve_attack_effects"
+order    = 2
 if       = { own_is = "attacker" }
 optional = false
 steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
@@ -29,6 +31,7 @@ steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
 # The dice added are all of one color; no card has a value above 1.
 [keyword.ai_battery]
 when     = "attack.resolve_attack_effects"
+order    = 1
 if       = { all = [ { own_is = "attacker" }, { defender_is = "ship" }, { own_activated_by_command = true } ] }
 optional = false
 steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
@@ -36,6 +39,7 @@ steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optiona
 
 [keyword.ai_anti_squadron]
 when     = "attack.resolve_attack_effects"
+order    = 1
 if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { own_activated_by_command = true } ] }
 optional = false
 steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
@@ -78,6 +82,7 @@ when = "squadron_phase.end"
 
 [keyword.swarm]
 when     = "attack.resolve_attack_effects"
+order    = 3
 if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { defender_engaged_elsewhere = true } ] }
 optional = false
 steps    = [ { reroll_dice = { count = 1, who = "own" } } ]

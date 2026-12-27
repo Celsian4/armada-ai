@@ -35,7 +35,7 @@ from armada.rulesets.loader import RawRuleset, RulesetError, load_raw_ruleset
 # Whether a player may decline an entry, per entry kind, unless the entry sets ``optional``. Commands are not
 # optional in the window: their step (use_command) offers "not now" itself.
 OPTIONAL_DEFAULT = {"defense_token": True, "command": False, "obstacle": False}
-ENTRY_KEYS = frozenset({"when", "if", "optional", "cost", "steps", "limit", "python", "summary", "standing"})
+ENTRY_KEYS = frozenset({"when", "if", "optional", "cost", "steps", "limit", "order", "python", "summary", "standing"})
 COMMAND_KEYS = frozenset({"dial", "token", "then"})
 # A command entry runs its dial, token and then halves (activation's ResolveCommand); never cost or steps.
 COMMAND_ENTRY_KEYS = (ENTRY_KEYS - {"cost", "steps"}) | COMMAND_KEYS
@@ -102,6 +102,7 @@ class EntryTemplate:
     python: str | None  # always None: python entries are not supported yet (compile_entry rejects them)
     summary: str | None
     standing: tuple | None  # the standing rules, as frozen tables
+    order: int = 0  # entries that apply at one moment come in this order, lowest first
 
     @property
     def moments(self) -> tuple[str, ...]:
@@ -414,6 +415,8 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     if limit is not None and limit not in LIMITS:
         raise c.err(f"unknown limit {limit!r}; limits are {sorted(LIMITS)}", "limit")
     standing = _standing(c, body["standing"]) if "standing" in body else None
+    order = body.get("order", EntryTemplate.order)
+    c.static(check_param, ParamType.INT, order, "order")
 
     # Names every one of the entry's moments binds, and those its kind binds itself.
     context = (frozenset.intersection(*(MOMENTS[m].context for m in c.when)) if c.when else frozenset()) | c.own
@@ -424,7 +427,7 @@ def compile_entry(kind: str, name: str, body: Any, file: str | None) -> EntryTem
     return EntryTemplate(
         id=c.entry, kind=kind, when=when, condition=condition, optional=optional, cost=cost, steps=steps,
         dial=halves["dial"], token=halves["token"], then=halves["then"], limit=limit, python=None,
-        summary=summary, standing=standing,
+        summary=summary, standing=standing, order=order,
     )
 
 

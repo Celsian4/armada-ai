@@ -14,7 +14,7 @@ from armada.engine.observation import observe
 from armada.engine.steps import Chance, Step
 from armada.geometry.primitives import Pose
 from armada.rules import checks
-from armada.rules.attack import attack_state
+from armada.rules.attack import ATTACK, attack_state
 from armada.rules.compiler import load_ruleset
 from armada.rules.conditions import _squadron
 from armada.rules.engagement import engaged_with, held
@@ -421,6 +421,31 @@ def test_ai_offers_only_colors_in_the_pool_and_goes_by_its_own_activation():
     assert payloads(ask(g, "reroll_dice")) == (0, 1, 2, DONE)  # Swarm comes after, for the new die too
 
 
+def asked_after_the_roll(g):
+    """What the attacker of uid 4 is asked after its roll, each answered with the first option."""
+    attack(g, ("squadron", 4))
+    out = []
+    while (pending := g.current()) is not None:
+        if isinstance(pending, Chance):
+            g.resolve_chance()
+        else:
+            out.append((pending.prompt, dict(pending.context)["x"]))
+            g.apply(pending.options[0].payload)
+    return [k for k, _ in itertools.groupby(out)]
+
+
+def test_dice_are_added_before_any_is_rerolled_as_the_entries_say():
+    """By name, Adept would come first. The order is the entries' own: another one gives another."""
+    words = {"adept": 2, "ai_anti_squadron": 3, "swarm": 1}
+    AI, ADEPT, SWARM = ("color_in_pool", 3), ("choose a die to reroll", 2), ("choose a die to reroll", 1)
+    squadrons = [(0, words, C), (0, {}, around(1)), (1, {}, around(0))]
+    assert asked_after_the_roll(arena(squadrons, commanded())) == [AI, ADEPT, SWARM]
+    g = arena(squadrons, commanded())
+    swarm = replace(g.ctx.ruleset.entries["keyword.swarm"], order=-1)
+    g.ctx = replace(g.ctx, ruleset=replace(g.ctx.ruleset, entries={**g.ctx.ruleset.entries, swarm.id: swarm}))
+    assert asked_after_the_roll(g) == [SWARM, AI, ADEPT]
+
+
 # ---- Rogue ----
 
 @pytest.mark.parametrize("first, second", [(MOVE, ATTACK_IT), (ATTACK_IT, MOVE)])
@@ -594,6 +619,30 @@ def test_strategic_asks_and_does_nothing():
         kinds.append(asked.kind)
         g.apply(DONE if asked.kind == "squadron_action" else asked.options[0].payload)
     assert set(kinds) == {"activate_squadron", "squadron_action"}
+
+
+BELBULLAB = "belbullab-22-starfighter-squadron"  # it has Screen
+
+
+def test_screen_can_be_asked_of_an_observation_in_and_outside_an_attack():
+    g = table_game(SHIPS, [(0, "x-wing-squadron", C), (1, BELBULLAB, around(0)), (1, "tie-fighter-squadron", around(1))],
+                   ActivateSquadron(2, by_command=False))
+    assert "screen" in dict(load_squadron_card(BELBULLAB).keywords)
+    dodges = []
+    answer(g, "squadron_action", ATTACK_IT)
+    while g.current() is not None:
+        for player in (0, 1):
+            seen = observe(g, player)
+            assert [keywords_of(seen, g.ctx, uid) for uid in (2, 3, 4)] == [
+                keywords_of(g.state, g.ctx, uid) for uid in (2, 3, 4)]
+            assert keyword_value(seen, g.ctx, 3, "dodge") == value(g, 3, "dodge") == (ATTACK in g.state.bindings)
+            assert [engaged_with(seen, g.ctx, uid) for uid in (2, 3, 4)] == [(3, 4), (2,), (2,)]
+        dodges.append(value(g, 3, "dodge"))
+        if isinstance(g.current(), Chance):
+            g.resolve_chance()
+        else:
+            g.apply(("squadron", 3) if g.current().kind == "attack_target" else DONE)
+    assert {0, 1} == set(dodges)
 
 
 def test_values_are_the_same_in_an_observation():

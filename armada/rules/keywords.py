@@ -6,8 +6,8 @@ squadron that has it, and ``x``, its value. What no block can say is a standing 
 gives a keyword to the squadron itself or to its friends nearby.
 
 ``keyword_value`` and ``keywords_of`` say what a squadron has now, printed and granted. Only what is printed on a card
-grants anything: a granted keyword passes nothing on. All of it but ``screening_squadrons`` can be asked of an
-``Observation`` too, for everything about a squadron is public.
+grants anything: a granted keyword passes nothing on. Both can be asked of an ``Observation`` too, for everything about
+a squadron is public.
 """
 
 from __future__ import annotations
@@ -130,10 +130,10 @@ def gather_keywords(g: GameState, ctx: EngineContext, moment: str, bindings: Bin
 
 # ---- quantities ----
 
-def _screening_squadrons(g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> int:
+def _screening_squadrons(g: GameState | Observation, ctx: EngineContext, bindings: Mapping[str, Any]) -> int:
     """While a squadron attacks ``own``: how many other squadrons of its side the attacker is engaged with, not
     counting those with Screen. Otherwise 0."""
-    a, own = g.bindings.get(ATTACK), bindings["own"]
+    a, own = dict(g.bindings).get(ATTACK), bindings["own"]  # (an observation's bindings are pairs)
     if a is None or a.defender != own or not is_squadron(g, a.attacker):
         return 0
     return sum(uid != own and not keyword_value(g, ctx, uid, SCREEN) for uid in engaged_with(g, ctx, a.attacker))
