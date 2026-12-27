@@ -8,19 +8,22 @@ import pytest
 
 from armada.engine.records import replay
 from tests.engine.ship_only_games import (
+    BENCHMARK,
     CASES,
     DATA_DIR,
+    MATCHUPS,
     POSE_TOLERANCE,
+    SCENARIOS,
     WRITE_ENV,
     Asked,
     case_data,
     end_state,
     finished,
     first_difference,
+    live_scenario,
     load,
     path_of,
     play,
-    scenario_of,
     seats_of,
     write,
 )
@@ -48,8 +51,7 @@ def test_the_game_goes_as_stored(case):
     stored = load(case)
     played = play(case)
     if difference := first_difference(stored.asked, played):
-        moved = "" if scenario_of(case) == stored.scenario else "\nThe match-up itself is not the stored one."
-        pytest.fail(f"{case.name}: {difference}{moved}", pytrace=False)
+        pytest.fail(f"{case.name}: {difference}", pytrace=False)
     check_end(case, finished(case, played), stored)
 
 
@@ -62,6 +64,15 @@ def test_the_stored_record_still_replays(case):
 @every_case
 def test_the_stored_game_is_of_the_case(case):
     assert load(case).case == case_data(case)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_scenario_is_still_made_as_stored(name):
+    """Apart from the games, which are played from the stored scenarios and so do not depend on this."""
+    live = live_scenario(name)
+    if any(load(case).scenario != live for case in CASES if case.scenario == name):
+        what = f"the match-up {name} of the {BENCHMARK} set" if name in MATCHUPS else f"the scenario {name}"
+        pytest.fail(f"{what} is no longer the stored one: ship-only benchmarks have changed", pytrace=False)
 
 
 def test_no_stored_game_is_left_over():

@@ -20,6 +20,8 @@ A game must differ only when the code plays it differently, never by chance or b
 
 - The bots run without their wall-clock caps (``seats_of``), so a slow computer does not cut a search short.
 - A case names the features that are on. Any other feature of the ruleset, such as one added later, is off.
+- A stored case is played from the scenario in its file (``scenario_of``), so it does not matter to the game how a
+  match-up is made now. Whether it is still made the same has a test of its own, against ``live_scenario``.
 - The poses at the end are compared within ``POSE_TOLERANCE``, as the last bit of a sine is up to the C library.
 """
 
@@ -36,7 +38,6 @@ from typing import Any, NamedTuple
 from unittest import mock
 
 from armada.bots import profiles
-from armada.bots.benchmarks import load_benchmark
 from armada.engine.game import Game
 from armada.engine.records import INLINE_SCENARIO, GameRecord, apply_answers, make_record
 from armada.engine.setup import new_game
@@ -58,15 +59,15 @@ POSE_TOLERANCE = 1e-6  # mm and radians
 # Every feature the ruleset had when the games were stored.
 FEATURES = ("damage_effects", "scatter_token", "contain_token", "salvo_token", "flotillas")
 SEATS = ("random", "habit", "beginner", "medium", "hard")
-# The learning game, and two match-ups that between them have all four factions and use every feature.
-SCENARIOS = ("core_learn", "empire-republic", "separatists-rebels")
+MATCHUPS = ("empire-republic", "separatists-rebels")  # between them: all four factions, and every feature is used
+SCENARIOS = ("core_learn", *MATCHUPS)
 SEED = 0
 
 
 @dataclass(frozen=True)
 class Case:
     name: str
-    scenario: str  # a scenario by name, or a match-up of ``BENCHMARK`` by label
+    scenario: str  # one of ``SCENARIOS``: a scenario by name, or a match-up of ``BENCHMARK`` by label
     seats: tuple[str, str]
     seed: int
     features: tuple[str, ...] = FEATURES  # the features that are on; any other the ruleset has is off
@@ -96,9 +97,18 @@ class Stored:
     end: dict[str, Any]
 
 
+def live_scenario(name: str) -> Scenario | None:
+    """One of ``SCENARIOS`` as the code makes it now; None for a match-up that is no longer in its set."""
+    if name not in MATCHUPS:
+        return load_scenario(name)
+    from armada.bots.benchmarks import load_benchmark  # deferred: a stored game must run whatever becomes of the sets
+
+    return {m.label: m.scenario for m in load_benchmark(BENCHMARK)}.get(name)
+
+
 def scenario_of(case: Case) -> Scenario:
-    matchups = {m.label: m.scenario for m in load_benchmark(BENCHMARK)}
-    return matchups[case.scenario] if case.scenario in matchups else load_scenario(case.scenario)
+    """The scenario in the case's file. Only a case that is yet to be stored gets the one the code makes now."""
+    return load(case).scenario if path_of(case).exists() else live_scenario(case.scenario)
 
 
 def ruleset_of(case: Case) -> CompiledRuleset:
