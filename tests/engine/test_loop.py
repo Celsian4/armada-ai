@@ -1,10 +1,12 @@
 import dataclasses
+import json
 import random
 from dataclasses import dataclass
 
 import pytest
 
 from armada.engine.game import EngineContext, Game
+from armada.engine.records import GameRecord, apply_answers
 from armada.engine.state import GameState
 from armada.engine.steps import Chance, Decision, Option, Step
 
@@ -252,3 +254,105 @@ def test_an_answer_failing_after_changing_state_is_not_requeued():
         g.resolve_chance(1)
     assert g.state.stack == [Note("child")]  # the failed step is gone, not put back over its child
     assert g.state.history == []
+
+
+LIMIT = 10.0  # the largest number AskNumber accepts
+
+
+@dataclass(frozen=True)
+class AskNumber(Step):
+    """An open decision: it lists some numbers and accepts any ("number", x) up to LIMIT."""
+
+    listed: tuple
+    open: bool = True
+
+    def run(self, g, ctx):
+        return Decision(0, "number", "pick", tuple(Option(p, str(p)) for p in self.listed), open=self.open)
+
+    def validate(self, g, ctx, payload):
+        if not isinstance(payload, tuple) or len(payload) != 2 or type(payload[1]) is not float:
+            raise ValueError("not_a_number")
+        if payload[1] > LIMIT:
+            raise ValueError("too_big")
+
+    def answer(self, g, ctx, payload):
+        _log(g, ("picked", payload, g.rng.random()))
+
+
+LISTED = (("number", 1.0), ("number", 2.0))
+FREE = ("number", 0.1 + 0.2)
+
+
+def _everything(g):
+    s = g.state
+    return list(s.history), dict(s.bindings), list(s.stack), list(s.events), s.rng.getstate()
+
+
+def test_a_decision_is_closed_unless_it_says_so():
+    assert Decision(0, "toy", "pick", ()).open is False
+
+
+def test_open_decision_takes_a_listed_answer():
+    g = make_game([AskNumber(LISTED)])
+    g.apply(("number", True))  # equal to the first option: the option's own payload is kept, as for a closed one
+    assert g.state.history == [LISTED[0]] and type(g.state.history[0][1]) is float
+
+
+def test_open_decision_takes_a_legal_answer_that_is_not_listed():
+    g = make_game([AskNumber(LISTED), Note("z")])
+    g.apply(FREE)
+    assert g.is_over()
+    assert g.state.history == [FREE] and g.state.bindings["log"][0][:2] == ("picked", FREE)
+
+
+@pytest.mark.parametrize("payload, reason", [(("number", 11.0), "too_big"), (("number", 3), "not_a_number"),
+                                             ("x", "not_a_number"), (None, "not_a_number"), ([1], "not_a_number")])
+def test_open_decision_refuses_an_illegal_answer_and_changes_nothing(payload, reason):
+    g = make_game([Note("a"), AskNumber(LISTED), Roll()])
+    pending, before = g.current(), _everything(g)
+    with pytest.raises(ValueError, match=reason):
+        g.apply(payload)
+    assert g.current() is pending and _everything(g) == before
+
+
+def test_closed_decision_never_asks_validate():
+    g = make_game([AskNumber(LISTED, open=False)])
+    before = g.current(), _everything(g)
+    with pytest.raises(ValueError, match="illegal payload"):
+        g.apply(FREE)
+    assert (g.current(), _everything(g)) == before
+
+
+@pytest.mark.parametrize("listed", [LISTED[:1], ()])
+def test_open_decision_with_one_option_or_none_is_asked(listed):
+    g = make_game([AskNumber(listed)])  # auto_single is on
+    asked = g.current()
+    assert isinstance(asked, Decision) and not asked.forced
+    assert g.state.history == [] and not g.is_over()
+    g.apply(FREE)
+    assert g.state.history == [FREE]
+
+
+def test_forced_is_a_closed_decision_with_one_option():
+    def decision(n, open=False):
+        return Decision(0, "toy", "pick", tuple(Option(i, "") for i in range(n)), open=open)
+
+    assert decision(1).forced
+    assert not any(d.forced for d in (decision(0), decision(2), decision(1, open=True)))
+
+
+def test_a_record_with_a_free_answer_replays_from_json_to_the_same_state():
+    steps = [AskNumber(LISTED), Roll(), AskNumber(LISTED)]
+    g = make_game(steps)
+    g.apply(FREE)
+    g.resolve_chance()
+    g.apply(LISTED[1])
+    assert g.is_over()
+    record = GameRecord("toy", "", "toy", 1, "", tuple(g.state.history), None)
+    again = make_game(steps, auto_single=False)
+    for _ in apply_answers(again, GameRecord.from_json(json.dumps(json.loads(record.to_json()))).answers):
+        pass
+    assert again.state.history == g.state.history
+    # The replay is handed the roll, so its rng stands one draw behind: compare what the answers themselves did.
+    picked = [e[1] for e in g.state.bindings["log"] if e[0] == "picked"]
+    assert [e[1] for e in again.state.bindings["log"] if e[0] == "picked"] == picked == [FREE, LISTED[1]]

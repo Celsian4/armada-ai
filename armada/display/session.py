@@ -154,7 +154,7 @@ class Session:
 
     def waiting_for_human(self) -> bool:
         p = self._game.current()
-        return (isinstance(p, Decision) and len(p.options) > 1 and self._seat_names[p.player] == HUMAN
+        return (isinstance(p, Decision) and not p.forced and self._seat_names[p.player] == HUMAN
                 and self.cursor == self.length)
 
     def advance(self) -> bool:
@@ -172,11 +172,11 @@ class Session:
             return False
         if isinstance(p, Chance):
             self._live(None)
-        elif len(p.options) == 1:
+        elif p.forced:
             self._live(p.options[0].payload)
         else:
             seat = self._bots[p.player]
-            assert seat is not None  # a human's multi-option decision waits above
+            assert seat is not None  # a human's real choice waits above
             self._live(seat.choose(self._game.observe(p.player), p))
         return True
 

@@ -25,6 +25,12 @@ class Decision:
     options: tuple[Option, ...]  # canonical order
     context: tuple[tuple[str, Hashable], ...] = ()
     hidden_from_opponent: bool = False
+    open: bool = False  # also takes an answer that is not listed, once the asking step's ``validate`` accepts it
+
+    @property
+    def forced(self) -> bool:
+        """Whether there is nothing to choose, so that the game may answer by itself: one option, and not open."""
+        return len(self.options) == 1 and not self.open
 
 
 @dataclass(frozen=True)
@@ -45,8 +51,9 @@ class Step:
     None, or returns a Decision/Chance to ask. A step that returns a Decision/Chance must NOT
     also push children: it stays on top as the pending step, and ``answer`` (which runs after
     the step is popped) is where it changes state and pushes any follow-up steps. A step asking a
-    Chance with unlisted outcomes (``outcomes=None``) implements ``validate`` to reject a supplied
-    outcome; ``Game.resolve_chance`` calls it before the step is popped or answered.
+    Chance with unlisted outcomes (``outcomes=None``) or an open Decision implements ``validate`` to
+    reject a supplied outcome or an unlisted answer; ``Game.resolve_chance`` and ``Game.apply`` call it
+    before the step is popped or answered. It changes nothing.
     """
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
@@ -56,4 +63,5 @@ class Step:
         raise NotImplementedError(f"{type(self).__name__} asks nothing")
 
     def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
-        """Raise ValueError if ``payload`` is not a possible outcome of this step's unlisted Chance."""
+        """Raise ValueError(reason) if ``payload`` is not a possible outcome of this step's unlisted Chance, or not
+        a legal answer to its open Decision. The default accepts everything."""

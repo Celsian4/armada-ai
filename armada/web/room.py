@@ -15,8 +15,9 @@ makes a room gives it the names (``names``), also when it is made again from a r
 
 The game runs with ``auto_single=False``, so its history is the record's answer list. After every answer the room
 takes the steps nobody chooses, as the display's ``Session`` does in live play: chance is sampled with the game's
-own rng, and a decision with a single option is answered with it. So a room is always either over or waiting on a
-decision with more than one option, a person's (``waiting_on``) or a bot's (``bot_to_move``).
+own rng, and a decision with a single option is answered with it, unless it is open (it takes answers it does not
+list). So a room is always either over or waiting on a real choice, a decision with more than one option or an open
+one, a person's (``waiting_on``) or a bot's (``bot_to_move``).
 
 Time: a room has no clock. It says when a turn starts (``turn``), and whoever keeps the time calls ``time_out`` for a
 person whose time is up: everything the game has for them in that turn is then answered with as little as the rules
@@ -311,8 +312,8 @@ class GameRoom:
             raise RoomError(NO_SUCH_PLAYER)
 
     def _is_persons_choice(self, asked: Decision | Chance) -> bool:
-        """Whether it is a decision the room waits for a person to make: not a bot's, nor one with a single option."""
-        return isinstance(asked, Decision) and self._seats[asked.player] == HUMAN and len(asked.options) > 1
+        """Whether it is a decision the room waits for a person to make: not a bot's, nor a forced one."""
+        return isinstance(asked, Decision) and self._seats[asked.player] == HUMAN and not asked.forced
 
     def _course_pending_for(self, player: int) -> bool:
         p = self._game.current()
@@ -349,7 +350,7 @@ class GameRoom:
             uid = dict(p.context)["ship"]
             moved = uid, next(s for s in g.state.ships if s.uid == uid).pose
         step = len(g.state.history)
-        g.apply(payload)  # refuses a payload that is not offered with ValueError, before anything changes
+        g.apply(payload)  # refuses an illegal payload with ValueError, before anything changes
         if moved is not None:
             _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
             self._last_course = CourseEntry(step, *moved, clicks, side)
@@ -361,11 +362,11 @@ class GameRoom:
         self._note_turn()
 
     def _settle(self) -> None:
-        """Take every step nobody chooses: chance, and decisions with a single option."""
+        """Take every step nobody chooses: chance, and forced decisions (never an open one)."""
         while (p := self._game.current()) is not None:
             if isinstance(p, Chance):
                 self._apply(None)
-            elif len(p.options) == 1:
+            elif p.forced:
                 self._apply(p.options[0].payload)
             else:
                 return

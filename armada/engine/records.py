@@ -184,7 +184,7 @@ def apply_answers(game: Game, answers: Sequence[Hashable], *,
         if isinstance(pending, Chance):
             game.resolve_chance(answer)
         else:
-            game.apply(answer)  # refuses an answer that was not offered with ValueError
+            game.apply(answer)  # refuses an answer that was not offered (or, if open, not legal) with ValueError
         yield pending, answer
     game.current()  # runs the game on to its next question (or its end) after the last answer
     if not partial and not game.is_over():

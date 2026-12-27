@@ -67,14 +67,15 @@ class Game:
         return self.current() is None
 
     def current(self) -> Decision | Chance | None:
-        """Run steps until one asks; None means the game is over."""
+        """Run steps until one asks; None means the game is over. With ``auto_single`` a forced decision is answered
+        on the way."""
         while True:
             if self._pending is None:
                 self._pending = self._advance()
                 if self._pending is None:
                     return None
             p = self._pending
-            if self.auto_single and isinstance(p, Decision) and len(p.options) == 1:
+            if self.auto_single and isinstance(p, Decision) and p.forced:
                 self._answer(p.options[0].payload)
                 continue
             return p
@@ -96,15 +97,21 @@ class Game:
         self.state.history.append(payload)
 
     def apply(self, payload: Hashable) -> None:
+        """Answer the pending decision with one of its options or, when it is open, with any payload the asking step's
+        ``validate`` accepts. ValueError otherwise, before anything changes."""
         pending = self.current()
         if isinstance(pending, Chance):
             raise ValueError("a chance event is pending; use resolve_chance")
         if pending is None:
             raise ValueError("the game is over")
         matched = next((o for o in pending.options if o.payload == payload), None)
-        if matched is None:
+        if matched is not None:
+            self._answer(matched.payload)  # the option's own payload: True == 1, but the record must hold the 1
+            return
+        if not pending.open:
             raise ValueError(f"illegal payload {payload!r} for {pending.kind}")
-        self._answer(matched.payload)  # the option's own payload: True == 1, but the record must hold the 1
+        self.state.stack[-1].validate(self.state, self.ctx, payload)
+        self._answer(payload)
 
     def resolve_chance(self, outcome: Hashable | None = None) -> None:
         pending = self.current()

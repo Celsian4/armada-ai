@@ -10,7 +10,7 @@ import pytest
 
 from armada.engine.records import INLINE_SCENARIO, GameRecord, apply_answers, replay
 from armada.engine.setup import new_game
-from armada.engine.steps import Chance, Decision
+from armada.engine.steps import Chance, Decision, Option, Step
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.command_phase import SET_DIAL
@@ -224,6 +224,53 @@ def test_game_over_refuses_everything():
             r.preview(player, [0], "left")
     with pytest.raises(RoomError):
         r.bot_move()
+
+
+# ---- open decisions ----
+
+@dataclasses.dataclass(frozen=True)
+class AskOpen(Step):
+    """An open decision of ``player`` that lists one answer, or a closed one."""
+
+    player: int
+    open: bool = True
+
+    def run(self, g, ctx):
+        return Decision(self.player, "toy", "pick", (Option("listed", "listed"),), open=self.open)
+
+    def validate(self, g, ctx, payload):
+        if payload != "free":
+            raise ValueError("not_free")
+
+    def answer(self, g, ctx, payload):
+        pass
+
+
+def asking(step: Step, seats=(HUMAN, HUMAN)) -> GameRoom:
+    """A room whose game asks ``step`` before it goes on, as it would after an answer."""
+    r = room(seats)
+    r.game.state.stack.append(step)
+    r.game._pending = None
+    r._settle()
+    return r
+
+
+@pytest.mark.parametrize("seats", [(HUMAN, HUMAN), (BOT, HUMAN)])
+def test_an_open_decision_with_one_option_is_never_answered_by_the_room(seats):
+    r = asking(AskOpen(0), seats)
+    assert r.answered == 0 and pending(r).open and r.waiting_on == 0
+    assert r.bot_to_move == (seats[0] == BOT)
+    assert r._is_persons_choice(pending(r)) == (seats[0] == HUMAN)  # so its time can run out, also after a reload
+    if r.bot_to_move:
+        r.bot_move()
+    else:
+        r.answer(0, 0, 0)
+    assert r.game.state.history[0] == "listed" and r.waiting_on is not None
+
+
+def test_a_closed_decision_with_one_option_is_still_answered_by_the_room():
+    r = asking(AskOpen(0, open=False))
+    assert r.game.state.history == ["listed"] and not pending(r).open
 
 
 # ---- courses ----
