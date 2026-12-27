@@ -113,7 +113,9 @@ const fixture: Options = {
     {"name": "hard", "label": "Hard", "styles": []}
   ],
   "bot_labels": {"random": "Random", "habit": "Habit", "beginner": "Beginner", "medium": "Medium", "hard": "Hard"},
+  "move_timer": {"presets": [60, 120, 180, 300], "min": 30, "max": 1800, "default": 0, "warn": 15},
   "name_max_chars": 24,
+  "ship_name_max_chars": 24,
   "passcode_length": 6,
   "passcode_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 }

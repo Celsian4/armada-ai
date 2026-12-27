@@ -5,11 +5,12 @@ import { option } from '../testing/decisions'
 import * as fixtures from './fixtures'
 import {
   gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefendingZone, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup, gameHidden,
-  gameOpponent, gameOver,
+  gameOpponent, gameOver, setup,
 } from './fixtures'
 import type { GameView, LogEntry, OptionFields, PendingDecision, SceneEvent } from './types'
 import {
   type Wording,
+  classTitles,
   decisionContext,
   decisionTitle,
   eventSentence,
@@ -21,7 +22,7 @@ import {
   owned,
   ownedBy,
   sentence,
-  shipNumber,
+  shipLabel,
   shipOf,
   shipTitle,
   waitingLine,
@@ -41,10 +42,37 @@ describe('ship names', () => {
   it('uses the title the server gives a ship (numbered within its fleet)', () => {
     expect(shipTitle(scene, 0)).toBe('Victory II-class Star Destroyer 1')
     expect(shipTitle(scene, 4)).toBe('Nebulon-B Escort Frigate 3')
-    const renamed = { ships: scene.ships.map((ship) => (ship.uid === 0 ? { ...ship, title: 'Relentless' } : ship)) }
-    expect(shipTitle(renamed, 0)).toBe('Relentless')
-    expect(shipNumber(scene, 4)).toBe('3')
-    expect(shipNumber(renamed, 0)).toBe('')
+    expect(shipTitle(gameFaceup.view.scene, 1)).toBe('Relentless')
+  })
+
+  it('writes a ship as a name and, apart from it, the number of an unnamed one', () => {
+    const [unnamed] = scene.ships
+    expect(shipLabel(unnamed)).toEqual({ name: 'Victory II-class Star Destroyer', number: '1' })
+    expect(shipLabel(gameFaceup.view.scene.ships[1])).toEqual({ name: 'Relentless', number: '' })
+    // Named like another ship's class and number: that is its name, and no number of its own.
+    const pose = 'Victory II-class Star Destroyer 2'
+    expect(shipLabel({ ...unnamed, given_name: pose })).toEqual({ name: pose, number: '' })
+    // A ship of the setup message carries no class title.
+    const [placed] = setup.setup.ships
+    expect(shipLabel(placed)).toEqual({ name: placed.name, number: '' })
+  })
+
+  it('numbers the ships of one card within their fleet, as the server does', () => {
+    expect(classTitles(['CR90 Corvette A', 'Nebulon-B Escort Frigate', 'CR90 Corvette A'])).toEqual([
+      'CR90 Corvette A 1', 'Nebulon-B Escort Frigate', 'CR90 Corvette A 2',
+    ])
+    for (const owner of [0, 1]) {
+      const fleet = gameFaceup.view.scene.ships.filter((ship) => ship.owner === owner)
+      expect(classTitles(fleet.map((ship) => ship.name))).toEqual(fleet.map((ship) => ship.class_title))
+    }
+  })
+
+  it('calls a named ship by its name in a heading, an option and the log', () => {
+    const { scene: faceup } = gameFaceup.view
+    const wording: Wording = { scene: faceup, who: { you: 1, names: ['Ada', 'You'] } }
+    expect(shipOf(wording, 1)).toBe("Ada's Relentless")
+    expect(logSentence({ kind: 'ship_activated', ship: 1 } as LogEntry, wording)).toBe("Ada's Relentless activated.")
+    expect(label('activate_ship', 'x', { kind: 'ship', ship: 4 }, wording)).toBe('Activate your Redemption')
   })
 
   it('numbers ships of one card itself only where the list has no titles', () => {
@@ -393,11 +421,14 @@ describe('logSentence (the battle log: view.log)', () => {
     expect(line({ kind: 'ship_destroyed', ship: 3 })).toBe(`${N2} was destroyed.`)
   })
 
-  it('words passes, the score and the deck, for you and for the other player', () => {
+  it('words passes, the score, a timeout and the deck, for you and for the other player', () => {
     expect(line({ kind: 'pass_token_spent', player: 0 })).toBe('You passed, spending a pass token.')
     expect(line({ kind: 'pass_token_spent', player: 1 })).toBe('Grace passed, spending a pass token.')
     expect(line({ kind: 'score_changed', player: 0, score: 57, was: 0 })).toBe('Your score is now 57 (was 0).')
     expect(line({ kind: 'score_changed', player: 1, score: 9, was: 4 })).toBe("Grace's score is now 9 (was 4).")
+    expect(line({ kind: 'time_ran_out', player: 0 })).toBe('Your time ran out.')
+    expect(line({ kind: 'time_ran_out', player: 1 })).toBe("Grace's time ran out.")
+    expect(line({ kind: 'time_ran_out' })).toBe('Time ran out.')
     expect(line({ kind: 'deck_reshuffled', deck: 0 })).toBe('The damage deck was reshuffled.')
     expect(line({ kind: 'event', event: 'squadron_scrambled', data: [1] })).toBe('Squadron scrambled.')
   })

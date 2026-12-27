@@ -114,7 +114,9 @@ export const OPTIONS: Options = {
   ],
   // every bot the server has, offered or not
   bot_labels: { drifter: 'Wanderer', cadet: 'Trainee', relic: 'Old hand' },
+  move_timer: { presets: [45, 90], min: 20, max: 600, default: 0, warn: 10 },
   name_max_chars: 12,
+  ship_name_max_chars: 16,
   passcode_length: 6,
   passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
 }
@@ -125,6 +127,7 @@ export const CATALOG: Catalog = {
     'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
     'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
   },
+  damage_cards: {},
 }
 
 export interface ApiAnswer {

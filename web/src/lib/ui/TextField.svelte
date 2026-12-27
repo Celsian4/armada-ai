@@ -1,11 +1,13 @@
 <!--
   A labelled <input>. `value` is what it holds (bind it; a number for `type="number"`, or null
   while that is empty). `width`: `full` (the default) or `short` (a number). `code` spaces the
-  characters out, for a passcode. `hint` is a sentence under the field. `errorId` is the id of the
-  element that holds a sentence about what is wrong with this field (the form shows the sentence; one
-  sentence can be about several fields): the field is then marked invalid and described by it.
-  `element` is the <input> itself (bind it to select its text). Any other attribute (type, min, max, maxlength, readonly,
-  autocomplete, oninput...) goes to the <input>.
+  characters out, for a passcode. `hideLabel` keeps the label for a screen reader only, where what
+  is beside the field already says to the eye what it is for. `hint` is a sentence under the field.
+  `errorId` is the id of the element that holds a sentence about what is wrong with this field (the
+  form shows the sentence; one sentence can be about several fields): the field is then marked
+  invalid and described by it. `element` is the <input> itself (bind it to select its text). Any
+  other attribute (type, min, max, maxlength, readonly, autocomplete, oninput...) goes to the
+  <input>.
 -->
 <script lang="ts">
   import type { HTMLInputAttributes } from 'svelte/elements'
@@ -15,6 +17,7 @@
     value?: string | number | null
     width?: 'full' | 'short'
     code?: boolean
+    hideLabel?: boolean
     hint?: string
     errorId?: string | null
     element?: HTMLInputElement
@@ -25,6 +28,7 @@
     value = $bindable(),
     width = 'full',
     code = false,
+    hideLabel = false,
     hint,
     errorId = null,
     element = $bindable(),
@@ -35,7 +39,7 @@
 </script>
 
 <div class="field {width}">
-  <label for="{id}-input">{label}</label>
+  <label class={{ 'visually-hidden': hideLabel }} for="{id}-input">{label}</label>
   <input
     id="{id}-input"
     class={{ code }}

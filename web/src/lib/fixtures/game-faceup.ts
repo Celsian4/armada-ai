@@ -163,6 +163,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [623.2002954793459, 226.66441394628202]]
           ],
           "title": "Victory II-class Star Destroyer 1",
+          "class_title": "Victory II-class Star Destroyer 1",
+          "given_name": null,
           "number": 1,
           "hull": 8,
           "command": 3,
@@ -274,7 +276,9 @@ const fixture: ServerMessageOf<'game'> = {
             ["right", [784.4057515983524, 128.1618800245835]],
             ["rear", [745.6304754016144, 108.27394911494184]]
           ],
-          "title": "Victory II-class Star Destroyer 2",
+          "title": "Relentless",
+          "class_title": "Victory II-class Star Destroyer 2",
+          "given_name": "Relentless",
           "number": 2,
           "hull": 8,
           "command": 3,
@@ -387,6 +391,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [777.3025522904206, 729.375315135862]]
           ],
           "title": "Nebulon-B Escort Frigate 1",
+          "class_title": "Nebulon-B Escort Frigate 1",
+          "given_name": null,
           "number": 1,
           "hull": 5,
           "command": 2,
@@ -499,6 +505,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [95.53415922878574, 658.0984541005269]]
           ],
           "title": "Nebulon-B Escort Frigate 2",
+          "class_title": "Nebulon-B Escort Frigate 2",
+          "given_name": null,
           "number": 2,
           "hull": 5,
           "command": 2,
@@ -610,7 +618,9 @@ const fixture: ServerMessageOf<'game'> = {
             ["right", [798.8338756135463, 641.7475462571401]],
             ["rear", [828.5042814581096, 646.8663298058856]]
           ],
-          "title": "Nebulon-B Escort Frigate 3",
+          "title": "Redemption",
+          "class_title": "Nebulon-B Escort Frigate 3",
+          "given_name": "Redemption",
           "number": 3,
           "hull": 5,
           "command": 2,
@@ -733,7 +743,8 @@ const fixture: ServerMessageOf<'game'> = {
     "answered": 51,
     "seats": ["human", "human"],
     "you": 0
-  }
+  },
+  "clock": null
 }
 
 export default fixture

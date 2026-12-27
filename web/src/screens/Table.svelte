@@ -21,6 +21,11 @@
   a key held down, lands where the last control was; without this it would answer the next
   decision unseen. It is done here, once, for every control.
 
+  The move timer. The clocks count down in the top row (lib/countdown.svelte.ts). The server decides that
+  time is up and answers for the reader; until that comes, or the clocks are filled again, their controls
+  are `busy` while their own clock is at zero and a sentence says why. An answer already on its way
+  is waited for as always: the server still takes one that comes a moment late.
+
   What a decision points at. An option that refers to a ship or a hull zone is outlined on the
   table and its ship shown in the panel while the pointer is on the option or it has focus
   (`highlight`, from the controls). An attack is decided with the defender in the panel; the panel
@@ -65,21 +70,32 @@
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
   import { type TableTarget, controlFor, decisionShip, optionAt, optionTarget } from '../lib/decisions'
+  import { countdown } from '../lib/countdown.svelte'
   import { botName } from '../lib/format'
   import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
-  import type { ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
+  import type { Catalog, ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
-  import { type Speaker, logSentence, owned, plain, playerName, sentence, shipNumber, shipOf, shipTitle, waitingLine } from '../lib/wording'
+  import { type Speaker, logSentence, owned, plain, playerName, sentence, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
-  const { lobby, game, thinking, lastError, status, preview: previewed } = $derived(connection)
+  const { lobby, game, clock, thinking, lastError, status, preview: previewed } = $derived(connection)
+  const connected = $derived($status === 'open')
 
-  // ---- what the game's messages do not say: how the server labels its bots ----
+  // ---- what the game's messages do not say: how the server labels its bots, when a clock warns, the cards' text ----
   let options = $state<Options | null>(null)
-  void api.options().then((answer) => (options = answer), () => undefined) // a bot is then called by its id
+  let catalog = $state<Catalog | null>(null)
+  // Asked whenever the connection opens, for what is still missing. Without them a bot is called by its id and no
+  // clock warns; a damage card is only its name.
+  $effect(() => {
+    if (!connected) return
+    untrack(() => {
+      if (!options) void api.options().then((answer) => (options = answer), () => undefined)
+      if (!catalog) void api.catalog().then((answer) => (catalog = answer), () => undefined)
+    })
+  })
 
   // ---- who is who ----
   const view = $derived($game)
@@ -113,7 +129,6 @@
   const controlKey = $derived(view && mine ? view.answered : null)
 
   const outbox = sender(() => connection)
-  const connected = $derived($status === 'open')
 
   // The lockout: a control takes no answer until it has been up for a moment.
   /** The control (its key) that has been up long enough to be answered. */
@@ -125,7 +140,18 @@
     const timer = setTimeout(() => (settled = key), DECISION_LOCKOUT_MS)
     return () => clearTimeout(timer)
   })
-  const busy = $derived(!connected || outbox.pending || settling)
+
+  // The move timer.
+  const timer = countdown(() => $clock)
+  const running = $derived($clock?.clock.running ?? null)
+  const clocks = $derived(timer.left && { left: timer.left, running, warn: options?.move_timer.warn ?? null })
+  /**
+   * The game waits for the reader, whose time is up. Whether their clock is said to run does not matter: without a
+   * connection none is, and when it opens again the server has not spoken yet.
+   */
+  const outOfTime = $derived(mine !== null && you !== null && timer.left?.[you] === 0)
+
+  const busy = $derived(!connected || outbox.pending || settling || outOfTime)
 
   /**
    * Whether keyboard focus was on the decision when it was answered: it then goes to what follows, or back to
@@ -143,11 +169,11 @@
     outbox.send(message)
   }
   function answer(option: number): void {
-    if (!view || settling) return
+    if (!view || settling || outOfTime) return
     sendAnswer({ type: 'answer', option, answered: view.answered })
   }
   function course(clicks: number[], side: string | null): void {
-    if (!view || settling) return
+    if (!view || settling || outOfTime) return
     sendAnswer({ type: 'course', clicks, side, answered: view.answered })
   }
 
@@ -231,6 +257,11 @@
       const usable = back?.isConnected && !back.matches(':disabled')
       ;(usable ? back : turnBox)?.focus()
     })
+  })
+
+  // Out of time, the control that has the focus is disabled, which would drop it.
+  $effect(() => {
+    if (outOfTime && turnBox?.contains(document.activeElement)) turnBox.focus()
   })
 
   // ---- what the decision points at ----
@@ -340,7 +371,7 @@
 </script>
 
 <div class={['game', { stacked }]} style:--table-width={scene?.play_area.width} style:--table-depth={scene?.play_area.depth}>
-  <div class="top"><TableTopBar {scene} {players} {turnOf} {status} {stacked} onleave={leave} /></div>
+  <div class="top"><TableTopBar {scene} {players} {turnOf} {clocks} {status} {stacked} onleave={leave} /></div>
 
   <section class="board" aria-label="Table">
     {#if scene}
@@ -428,7 +459,6 @@
       <ShipTabs
         {ships}
         {players}
-        numberOf={(uid) => shipNumber(scene, uid)}
         {selected}
         onselect={select}
         {notes}
@@ -443,6 +473,8 @@
       {#if outbox.notSent}<p class="refusal" role="alert">{TEXT.notSent}</p>{/if}
       <!-- What the attack's decisions are about: the same for both players. -->
       {#if scene?.attack && wording}<DiceTray attack={scene.attack} {wording} />{/if}
+      <!-- Always there, and only its words change: a screen reader may miss a sentence that comes with its element. -->
+      <p class="out-of-time" role="status">{outOfTime && !outbox.pending ? TEXT.outOfTime : ''}</p>
       {#if view && mine && Control}
         <section class="card decision chamfer" aria-label="Your decision" aria-busy={settling} data-settling={settling}>
           <span class="label yours">Your decision</span>
@@ -478,6 +510,8 @@
           owner={players[shown.owner] ?? { name: `Player ${shown.owner + 1}`, tone: 'plain' }}
           mine={shown.owner === you}
           faction={seats[shown.owner]?.faction ?? ''}
+          cards={catalog?.damage_cards[$lobby?.settings.ruleset ?? '']}
+          features={$lobby?.settings.features}
           {showing}
           id={PANEL_ID}
           labelledby={tabId(shown.uid)}
@@ -608,6 +642,8 @@
     display: grid;
     flex: none;
     gap: var(--space-2);
+    /* A ship's name may be one long word: whatever holds it here breaks within it, and never widens the page. */
+    overflow-wrap: anywhere;
   }
 
   .turn:focus-visible {
@@ -616,6 +652,16 @@
 
   .yours {
     color: var(--color-accent);
+  }
+
+  .out-of-time {
+    color: var(--color-alert);
+    font-weight: var(--weight-body-strong);
+  }
+
+  /* Without words it is out of the grid: no row, and no gap for one. Still displayed, so a screen reader keeps it. */
+  .out-of-time:empty {
+    position: absolute;
   }
 
   .waiting {

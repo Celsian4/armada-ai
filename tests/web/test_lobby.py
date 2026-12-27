@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 
@@ -14,7 +15,7 @@ from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, catalog, check_fleet, fleet_rules
 from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage,
                               checked_switches, clear_ready, join, new_lobby, normalise_passcode, play_area, rejoin,
-                              remove_player, set_bot, set_fleet, set_ready)
+                              remove_player, set_bot, set_fleet, set_ready, ship_names)
 from tests.web.sentences import is_sentence
 
 
@@ -261,6 +262,52 @@ def test_points_bounds(settings, cfg, rng):
                    str(cfg.points_min), True, None):
         with pytest.raises(LobbyError):
             new_lobby(Settings(settings.ruleset, points, settings.play_area), "Carter", cfg, rng)
+
+
+def _with_timer(settings, seconds) -> Settings:
+    return dataclasses.replace(settings, move_seconds=seconds)
+
+
+def test_move_timer_is_off_unless_asked_for_and_within_the_bounds(settings, cfg, rng):
+    for seconds in (cfg.move_timer_min_s, cfg.move_timer_max_s, *cfg.move_timer_presets_s):
+        lobby, host = new_lobby(_with_timer(settings, seconds), "Carter", cfg, rng)
+        assert lobby.settings.move_seconds == seconds
+        assert lobby.to_json(host)["settings"]["move_seconds"] == seconds
+        assert Lobby.from_storage(json.loads(json.dumps(lobby.to_storage()))) == lobby
+    for off in (settings, _with_timer(settings, None), _with_timer(settings, 0)):
+        assert new_lobby(off, "Carter", cfg, rng)[0].settings.move_seconds is None
+    custom = Settings(settings.ruleset, settings.points_limit, (cfg.custom_area_min_in, cfg.custom_area_max_in),
+                      move_seconds=cfg.move_timer_min_s)  # with a table of its own size too
+    assert new_lobby(custom, "Carter", cfg, rng)[0].settings.move_seconds == cfg.move_timer_min_s
+
+
+@pytest.mark.parametrize("seconds", [29, 1801, -60, True, False, "60", 60.0, 60.5, float("nan"), [60], {}])
+def test_a_move_timer_out_of_bounds_or_not_whole_seconds_is_refused(settings, cfg, rng, seconds):
+    with pytest.raises(LobbyError) as refused:
+        new_lobby(_with_timer(settings, seconds), "Carter", cfg, rng)
+    assert str(refused.value) == "A move timer is off, or from 30 seconds to 30 minutes."
+
+
+def test_the_refusal_of_a_move_timer_says_the_configs_bounds(settings, cfg, rng):
+    for low, high, said in ((60, 90, "from 1 minute to 90 seconds"), (1, 120, "from 1 second to 2 minutes")):
+        with pytest.raises(LobbyError, match=said):
+            new_lobby(_with_timer(settings, high + 1), "Carter",
+                      dataclasses.replace(cfg, move_timer_min_s=low, move_timer_max_s=high), rng)
+
+
+def test_a_lobby_saved_before_there_were_move_timers_has_none(settings, cfg, rng):
+    lobby, _host = new_lobby(settings, "Carter", cfg, rng)
+    saved = lobby.to_storage()
+    del saved["settings"]["move_seconds"]
+    assert Lobby.from_storage(saved) == lobby and Lobby.from_storage(saved).settings.move_seconds is None
+
+
+@pytest.mark.parametrize("damaged", ["abc", "60", [1], {"a": 1}, 0, -5, True, False, 60.0, 0.5, float("nan")])
+def test_a_saved_move_timer_that_is_not_a_positive_whole_number_is_read_as_none(settings, cfg, rng, damaged):
+    lobby, _host = new_lobby(_with_timer(settings, cfg.move_timer_min_s), "Carter", cfg, rng)
+    saved = lobby.to_storage()
+    saved["settings"]["move_seconds"] = damaged
+    assert Lobby.from_storage(saved).settings == _with_timer(lobby.settings, None)
 
 
 def test_unknown_ruleset_refused(settings, cfg, rng):
@@ -568,3 +615,158 @@ def test_a_lobby_saved_before_switches_existed_loads_with_the_rules_defaults(set
     old = Lobby.from_storage(saved)
     assert old.settings.features is None
     assert old.settings.switches == {f.name: f.default for f in list_features(cfg.default_ruleset)}
+
+
+# ---- ship names ----
+
+AWKWARD_NAME = '"><b>x</b> \N{ROCKET}'  # quotes, markup and an emoji: a name is text, kept as it was typed
+
+
+@pytest.fixture
+def pair(rules) -> tuple[str, str]:
+    """Two of the first side's cheapest ship: a legal fleet of two ships that only their names tell apart."""
+    card = min((c for c in catalog() if c.faction == rules.factions[0] and c.kind == "ship" and not c.flotilla),
+               key=lambda c: c.points)
+    return card.id, card.id
+
+
+def test_a_fleets_names_are_its_owners_and_survive_storage(settings, cfg, rng, rules, pair):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    again = Lobby.from_storage(json.loads(json.dumps(lobby.to_storage())))
+    assert again == lobby
+    for shown in (lobby, again):
+        assert shown.to_json(host)["seats"][HOST_SEAT]["names"] == ["Tantive IV", ""]
+        for other in (guest, None):
+            assert "names" not in shown.to_json(other)["seats"][HOST_SEAT]
+            assert "Tantive IV" not in json.dumps(shown.to_json(other))
+    set_fleet(lobby, guest, rules.factions[0], pair, cfg, names=["", "Tantive IV"])  # both sides may use a name
+    for token in (host, guest):
+        set_ready(lobby, token, True)
+    assert lobby.stage is Stage.SETUP
+    for viewer in (host, guest, None):
+        assert [s["names"] for s in lobby.to_json(viewer)["seats"]] == [["Tantive IV", ""], ["", "Tantive IV"]]
+
+
+def test_a_ship_name_is_trimmed_cut_and_otherwise_kept(settings, cfg, rng, rules, pair):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+
+    def kept(*names: str) -> tuple[str, ...]:
+        set_fleet(lobby, host, rules.factions[0], pair, cfg, names=list(names))
+        assert lobby.to_json(host)["problems"] == []
+        return lobby.seats[HOST_SEAT].names
+
+    assert kept("x" * 40, "  Home \t  One ") == ("x" * cfg.ship_name_max_chars, "Home One")
+    assert kept("\N{ROCKET}" * 40, "")[0] == "\N{ROCKET}" * cfg.ship_name_max_chars  # counted in characters
+    assert kept("   ", "\n") == ("", "")  # only blanks: unnamed, and two unnamed ships do not share a name
+    assert kept(AWKWARD_NAME, "") == (AWKWARD_NAME, "")
+    card = next(c for c in catalog() if c.id == pair[0])
+    assert kept(f"{card.name} 2", "")[0] == f"{card.name} 2"[:cfg.ship_name_max_chars].rstrip()
+
+
+FAMILY = "\N{MAN}\u200d\N{WOMAN}\u200d\N{GIRL}"  # one emoji: three joined by zero-width joiners
+HEART = "\N{HEAVY BLACK HEART}\ufe0f"  # one emoji: a character and the mark that has it drawn in colour
+DIRECTIONS = [chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))]  # embeddings, overrides, isolates
+
+
+# The page tidies a name the same way before it sends it (web/src/lib/format.ts, ``tidyShipName``), and knows the
+# answer to its message by the names in it: the same examples are in format.test.ts.
+@pytest.mark.parametrize("typed, kept", [
+    ("E\u0301toile", "\u00c9toile"),  # a letter and its accent as one character
+    ("\u200b", ""), ("\u200d \u2060\ufeff", ""), ("\x00\x07", ""), ("\u3164", ""), ("\ufe0f", ""),  # nothing to see
+    ("\x1cHome\x85One", "Home One"),
+    (FAMILY, FAMILY), (HEART, HEART), (f"  {FAMILY}  One ", f"{FAMILY} One"),
+    ("\u200b" * 30 + "A", ""),  # nothing to see in what is left once it is cut
+    # The marks that give the text after them a direction are dropped: they would turn the words around the name too.
+    ("\u202eenO\u202c emoH", "enO emoH"), ("\u2067Home\u2069 One", "Home One"),
+    *((f"Ho{mark}me", "Home") for mark in DIRECTIONS), ("".join(DIRECTIONS), ""),
+    ("E\u202a\u0301toile", "\u00c9toile"), ("Home \u202d One", "Home One"),  # as if they had never been there
+    ("\u202a" * 30 + "A", "A"),
+    ("\u17b4", ""), ("\u17b5", ""), ("\U000e0100", ""), ("\U000e01ef", ""),  # marks that show nothing by themselves
+    ("\u17b3", "\u17b3"), ("A\U000e0100", "A\U000e0100"),
+])
+def test_a_ship_name_is_composed_and_has_something_to_see(settings, cfg, rng, rules, pair, typed, kept):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=[typed, ""])
+    assert lobby.seats[HOST_SEAT].names == (kept, "")
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=[kept, ""])
+    assert lobby.seats[HOST_SEAT].names == (kept, "")  # a tidied name is kept as it is
+
+
+def test_two_ways_to_write_one_name_are_one_name(settings, cfg, rng, rules, pair):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["E\u0301toile", "\u00c9toile"])
+    assert len(lobby.to_json(host)["problems"]) == 1
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["\u200b", "\u200b"])  # two unnamed ships
+    assert lobby.to_json(host)["problems"] == []
+
+
+def test_two_ships_of_a_fleet_may_not_share_a_name(settings, cfg, rng, rules, pair):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", " tantive iv "])
+    (problem,) = lobby.to_json(host)["problems"]
+    assert is_sentence(problem) and "Tantive IV" in problem
+    with pytest.raises(LobbyError) as refused:
+        set_ready(lobby, host, True)
+    assert problem in str(refused.value) and not lobby.seats[HOST_SEAT].ready
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", "Tantive V"])
+    set_ready(lobby, host, True)
+    assert lobby.seats[HOST_SEAT].ready
+
+
+def test_names_that_do_not_fit_the_fleet_are_refused(settings, cfg, rng, rules, pair):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    before = lobby.to_storage()
+    for bad in ([], ["one"], ["one", "two", "three"], ["one", 2], ["one", None], "ab", {"0": "one", "1": "two"}, 3):
+        with pytest.raises(LobbyError) as refused:
+            set_fleet(lobby, host, rules.factions[0], pair, cfg, names=bad)
+        assert is_sentence(str(refused.value))
+        assert lobby.to_storage() == before
+
+
+def test_a_fleet_without_names_is_all_unnamed(settings, cfg, rng, rules, pair, bot_name):
+    lobby, host = new_lobby(settings, "Carter", cfg, rng)
+    assert lobby.to_json(host)["seats"][HOST_SEAT]["names"] == []  # no fleet yet
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    set_fleet(lobby, host, rules.factions[0], pair, cfg)
+    assert lobby.seats[HOST_SEAT].names == ("", "")
+    set_bot(lobby, host, GUEST_SEAT, bot_name, rules.factions[1])
+    bot = lobby.seats[GUEST_SEAT]
+    assert bot.fleet and bot.names == ("",) * len(bot.fleet)
+
+
+def test_changing_only_a_name_clears_ready(settings, cfg, rng, rules, pair):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg)
+    set_ready(lobby, host, True)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    assert not lobby.seats[HOST_SEAT].ready
+
+
+def test_a_lobby_saved_before_ships_had_names_loads_with_none(settings, cfg, rng, rules, pair):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg)
+    saved = lobby.to_storage()
+    for seat in saved["seats"]:
+        del seat["names"]
+    old = Lobby.from_storage(saved)
+    assert old == lobby and old.seats[HOST_SEAT].names == ("", "")
+    assert ship_names(old) == {}
+
+
+@pytest.mark.parametrize("damaged", [[], ["Tantive IV"], ["a", "b", "c"], "ab", None, ["a", 2], ["a", None],
+                                     {"a": 1, "b": 2}, 7])
+def test_saved_names_that_do_not_fit_the_fleet_are_read_as_none(settings, cfg, rng, rules, pair, damaged):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["Tantive IV", ""])
+    saved = lobby.to_storage()
+    saved["seats"][HOST_SEAT]["names"] = damaged
+    assert Lobby.from_storage(saved).seats[HOST_SEAT].names == ("", "")
+
+
+def test_ship_names_run_through_both_fleets_as_the_game_numbers_its_ships(settings, cfg, rng, rules, pair):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["", "Tantive IV"])
+    set_fleet(lobby, guest, rules.factions[0], pair, cfg, names=["Home One", ""])
+    assert ship_names(lobby) == {1: "Tantive IV", 2: "Home One"}

@@ -16,6 +16,8 @@ const of = (faction: string): CardInfo[] => CATALOG.cards.filter((card) => card.
 const DESTROYER = of(EMPIRE)[0]
 const CORVETTE = of(REBELS)[0]
 const LIMIT = DESTROYER.points * 2 + 1
+/** What a ship is called while the cards are not known. */
+const CARD_ID = DESTROYER.id
 
 const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): LobbySeat => ({
   taken: true, name, is_you: isYou, host: false, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
@@ -24,14 +26,14 @@ const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): Lo
 })
 const mine = (faction: string, fleet: CardInfo[], more: Partial<LobbySeat> = {}): LobbySeat =>
   person('Ada', true, {
-    faction, fleet: fleet.map((card) => card.id), ships: fleet.length, points: fleet.reduce((sum, card) => sum + card.points, 0), ...more,
+    faction, fleet: fleet.map((card) => card.id), names: fleet.map(() => ''), ships: fleet.length, points: fleet.reduce((sum, card) => sum + card.points, 0), ...more,
   })
 
 function lobbyOf(seats: LobbySeat[], more: Partial<LobbyState> = {}): LobbyState {
   return {
     passcode: SEAT.passcode,
     stage: 'fleets',
-    settings: { ruleset: RULESET, points_limit: LIMIT, play_area: 'wide', features: {} },
+    settings: { ruleset: RULESET, points_limit: LIMIT, play_area: 'wide', features: {}, move_seconds: null },
     seats,
     is_host: seats[0].is_you,
     problems: [],
@@ -45,8 +47,16 @@ const say = async (state: LobbyState) => {
   await settle()
 }
 
-async function fleets(state: LobbyState, { open = true, options = OPTIONS, catalog = CATALOG }: { open?: boolean; options?: Options; catalog?: Catalog } = {}) {
+/** `offer`: the server's answer to what it offers, when a test has it come later. */
+async function fleets(
+  state: LobbyState,
+  { open = true, options = OPTIONS, catalog = CATALOG, offer }: { open?: boolean; options?: Options; catalog?: Catalog; offer?: Promise<Response> } = {},
+) {
   installFakeApi({ '/catalog': { status: 200, body: catalog }, '/options': { status: 200, body: options } })
+  if (offer) {
+    const answer = fetch
+    vi.stubGlobal('fetch', (url: string) => (url.endsWith('/options') ? offer : answer(url)))
+  }
   enter(SEAT)
   render(Fleets, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -56,7 +66,24 @@ async function fleets(state: LobbyState, { open = true, options = OPTIONS, catal
 const sent = () => FakeSocket.last.sent.map((text) => JSON.parse(text))
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const press = (name: string | RegExp) => fireEvent.click(button(name))
-const fleetList = () => within(screen.getByRole('list', { name: 'Your fleet' })).queryAllByRole('listitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+const fleetLines = () => within(screen.getByRole('list', { name: 'Your fleet' })).queryAllByRole('listitem')
+/** The fleet list as the player reads it: each line's ship, its points and the name in its field. */
+const fleetList = () =>
+  fleetLines().map((line) => {
+    const said = line.textContent!.replace(/\s+/g, ' ').trim()
+    const field = within(line).getByRole<HTMLInputElement>('textbox')
+    const [, ship, points] = /^(.*) (\d+) points/.exec(said)!
+    return `${ship}, ${points} points: ${field.value}`
+  })
+/** The lines of a fleet of one card's ships, by their names. */
+const rows = (card: CardInfo, ...names: string[]) =>
+  names.map((name, index) => `${card.name}${names.length > 1 ? ` ${index + 1}` : ''}, ${card.points} points: ${name}`)
+const field = (ship: string) => screen.getByRole<HTMLInputElement>('textbox', { name: `Name for ${ship}` })
+/** Type a name and leave the field (or press Enter): a browser says `change` for both. */
+async function type(ship: string, name: string): Promise<void> {
+  await fireEvent.input(field(ship), { target: { value: name } })
+  await fireEvent.change(field(ship))
+}
 const add = (card: CardInfo) => press(`Add ${card.name} to fleet`)
 const remove = (card: CardInfo) => press(`Remove one ${card.name}`)
 
@@ -76,7 +103,7 @@ describe('Fleets', () => {
     expect(button('Ready').disabled).toBe(true)
 
     await press(REBELS)
-    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [] }])
+    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
   })
 
   it('calls a side by the name the server gives it and sends its id', async () => {
@@ -91,13 +118,13 @@ describe('Fleets', () => {
     expect(within(screen.getByRole('region', { name: 'Your opponent' })).getByText('Southern Fleet')).toBeTruthy()
     expect(document.body.textContent).not.toContain(EMPIRE)
     await press('Southern Fleet')
-    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [] }])
+    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
   })
 
   it('shows what the real server sent for this stage', async () => {
     await fleets(lobbyFleets.lobby)
     const held = lobbyFleets.lobby.seats[0]
-    expect(fleetList().length).toBe(new Set(held.fleet).size)
+    expect(fleetList().length).toBe(held.fleet!.length)
     const listed = within(screen.getByRole('list', { name: 'What is wrong with your fleet' })).getAllByRole('listitem')
     expect(listed.map((item) => item.textContent?.trim())).toEqual(lobbyFleets.lobby.problems)
     expect(button('Ready').disabled).toBe(true)
@@ -127,6 +154,7 @@ describe('Fleets', () => {
   const FOUR: Catalog = {
     cards: HULLS,
     fleet_rules: { [RULESET]: { one_faction: true, factions: [EMPIRE, REBELS, REPUBLIC, 'Separatist Alliance'], max_flotillas: 2 } },
+    damage_cards: {},
   }
 
   it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {
@@ -181,25 +209,25 @@ describe('Fleets', () => {
     expect(button(`Remove one ${DESTROYER.name}`).disabled).toBe(true)
 
     await add(DESTROYER)
-    expect(sent()).toEqual([{ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id] }])
-    expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`])
+    expect(sent()).toEqual([{ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id], names: [''] }])
+    expect(fleetList()).toEqual(rows(DESTROYER, ''))
 
     await add(DESTROYER) // before the server has answered the first one
-    expect(sent().at(-1)).toEqual({ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id, DESTROYER.id] })
+    expect(sent().at(-1)).toEqual({ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id, DESTROYER.id], names: ['', ''] })
     await say(asHost(mine(EMPIRE, [DESTROYER]))) // the answer to the first: the second is not lost
-    expect(fleetList()).toEqual([`2 × ${DESTROYER.name} ${DESTROYER.points * 2} points`])
+    expect(fleetList()).toEqual(rows(DESTROYER, '', ''))
     await say(asHost(mine(EMPIRE, [DESTROYER, DESTROYER])))
     expect(screen.getByText(`${LIMIT - DESTROYER.points * 2} points left`)).toBeTruthy()
 
     await remove(DESTROYER)
-    expect(sent().at(-1)).toEqual({ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id] })
-    expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`])
+    expect(sent().at(-1)).toEqual({ type: 'fleet', faction: EMPIRE, cards: [DESTROYER.id], names: [''] })
+    expect(fleetList()).toEqual(rows(DESTROYER, ''))
   })
 
   it('an answer to an older change is told from news of the opponent by the order of what was sent', async () => {
     const withOpponent = (fleet: CardInfo[], ships: number) =>
       lobbyOf([mine(EMPIRE, fleet), person('Grace', false, { faction: REBELS, ships, points: CORVETTE.points * ships })])
-    const one = [`1 × ${DESTROYER.name} ${DESTROYER.points} points`]
+    const one = rows(DESTROYER, '')
     await fleets(withOpponent([DESTROYER], 0))
     await add(DESTROYER)
     await remove(DESTROYER)
@@ -221,10 +249,10 @@ describe('Fleets', () => {
   it('goes back to the server\'s fleet when no answer comes', async () => {
     await fleets(asHost(mine(EMPIRE, [DESTROYER])))
     await add(DESTROYER)
-    expect(fleetList()).toEqual([`2 × ${DESTROYER.name} ${DESTROYER.points * 2} points`])
+    expect(fleetList()).toEqual(rows(DESTROYER, '', ''))
     vi.advanceTimersByTime(SEND_PENDING_MS)
     await settle()
-    expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`])
+    expect(fleetList()).toEqual(rows(DESTROYER, ''))
     expect(button('Ready').disabled).toBe(false)
   })
 
@@ -254,7 +282,7 @@ describe('Fleets', () => {
 
   it('shows the fleet the server holds (after a reload)', async () => {
     await fleets(asHost(mine(REBELS, [CORVETTE, CORVETTE])))
-    expect(fleetList()).toEqual([`2 × ${CORVETTE.name} ${CORVETTE.points * 2} points`])
+    expect(fleetList()).toEqual(rows(CORVETTE, '', ''))
     expect(button(REBELS).getAttribute('aria-pressed')).toBe('true')
     expect(button(EMPIRE).getAttribute('aria-pressed')).toBe('false')
   })
@@ -301,6 +329,14 @@ describe('Fleets', () => {
     expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
   })
 
+  it('says what move timer the game has', async () => {
+    const state = asHost(mine(EMPIRE, []))
+    await fleets({ ...state, settings: { ...state.settings, move_seconds: 120 } })
+    expect(screen.getByText(/Move timer: 2 minutes/)).toBeTruthy()
+    await say(state)
+    expect(screen.getByText(/Move timer: Off/)).toBeTruthy()
+  })
+
   it('ready and not ready are one button, so keyboard focus stays on it', async () => {
     await fleets(asHost(mine(EMPIRE, [DESTROYER])))
     const ready = button('Ready')
@@ -330,7 +366,7 @@ describe('Fleets', () => {
   it('switching side with an empty fleet sends the new side at once', async () => {
     await fleets(asHost(mine(EMPIRE, [])))
     await press(REBELS)
-    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [] }])
+    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
     expect(screen.getByRole('list', { name: `Ships of the ${REBELS}` })).toBeTruthy()
   })
 
@@ -346,7 +382,7 @@ describe('Fleets', () => {
 
     await press(REBELS)
     await press(`Switch to the ${REBELS}`)
-    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [] }])
+    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
     expect(fleetList()).toEqual([])
     expect(screen.queryByText(/empties your fleet/)).toBeNull()
   })
@@ -431,7 +467,7 @@ describe('Fleets', () => {
     FakeSocket.last.receive({ type: 'error', message: 'A fleet can have at most 1 cards.' })
     await settle()
     expect(screen.getByRole('alert').textContent).toContain('A fleet can have at most 1 cards.')
-    expect(fleetList()).toEqual([`1 × ${DESTROYER.name} ${DESTROYER.points} points`]) // back to what the server holds
+    expect(fleetList()).toEqual(rows(DESTROYER, '')) // back to what the server holds
 
     await add(DESTROYER)
     expect(screen.queryByRole('alert')).toBeNull()
@@ -507,6 +543,275 @@ describe('Fleets', () => {
       await settle()
       expect(document.activeElement).toBe(pick)
       expect(scrolled).toEqual([])
+    })
+  })
+
+  describe('names', () => {
+    const ONE = `${DESTROYER.name} 1`
+    const TWO = `${DESTROYER.name} 2`
+    const [CRUISER] = of(EMPIRE).filter((card) => card.id !== DESTROYER.id)
+    const named = (cards: CardInfo[], names: string[], more: Partial<LobbyState> = {}) =>
+      asHost(mine(EMPIRE, cards, { names }), more)
+    const fleet = (cards: CardInfo[], names: string[]) =>
+      ({ type: 'fleet', faction: EMPIRE, cards: cards.map((card) => card.id), names })
+
+    it('each ship has a line of its own with a field for its name, which the server\'s length limits', async () => {
+      await fleets(named([DESTROYER, DESTROYER, CRUISER], ['', 'Tantive IV', '']))
+      expect(fleetList()).toEqual([
+        ...rows(DESTROYER, '', 'Tantive IV'), ...rows(CRUISER, ''),
+      ])
+      for (const ship of [ONE, TWO, CRUISER.name]) expect(field(ship).maxLength).toBe(OPTIONS.ship_name_max_chars)
+    })
+
+    it('sends a name when its field is left, tidied, as one message with the whole fleet', async () => {
+      await fleets(named([DESTROYER, DESTROYER], ['', '']))
+      await fireEvent.input(field(TWO), { target: { value: '  Tantive   IV ' } })
+      expect(sent()).toEqual([]) // not at every key
+      await fireEvent.change(field(TWO))
+      expect(sent()).toEqual([fleet([DESTROYER, DESTROYER], ['', 'Tantive IV'])])
+      expect(field(TWO).value).toBe('Tantive IV')
+
+      await say(named([DESTROYER, DESTROYER], ['', 'Tantive IV'])) // recognised as the answer: nothing is waited for
+      expect(button('Ready').disabled).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+      await type(TWO, 'Tantive IV  ') // the same name again is no change
+      expect(sent()).toHaveLength(1)
+      expect(field(TWO).value).toBe('Tantive IV')
+      await type(TWO, '   ')
+      expect(sent().at(-1)).toEqual(fleet([DESTROYER, DESTROYER], ['', '']))
+    })
+
+    it('naming, adding and removing before the first answer: the last state wins, each name stays with its ship', async () => {
+      await fleets(named([DESTROYER, CRUISER, DESTROYER], ['First', '', '']))
+      await type(TWO, 'Second')
+      await add(DESTROYER)
+      await type(`${DESTROYER.name} 3`, 'Third')
+      await press('Remove First from your fleet')
+      await type(CRUISER.name, 'Cruiser')
+      const states: [CardInfo[], string[]][] = [
+        [[DESTROYER, CRUISER, DESTROYER], ['First', '', 'Second']],
+        [[DESTROYER, CRUISER, DESTROYER, DESTROYER], ['First', '', 'Second', '']],
+        [[DESTROYER, CRUISER, DESTROYER, DESTROYER], ['First', '', 'Second', 'Third']],
+        [[CRUISER, DESTROYER, DESTROYER], ['', 'Second', 'Third']],
+        [[CRUISER, DESTROYER, DESTROYER], ['Cruiser', 'Second', 'Third']],
+      ]
+      expect(sent()).toEqual(states.map(([cards, names]) => fleet(cards, names)))
+      const last = [...rows(CRUISER, 'Cruiser'), ...rows(DESTROYER, 'Second', 'Third')]
+      expect(fleetList()).toEqual(last)
+      for (const [cards, names] of states) {
+        await say(named(cards, names))
+        expect(fleetList()).toEqual(last)
+      }
+      expect(vi.getTimerCount()).toBe(0) // every answer was recognised
+    })
+
+    it('a line\'s Remove takes that ship with its name; the catalog\'s takes the card\'s last ship with its', async () => {
+      await fleets(named([DESTROYER, CRUISER, DESTROYER, DESTROYER], ['One', 'Two', 'Three', 'Four']))
+      await press('Remove Three from your fleet')
+      expect(sent().at(-1)).toEqual(fleet([DESTROYER, CRUISER, DESTROYER], ['One', 'Two', 'Four']))
+      await remove(DESTROYER)
+      expect(sent().at(-1)).toEqual(fleet([DESTROYER, CRUISER], ['One', 'Two']))
+      expect(fleetList()).toEqual([...rows(DESTROYER, 'One'), ...rows(CRUISER, 'Two')])
+    })
+
+    it('says which ship an unnamed line\'s Remove takes', async () => {
+      await fleets(named([DESTROYER, DESTROYER], ['', 'Two']))
+      await press(`Remove ${ONE} from your fleet`)
+      expect(sent()).toEqual([fleet([DESTROYER], ['Two'])])
+    })
+
+    it('keeps keyboard focus in the list when a line is removed', async () => {
+      await fleets(named([DESTROYER, DESTROYER, DESTROYER], ['One', 'Two', 'Three']))
+      for (const [removed, next] of [['Two', 'Three'], ['Three', 'One']]) {
+        button(`Remove ${removed} from your fleet`).focus()
+        await press(`Remove ${removed} from your fleet`)
+        await settle()
+        expect(document.activeElement).toBe(button(`Remove ${next} from your fleet`))
+      }
+      await press('Remove One from your fleet')
+      await settle()
+      expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Fleet list' }))
+    })
+
+    it('keeps keyboard focus on the card\'s row when the catalog\'s Remove took its last ship', async () => {
+      await fleets(named([DESTROYER, DESTROYER], ['', '']))
+      const removeOne = button(`Remove one ${DESTROYER.name}`)
+      removeOne.focus()
+      await fireEvent.click(removeOne)
+      await settle()
+      expect(document.activeElement).toBe(removeOne)
+      await fireEvent.click(removeOne)
+      await settle()
+      expect(document.activeElement).toBe(button(`Add ${DESTROYER.name} to fleet`))
+    })
+
+    it('what is being typed is not lost to news from the server or to the removal of another ship', async () => {
+      await fleets(named([DESTROYER, DESTROYER], ['One', '']))
+      const typing = field(TWO)
+      typing.focus()
+      await fireEvent.input(typing, { target: { value: 'Tanti' } })
+      const same = mine(EMPIRE, [DESTROYER, DESTROYER], { names: ['One', ''] })
+      await say(lobbyOf([same, person('Grace', false, { faction: REBELS, ships: 1 })]))
+      expect(typing.value).toBe('Tanti')
+      await press('Remove One from your fleet')
+      await say(named([DESTROYER], ['']))
+      expect(field(DESTROYER.name)).toBe(typing) // the same field, on the same ship
+      expect(typing.value).toBe('Tanti')
+    })
+
+    it('switching side drops the names with the ships', async () => {
+      await fleets(named([DESTROYER], ['Relentless']))
+      await press(REBELS)
+      await press(`Switch to the ${REBELS}`)
+      expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
+      await add(CORVETTE)
+      expect(sent().at(-1)).toEqual({ type: 'fleet', faction: REBELS, cards: [CORVETTE.id], names: [''] })
+    })
+
+    it('shows the server\'s names again after a refusal, no answer, or a name that could not be sent', async () => {
+      await fleets(named([DESTROYER], ['Relentless']))
+      await type(DESTROYER.name, 'Devastator')
+      expect(fleetList()).toEqual(rows(DESTROYER, 'Devastator'))
+      FakeSocket.last.receive({ type: 'error', message: 'Fleets can no longer be changed.' })
+      await settle()
+      expect(fleetList()).toEqual(rows(DESTROYER, 'Relentless'))
+
+      await type(DESTROYER.name, 'Devastator')
+      vi.advanceTimersByTime(SEND_PENDING_MS)
+      await settle()
+      expect(fleetList()).toEqual(rows(DESTROYER, 'Relentless'))
+
+      await fireEvent.input(field(DESTROYER.name), { target: { value: 'Devastator' } })
+      FakeSocket.last.drop()
+      await settle()
+      expect(field(DESTROYER.name).readOnly).toBe(true) // not disabled: that would drop the focus
+      await fireEvent.change(field(DESTROYER.name))
+      expect(fleetList()).toEqual(rows(DESTROYER, 'Relentless'))
+      expect(screen.getByRole('alert').textContent).toContain('not sent')
+    })
+
+    it('Ready pressed straight from a name\'s field is not lost: the name goes first, then ready', async () => {
+      await fleets(named([DESTROYER, DESTROYER], ['', '']))
+      await type(ONE, 'Relentless')
+      expect(button('Ready').disabled).toBe(false) // the cards are the ones the server has found legal
+      await press('Ready')
+      expect(sent()).toEqual([fleet([DESTROYER, DESTROYER], ['Relentless', '']), { type: 'ready', ready: true }])
+
+      await say(named([DESTROYER, DESTROYER], ['Relentless', '']))
+      await type(TWO, 'relentless')
+      await say(named([DESTROYER, DESTROYER], ['Relentless', 'relentless'], { problems: ['Two ships share a name.'] }))
+      await type(TWO, 'Devastator')
+      expect(button('Ready').disabled).toBe(true) // whether that mends it is the server's to say
+    })
+
+    describe('"Not ready" pressed straight from a name\'s field', () => {
+      const ready = named([DESTROYER], [''], {})
+      ready.seats[0].ready = true
+      /** Leave the field with a new name; the server answers before the press is over: no longer ready. */
+      const renamed = async () => {
+        await type(DESTROYER.name, 'Relentless')
+        await say(named([DESTROYER], ['Relentless']))
+      }
+
+      it.each([
+        ['pointer', (on: HTMLElement) => fireEvent.pointerDown(on)],
+        ['key', (on: HTMLElement) => fireEvent.keyDown(on, { key: ' ' })],
+      ])('sends what the button said when the %s went down', async (_how, down) => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        await down(pressed)
+        await renamed()
+        expect(button('Ready')).toBe(pressed)
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+        // The press is over: the next one says what the button says now.
+        await say(named([DESTROYER], ['Relentless']))
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it('a key held down does not change what its press began with', async () => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        await fireEvent.keyDown(pressed, { key: ' ' })
+        await renamed()
+        await fireEvent.keyDown(pressed, { key: ' ', repeat: true })
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+      })
+
+      /** The button from (0, 0) to (100, 40), as the browser would lay it out. */
+      const laidOut = (on: HTMLElement) =>
+        vi.spyOn(on, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 100, bottom: 40 } as DOMRect)
+
+      it.each([
+        ['the focus went elsewhere', async () => field(DESTROYER.name).focus()],
+        ['the browser took it (a scroll)', async (on: HTMLElement) => fireEvent.pointerCancel(on)],
+        ['it was let go beside the button', async () => fireEvent.pointerUp(document.body, { clientX: 50, clientY: 41 })],
+        // A finger's release is told to the button it went down on, wherever it was.
+        ['a finger was lifted beside the button', async (on: HTMLElement) => fireEvent.pointerUp(on, { clientX: 101, clientY: 20 })],
+        ['the key was one that presses nothing', async (on: HTMLElement) => fireEvent.keyDown(on, { key: 'Shift' }), 'key'],
+      ])('a press that came to nothing is forgotten: %s', async (_how, end, by = 'pointer') => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        pressed.focus()
+        if (by === 'pointer') await fireEvent.pointerDown(pressed)
+        await end(pressed)
+        await renamed()
+        await fireEvent.click(pressed) // by a screen reader: no pointer or key comes before it
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it.each([['right', 2], ['middle', 1]])('the %s mouse button presses nothing', async (_which, which) => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        await fireEvent.pointerDown(pressed, { button: which, clientX: 1, clientY: 1 })
+        await fireEvent.pointerUp(pressed, { button: which, clientX: 1, clientY: 1 })
+        await renamed()
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: true })
+      })
+
+      it('a press let go on the button counts, wherever on it', async () => {
+        await fleets(ready)
+        const pressed = button('Not ready')
+        laidOut(pressed)
+        await fireEvent.pointerDown(pressed, { clientX: 1, clientY: 1 })
+        await renamed()
+        await fireEvent.pointerUp(pressed, { clientX: 99, clientY: 39 })
+        await fireEvent.click(pressed)
+        expect(sent().at(-1)).toEqual({ type: 'ready', ready: false })
+      })
+
+      it('the button stays where it is: the room of the line above it is kept while there is nothing to say', async () => {
+        await fleets(ready)
+        const line = screen.getByText(/You are ready/)
+        const room = line.closest<HTMLElement>('[data-room-for]')!
+        expect(room.dataset.roomFor).toBe(line.textContent)
+        await renamed()
+        expect(line.isConnected && line.textContent).toBe('')
+        expect(room.isConnected && room.dataset.roomFor).toMatch(/^You are ready\./)
+      })
+    })
+
+    it('a name can be typed only once the server has said how long it may be', async () => {
+      let offer: (answer: Response) => void = () => {}
+      await fleets(named([DESTROYER], ['']), { offer: new Promise((resolve) => (offer = resolve)) })
+      expect(field(CARD_ID).readOnly).toBe(true)
+      offer(new Response(JSON.stringify(OPTIONS), { status: 200 }))
+      await settle()
+      expect(field(DESTROYER.name).readOnly).toBe(false)
+      expect(field(DESTROYER.name).maxLength).toBe(OPTIONS.ship_name_max_chars)
+    })
+
+    it('shows a name as text, whatever is in it', async () => {
+      const awkward = '"><b>x</b> 🚀'
+      await fleets(named([DESTROYER], [awkward]))
+      expect(field(DESTROYER.name).value).toBe(awkward)
+      expect(button(`Remove ${awkward} from your fleet`)).toBeTruthy()
+      expect(fleetLines()[0].querySelector('b')).toBeNull()
     })
   })
 

@@ -42,6 +42,7 @@ PLAYERS = (0, 1)
 COMPILED = load_ruleset(RS)
 SCENARIO = load_scenario("core_learn")
 TEXT = scenario_to_toml(SCENARIO)
+NAMES = {0: "Relentless", 1: "Tantive IV"}  # one ship of each side: names are public once the game is on
 
 
 def perturbed(g: Game, player: int, rng: random.Random) -> Game:
@@ -155,6 +156,7 @@ def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> Non
                 assert shown["dials"] is None
                 seen["opponent_dials"] += bool(ship.dials)
             assert shown["dial_count"] == len(ship.dials)
+            assert shown["given_name"] == NAMES.get(ship.uid)
         for e in scene["events"]:
             if e["kind"] == DIAL_SET and s.ships[e["data"][0]].owner != player:
                 assert not [c for c in commands if json.dumps(c) in json.dumps(e)], e
@@ -208,7 +210,7 @@ def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> Non
 def test_views_never_hold_hidden_info():
     seen = dict.fromkeys(("opponent_dials", "facedown", "hidden_decision", "course", "sensitive", *TABLE), 0)
     for seed in SEEDS:
-        room = GameRoom(COMPILED, SCENARIO, TEXT, seed, (BOT, BOT))
+        room = GameRoom(COMPILED, SCENARIO, TEXT, seed, (BOT, BOT), names=NAMES)
         rng = random.Random(seed)
         check_views(room, rng, seen)
         logs = [changes(room.game.ctx, None, observe(room.game, player)) for player in PLAYERS]

@@ -284,6 +284,29 @@ def test_units_are_the_ships_in_fleet_order_named_by_their_cards():
         (ship.owner, ship.uid, game.ctx.cards[ship.card_id].name) for ship in game.state.ships]
 
 
+def test_a_named_ship_is_called_by_its_name():
+    record = finished(LOSS_SEED)
+    plain = summary(record, SCENARIO)
+    lost = plain["ships_lost"][0]["uid"]
+    named = summary(record, SCENARIO, names={lost: "Tantive IV"})
+
+    def renamed(rows: list[dict]) -> list[dict]:
+        return [{**row, "name": "Tantive IV"} if row["uid"] == lost else row for row in rows]
+
+    assert named == {**plain, "damage_by_unit": renamed(plain["damage_by_unit"]),
+                     "ships_lost": renamed(plain["ships_lost"])}
+    assert named != plain
+
+
+def test_a_name_leaves_the_other_ships_numbers_as_they_were():
+    twin = SCENARIO.fleets[1][0]
+    scenario = dataclasses.replace(SCENARIO, fleets=(SCENARIO.fleets[0] + (twin,) * 3, SCENARIO.fleets[1]))
+    second = len(SCENARIO.fleets[0]) + 1  # its uid: the first side's ships are numbered first
+    s = summary(cut(finished(0), 0), scenario, names={second: "Tantive IV"})
+    name = end(cut(finished(0), 0)).ctx.cards[twin.card_id].name
+    assert [u["name"] for u in s["damage_by_unit"] if u["player"] == 0][-3:] == [name, "Tantive IV", f"{name} (3)"]
+
+
 def test_same_card_twice_is_numbered():
     lone, twin = SCENARIO.fleets[0][0], SCENARIO.fleets[1][0]
     scenario = dataclasses.replace(SCENARIO, fleets=(SCENARIO.fleets[0] + (lone,), SCENARIO.fleets[1] + (twin, twin)))

@@ -28,6 +28,7 @@ from armada.web.__main__ import HIDDEN, HideTokens, log_config
 from armada.web.app import (BUILD_COMMAND, INDEX_FILE, NOT_JSON_TYPE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG,
                             WS_NO_SEAT, WS_SERVER_FAULT, WS_TOO_MANY_ATTEMPTS, WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
+from armada.web.damage_text import damage_cards
 from armada.web.fleets import catalog, fleet_rules
 from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
 from armada.web.store import Store
@@ -115,7 +116,11 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
                                  for style, label in styles]
     assert any(bot["styles"] for bot in options["bots"])
     assert options["name_max_chars"] == cfg.name_max_chars
+    assert options["ship_name_max_chars"] == cfg.ship_name_max_chars
     assert options["passcode_length"] == cfg.passcode_length
+    assert options["move_timer"] == {
+        "presets": list(cfg.move_timer_presets_s), "min": cfg.move_timer_min_s, "max": cfg.move_timer_max_s,
+        "default": cfg.default_move_timer_s, "warn": cfg.move_timer_warn_seconds}
 
 
 def test_options_list_each_rulesets_switches_with_their_defaults(cfg, tmp_path):
@@ -188,6 +193,7 @@ def test_catalog(cfg, tmp_path):
     assert body["cards"] == [json.loads(json.dumps(card.to_json())) for card in catalog()]
     assert body["cards"]
     assert body["fleet_rules"] == {ruleset: fleet_rules(ruleset).to_json() for ruleset in rulesets}
+    assert body["damage_cards"] == {ruleset: damage_cards(ruleset) for ruleset in rulesets}
 
 
 # ---- lobbies over HTTP and the socket ----
@@ -234,6 +240,7 @@ def test_create_refusals_are_400(cfg, tmp_path):
     bad_bodies = [
         {**good, "name": "   "},
         {**good, "settings": {**settings(cfg), "points_limit": cfg.points_max + 1}},
+        {**good, "settings": {**settings(cfg), "move_seconds": cfg.move_timer_max_s + 1}},
         {**good, "settings": "standard"},
         {"name": "Carter"},
         ["Carter"],

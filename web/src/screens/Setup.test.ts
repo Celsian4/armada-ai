@@ -3,7 +3,7 @@ import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SEND_PENDING_MS, SETUP_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
-import { lobbyWithBot, options as OPTIONS, setup as setupMessage } from '../lib/fixtures'
+import { lobbyWithBot, options as OPTIONS, setup as setupMessage, setupDone, setupNamed } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
 import { HEADING_UP_DEG, centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
 import type { Lobby as LobbyState, LobbySeat, SetupView } from '../lib/types'
@@ -602,6 +602,54 @@ describe('Setup', () => {
 
     await tell(turnOf(1, { ...TABLE, ships: [...TABLE.ships, { ...TABLE.ships[0], owner: 0, name: NEXT.name, card_id: NEXT.card_id }], unplaced: [TABLE.unplaced[0].slice(1), TABLE.unplaced[1]] }))
     expect(rowsOf('Your ships')).toEqual([`${NEXT.name} Placed`, `${NEXT.name} Next`])
+  })
+
+  describe('ships with names', () => {
+    const NAMED = setupNamed.setup // the real server's
+    const you = NAMED.to_place!
+    const rowsOf = (list: string) =>
+      within(screen.getByRole('list', { name: list })).getAllByRole('listitem')
+        .map((item) => item.textContent!.replace(/\s+/g, ' ').trim())
+
+    it('says the next ship\'s name in the turn line, on the table and, with its class, over the controls', async () => {
+      await setupScreen({ you, table: NAMED })
+      const { given_name: called, name: card, index } = NAMED.next!
+      expect(screen.getByRole('status', { name: 'Turn' }).textContent).toBe(`Your turn: place ${called}.`)
+      expect(screen.getByRole('application', { name: `Play area: steer ${called} into your deployment zone` })).toBeTruthy()
+      const heading = screen.getByRole('heading', { name: called! })
+      expect(heading.nextElementSibling!.textContent).toBe(`${card} ${index + 1}`)
+      expect(rowsOf('Your ships')).toContain(`${called} ${card} ${index + 1} Next`)
+    })
+
+    it('says it to the other player as well', async () => {
+      await setupScreen({ you: 1 - you, table: NAMED })
+      const { given_name: called, name: card, index } = NAMED.next!
+      expect(screen.getByRole('status', { name: 'Turn' }).textContent).toMatch(new RegExp(`is placing ${called}\\.$`))
+      expect(screen.getByText(new RegExp(`to place ${called}\\.`))).toBeTruthy()
+      expect(rowsOf(`${you === 0 ? 'Ada' : 'Grace'}'s ships`)).toContain(`${called} ${card} ${index + 1} Next`)
+    })
+
+    it('lists every placed ship by its name, and an unnamed one as before', async () => {
+      const { container } = await setupScreen({ table: setupDone.setup })
+      const ships = setupDone.setup.ships
+      for (const [owner, list] of [[0, 'Your ships'], [1, "Grace's ships"]] as const) {
+        const fleet = ships.filter((ship) => ship.owner === owner)
+        const wanted = fleet.map((ship, index) =>
+          ship.given_name ? `${ship.given_name} ${ship.name} ${index + 1} Placed` : `${ship.name} Placed`)
+        expect(rowsOf(list)).toEqual(wanted)
+        expect(fleet.some((ship) => ship.given_name)).toBe(true)
+      }
+      const labels = [...container.querySelectorAll('[data-ship-label] .name')].map((label) => label.textContent)
+      expect(labels).toEqual(ships.map((ship) => ship.given_name ?? ship.name))
+    })
+
+    it('shows a name as text', async () => {
+      const awkward = '"><b>x</b> 🚀'
+      const next = { ...NEXT, given_name: awkward }
+      await setupScreen({ table: { ...TABLE, next, unplaced_names: [[awkward, ''], ['', '']] } })
+      expect(screen.getByRole('heading', { name: awkward })).toBeTruthy()
+      expect(document.querySelector('.setup b')).toBeNull()
+    })
   })
 
   it('shows every ship\'s name on the table unless the player turns that off; a tap on a ship then names it', async () => {

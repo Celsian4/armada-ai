@@ -17,7 +17,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "flotillas": true,
         "salvo_token": true,
         "scatter_token": true
-      }
+      },
+      "move_seconds": null
     },
     "seats": [
       {
@@ -35,7 +36,8 @@ const fixture: ServerMessageOf<'lobby'> = {
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer"
-        ]
+        ],
+        "names": ["", "", ""]
       },
       {
         "taken": true,

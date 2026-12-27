@@ -29,6 +29,7 @@ function lobbyOf(seats: LobbySeat[], isHost: boolean): LobbyState {
       points_limit: OPTIONS.points.presets[1],
       play_area: 'wide',
       features: Object.fromEntries(OPTIONS.features[OPTIONS.default_ruleset].map((f, i) => [f.name, i === 0])),
+      move_seconds: null,
     },
     seats,
     is_host: isHost,
@@ -77,6 +78,16 @@ describe('Lobby', () => {
     expect(seatItem(0).getByText(/host/i)).toBeTruthy()
     expect(seatItem(0).getByText(/you/i)).toBeTruthy()
     expect(seatItem(1).getByText(/waiting for/i)).toBeTruthy()
+  })
+
+  it('says what move timer the game has', async () => {
+    const timed = asHost()
+    await lobby({ ...timed, settings: { ...timed.settings, move_seconds: 90 } })
+    const said = () => screen.getByText('Move timer').closest('div')!.querySelector('dd')!.textContent
+    expect(said()).toBe('1 minute 30 seconds')
+    FakeSocket.last.receive({ type: 'lobby', lobby: timed })
+    await settle()
+    expect(said()).toBe('Off')
   })
 
   it('shows which of the rules\' switches the game runs with, by their titles', async () => {

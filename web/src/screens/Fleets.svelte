@@ -1,21 +1,27 @@
 <!--
   Fleet building: pick a side, add ships from the catalog against the game's points limit, look at
-  any ship's card, and say "ready". The other player's fleet is hidden until setup: their panel
-  shows only what the lobby message gives (side, number of ships, points, ready).
+  any ship's card, give the ships names, and say "ready". The other player's fleet is hidden until
+  setup: their panel shows only what the lobby message gives (side, number of ships, points, ready).
 
-  The server holds the fleet and decides what is legal. Every change is sent whole as `fleet`
-  at once; what is wrong with the fleet (`problems`) and whether "ready" was taken are the
+  The fleet list has one line per ship, in the fleet's order, which is also the order the ships are
+  placed in: a name belongs to one ship, not to a card. The catalog's "Remove" takes the last ship of
+  its card, a line's own "Remove" that ship.
+
+  The server holds the fleet and decides what is legal. Every change, a name's too, is sent whole as
+  `fleet` at once; what is wrong with the fleet (`problems`) and whether "ready" was taken are the
   server's. This page keeps its own copy only so that a second click before the server's answer
   to the first is not lost: once the server has answered every change that was sent (or refuses
   one, or does not answer in time, or the connection opens anew), the page shows the server's
   fleet again.
 
   The main heading and focus on arriving here are App's; this screen moves focus only when one of
-  its own controls is replaced (the question about switching side, a ship's card on a phone).
+  its own controls is replaced or taken away (the question about switching side, a ship's card on a
+  phone, the line of a removed ship).
 -->
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
 
+  import FleetLine from '../components/FleetLine.svelte'
   import ShipCard from '../components/ShipCard.svelte'
   import PointsBar from '../components/PointsBar.svelte'
   import RemovePlayer from '../components/RemovePlayer.svelte'
@@ -23,11 +29,13 @@
   import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, titled } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
   import { Button, ConnectionStatus, Panel } from '../lib/ui'
+  import { focusFirst } from '../lib/ui/focus'
+  import { classTitles } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
   const id = $props.id()
@@ -61,8 +69,18 @@
   const seatName = (seat: LobbySeat) => (seat.bot === null ? seat.name : botLabel(seat.bot, options))
 
   // ---- my side and fleet: the server's, except between sending a change and its answer ----
+  interface FleetShip {
+    /** The page's own mark of this ship: its line, and what is typed there, stay with it when others come and go. */
+    key: number
+    card: string
+    /** '' when it has none. */
+    name: string
+  }
+  let nextKey = 0
+  const newShip = (card: string, name: string): FleetShip => ({ key: nextKey++, card, name })
+
   let side = $state('')
-  let fleet = $state<string[]>([])
+  let fleet = $state.raw<FleetShip[]>([])
   /**
    * The fleet messages the server has not answered yet, oldest first (as text, to compare). The
    * server answers each in turn with the whole fleet it then holds, so the answer to the oldest
@@ -70,11 +88,31 @@
    * still holds the fleet from before, and is not an answer. Only when none is left is the
    * server's fleet shown again.
    */
-  let unanswered = $state<string[]>([])
+  let unanswered = $state.raw<FleetText[]>([])
+  interface FleetText {
+    /** The side and its cards. */
+    cards: string
+    names: string
+  }
+  const asText = (faction: string, ships: readonly Pick<FleetShip, 'card' | 'name'>[]): FleetText => ({
+    cards: JSON.stringify([faction, ships.map((ship) => ship.card)]),
+    names: JSON.stringify(ships.map((ship) => ship.name)),
+  })
   const checking = $derived(unanswered.length > 0)
   /** Gives up waiting when the last change sent gets no answer in time. */
   let patience: ReturnType<typeof setTimeout> | null = null
-  const asText = (faction: string, cards: readonly string[]) => JSON.stringify([faction, cards])
+
+  /** The fleet the server holds. */
+  const heldBy = (seat: LobbySeat) =>
+    (seat.fleet ?? []).map((card, index) => ({ card, name: seat.names?.[index] ?? '' }))
+
+  /** Show the server's fleet; a ship that is where the page has one of the same card keeps that one's mark. */
+  function showHeld(seat: LobbySeat): void {
+    side = seat.faction
+    fleet = heldBy(seat).map(({ card, name }, index) =>
+      fleet[index]?.card === card ? { ...fleet[index], name } : newShip(card, name),
+    )
+  }
 
   function stopWaiting(): void {
     if (patience !== null) clearTimeout(patience)
@@ -85,16 +123,18 @@
 
   $effect(() => {
     if (!me) return
-    const held = { side: me.faction, fleet: me.fleet ?? [] }
+    const seat = me
     const refused = $lastError !== null
     const connected = $status === 'open'
     untrack(() => {
       if (refused || !connected) stopWaiting()
-      else if (unanswered[0] === asText(held.side, held.fleet)) unanswered = unanswered.slice(1)
+      else if (unanswered.length) {
+        const held = asText(seat.faction, heldBy(seat))
+        if (unanswered[0].cards === held.cards && unanswered[0].names === held.names) unanswered = unanswered.slice(1)
+      }
       if (unanswered.length) return // an older answer, or news of the opponent
       stopWaiting()
-      side = held.side
-      fleet = [...held.fleet]
+      showHeld(seat)
     })
   })
 
@@ -110,20 +150,23 @@
     if (connected) changeNotSent = false
   })
 
-  function change(faction: string, cards: string[]): void {
+  /** Send the fleet as it is to be, and show it; false when it could not be sent. */
+  function change(faction: string, ships: FleetShip[]): boolean {
     connection.clearError()
-    changeNotSent = !connection.send({ type: 'fleet', faction, cards })
-    if (changeNotSent) return
-    unanswered = [...unanswered, asText(faction, cards)]
+    const sent = connection.send({
+      type: 'fleet', faction, cards: ships.map((ship) => ship.card), names: ships.map((ship) => ship.name),
+    })
+    changeNotSent = !sent
+    if (!sent) return false
+    unanswered = [...unanswered, asText(faction, ships)]
     if (patience !== null) clearTimeout(patience)
     patience = setTimeout(() => {
       stopWaiting()
-      if (!me) return
-      side = me.faction
-      fleet = [...(me.fleet ?? [])]
+      if (me) showHeld(me)
     }, SEND_PENDING_MS)
     side = faction
-    fleet = cards
+    fleet = ships
+    return true
   }
 
   // ---- choosing a side (the other side's cards cannot stay, so the fleet starts again) ----
@@ -171,28 +214,45 @@
     for (const card of shown) by.set(card.hull_id, [...(by.get(card.hull_id) ?? []), card])
     return [...by].map(([hull, cards]) => ({ hull, cards }))
   })
-  const countOf = (id: string) => fleet.filter((held) => held === id).length
+  const countOf = (id: string) => fleet.filter((ship) => ship.card === id).length
 
   function add(card: CardInfo): void {
-    change(side, [...fleet, card.id])
+    change(side, [...fleet, newShip(card.id, '')])
   }
 
-  function removeOne(card: CardInfo): void {
-    const at = fleet.lastIndexOf(card.id)
-    if (at >= 0) change(side, fleet.filter((_, index) => index !== at))
+  /** Take the last ship of a card. With none left its Remove is disabled: focus goes to Add, beside it in `row`. */
+  async function removeOne(card: CardInfo, row: HTMLElement | null): Promise<void> {
+    const last = fleet.map((ship) => ship.card).lastIndexOf(card.id)
+    if (last < 0 || !change(side, fleet.filter((_, index) => index !== last)) || countOf(card.id) > 0) return
+    await tick()
+    focusFirst(row)
   }
 
-  /** The fleet as lines: each card once, in the order it was first added. */
-  const lines = $derived(
-    [...new Set(fleet)].map((id) => {
-      const card = cardsById.get(id)
-      const count = countOf(id)
-      return { id, count, name: card?.name ?? id, points: card ? card.points * count : null }
-    }),
-  )
+  /** The fleet list with what goes with it: what keeps focus when its last line is removed. */
+  let listed = $state<HTMLElement | null>(null)
+
+  /** Take the ship of a line. Focus goes to the line that took its place, or the last one. */
+  async function removeShip(index: number): Promise<void> {
+    if (!change(side, fleet.filter((_, at) => at !== index))) return
+    await tick()
+    const buttons = listed?.querySelectorAll<HTMLElement>('[data-remove]') ?? []
+    ;(buttons[Math.min(index, buttons.length - 1)] ?? listed)?.focus()
+  }
+
+  function nameShip(key: number, name: string): boolean {
+    return change(side, fleet.map((ship) => (ship.key === key ? { ...ship, name } : ship)))
+  }
+
+  /** The fleet as lines, one per ship in the fleet's order. */
+  const lines = $derived.by(() => {
+    const titles = classTitles(fleet.map((ship) => cardsById.get(ship.card)?.name ?? ship.card))
+    return fleet.map(({ key, card, name }, index) => ({
+      key, name, title: titles[index], points: cardsById.get(card)?.points ?? null,
+    }))
+  })
   // While a change is on its way the server's total is of the older fleet: count the page's copy.
   const points = $derived(
-    !checking && me ? me.points : fleet.reduce((sum, id) => sum + (cardsById.get(id)?.points ?? 0), 0),
+    !checking && me ? me.points : fleet.reduce((sum, ship) => sum + (cardsById.get(ship.card)?.points ?? 0), 0),
   )
 
   // ---- the ship whose card is open ----
@@ -221,9 +281,58 @@
   // ---- ready ----
   // While a change is on its way the server's problems are those of the older fleet: not shown.
   const problems = $derived(side && $lobby && !checking ? $lobby.problems : [])
-  const canBeReady = $derived(connected && side !== '' && fleet.length > 0 && problems.length === 0 && !checking)
+  /**
+   * The cards themselves are being checked. While only names are, "Ready" stays: pressing it is often what
+   * ends the typing of a name, and a button disabled by that would lose the press. The server gets the
+   * name first and refuses "ready" when something is wrong with it.
+   */
+  const checkingCards = $derived.by(() => {
+    if (!checking || !me) return false
+    const held = asText(me.faction, heldBy(me))
+    return unanswered.some((sent) => sent.cards !== held.cards)
+  })
+  const canBeReady = $derived(
+    connected && side !== '' && fleet.length > 0 && $lobby?.problems.length === 0 && !checkingCards,
+  )
+  /**
+   * What the button said when a press of it began: a press straight from a name's field leaves the field first, and
+   * the server's answer to the new name (no longer ready) can change the button before the press is over.
+   */
+  let pressed: boolean | null = null
+  const pressing = () => (pressed = !me?.ready)
+  const notPressing = () => (pressed = null)
+
+  /** Only the button that clicks: a right or middle press opens a menu or scrolls, and ends in no click. */
+  function pointerPressing(event: PointerEvent): void {
+    if (event.button === 0) pressing()
+  }
+
+  /** Only the keys that press a button, and not again while one is held down: the press began with the first. */
+  function keyPressing(event: KeyboardEvent): void {
+    if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) pressing()
+  }
+
+  let readyArea = $state<HTMLElement>()
+  /**
+   * A press let go beside the button never becomes a click. By place, not by the event's target: a finger's release
+   * is told to the button it went down on, wherever it was lifted.
+   */
+  function letGo({ clientX, clientY }: PointerEvent): void {
+    const box = readyArea?.querySelector('button')?.getBoundingClientRect()
+    if (!box || clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) notPressing()
+  }
+
+  function sayReady(): void {
+    outbox.send({ type: 'ready', ready: pressed ?? !me?.ready })
+    notPressing()
+  }
+  const readyLine = $derived(
+    `You are ready. The game moves on to deployment when ${other?.taken ? seatName(other) : 'your opponent'} is ready too.`,
+  )
   const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
 </script>
+
+<svelte:window onpointerup={letGo} />
 
 <div class="fleets">
   <header class="top">
@@ -233,7 +342,8 @@
         <p class="muted">
           Game {$lobby.passcode} ·
           {options?.rulesets.find((r) => r.id === $lobby.settings.ruleset)?.title ?? $lobby.settings.ruleset} ·
-          {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)}
+          {$lobby.settings.points_limit} points · {playAreaLabel($lobby.settings.play_area, options)} ·
+          Move timer: {moveTimerText($lobby.settings.move_seconds)}
           {#if rules?.max_flotillas}
             · at most {rules.max_flotillas} {rules.max_flotillas === 1 ? 'flotilla' : 'flotillas'}
           {/if}
@@ -300,7 +410,11 @@
                       </button>
                       <div class="count">
                         <span class="number held">{countOf(card.id)}{' '}<span class="visually-hidden">in your fleet</span></span>
-                        <Button size="small" disabled={!connected || countOf(card.id) === 0} onclick={() => removeOne(card)}>
+                        <Button
+                          size="small"
+                          disabled={!connected || countOf(card.id) === 0}
+                          onclick={(event) => removeOne(card, event.currentTarget.parentElement)}
+                        >
                           <span>Remove <span class="visually-hidden">one {card.name}</span></span>
                         </Button>
                         <Button size="small" variant="primary" disabled={!connected} onclick={() => add(card)}>
@@ -316,17 +430,24 @@
         {/if}
 
         <Panel title="Fleet list">
-          <ul class="list" aria-label="Your fleet">
-            {#each lines as line (line.id)}
-              <li>
-                <span><span class="number">{line.count} ×</span> {line.name}</span>
-                {#if line.points !== null}<span class="muted number">{line.points} points</span>{/if}
-              </li>
-            {/each}
-          </ul>
-          {#if lines.length === 0}
-            <p class="muted">{side ? 'Add ships from the list above.' : 'No ships yet.'}</p>
-          {/if}
+          <div class="listed" role="group" aria-label="Fleet list" tabindex="-1" bind:this={listed}>
+            <ul class="list" aria-label="Your fleet">
+              {#each lines as line, index (line.key)}
+                <FleetLine
+                  ship={line.title}
+                  points={line.points}
+                  name={line.name}
+                  maxChars={options?.ship_name_max_chars}
+                  {connected}
+                  onname={(name) => nameShip(line.key, name)}
+                  onremove={() => removeShip(index)}
+                />
+              {/each}
+            </ul>
+            {#if lines.length === 0}
+              <p class="muted">{side ? 'Add ships from the list above.' : 'No ships yet.'}</p>
+            {/if}
+          </div>
         </Panel>
       </section>
 
@@ -361,7 +482,7 @@
           </Panel>
         {/if}
 
-        <div class="ready">
+        <div class="ready" bind:this={readyArea}>
           {#if checking && side && $lobby.problems.length}
             <p class="muted">Checking your fleet with the game server…</p>
           {:else if problems.length && fleet.length}
@@ -378,14 +499,17 @@
             <p class="error" role="alert">{TEXT.notSent}</p>
           {/if}
 
-          {#if me.ready}
-            <p role="status">You are ready. The game moves on to deployment when {other?.taken ? seatName(other) : 'your opponent'} is ready too.</p>
-          {/if}
+          <!-- Its room is kept while it says nothing, so that the button under it does not move while it is pressed. -->
+          <div class="ready-line" data-room-for={readyLine}><p role="status">{me.ready ? readyLine : ''}</p></div>
           <!-- One button for both ways, never taken out of the page: keyboard focus stays on it when the server answers. -->
           <Button
             variant={me.ready ? 'secondary' : 'primary'}
             disabled={me.ready ? !connected : !canBeReady}
-            onclick={() => outbox.send({ type: 'ready', ready: !me.ready })}
+            onpointerdown={pointerPressing}
+            onkeydown={keyPressing}
+            onpointercancel={notPressing}
+            onblur={notPressing}
+            onclick={sayReady}
           >
             {me.ready ? 'Not ready' : 'Ready'}
           </Button>
@@ -566,13 +690,6 @@
     text-align: center;
   }
 
-  .list li {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-4);
-  }
-
   .list:empty {
     display: none;
   }
@@ -585,6 +702,20 @@
 
   .ready {
     gap: var(--space-3);
+  }
+
+  .ready-line {
+    display: grid;
+  }
+
+  .ready-line::before {
+    content: attr(data-room-for);
+    visibility: hidden;
+  }
+
+  .ready-line::before,
+  .ready-line p {
+    grid-area: 1 / 1;
   }
 
   .ready :global(.button) {

@@ -351,9 +351,22 @@ describe('PlayArea', () => {
       expect(labels[index].querySelector('.name')!.textContent).toBe(ship.name)
       expect(labels[index].querySelector('[data-ship-number]')!.textContent!.trim()).toBe(ship.title.slice(ship.name.length).trim())
     })
-    // A setup ship has no title: its name alone.
+    // A setup ship has no class title: its card's name alone.
     const setup = render(PlayArea, { area: SETUP.play_area, ships: SETUP.ships, names: 'always' })
     expect(setup.container.querySelector('[data-ship-number]')).toBeNull()
+  })
+
+  it('writes a named ship\'s name, as text and with no number, in the game and in setup', () => {
+    const names = ['Tantive IV', SCENE.ships[0].class_title, '<b>x</b> 🚀']
+    for (const given_name of names) {
+      for (const ship of [{ ...SCENE.ships[0], given_name, title: given_name }, { ...SETUP.ships[0], given_name }]) {
+        const { container } = render(PlayArea, { area: SCENE.play_area, ships: [ship], names: 'always' })
+        const label = container.querySelector('[data-ship-label]')!
+        expect(label.querySelector('.name')!.textContent).toBe(given_name)
+        expect(label.querySelector('[data-ship-number]')).toBeNull()
+        expect(label.querySelector('b')).toBeNull()
+      }
+    }
   })
 
   // ---- looking closer, and choosing a ship (the game table's use) ----

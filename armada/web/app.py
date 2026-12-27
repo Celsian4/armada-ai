@@ -3,9 +3,11 @@
 Routes::
 
     GET  /api/options    what a new game can be: rules, their feature switches, sides, fleet points, tables, bots,
-                         what each is called and what the screens start from (from config and the game's data)
-    GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules
-    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?}} -> 201 {passcode, token}
+                         move timers, what each is called and what the screens start from (from config and the
+                         game's data)
+    GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules and damage cards
+    POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?, move_seconds?}}
+                         -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}
     POST /api/replay     {passcode, token} -> {you, seats, steps}: a finished game, step by step, for one of its
                          players (``armada.web.replay``); gzip when the browser takes it. The seat's token is in
@@ -65,6 +67,7 @@ from armada.data.config import load_measurements
 from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, list_features
 from armada.seats.registry import STYLE_SEP, seat_styles
 from armada.web.config import WebConfig
+from armada.web.damage_text import damage_cards
 from armada.web.fleets import catalog, fleet_rules
 from armada.web.hub import SERVER_FAULT, Hub, HubError, NotFound, RateLimited
 from armada.web.lobby import MM_PER_INCH
@@ -175,7 +178,12 @@ def options(cfg: WebConfig) -> dict[str, Any]:
         },
         "bots": _bots(cfg),
         "bot_labels": dict(cfg.bot_labels),  # every bot's, offered or not: a saved game may name any
+        # in seconds; a ``default`` of 0 is off, ``warn`` is when the page draws attention to a clock running out
+        "move_timer": {"presets": list(cfg.move_timer_presets_s), "min": cfg.move_timer_min_s,
+                       "max": cfg.move_timer_max_s, "default": cfg.default_move_timer_s,
+                       "warn": cfg.move_timer_warn_seconds},
         "name_max_chars": cfg.name_max_chars,
+        "ship_name_max_chars": cfg.ship_name_max_chars,
         "passcode_length": cfg.passcode_length,
         "passcode_alphabet": cfg.passcode_alphabet,
     }
@@ -183,7 +191,8 @@ def options(cfg: WebConfig) -> dict[str, Any]:
 
 def _catalog(rulesets: list[dict[str, str]]) -> dict[str, Any]:
     return {"cards": [card.to_json() for card in catalog()],
-            "fleet_rules": {r["id"]: fleet_rules(r["id"]).to_json() for r in rulesets}}
+            "fleet_rules": {r["id"]: fleet_rules(r["id"]).to_json() for r in rulesets},
+            "damage_cards": {r["id"]: damage_cards(r["id"]) for r in rulesets}}
 
 
 # ---- requests ----
