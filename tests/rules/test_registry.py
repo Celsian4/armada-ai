@@ -3,13 +3,13 @@ import pytest
 from armada.rules import registry
 from armada.rules.registry import MOMENTS, MomentSpec, ParamType
 
-SLICE_1_MOMENTS = (
+BUILT_IN_MOMENTS = (
     "command_phase.start", "ship_phase.start", "activation.start", "activation.before_reveal", "activation.after_reveal",
     "attack.declared", "attack.before_roll", "attack.dice_rolled", "attack.resolve_attack_effects",
     "attack.spend_defense_tokens", "attack.resolve_damage", "attack.damage_totaled",
     "attack.apply_damage", "attack.end", "maneuver.determine_course", "maneuver.executed",
     "ship.overlaps_obstacle", "ship.overlaps_ship", "ship.speed_changed", "damage_card.dealt_faceup",
-    "status_phase.start", "round.end",
+    "squadron_phase.end", "status_phase.start", "round.end",
 )
 ATTACK = frozenset({"attacker", "defender", "attacking_zone", "defending_zone", "pool", "range"})
 
@@ -70,17 +70,18 @@ def test_isolated_restores_registries():
 
 
 def test_moment_context_declared():
-    assert tuple(MOMENTS) == SLICE_1_MOMENTS
-    for name in SLICE_1_MOMENTS:
+    assert tuple(MOMENTS) == BUILT_IN_MOMENTS
+    for name in BUILT_IN_MOMENTS:
         assert MOMENTS[name].name == name
     for name in ("activation.start", "activation.before_reveal", "activation.after_reveal",
                  "maneuver.determine_course", "maneuver.executed", "ship.speed_changed"):
         assert MOMENTS[name].context == frozenset({"ship", "owner"})
-    for name in SLICE_1_MOMENTS:
+    for name in BUILT_IN_MOMENTS:
         if name.startswith("attack."):
             assert MOMENTS[name].context == ATTACK
     assert MOMENTS["ship.overlaps_obstacle"].context == frozenset({"ship", "owner", "obstacle"})
     assert MOMENTS["ship.overlaps_ship"].context == frozenset({"ship", "owner", "other_ship"})
     assert MOMENTS["damage_card.dealt_faceup"].context == frozenset({"ship", "owner", "card"})
+    assert MOMENTS["squadron_phase.end"].context == frozenset()
     for name in ("command_phase.start", "ship_phase.start", "status_phase.start", "round.end"):
         assert MOMENTS[name].context == frozenset({"round"})

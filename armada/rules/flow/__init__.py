@@ -14,7 +14,8 @@ enter = registry.enter
 
 # Registers the built-in modules; they import ``enter`` from here, so this comes last.
 from armada.rules.flow import (  # noqa: F401
-    activation, attack, command_phase, damage, end, maneuver, round, ship_phase, squadron_phase, status_phase,
+    activation, attack, command_phase, damage, end, maneuver, round, ship_phase, squadron_activation,
+    squadron_phase, status_phase,
 )
 
 # The damage card entry kind and its blocks are built-ins too: register them wherever the flow modules are, so

@@ -286,7 +286,7 @@ def check_bindings(name: str, bindings: tuple[tuple[str, Hashable], ...]) -> Non
         )
 
 
-# Slice-1 moments (spec 12.7) and the names each binds.
+# The moments (spec 12.7; squadrons design 7.3) and the names each binds.
 _ACTIVATION = ("ship", "owner")
 _ATTACK = ("attacker", "defender", "attacking_zone", "defending_zone", "pool", "range")
 _MANEUVER = ("ship", "owner")
@@ -312,5 +312,6 @@ moment("ship.overlaps_obstacle", "ship", "owner", "obstacle")
 moment("ship.overlaps_ship", "ship", "owner", "other_ship")
 moment("ship.speed_changed", "ship", "owner")  # the speed dial's value changed (not an overlap's slower move)
 moment("damage_card.dealt_faceup", "ship", "owner", "card")  # card: the index of the card in ship.faceup
+moment("squadron_phase.end")
 moment("status_phase.start", *_ROUND)
 moment("round.end", *_ROUND)

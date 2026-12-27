@@ -301,6 +301,7 @@ class Performance:
     refuse_platforms: tuple[str, ...]
     tool_overlap_cache_entries: int
     attack_targets_cache_entries: int
+    engagement_cache_entries: int
 
 
 @lru_cache(maxsize=None)
@@ -321,4 +322,5 @@ def load_performance(path: Path | None = None) -> Performance:
         refuse_platforms=tuple(str(x) for x in b["refuse_platforms"]),
         tool_overlap_cache_entries=cache_entries("tool_overlap_entries"),
         attack_targets_cache_entries=cache_entries("attack_targets_entries"),
+        engagement_cache_entries=cache_entries("engagement_entries"),
     )

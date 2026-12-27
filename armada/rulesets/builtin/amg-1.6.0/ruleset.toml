@@ -44,3 +44,4 @@ title = "Squadrons"
 description = "Fleets may hold squadrons, with the Squadron phase and command. Off: ships only."
 default = true
 data = ["squadron_attacks.toml"]
+flow_replace = { "squadron_phase.none" = "squadron_phase.standard" }

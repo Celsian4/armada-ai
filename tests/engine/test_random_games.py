@@ -2,10 +2,11 @@
 
 The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
-features added for them off, and replay each game's record.
+features added for them off, and replay each game's record. The last games also have squadrons, which move.
 """
 
 import dataclasses
+import math
 import random
 from functools import lru_cache
 
@@ -17,13 +18,17 @@ from armada.data.config import PlayArea, load_measurements, playable_ship_ids
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
+from armada.geometry.primitives import circle_overlaps_polygon
 from armada.rules.attack import ATTACK, attack_state
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
+from armada.rules.flow.squadron_activation import SQUADRON_MOVE
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.seats.random_seat import RandomSeat
+from tests.squadrons import scatter_squadrons
 
 RS = "amg-1.6.0"
 RULESET = load_ruleset(RS)
@@ -120,13 +125,51 @@ def note_reached(g, pending, payload, reached):
         reached.add(g.state.ships[attack_state(g.state).defender].tokens[payload[1]][0])
 
 
-def play_checked(seed, scenario=None, ruleset=RULESET, reached=None):
+class SquadronTracker:
+    """Counts squadron activations and checks where the bases are, by plain distances of its own.
+
+    A ship may still end its move over squadrons, for nobody places them beside it yet. So a base is held against the
+    ships only when its squadron has just moved to another place."""
+
+    def __init__(self):
+        self.started = set()  # (round, uid)
+        self.moved = 0
+
+    def note_answer(self, g, pending, payload):
+        """Before the answer: remember what it is about."""
+        self.mover = None
+        if pending.kind == ACTIVATE_SQUADRON:
+            start = g.state.round, payload[1]
+            assert start not in self.started, f"squadron {payload[1]} activated twice in round {g.state.round}"
+            self.started.add(start)
+        elif pending.kind == SQUADRON_MOVE:
+            squadron = next(s for s in g.state.squadrons if s.uid == dict(pending.context)["squadron"])
+            self.mover = squadron if squadron.centre != payload[1:] else None
+
+    def check(self, g):
+        m, area = g.ctx.measurements, g.ctx.play_area
+        radius, eps = m.squadron_base.radius_mm, m.epsilon_mm
+        for i, squadron in enumerate(g.state.squadrons):
+            (x, y), edge = squadron.centre, radius - eps
+            assert edge <= x <= area.width_mm - edge and edge <= y <= area.depth_mm - edge
+            for other in g.state.squadrons[:i]:
+                assert math.dist(squadron.centre, other.centre) >= 2 * radius - eps
+        if self.mover is not None:
+            self.moved += 1
+            for ship in g.state.ships:
+                if not ship.destroyed:
+                    base = ship.placed(g.ctx.shapes).base
+                    assert not circle_overlaps_polygon(self.mover.centre, radius, base, eps)
+
+
+def play_checked(seed, scenario=None, ruleset=RULESET, reached=None, squadrons=None):
     """A whole random-seat game, checked after every answer: of ``scenario``, or of a random one of the three
     ships."""
     scenario = scenario or random_scenario(RS, FLEETS, PA, random.Random(seed), KINDS)
     g = new_game(ruleset, scenario, seed, auto_single=False)  # every answer reaches the tracker
     seats = (RandomSeat(seed), RandomSeat(seed + 1))
     tracker = ActivationTracker()
+    squadrons = squadrons or SquadronTracker()
     check_state(g, g.ctx, tracker)
     while (pending := g.current()) is not None:
         if isinstance(pending, Chance):
@@ -134,9 +177,11 @@ def play_checked(seed, scenario=None, ruleset=RULESET, reached=None):
         else:
             payload = seats[pending.player].choose(g.observe(pending.player), pending)
             tracker.note_answer(g, pending, payload)
+            squadrons.note_answer(g, pending, payload)
             if reached is not None:
                 note_reached(g, pending, payload, reached)
             g.apply(payload)
+            squadrons.check(g)
         check_state(g, g.ctx, tracker)
     ctx = g.ctx
     score = [sum(ctx.cards[x.card_id].points for x in g.state.ships if x.destroyed and x.owner != p) for p in (0, 1)]
@@ -225,3 +270,51 @@ def test_tracker_catches_a_second_activation_with_the_flag_still_set():
     t.note_answer(g, P, ("ship", 0))
     with pytest.raises(AssertionError, match="second activation"):
         t.note_answer(g, P, ("ship", 0))
+
+
+# ---- games with squadrons ----
+
+SIZES = ((3, 5), (6, 6), (4, 0))  # squadrons of each player
+
+
+def squadron_game(seed, sizes):
+    pick = random.Random(seed)
+    return scatter_squadrons(random_scenario(RS, FLEETS, PA, pick, KINDS), sizes, pick)
+
+
+@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("sizes", SIZES)
+def test_games_with_squadrons_play_and_replay(sizes, seed):
+    scenario, tracker = squadron_game(seed, sizes), SquadronTracker()
+    played = play_checked(seed, scenario, squadrons=tracker)
+    assert played.is_over() and tracker.moved > 0
+    record = make_record(played, RULESET, INLINE_SCENARIO, seed)
+    again = replay(GameRecord.from_json(record.to_json()), scenario)
+    assert again.result() == record.result
+    assert end_state(again) == end_state(played)
+
+
+def play_on(g, seed):
+    seats = (RandomSeat(seed), RandomSeat(seed + 1))
+    while (pending := g.current()) is not None:
+        if isinstance(pending, Chance):
+            g.resolve_chance()
+        else:
+            g.apply(seats[pending.player].choose(g.observe(pending.player), pending))
+    return snapshot(g)
+
+
+def test_a_clone_in_the_middle_of_a_move_plays_on_the_same():
+    g, seat, moves = new_game(RULESET, squadron_game(7, (4, 4)), 7), RandomSeat(7), 0
+    while (pending := g.current()) is not None and moves < 6:
+        if isinstance(pending, Chance):
+            g.resolve_chance()
+            continue
+        if pending.kind == SQUADRON_MOVE:
+            moves += 1
+            copy, before = g.clone(), snapshot(g)
+            ended = play_on(copy, moves)
+            assert snapshot(g) == before  # nothing of the copy's game reached this one
+            assert play_on(g.clone(), moves) == ended
+        g.apply(seat.choose(g.observe(pending.player), pending))
+    assert moves == 6

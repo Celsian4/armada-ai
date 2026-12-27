@@ -32,6 +32,7 @@ from armada.geometry.primitives import (Point, Polygon, circle_overlaps_polygon,
 from armada.geometry.shapes import ZONES, PlacedShip, PlacedSquadron
 from armada.geometry.sight import line_of_sight
 from armada.rules.conditions import _squadron
+from armada.rules.engagement import engages
 from armada.rules.registry import SPOT_OPTION
 
 if TYPE_CHECKING:
@@ -196,12 +197,8 @@ class _Moves:
         return nearest, alone
 
     def engages(self, point: Point, enemy: SquadronState) -> bool:
-        """Whether a base at ``point`` would be at distance 1 of ``enemy`` with nothing between their centres."""
-        if math.dist(point, enemy.centre) > 2 * self.table.radius + _distance_1(self.m):
-            return False
-        sight = line_of_sight(PlacedSquadron.at(point, self.m), None, enemy.placed(self.m), self.ships,
-                              self.obstacles, self.m.epsilon_mm)
-        return sight.status == "clear"
+        """Whether the squadron would engage ``enemy`` from ``point``."""
+        return engages(PlacedSquadron.at(point, self.m), enemy.placed(self.m), self.ships, self.obstacles, self.m)
 
     def attacking(self, ship: PlacedShip, zone: str) -> Spot | None:
         """The nearest spot at distance 1 of a hull zone from which the zone can be seen, else the nearest at distance
