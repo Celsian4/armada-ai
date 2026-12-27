@@ -1,11 +1,195 @@
-# AI levels: what we measured (started 2026-12-26)
+# AI levels: what we measured (2026-12-26 and 2026-12-27)
 
-This is the hand-back for step 2 of the AI redesign: Beginner, Medium and Hard. It grows with each task of the plan.
-Step 1's numbers are in `2026-12-26-ai-foundations-measurements.md`.
+This is the hand-back for step 2 of the AI redesign: Beginner, Medium and Hard. The first sections give the whole
+picture. Parts 1 to 3 after them hold the detail, in the order the work was done. Step 1's numbers are in
+`2026-12-26-ai-foundations-measurements.md`.
+
+## In short
+
+- **The website now offers Beginner, Medium and Hard**, and they finished in that order on the mixed set.
+- **Hard is clearly stronger than the beginner.** It finished 70.8 points ahead per match-up, with a standard error of
+  33.3. That is past twice the standard error, but not by much.
+- **Medium is not proven to sit between them.** It finished 26.6 ahead of the beginner (standard error 26.9), which is
+  not measurable: Medium could be no stronger than the beginner. Hard finished 37.4 ahead of Medium (standard error
+  24.2), which is not proven.
+- **The beginner still does not fight more.** Half its games against itself on the small table end with nothing
+  destroyed. The goal was at most 20%.
+- **Four of the five play styles are in order.** The top two cannot be told apart.
+- **No ship left the table with the final settings** in any of these runs.
+- **Hard is fast enough.** A few decisions run into its time limit of 4 seconds, so some games can go differently on a
+  faster or slower computer.
+
+The mixed set is nine match-ups, each played twice with the sides swapped, so 18 games. A match-up's margin is the first
+bot's points minus the second's, averaged over its two games. The margin given here is the mean of the nine. Its
+standard error says how far chance alone can move it. We call a difference inside one standard error "not measurable"
+and one inside two "not proven".
+
+### Your goals
+
+| Goal in the design | Result |
+| --- | --- |
+| 1. Three levels, each more than twice the standard error ahead of the one below | **Partly met.** Hard over the beginner is. Neither step through Medium is. |
+| 2. Hard is the planner with the drive; Medium is the same planner held back by one setting | Met. |
+| 3. The beginner fights: at most 20% of its games against itself end with nothing destroyed | **Not met.** 50%, as before this step. |
+| 4. The five play styles are in order | **Partly met.** Four are; the top two cannot be told apart. |
+| 5. No ship lost off the table; Hard's mean decision under 0.25 s and none over 5 s | Met in these measurements. |
+
+## What changed from the design you approved
+
+1. **The beginner was not retuned.** None of the 25 pairs of settings we tried made it fight more without making it much
+   weaker, so it is unchanged and still passive against itself. Design goal 3 is not met (Part 1).
+2. **The top two play styles cannot be told apart.** Only aggressive was changed. The style check passes because it
+   tolerates a fall from aggressive to hyperaggressive of up to 11 points (Part 1).
+3. **The drive was redesigned.** The drive is what makes Hard and Medium press for a fight. The lab's formula gave
+   credit for the damage both sides had done, and review showed that it could rate destroying an enemy below leaving it
+   alive. The lab's result of 37 games to 3 for the drive came from how ties between equal moves were broken, not from
+   the drive. The drive is now only a pull towards attack range: it costs something to have a ship out of range of every
+   enemy, and nothing once it can reach one. Whether it applies is decided once for each decision. What it is worth is
+   in "The drive" below: not much that we can measure.
+4. **Hard and Medium score a position differently from the beginner.** The beginner's score (`material`) counts a
+   threatened attack even past what the target has left, so a crippled enemy could be worth more than a destroyed one.
+   Hard and Medium use `material_capped`, which stops at what the target has left. The beginner keeps `material`, so its
+   measurements still hold. On the small table the change made no measurable difference to strength.
+5. **Hard and Medium do not count on a navigate token they are holding** to stay on the table in a later round
+   (`rely_on_navigate_token = false`). The first version did, and lost 2 ships in 20 games when a damage card took the
+   token. With the drive as it is now, turning the rule off again changed no result in the two 40 game runs on the small
+   table where we checked, and the rule makes a decision take about half as long again. We kept it as a safeguard.
+6. **Medium plans about three of every four activations** (`plan_share` 0.75), and neither step through Medium is
+   proven. The three margins are: Hard over beginner +70.8 (standard error 33.3), Medium over beginner +26.6 (26.9), Hard over
+   Medium +37.4 (24.2).
+7. **The ladder checks are weaker than the design's wording.** The design asked for Hard over the beginner to be held at
+   twice the standard error, and for both of Medium's margins to stay above zero. Each check instead holds the measured
+   margin less twice its standard error. A game in which a decision reaches the time limit depends on the speed of the
+   computer, and a check with 4.2 points to spare would fail by chance on another one. The price is that Hard could lose
+   up to 66 points of its lead over the beginner without the check noticing.
+8. **The website offers only Beginner, Medium and Hard**, as designed. The habit and random bots are still accepted, and
+   old games that name them still show their labels. The picker always says "Difficulty".
+9. **Smaller points.** Of Hard's other settings, only `close` and `course_cap` were measured again; `samples` and the
+   scoring weights were not. One speed benchmark covers Hard and Medium, because they run the same code. The speed
+   limits are checked on games played four at a time, each decision on one core; Part 2 has a run one game at a time.
+   A fourth drive setting, `never`, was added so that the plain planner could be measured.
+
+## The ladder
+
+Every pairing of the levels on the mixed set, with the final settings. "Margin" is the first bot's points minus the
+second's. "Nothing destroyed" is the share of games in which neither side scored.
+
+| Pairing | Margin (standard error) | Ahead in | Games won of 18 | Nothing destroyed |
+| --- | --- | --- | --- | --- |
+| Hard against beginner | +70.8 (33.3) | 7 of 9 | 11 | 0.00 |
+| Hard against Medium | +37.4 (24.2) | 5 of 9 | 11 | 0.06 |
+| Medium against beginner | +26.6 (26.9) | 6 of 9 | 10 | 0.06 |
+| Hard against habit | +105.4 (26.7) | 8 of 9 | 14 | 0.00 |
+| Medium against habit | +99.9 (23.1) | 8 of 9 | 14 | 0.00 |
+| Beginner against habit | +79.7 (28.6) | 6 of 9 | 13 | 0.00 |
+| Hard against itself | (same bot) | | | 0.11 |
+| Medium against itself | (same bot) | | | 0.00 |
+
+A bot against itself plays each match-up's two games identically, so those are nine different games, and 0.11 is one of
+them. The beginner against itself was not measured on the mixed set. Against the habit bot, all three levels are well
+ahead, and Hard and Medium are close to each other.
+
+## The drive
+
+The setting `drive.when` says when the drive applies: unless ahead on points (`not_ahead`, which ships), only if losing,
+always, or never. Part 2 has the two full tables. Side by side:
+
+| Drive | Margin against beginner | Margin against habit | Nothing destroyed against itself |
+| --- | --- | --- | --- |
+| **not_ahead (ships)** | **+70.8 (33.3)** | **+105.4 (26.7)** | 0.11 |
+| losing | +59.1 (33.4) | +63.2 (26.8) | 0.00 |
+| always | +63.7 (31.7) | +111.3 (23.9) | 0.11 |
+| never | +12.1 (18.4) | +117.9 (39.0) | 0.11 |
+
+- Against the beginner, Hard did 58.7 points better with the shipped drive than with none. The standard error of that
+  difference is 42.5, so this is not proven.
+- Against the habit bot the drive showed no gain beyond one standard error.
+- Against itself the shipped drive did not leave fewer games with nothing destroyed than no drive at all: 0.11 for both.
+  With so few games this cannot separate the settings.
+- No setting did better than the shipped one by more than the standard error. You can change it with one line in
+  `hard.toml` and `medium.toml`.
+
+## Speed
+
+The limits are a mean under 0.25 s and no decision over 5 s. With one game running at a time, Hard's mean was 0.133 s
+over 1001 decisions and its longest 4.01 s. With four games at once its longest in any run of the final settings was
+4.31 s. One planned choice of a course on the small table takes 32 ms on average, against a target of 48 ms. More is in
+Parts 2 and 3.
+
+## What each check now holds
+
+| Check | What it holds |
+| --- | --- |
+| Hard over the beginner, mixed set | margin at least 4.2 points |
+| Medium over the beginner, mixed set | margin at least -27.2 points |
+| Hard over Medium, mixed set | margin at least -11.0 points |
+| Beginner against habit, mixed set | not behind by more than 57.2 points |
+| Beginner against itself, small table | at least 5.0 damage a game, and at most half the games with nothing destroyed |
+| Play style order, small table | the total score rises by at least 4, 4 and 7 points over the first three steps, and does not fall by more than 11 over the last |
+| No ship leaves the table, small table | none, now including Hard and Medium, each against itself and against the habit bot |
+| No ship leaves the table, mixed set | none, now including Hard and Medium against the beginner, each other and the habit bot |
+| Hard's speed, mixed set | mean under 0.25 s and no decision over 5 s |
+
+The ladder limits are each the measured margin less twice its standard error. They guard against a level getting worse.
+They do not prove the order, and two of them would still pass with the higher level slightly behind. The checks replay
+the same games each time, so they add no new evidence. The full run of the mixed set checks was made with stricter
+ladder limits (66.6, -53.8 and 0) and passed; the margins it measured also pass the limits above. It takes 57 minutes on
+four cores. The long checks of the bots on the small table take 8 minutes 43 seconds, of which the new Hard and Medium
+pairings are about 38 seconds.
+
+## For you to decide
+
+1. **Can you accept a beginner that is passive against itself?** The two ways out both reopen the design: give the
+   beginner the planner's drive, which the design rejected, or try the capped score on it.
+2. **Is Medium good enough to offer?** It is offered now. It may be no stronger than the beginner.
+3. **Do we need five play styles?** In these measurements they behave more like three.
+4. **Do you want a different drive setting?** `not_ahead` was our recommendation, not your choice. The table above has
+   the numbers.
+
+## What is left for step 3
+
+- **Sparing a crippled enemy can still outscore destroying it.** `material_capped` caps each attack by itself, so two
+  attacks on one ship count the same hull twice, and the threat weight of 2.0 makes threatened points worth double. In
+  2304 positions placed by hand, with the enemy at one hull left and the drive off, the kill scored lower in 12% when the target had no shields and in
+  57% when it had one in each zone. The reach is small: the planner chooses only maneuvers, so in the ordinary case
+  only a ram can decide between killing and sparing inside one decision. Capping a ship's attacks on one target
+  together, or a lower threat weight, would go further.
+- **Replace the time limit by a fixed amount of work**, so that the same game goes the same way on every computer. In
+  the two runs of Hard against the beginner and the habit bot, 6 of 2090 planned decisions went over 4 seconds. In the
+  one we timed, about 45% of the time went on the check that the ship can stay on the table, repeated at each later
+  choice. Those results could be saved and reused.
+- **The table rule does not protect against every damage card.** Three ships left the table in these measurements after
+  the token rule, all with drive settings that do not ship:
+  - `losing` against `losing`, small table, seed 35: Thrust Control Malfunction cut the Victory's turning when it had
+    one safe course left.
+  - `never` against `never`, small table, seed 36: the same card, on a Nebulon-B.
+  - `never` against the beginner, mixed set, seed 4: one ship, which we did not trace.
+
+  The final settings lost none in any of these runs, but that card could do the same to them.
+- **Make the beginner fight**, by one of the two ways in "For you to decide".
+- **If you want a Medium that is provably in the middle, it needs another design.** Holding the planner back by a share
+  did not give a smooth scale: against the beginner 0.25 gave -16.7, 0.5 gave -39.3 and 0.75 gave +26.6, and none of the
+  differences between them is proven.
+- **Looking further ahead is where the lab left it.** Looking at the opponent's reply showed no gain (31 and 32 of 64
+  games, at 1.4 s a move), and more search time for the old kind of bot did not help. Nothing new was measured here.
+
+## Known limits
+
+- Hard plans one activation. It does not choose which ship to activate or which command to set by planning (the habit
+  rules do), and it does not think about the opponent's reply.
+- Hard has not been tested against a person. Some wins are decided by the tie rule with nothing destroyed; the tables
+  give the share of such games.
+- Every margin here comes from nine match-ups. One match-up going differently can change a result.
+- The 5 s limit is checked by measurement. The planner's time limit covers planning only. Step 1's table check has a
+  limit on its work, not on its time: it took up to 0.5 s on the mixed set, and 6.7 s when forced to use all of it.
+- Medium's strength depends on one number tuned on bots playing bots. It may not feel that way to a player.
+- The drive does nothing for a ship without attack dice (the GR-75 transports), or when no enemy is left.
+- A bot with play styles that is not offered on the website would show its internal name, such as `name@style`. This
+  cannot happen with the shipped settings.
 
 ## Part 1: the beginner and its play styles
 
-### In short
+### Summary of this part
 
 - **The beginner does not fight more than before.** No setting we tried made it fight more without making it much
   weaker, so its settings are unchanged. Half its games against itself on the small table still end with nothing
@@ -134,22 +318,19 @@ result may be luck.
 1. Can you accept a beginner that is passive against itself, often finishing a small game with nothing destroyed? Of
    the two settings we were allowed to change, no pair we tried repairs it (25 pairs, 20 games each). The other choice
    is to reopen a decision in the design. The design looked at giving the beginner the "drive" to close in that Hard
-   will get, and decided against it, because it mixes two designs in the level meant to stay simple.
+   got, and decided against it, because it mixes two designs in the level meant to stay simple.
 2. Do we need five styles? In these measurements they behave more like three.
 
 ## Part 2: the first strength test of Hard
 
-### In short
+### Summary of this part
 
 - **Hard passed.** On the mixed set it finished on average 70.8 points ahead of the beginner per match-up. The standard
-  error is 33.3, so the rule (more than twice the standard error, here 66.6) is met. The build goes on.
+  error is 33.3, so the rule (more than twice the standard error, here 66.6) is met. The build went on.
 - **It passed narrowly.** The lead is 4.2 points more than the rule asks. There are only nine match-ups, and one of
   them going differently could have failed it. Hard was ahead in 7 of the 9 and won 11 of the 18 games.
 - **No other setting of the drive did better than the shipped one** by more than the standard error.
-- **Medium may not fit in between with proof.** Two steps that each clear twice their standard error would probably need
-  a wider gap than the one measured; Medium's steps have not been measured yet. So far only Hard over the beginner is
-  measured. If the two steps cannot both be proven, the design says to keep Medium between them and say that it is not
-  proven.
+- **It was not clear that Medium would fit in between with proof.** It did not: see Part 3.
 - **Hard is fast enough**, but a few decisions run into its time limit of 4 seconds (see below).
 
 ### How it was measured
@@ -215,7 +396,7 @@ activations.
 
 ## Part 3: Hard's settings, Medium, and the ladder of levels
 
-### In short
+### Summary of this part
 
 - **The three levels finished in the intended order on the mixed set.** Hard finished 70.8 points per match-up ahead of
   the beginner, Hard 37.4 ahead of Medium, and Medium 26.6 ahead of the beginner.
@@ -282,27 +463,3 @@ tries. About 27% went on the habit rules picking courses inside the tries.
 
 In such a decision the bot plays the best option it had time to try, so on a slower or busier computer these games can
 go differently. The limit was not changed.
-
-### Checks
-
-| Check | What it asks | Result |
-| --- | --- | --- |
-| Hard over the beginner, mixed set | margin at least 4.2 points | passed |
-| Medium over the beginner, mixed set | margin at least -27.2 points | passed |
-| Hard over Medium, mixed set | margin at least -11.0 points | passed |
-| No ship of Hard's or Medium's leaves the table, small table | none, each against itself and against the habit bot | passed |
-| No ship leaves the table, mixed set | none; now also Hard and Medium against the beginner, each other and the habit bot | passed |
-| Hard's speed, mixed set | mean under 0.25 s and no decision over 5 s | passed |
-
-The speed check uses the games the other checks play, four at a time on four cores, each decision on one core. In the
-runs of this part Hard's mean was between 0.13 and 0.16 s and its longest decision 4.31 s.
-
-Each of the three ladder limits is the measured margin less twice its standard error. They guard against a level getting
-worse; they do not prove the order, and two of them would still pass with the higher level slightly behind. The design
-asked for more: Hard over the beginner held at twice the standard error, and both of Medium's margins above zero. We
-did not do that, because a game in which a decision reaches the time limit depends on the speed of the machine, and a
-check with 4.2 points to spare would fail by chance on another one. The table shows the results of the run made with
-the earlier, stricter limits (66.6, -53.8 and 0); the margins measured pass the new ones too.
-
-The long checks on the mixed set now take 57 minutes on four cores. The long checks of the bots on the small table take
-8 minutes 43 seconds, of which the new Hard and Medium pairings are about 38 seconds.

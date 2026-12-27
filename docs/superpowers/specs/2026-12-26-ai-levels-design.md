@@ -1,6 +1,9 @@
 # AI levels: a move planner as hard, medium held back, and a beginner that fights
 
-Date: 2026-12-26. Status: approved by Carter 2026-12-26 ("Go ahead with the build"). Size: a project (full design).
+Date: 2026-12-26. Status: built (approved by Carter 2026-12-26, "Go ahead with the build"). Size: a project
+(full design).
+Measurements: `docs/superpowers/notes/2026-12-26-ai-levels-measurements.md`, which lists where the build departs from
+this design.
 
 Step 2 of the planner ladder Carter chose on 2026-12-26. Step 1 (merged in PR 13) gave the foundations: bots stay
 on the table, a faster engine, and a fair test set. Background and lab numbers: the options document
