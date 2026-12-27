@@ -4,3 +4,13 @@
 dial = [ { gain_points = { pool = "squadron", amount = "squadron" } } ]
 token = [ { gain_points = { pool = "squadron", amount = 1 } } ]
 then = [ { activate_squadrons = {} } ]
+
+# Obstacles under a squadron (RRG Obstacles). After a squadron moves, also when it stays where it is, each obstacle its
+# base overlaps resolves at squadron.overlaps_obstacle. The entry is named by the obstacle's kind; asteroids and debris
+# have none, for they do nothing to a squadron.
+[squadron_obstacle.station]
+# The squadron may recover one hull point, up to the hull on its card.
+when     = "squadron.overlaps_obstacle"
+if       = { hull_lost = true }
+optional = true
+steps    = [ { recover_hull = { by = 1 } } ]

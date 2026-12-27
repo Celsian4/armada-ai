@@ -3,7 +3,7 @@
 The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
 features added for them off, and replay each game's record. The last games also have squadrons, which move
-and attack, in the Squadron phase and by the Squadron command.
+and attack, in the Squadron phase and by the Squadron command, and which ships move over.
 """
 
 import dataclasses
@@ -30,6 +30,7 @@ from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
 from armada.rules.flow.attack import NO_MORE
 from armada.rules.flow.squadron_activation import SQUADRON_MOVE
 from armada.rules.flow.squadron_command import COMMAND_SQUADRON
+from armada.rules.flow.squadron_overlap import PLACE_SQUADRON, PlaceOverlapped, PlaceSquadron
 from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.seats.random_seat import RandomSeat
 from tests.squadrons import scatter_squadrons
@@ -134,19 +135,18 @@ def note_reached(g, pending, payload, reached):
 
 
 class SquadronTracker:
-    """Counts squadron activations and checks where the bases are, by plain distances of its own.
-
-    A ship may still end its move over squadrons, for nobody places them beside it yet. So a base is held against the
-    ships only when its squadron has just moved to another place."""
+    """Counts squadron activations and placements, and checks where the bases are, by plain distances of its own: after
+    every answer, once the game has run on to its next question, all are on the table and none overlaps a ship or
+    another base. Only squadrons under a ship that still wait to be placed beside it are off the table meanwhile."""
 
     def __init__(self):
         self.started = set()  # (round, uid)
         self.commanded = 0  # of those, the ones a Squadron command activated
-        self.moved = 0
+        self.moved = 0  # moves to another place
+        self.placed = 0
 
     def note_answer(self, g, pending, payload):
-        """Before the answer: remember what it is about."""
-        self.mover = None
+        """Before the answer: count what it is about."""
         if pending.kind in (ACTIVATE_SQUADRON, COMMAND_SQUADRON) and payload != NO_MORE:
             self.commanded += pending.kind == COMMAND_SQUADRON
             start = g.state.round, payload[1]
@@ -154,23 +154,24 @@ class SquadronTracker:
             self.started.add(start)
         elif pending.kind == SQUADRON_MOVE:
             squadron = next(s for s in g.state.squadrons if s.uid == dict(pending.context)["squadron"])
-            self.mover = squadron if squadron.centre != payload[1:] else None
+            self.moved += squadron.centre != payload[1:]
+        elif pending.kind == PLACE_SQUADRON:
+            self.placed += 1
 
     def check(self, g):
         m, area = g.ctx.measurements, g.ctx.play_area
         radius, eps = m.squadron_base.radius_mm, m.epsilon_mm
-        in_play = [s for s in g.state.squadrons if not s.destroyed]
+        waiting = {uid for step in g.state.stack if isinstance(step, (PlaceOverlapped, PlaceSquadron))
+                   for uid in step.waiting}
+        in_play = [s for s in g.state.squadrons if not s.destroyed and s.uid not in waiting]
+        bases = [ship.placed(g.ctx.shapes).base for ship in g.state.ships if not ship.destroyed]
         for i, squadron in enumerate(in_play):
             (x, y), edge = squadron.centre, radius - eps
             assert edge <= x <= area.width_mm - edge and edge <= y <= area.depth_mm - edge
             for other in in_play[:i]:
                 assert math.dist(squadron.centre, other.centre) >= 2 * radius - eps
-        if self.mover is not None:
-            self.moved += 1
-            for ship in g.state.ships:
-                if not ship.destroyed:
-                    base = ship.placed(g.ctx.shapes).base
-                    assert not circle_overlaps_polygon(self.mover.centre, radius, base, eps)
+            for base in bases:
+                assert not circle_overlaps_polygon(squadron.centre, radius, base, eps)
 
 
 def play_checked(seed, scenario=None, ruleset=RULESET, reached=None, squadrons=None):
@@ -192,8 +193,8 @@ def play_checked(seed, scenario=None, ruleset=RULESET, reached=None, squadrons=N
             if reached is not None:
                 note_reached(g, pending, payload, reached)
             g.apply(payload)
-            squadrons.check(g)
         check_state(g, g.ctx, tracker)
+        squadrons.check(g)
     ctx = g.ctx
     lost = ([(x.owner, ctx.cards[x.card_id].points) for x in g.state.ships if x.destroyed]
             + [(x.owner, ctx.squadron_cards[x.card_id].points) for x in g.state.squadrons if x.destroyed])
@@ -302,7 +303,7 @@ def play_squadron_game(seed, sizes):
     scenario, tracker = squadron_game(seed, sizes), SquadronTracker()
     played = play_checked(seed, scenario, squadrons=tracker)
     assert played.is_over() and tracker.moved > 0
-    return scenario, played, tracker.commanded
+    return scenario, played, tracker
 
 
 def test_squadrons_attack_squadrons_and_ships_in_these_games():
@@ -323,7 +324,11 @@ def test_squadrons_attack_squadrons_and_ships_in_these_games():
 
 
 def test_ships_command_squadrons_in_these_games():
-    assert sum(play_squadron_game(seed, sizes)[2] for sizes in SIZES for seed in range(3)) > 0
+    assert sum(play_squadron_game(seed, sizes)[2].commanded for sizes in SIZES for seed in range(3)) > 0
+
+
+def test_ships_move_over_squadrons_in_these_games():
+    assert sum(play_squadron_game(seed, sizes)[2].placed for sizes in SIZES for seed in range(3)) > 0
 
 
 def test_every_combination_of_the_switches_about_attacks_plays_with_squadrons():
@@ -362,6 +367,7 @@ def play_on(g, seed):
 
 
 def test_a_clone_in_the_middle_of_a_move_plays_on_the_same():
+    """As another clone, and, from the last such moment, as the game itself."""
     g, seat, moves = new_game(RULESET, squadron_game(7, (4, 4)), 7), RandomSeat(7), 0
     while (pending := g.current()) is not None and moves < 6:
         if isinstance(pending, Chance):
@@ -373,5 +379,8 @@ def test_a_clone_in_the_middle_of_a_move_plays_on_the_same():
             ended = play_on(copy, moves)
             assert snapshot(g) == before  # nothing of the copy's game reached this one
             assert play_on(g.clone(), moves) == ended
+            if moves == 6:
+                assert play_on(g, moves) == ended
+                return
         g.apply(seat.choose(g.observe(pending.player), pending))
-    assert moves == 6
+    pytest.fail("the game ended before its sixth move of a squadron")

@@ -353,12 +353,6 @@ def circle_touches_polygon(centre: Point, radius: float, poly: Polygon, eps: flo
     return point_polygon_distance(centre, poly) <= radius + eps
 
 
-def regular_polygon(centre: Point, radius: float, sides: int) -> Polygon:
-    cx, cy = centre
-    step = 2 * math.pi / sides
-    return tuple((cx + radius * math.cos(i * step), cy + radius * math.sin(i * step)) for i in range(sides))
-
-
 def closest_point_on_polygon(pt: Point, poly: Polygon) -> Point:
     """``pt`` itself if inside the polygon, else the nearest point on its boundary."""
     if point_in_polygon(pt, poly, 0.0):

@@ -54,7 +54,7 @@ def test_unknown_entry_kind_rejected(tmp_path):
     assert "defence_token" in err.message
 
 
-@pytest.mark.parametrize("kind", ["defense_token", "command", "obstacle"])
+@pytest.mark.parametrize("kind", ["defense_token", "command", "obstacle", "squadron_obstacle"])
 def test_known_entry_kinds_accepted(tmp_path, kind):
     load_ruleset(overlay(tmp_path, f'[{kind}.extra]\nwhen = "attack.spend_defense_tokens"\n'))
 

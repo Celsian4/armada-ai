@@ -100,8 +100,7 @@ def test_a_squadrons_place_is_cached_per_centre():
     m = load_measurements()
     squadron = make_squadron()
     a = squadron.placed(m)
-    assert (a.centre, a.radius, a.clip_sides) == (
-        squadron.centre, m.squadron_base.radius_mm, m.squadron_base.clip_polygon_sides)
+    assert (a.centre, a.radius) == (squadron.centre, m.squadron_base.radius_mm)
     assert squadron.placed(m) is a and make_squadron(uid=9).placed(m) is a
     squadron.centre = (11.0, 20.0)
     assert squadron.placed(m).centre == (11.0, 20.0)

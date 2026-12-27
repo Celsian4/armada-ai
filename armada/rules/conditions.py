@@ -1,11 +1,10 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``attacker_is``, ``defender_is``, ``has_token``, ``saved``, ``attack_kind``, ``can_salvo``)
-or a combinator (``all``, ``any``, ``not``). A value is a
-number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
-are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
-the only entry points the compiler and blocks need.
+``attacker_size``, ``attacker_is``, ``defender_is``, ``has_token``, ``hull_lost``, ``saved``, ``attack_kind``,
+``can_salvo``) or a combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
+``{ half = <value>, round = "up" | "down" }``. There are no formulas. Everything here registers at import;
+``eval_condition`` / ``eval_value`` are the only entry points the compiler and blocks need.
 
 Ship-valued bindings (``ship``, ``attacker``, ``defender``) hold uids; the last two may name a squadron.
 Conditions and quantities about "the ship" read the ``ship`` binding if bound, else ``defender``.
@@ -180,6 +179,13 @@ def _defender_is(g, ctx, bindings, arg) -> bool:
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
     return any(t == arg and state != "discarded" for t, state in _unit(g, _subject_uid(bindings)).tokens)
+
+
+@condition("hull_lost", {"hull_lost": ParamType.BOOL}, needs=frozenset({"squadron"}))
+def _hull_lost(g, ctx, bindings, arg) -> bool:
+    """Whether the bound squadron has (or, with false, has not) fewer hull points than its card gives it."""
+    squadron = _squadron(g, bindings["squadron"])
+    return (squadron.hull < ctx.squadron_cards[squadron.card_id].hull) == arg
 
 
 @condition("saved", {"saved": ParamType.STR})

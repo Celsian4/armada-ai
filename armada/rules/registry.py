@@ -312,6 +312,7 @@ moment("ship.overlaps_obstacle", "ship", "owner", "obstacle")
 moment("ship.overlaps_ship", "ship", "owner", "other_ship")
 moment("ship.speed_changed", "ship", "owner")  # the speed dial's value changed (not an overlap's slower move)
 moment("damage_card.dealt_faceup", "ship", "owner", "card")  # card: the index of the card in ship.faceup
+moment("squadron.overlaps_obstacle", "squadron", "owner", "obstacle")  # after the squadron moved, or stayed
 moment("squadron_phase.end")
 moment("status_phase.start", *_ROUND)
 moment("round.end", *_ROUND)

@@ -6,7 +6,7 @@ from hypothesis import strategies as st
 from shapely.geometry import Point as SPoint
 from shapely.geometry import Polygon as SPolygon
 
-from armada.geometry.arcs import in_arc, part_in_arc
+from armada.geometry.arcs import in_arc
 from armada.geometry.primitives import Pose, point_in_polygon, polygon_distance
 from armada.geometry.ranges import (
     attack_range, component_distance, distance_band, range_band, squadron_attack_distance,
@@ -160,7 +160,6 @@ def test_not_in_arc_is_beyond(shapes, m):
     ship = PlacedShip(shapes["cr90-corvette-a"], Pose(0.0, 0.0, 0.0))
     behind = PlacedSquadron.at((-200.0, 0.0), m)
     assert not in_arc(ship, "front", behind, m.epsilon_mm)
-    assert part_in_arc(ship, "front", behind, m.epsilon_mm) is None
     assert attack_range(ship, "front", behind, m) == ("beyond", math.inf)
 
 

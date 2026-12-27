@@ -47,7 +47,6 @@ confirmed = false
 # per mm of its ship bases. A change ends the replays of games with squadrons, and only of those
 # (SHIP_ONLY_SQUADRON_BASE in armada/engine/records.py).
 diameter_mm = 34.6
-clip_polygon_sides = 32   # modelling choice: polygon used only when clipping a squadron base to a firing arc
 
 [maneuver_tool]
 confirmed = false

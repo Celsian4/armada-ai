@@ -9,7 +9,7 @@ BUILT_IN_MOMENTS = (
     "attack.spend_defense_tokens", "attack.resolve_damage", "attack.damage_totaled",
     "attack.apply_damage", "attack.end", "maneuver.determine_course", "maneuver.executed",
     "ship.overlaps_obstacle", "ship.overlaps_ship", "ship.speed_changed", "damage_card.dealt_faceup",
-    "squadron_phase.end", "status_phase.start", "round.end",
+    "squadron.overlaps_obstacle", "squadron_phase.end", "status_phase.start", "round.end",
 )
 ATTACK = frozenset({"attacker", "defender", "attacking_zone", "defending_zone", "pool", "range"})
 
@@ -80,6 +80,7 @@ def test_moment_context_declared():
         if name.startswith("attack."):
             assert MOMENTS[name].context == ATTACK
     assert MOMENTS["ship.overlaps_obstacle"].context == frozenset({"ship", "owner", "obstacle"})
+    assert MOMENTS["squadron.overlaps_obstacle"].context == frozenset({"squadron", "owner", "obstacle"})
     assert MOMENTS["ship.overlaps_ship"].context == frozenset({"ship", "owner", "other_ship"})
     assert MOMENTS["damage_card.dealt_faceup"].context == frozenset({"ship", "owner", "card"})
     assert MOMENTS["squadron_phase.end"].context == frozenset()

@@ -103,7 +103,6 @@ def test_placed_ship_rotates(shapes):
 def test_squadron_and_obstacles(m):
     sq = PlacedSquadron.at((100.0, 100.0), m)
     assert sq.radius == pytest.approx(m.squadron_base.diameter_mm / 2)
-    assert len(sq.clip_polygon) == m.squadron_base.clip_polygon_sides
     for spec in load_obstacles().values():
         ob = Obstacle.place(spec, Pose(300.0, 300.0, 0.3))
         for piece in ob.pieces:

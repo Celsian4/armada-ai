@@ -19,6 +19,7 @@ The helpers return the steps still to run (a deal can wait for a reshuffle), lik
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -40,7 +41,7 @@ SQUADRON_DESTROYED = "squadron_destroyed"  # event kind: (uid, owner, fleet poin
 HOLD = "hold_destruction"  # g.bindings key head: (HOLD, uid) while ship or squadron ``uid`` cannot be destroyed yet
 
 
-def _tell(g: GameState, kind: str, *data: int) -> None:
+def _tell(g: GameState, kind: str, *data: Hashable) -> None:
     """Log an event that both players see."""
     g.events.append(Event(kind, tuple(range(len(g.players))), data))
 

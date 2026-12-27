@@ -7,7 +7,9 @@ it has a target (``armada.rules.flow.attack_targets.squadron_attack_choices``); 
 A squadron destroyed by the answer to its attack does nothing more.
 
 ``MoveSquadron`` asks for a spot. It lists suggestions and takes any legal spot (``armada.rules.spots``). Staying where
-it is counts as moving.
+it is counts as moving. Then ``squadron.overlaps_obstacle`` opens for each obstacle under its base (``obstacle`` bound
+to its index in ``g.obstacles``), and the ``squadron_obstacle`` entry gatherer names the entry of the obstacle's kind:
+``squadron_obstacle.<kind>``.
 """
 
 from __future__ import annotations
@@ -16,31 +18,32 @@ from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
-from armada.geometry.overlap import squadron_move_reach
+from armada.geometry.overlap import components_overlap, squadron_move_reach
 from armada.rules import registry, spots
 from armada.rules.conditions import _squadron
+from armada.rules.blocks import BlockImpl, Outcome
 from armada.rules.engagement import held
 from armada.rules.flow import enter
 from armada.rules.flow.attack_targets import squadron_attack_choices
+from armada.rules.flow.damage import _tell
 from armada.rules.flow.end import OVER
-from armada.rules.windows import DONE
+from armada.rules.registry import ParamType
+from armada.rules.windows import DONE, OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
     from armada.engine.state import GameState
+    from armada.rules.blocks import Bindings
 
 SQUADRON_ACTION = registry.decision_kind("squadron_action")
 SQUADRON_MOVE = registry.decision_kind("squadron_move")
 SQUADRON_ACTIVATED, SQUADRON_MOVED = "squadron_activated", "squadron_moved"  # event kinds
+SQUADRON_RECOVERED = "squadron_recovered"  # event kind: (uid, hull points gained, hull points now)
+SQUADRON_OBSTACLE = registry.entry_kind("squadron_obstacle")  # the entry kind of obstacles under a squadron
 ACTIVE_SQUADRON = "active_squadron"  # g.bindings key while a squadron activates: (its uid, whether by a command)
 # What a squadron can do; the ``squadron_action`` payloads are ``(MOVE,)``, ``(ATTACK,)`` and DONE.
 MOVE, ATTACK = "move", "attack"
-
-
-def _tell(g: GameState, kind: str, *data: Hashable) -> None:
-    g.events.append(Event(kind, tuple(range(len(g.players))), data))
 
 
 @dataclass(frozen=True)
@@ -119,8 +122,7 @@ class MoveSquadron(Step):
             return None
         found = spots.suggested_moves(g, ctx, self.squadron, self._reach(g, ctx))
         return Decision(squadron.owner, SQUADRON_MOVE, "move the squadron",
-                        tuple(Option(spots.spot_payload(p), f"({p[0]:.0f}, {p[1]:.0f})") for p in found),
-                        context=(("squadron", self.squadron),), open=True)
+                        spots.spot_options(found), context=(("squadron", self.squadron),), open=True)
 
     def validate(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
         reason = spots.why_not(g, ctx, self.squadron, spots.spot_of(payload), self._reach(g, ctx))
@@ -131,3 +133,33 @@ class MoveSquadron(Step):
         squadron = _squadron(g, self.squadron)
         start, squadron.centre = squadron.centre, spots.spot_of(payload)
         _tell(g, SQUADRON_MOVED, self.squadron, start, squadron.centre)
+        m = ctx.measurements
+        g.stack.extend(OpenMoment("squadron.overlaps_obstacle",
+                                  (("obstacle", i), ("owner", squadron.owner), ("squadron", self.squadron)))
+                       for i, obstacle in reversed(list(enumerate(g.obstacles)))
+                       if components_overlap(squadron.placed(m), obstacle, m.epsilon_mm))
+
+
+# ---- obstacles under a squadron ----
+
+@registry.entry_gatherer(SQUADRON_OBSTACLE)
+def gather_squadron_obstacles(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings) -> tuple:
+    """The entry of the obstacle bound with a squadron (named by the obstacle's kind), for the squadron's owner."""
+    bound = dict(bindings)
+    if not {"squadron", "obstacle"} <= bound.keys():
+        return ()
+    i = bound["obstacle"]
+    return ((bound["owner"], (g.obstacles[i].kind, i)),)
+
+
+@registry.block("recover_hull", {"by": ParamType.INT}, frozenset({"squadron"}))
+class RecoverHull(BlockImpl):
+    """The squadron gets back ``by`` hull points, at most up to its card's hull."""
+
+    def do(self, r, g, ctx, args, env):
+        squadron = _squadron(g, env["squadron"])
+        gained = min(args.get("by"), ctx.squadron_cards[squadron.card_id].hull - squadron.hull)
+        if gained > 0:
+            squadron.hull += gained
+            _tell(g, SQUADRON_RECOVERED, squadron.uid, gained, squadron.hull)
+        return Outcome()

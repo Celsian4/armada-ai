@@ -16,7 +16,7 @@ from armada.engine.setup import new_game
 from armada.geometry.primitives import Pose, point_polygon_distance
 from armada.geometry.ranges import squadron_attack_distance
 from armada.geometry.sight import line_of_sight
-from armada.rules import spots
+from armada.rules import placements, spots
 from armada.rules.spots import (LEAVES_NO_ROOM, NOT_A_SPOT, NOT_TOUCHING, OFF_TABLE, OVERLAPS_SHIP, OVERLAPS_SQUADRON,
                                 TOO_FAR, spot_of, spot_payload, suggested_moves, suggested_placements, why_not,
                                 why_not_placed)
@@ -345,7 +345,7 @@ def test_five_squadrons_under_a_small_ship_near_the_edge_all_get_placed():
     for choice in range(12):
         g, ctx = _corner_table(5)
         base, waiting, pick = base_of(g, ctx), [s.uid for s in g.squadrons], random.Random(choice)
-        room = spots._Placement(g, ctx, waiting[0], 0, waiting).before
+        room = placements._Placement(g, ctx, waiting[0], 0, waiting).before
         assert 0 < room < 5  # the ship is full before they are all placed
         beside = 0
         while waiting:
@@ -376,7 +376,7 @@ def test_a_spot_that_would_shut_another_out_is_refused():
     fixed, start, y = _one_gap(3 * R)  # room for two, as their centres need 2 * R between them
     g, ctx = table([SHIP], [(1, centre) for centre in fixed], over=[(0, (400.0, 400.0)), (0, (410.0, 400.0))])
     me, other = uid_at(g, (400.0, 400.0)), uid_at(g, (410.0, 400.0))
-    room = spots._Placement(g, ctx, me, 0, (me, other)).before
+    room = placements._Placement(g, ctx, me, 0, (me, other)).before
     assert room == 2
     middle = (start + 1.5 * R, y)
     assert why_not_placed(g, ctx, me, 0, middle, (me, other)) == LEAVES_NO_ROOM
@@ -404,6 +404,80 @@ def test_a_full_ship_sends_the_rest_to_a_squadron_that_touches_it():
     assert got and all(why_not_placed(g, ctx, me, 0, spot, (me,)) is None for spot in got)
 
 
+def _crowd(pick):
+    """A small ship in the corner of the table, with one squadron under it (uid 2) and 24 others packed round it in
+    rows, a little shifted, and an enemy ship beside them. Returns the game and that squadron's uid."""
+    apart = 2 * R + pick.uniform(0.0, 6.0)
+    pose = Pose(pick.uniform(45.0, 60.0), pick.uniform(45.0, 60.0), pick.uniform(-math.pi, math.pi))
+    ships = [(0, SMALL, Pose(400.0, 400.0, 0.0)), (1, SMALL, Pose(800.0, 800.0, 0.0))]
+    g, ctx = table(ships, [(1, (100.0 + 40 * (i % 12), 550.0 + 40 * (i // 12))) for i in range(24)],
+                   over=[(0, (400.0, 400.0))])
+    g.ships[0].pose = pose
+    g.ships[1].pose = Pose(pose.x + pick.uniform(110, 170), pose.y + pick.uniform(-20, 60), pick.uniform(0, 3))
+    bases = [base_of(g, ctx, uid) for uid in (0, 1)]
+    left, below = R + pick.uniform(0, 5), R + pick.uniform(0, 5)
+    rows = [(left + apart * i + apart / 2 * (j % 2), below + apart * math.sqrt(0.75) * j)
+            for i in range(9) for j in range(9)]
+    free = sorted((p for p in rows if all(point_polygon_distance(p, b) >= R for b in bases)),
+                  key=lambda p: point_polygon_distance(p, bases[0]))
+    me, *others = g.squadrons
+    me.centre = pose.x, pose.y
+    for squadron, centre in zip(others, free, strict=False):
+        squadron.centre = centre
+    return g, ctx, me.uid
+
+
+def test_with_no_room_at_the_ship_nor_at_what_touches_it_a_squadron_goes_as_near_as_it_can():
+    """Against a fine grid of the table: nothing on it is legal and nearer, and what is legal is as near as that."""
+    pick, seen = random.Random(3), 0
+    for _ in range(30):
+        g, ctx, me = _crowd(pick)
+        placement = placements._Placement(g, ctx, me, 0, (me,))
+        got = suggested_placements(g, ctx, me, 0, (me,))
+        assert got and all(why_not_placed(g, ctx, me, 0, spot, (me,)) is None for spot in got)
+        if placement.nearest is None:
+            continue
+        seen += 1
+        base, others = base_of(g, ctx), [s.centre for s in g.squadrons if s.uid != me]
+        assert not placement.before
+        nearest = point_polygon_distance(got[0], base)
+        assert nearest > R + EPS
+        assert all(math.dist(spot, c) > 2 * R + EPS for spot in got for c in others
+                   if point_polygon_distance(c, base) <= R + EPS)  # it touches none of those that touch the ship
+        grid = [(R + 1.5 * i, R + 1.5 * j) for i in range(200) for j in range(200)]
+        free = [p for p in grid if R <= point_polygon_distance(p, base) < nearest + 10.0
+                and all(math.dist(p, c) >= 2 * R for c in others)
+                and point_polygon_distance(p, base_of(g, ctx, 1)) >= R]
+        assert all(point_polygon_distance(p, base) >= nearest - EPS for p in free)
+        assert {why_not_placed(g, ctx, me, 0, p, (me,)) for p in free} <= {NOT_TOUCHING}
+    assert seen >= 5
+
+
+def test_the_nearest_free_spot_may_lie_along_the_far_side_of_another_ship():
+    """A second ship, a little askew, lies along the first, and squadrons (packed closer than real ones could be) fill
+    everything as near as the spot behind it that is opposite the first one's corner."""
+    g, ctx = table([SHIP, (1, SMALL, Pose(420.0, 445.0, -0.05))], [(1, (100.0, 100.0))], over=[(0, (400.0, 400.0))])
+    me, other = uid_at(g, (400.0, 400.0)), g.squadrons.pop()
+    mine, theirs = base_of(g, ctx), base_of(g, ctx, 1)
+    corner, dx, dy = (FRONT, LEFT), math.cos(-0.05), math.sin(-0.05)
+    side = 420.0 - (43.0 / 2 + R) * dy, 445.0 + (43.0 / 2 + R) * dx  # on the line behind it, opposite its middle
+    along = (corner[0] - side[0]) * dx + (corner[1] - side[1]) * dy
+    assert abs(along) < 71.0 / 2
+    spot = side[0] + along * dx, side[1] + along * dy
+    near = point_polygon_distance(spot, mine)
+    for i in range(200):
+        for j in range(200):
+            p = 300.0 + i, 300.0 + j
+            if (R <= point_polygon_distance(p, mine) < near + 1.0 and point_polygon_distance(p, theirs) >= R
+                    and math.dist(p, spot) > 3.0
+                    and all(math.dist(p, s.centre) >= 2 * R - 2.0 for s in g.squadrons[1:])):
+                away = max(1.0, (2 * R + 0.1) / math.dist(p, spot))
+                centre = spot[0] + (p[0] - spot[0]) * away, spot[1] + (p[1] - spot[1]) * away
+                g.squadrons.append(replace(other, uid=100 + len(g.squadrons), centre=centre))
+    got = suggested_placements(g, ctx, me, 0, (me,))
+    assert len(got) == 1 and math.dist(got[0], spot) < 1e-3
+
+
 def _sampled_room(ring, clear, clearance, step=0.5):
     """How many bases fit by trying: from every ``step`` mm of the ring, each next one at the first clear sample."""
     points = [ring.at(i * step) for i in range(int(ring.length / step))]
@@ -422,7 +496,7 @@ def _sampled_room(ring, clear, clearance, step=0.5):
 
 
 def test_no_crossing_is_lost_where_an_edge_meets_an_arc():
-    ring = spots._Ring(((-10.0, -5.0), (10.0, -5.0), (10.0, 5.0), (-10.0, 5.0)), R, EPS)
+    ring = placements._Ring(((-10.0, -5.0), (10.0, -5.0), (10.0, 5.0), (-10.0, 5.0)), R, EPS)
     joints = [start for start, *_ in (*ring.edges, *ring.arcs)]
     assert len(joints) == 8 and ring.length == pytest.approx(60 + math.tau * R)
     for joint in joints:
@@ -452,7 +526,7 @@ def test_the_room_left_agrees_with_trying():
         for squadron in g.squadrons:
             turn, away = pick.uniform(0, math.tau), pick.uniform(45, 110)
             squadron.centre = pose.x + away * math.cos(turn), pose.y + away * math.sin(turn)
-        exact = spots._Placement(g, ctx, -1, 0, ()).before
+        exact = placements._Placement(g, ctx, -1, 0, ()).before
         near = [s.placed(ctx.shapes).base for s in g.ships[1:]]
 
         def clear(p, extra):
@@ -460,7 +534,7 @@ def test_the_room_left_agrees_with_trying():
                     and all(point_polygon_distance(p, b) >= R + extra for b in near)
                     and all(math.dist(p, s.centre) >= 2 * R + extra for s in g.squadrons))
 
-        ring = spots._Ring(base, R, EPS)
+        ring = placements._Ring(base, R, EPS)
         low = _sampled_room(ring, lambda p: clear(p, 0.0), 2 * R)
         high = _sampled_room(ring, lambda p: clear(p, -1.0), 2 * R - 1.0)
         assert low <= exact <= high

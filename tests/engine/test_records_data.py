@@ -193,7 +193,7 @@ def test_hash_of_ships_only_is_what_it_was_before_the_squadron_base_was_correcte
     assert ship_data_hash(card_ids, ()) == SHIP_ONLY_HASH
 
 
-@pytest.mark.parametrize("line", ["diameter_mm = 40.0", "clip_polygon_sides = 64", "confirmed = true"])
+@pytest.mark.parametrize("line", ["diameter_mm = 40.0", "confirmed = true"])
 def test_the_squadron_base_counts_only_in_a_game_with_squadrons(data_copy, card_ids, line):
     before = ship_data_hash(card_ids, SQUADRON_IDS)
     _set_squadron_base(data_copy[2], line)

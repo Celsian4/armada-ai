@@ -1,8 +1,9 @@
 """Scenarios with squadrons for tests: the learning game with some on both sides, any scenario with random ones, and a
-game of given ships and squadrons in the middle of something."""
+game of given ships and squadrons in the middle of something, such as a ship's move over squadrons."""
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import replace
 
@@ -11,7 +12,9 @@ from armada.data.config import load_measurements, load_ship_geometry
 from armada.data.squadrons import load_squadron_card, squadron_ids
 from armada.engine.game import Game
 from armada.engine.setup import new_game
+from armada.geometry.maneuver import final_pose
 from armada.geometry.overlap import components_overlap
+from armada.geometry.primitives import Pose
 from armada.geometry.shapes import PlacedShip, PlacedSquadron, ShipShape
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow import enter
@@ -70,3 +73,32 @@ def table_game(ships, squadrons, *steps, features=None, obstacles=(), dials=None
     for uid, given in (tokens or {}).items():
         game.state.ships[uid].command_tokens = list(given)
     return Game.from_state(game.state, game.ctx, auto_single=False)
+
+
+# ---- a ship about to move over squadrons ----
+
+SMALL = "cr90-corvette-a"
+END = Pose(400.0, 400.0, math.pi / 2)  # where the ship ends its move
+FAR = (1, SMALL, Pose(800.0, 800.0, 0.0))  # an enemy out of the way (uid 1)
+
+
+def shape(card):
+    return ShipShape.build(load_ship_geometry(card), load_measurements())
+
+
+def before(card, end, speed=1):
+    """Where a ship starts that ends at ``end`` when it goes straight ahead at ``speed``."""
+    start = PlacedShip(shape(card), Pose(0.0, 0.0, 0.0))
+    moved = final_pose(start, speed, (0,) * speed, "left", load_measurements().tool)
+    c, s = math.cos(end.heading), math.sin(end.heading)
+    return Pose(end.x - moved.x * c + moved.y * s, end.y - moved.x * s - moved.y * c, end.heading)
+
+
+def flying(squadrons, card=SMALL, end=END, *, more=(FAR,), speed=1, obstacles=(), pose=None) -> Game:
+    """A game in which ship 0, of player 0, is about to choose a course; straight ahead it ends at ``end``. (It comes
+    there after the setup, which would refuse squadrons its start is over, as a slow ship's is.)"""
+    game = table_game([(0, card, Pose(650.0, 600.0, 0.0)), *more], squadrons, obstacles=obstacles)
+    game.state.stack = [enter(game.ctx, "maneuver", ship=0)]
+    game.state.ships[0].pose = pose or before(card, end, speed)
+    game.state.ships[0].speed = speed
+    return game

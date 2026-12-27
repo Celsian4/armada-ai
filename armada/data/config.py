@@ -61,7 +61,6 @@ class BaseSize:
 @dataclass(frozen=True)
 class SquadronBase:
     diameter_mm: float
-    clip_polygon_sides: int
 
     @property
     def radius_mm(self) -> float:
@@ -204,7 +203,7 @@ def load_measurements(path: Path | None = None) -> Measurements:
             size: BaseSize(float(b["width_mm"]), float(b["length_mm"]), float(b["token_inset_mm"]))
             for size, b in raw["bases"].items()
         },
-        squadron_base=SquadronBase(float(sq["diameter_mm"]), int(sq["clip_polygon_sides"])),
+        squadron_base=SquadronBase(float(sq["diameter_mm"])),
         tool=ManeuverTool(
             start_length_mm=float(t["start_length_mm"]),
             segment_lengths_mm=tuple(float(x) for x in t["segment_lengths_mm"]),
