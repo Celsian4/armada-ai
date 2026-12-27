@@ -399,5 +399,23 @@ def segment_length_inside(a: Point, b: Point, poly: Polygon) -> float:
     return (t1 - t0) * math.hypot(dx, dy)
 
 
+def segment_in_circle(a: Point, b: Point, centre: Point, radius: float) -> tuple[Point, Point] | None:
+    """The two ends of the part of segment a-b inside a circle (one point twice where it only touches), or None."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if not length:
+        return (a, a) if math.dist(a, centre) <= radius else None
+    dx, dy = dx / length, dy / length
+    along = (centre[0] - a[0]) * dx + (centre[1] - a[1]) * dy
+    off = (centre[0] - a[0]) * dy - (centre[1] - a[1]) * dx
+    if abs(off) > radius:
+        return None
+    half = math.sqrt(radius * radius - off * off)
+    start, end = max(0.0, along - half), min(length, along + half)
+    if start > end:
+        return None
+    return (a[0] + start * dx, a[1] + start * dy), (a[0] + end * dx, a[1] + end * dy)
+
+
 def segment_circle_distance(a: Point, b: Point, centre: Point) -> float:
     return point_segment_distance(centre, a, b)

@@ -18,6 +18,7 @@ from armada.geometry.primitives import (
     polygon_distance,
     polygons_overlap,
     polygons_touch_or_overlap,
+    segment_in_circle,
     segment_intersects_polygon,
     segment_segment_distance,
     segments_intersect,
@@ -167,3 +168,13 @@ def test_clip_everything_and_nothing():
     half = clip_polygon_halfplane(UNIT, (0.0, 0.5), (1.0, 0.0))
     assert polygon_area(half) == pytest.approx(0.5)
     assert box(0, 0.5, 1, 1).equals(to_shapely(half))
+
+
+@pytest.mark.parametrize("a, b, inside", [
+    ((-3.0, 0.0), (3.0, 0.0), ((-1.0, 0.0), (1.0, 0.0))), ((0.0, 0.5), (0.0, 9.0), ((0.0, 0.5), (0.0, 1.0))),
+    ((-3.0, 1.0), (3.0, 1.0), ((0.0, 1.0), (0.0, 1.0))), ((0.25, 0.0), (0.5, 0.0), ((0.25, 0.0), (0.5, 0.0))),
+    ((-3.0, 1.1), (3.0, 1.1), None), ((2.0, 0.0), (3.0, 0.0), None), ((-3.0, 0.0), (-2.0, 0.0), None),
+    ((0.5, 0.0), (0.5, 0.0), ((0.5, 0.0), (0.5, 0.0))), ((2.0, 0.0), (2.0, 0.0), None),
+])
+def test_segment_in_circle(a, b, inside):
+    assert segment_in_circle(a, b, (0.0, 0.0), 1.0) == inside

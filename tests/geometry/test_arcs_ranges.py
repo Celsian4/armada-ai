@@ -3,11 +3,14 @@ import math
 import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
+from shapely.geometry import Point as SPoint
 from shapely.geometry import Polygon as SPolygon
 
 from armada.geometry.arcs import in_arc, part_in_arc
 from armada.geometry.primitives import Pose, point_in_polygon, polygon_distance
-from armada.geometry.ranges import attack_range, component_distance, distance_band, range_band
+from armada.geometry.ranges import (
+    attack_range, component_distance, distance_band, range_band, squadron_attack_distance,
+)
 from armada.geometry.shapes import ZONES, PlacedShip, PlacedSquadron
 
 from .conftest import LAYOUTS, STARTER_SHIPS
@@ -131,8 +134,26 @@ def test_range_to_squadron_straight_ahead(shapes, m):
     r = m.squadron_base.radius_mm
     sq = PlacedSquadron.at((front_x + m.ruler.close_mm + r, 0.0), m)
     band, mm = attack_range(ship, "front", sq, m)
-    # the clip polygon is inscribed, so allow its sagitta at the closest point
-    assert mm == pytest.approx(m.ruler.close_mm, abs=r * (1 - math.cos(math.pi / m.squadron_base.clip_polygon_sides)) + 1e-6)
+    assert band == "close" and mm == pytest.approx(m.ruler.close_mm, abs=1e-9)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.sampled_from([*STARTER_SHIPS, "crosswise"]), st.floats(-math.pi, math.pi), st.sampled_from(ZONES),
+    st.floats(-300, 300), st.floats(-300, 300),
+)
+def test_range_to_a_round_base_is_to_its_closest_point_in_the_arc(shapes, layouts, m, ship_id, heading, zone, x, y):
+    ship = PlacedShip((shapes | layouts)[ship_id], Pose(0.0, 0.0, heading))
+    base = PlacedSquadron.at((x, y), m)
+    disc = SPoint(x, y).buffer(base.radius, quad_segs=2048)  # within a millionth of the circle
+    part = disc.intersection(SPolygon(ship.arc_regions[zone]))
+    assume(part.is_empty or part.area > 1e-3)
+    band, mm = attack_range(ship, zone, base, m)
+    if part.is_empty:
+        assert (band, mm) == ("beyond", math.inf)
+    else:
+        assert mm == pytest.approx(SPolygon(ship.zones[zone]).distance(part), abs=1e-4)
+        assert mm >= squadron_attack_distance(base, (ship, zone)) - 1e-9  # what is outside the arc does not count
 
 
 def test_not_in_arc_is_beyond(shapes, m):

@@ -15,7 +15,8 @@ Target = tuple[PlacedShip, str] | PlacedSquadron
 
 
 def target_polygon(target: Target) -> Polygon:
-    """The outline used for arc and range: a hull zone, or a squadron base's clipping polygon."""
+    """The outline that is clipped to an arc: a hull zone, or a polygon in a squadron's base (no range is measured to
+    that one)."""
     if isinstance(target, PlacedSquadron):
         return target.clip_polygon
     ship, zone = target
