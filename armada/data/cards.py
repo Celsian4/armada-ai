@@ -45,18 +45,20 @@ def _triple(counts: list[str | int]) -> tuple[int, int, int]:
     return red, blue, black
 
 
-def _folder_index(folder: Path) -> dict[str, Path]:
+def folder_index(folder: Path, what: str) -> dict[str, Path]:
+    """The JSON files in ``folder`` and below, by name without ending. ``what`` is what each holds ("ship card"), for
+    the ValueError when a name is there twice."""
     index: dict[str, Path] = {}
     for path in sorted(folder.rglob("*.json")):
         if path.stem in index:
-            raise ValueError(f"ship card {path.stem!r} is in two files: {index[path.stem]} and {path}")
+            raise ValueError(f"{what} {path.stem!r} is in two files: {index[path.stem]} and {path}")
         index[path.stem] = path
     return index
 
 
 @lru_cache(maxsize=None)
 def _ship_index() -> dict[str, Path]:
-    return _folder_index(CARD_DIR / "ship-card") | _folder_index(OWN_CARD_DIR)
+    return folder_index(CARD_DIR / "ship-card", "ship card") | folder_index(OWN_CARD_DIR, "ship card")
 
 
 def card_sources() -> dict[str, Path]:

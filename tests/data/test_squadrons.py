@@ -5,8 +5,9 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from armada.data import squadrons
-from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_keywords
+from armada.data import cards, squadrons
+from armada.data.config import load_measurements
+from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_keywords, squadron_spots
 
 FACTION_FOLDERS = {
     "Galactic Empire": "galactic-empire", "Rebel Alliance": "rebel-alliance",
@@ -44,7 +45,8 @@ CARD = "x-wing-squadron"
 
 
 def _clear_caches():
-    for cached in (squadrons._squadron_index, squadrons.load_squadron_card, squadrons.squadron_keywords):
+    for cached in (squadrons._squadron_index, squadrons.load_squadron_card, squadrons.squadron_keywords,
+                   squadrons.squadron_spots):
         cached.cache_clear()
 
 
@@ -159,6 +161,13 @@ def test_card_is_frozen_and_hashable():
     ({"points": "13"}, "'points' must be int"),
     ({"unique": 0}, "'unique' must be bool"),
     ({"cost": 13}, "unknown key 'cost'"),
+    ({"faction": "Hutt Cartel"}, "'faction' must be one of Galactic Empire, "),
+    ({"faction": "galactic empire"}, "'faction' must be one of"),
+    ({"speed": 0}, "'speed' must be 1 or more, got 0"),
+    ({"hull": -1}, "'hull' must be 1 or more, got -1"),
+    ({"points": 0}, "'points' must be 1 or more, got 0"),
+    ({"name": ""}, "'name' is empty"),
+    ({"name": "  "}, "'name' is empty"),
 ], ids=lambda value: next(iter(value)) if isinstance(value, dict) else "")
 def test_a_bad_card_is_an_error_naming_its_file(card_file, change, message):
     card_file.write_text(json.dumps(json.loads(card_file.read_text()) | change))
@@ -177,6 +186,17 @@ def test_a_missing_key_is_an_error_naming_the_file(card_file):
     assert str(card_file) in str(error.value) and "missing key 'hull'" in str(error.value)
 
 
+@pytest.mark.parametrize("text, message", [
+    ('{"name": "X-wing Squadron",', "line 1 column"), ("", "line 1 column"), ("[1, 2]", "must hold a JSON object"),
+    ("7", "must hold a JSON object"),
+])
+def test_a_broken_card_file_is_an_error_naming_it(card_file, text, message):
+    card_file.write_text(text)
+    with pytest.raises(ValueError) as error:
+        load_squadron_card(CARD)
+    assert str(card_file) in str(error.value) and message in str(error.value)
+
+
 def test_same_id_twice_is_an_error(card_file):
     other = card_file.parent.parent / "other" / card_file.name
     other.parent.mkdir()
@@ -184,6 +204,19 @@ def test_same_id_twice_is_an_error(card_file):
     with pytest.raises(ValueError) as error:
         squadron_ids()
     assert str(card_file) in str(error.value) and str(other) in str(error.value)
+    assert f"squadron card {CARD!r}" in str(error.value)
+
+
+def test_ship_and_squadron_cards_share_one_folder_index(tmp_path):
+    for folder in "ab":
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "one.json").write_text("{}")
+    with pytest.raises(ValueError, match="ship card 'one' is in two files"):
+        cards.folder_index(tmp_path, "ship card")
+    (tmp_path / "b" / "one.json").rename(tmp_path / "b" / "two.json")
+    assert cards.folder_index(tmp_path, "ship card") == {
+        "one": tmp_path / "a" / "one.json", "two": tmp_path / "b" / "two.json"}
+    assert squadrons.folder_index is cards.folder_index
 
 
 def test_keyword_table():
@@ -217,3 +250,45 @@ def test_a_bad_keyword_table_is_an_error_naming_the_file(keyword_file, line, mes
     with pytest.raises(ValueError) as error:
         squadron_keywords()
     assert str(keyword_file) in str(error.value) and message in str(error.value)
+
+
+@pytest.fixture
+def spots_file(tmp_path, monkeypatch):
+    """A copy of the suggestion settings, for a test to change."""
+    path = tmp_path / "spots.toml"
+    shutil.copy(squadrons.SPOTS_FILE, path)
+    monkeypatch.setattr(squadrons, "SPOTS_FILE", path)
+    _clear_caches()
+    yield path
+    _clear_caches()
+
+
+def test_spot_settings():
+    settings = squadron_spots()
+    assert (settings.max_spots, settings.ring_directions) == (24, 8)
+    assert list(settings.search_angles_deg) == sorted(settings.search_angles_deg)
+    # Else a base left with the gap would not count as touching the ship it is placed beside.
+    assert 0 < settings.contact_gap_mm < load_measurements().epsilon_mm
+
+
+@pytest.mark.parametrize("line, message", [
+    ("rings = 2", "unknown key 'rings'"),
+    ("max_spots = 0", "'max_spots' must be 1 or more"),
+    ("max_spots = 24.0", "'max_spots' must be int"),
+    ("ring_directions = -1", "'ring_directions' must be 0 or more"),
+    ("contact_gap_mm = 0.0", "'contact_gap_mm' must be a number above 0"),
+    ("placement_step_mm = inf", "'placement_step_mm' must be a number above 0"),
+    ("placement_step_mm = -1.0", "'placement_step_mm' must be a number above 0"),
+    ("search_angles_deg = [30.0, 20.0]", "'search_angles_deg'"),
+    ("search_angles_deg = [0.0]", "'search_angles_deg'"),
+    ("search_angles_deg = [190.0]", "'search_angles_deg'"),
+    ('search_angles_deg = ["20"]', "'search_angles_deg'"),
+    ("max_spots = ", "Invalid value"),
+])
+def test_bad_spot_settings_are_an_error_naming_the_file(spots_file, line, message):
+    key = line.split(" = ")[0]
+    kept = [old for old in spots_file.read_text().split("\n") if not old.startswith(key)]
+    spots_file.write_text("\n".join([*kept, line]))
+    with pytest.raises(ValueError) as error:
+        squadron_spots()
+    assert str(spots_file) in str(error.value) and message in str(error.value)
