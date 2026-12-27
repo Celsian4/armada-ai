@@ -145,9 +145,9 @@ def test_plan_times_are_gathered_per_seat(tmp_path, monkeypatch):
 
 
 def test_plan_times_come_back_from_the_worker_processes():
-    one, many = (arena("medium", "random", games=2, seed=0, jobs=jobs) for jobs in (1, MIXED["jobs"]))
-    assert one == many  # the times are left out of the comparison
-    assert many.planned == one.planned and many.planned[0] > 0 and many.planned[1] == 0
+    """Only that they arrive: a planner's games can hang on its time cap, so they are not compared with one process."""
+    many = arena("medium", "random", games=2, seed=0, jobs=MIXED["jobs"])
+    assert many.planned[0] > 0 and many.planned[1] == 0
     assert 0 < many.plan_mean_seconds[0] <= many.plan_max_seconds[0]
 
 

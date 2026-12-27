@@ -56,7 +56,8 @@ steps = [{ above = "hard", below = "beginner", min_margin = 4.2 },
          { above = "hard", below = "medium", min_margin = -11.0 }]
 
 [hard_speed]   # hard's decisions in the games of [mixed] (four at once on 4 cores, one core a decision)
-# Measured 2026-12-26: mean 0.13 to 0.16 s, longest 4.31 s (the time cap is 4 s; the option being tried then finishes).
+# Measured 2026-12-26, hard's shipped settings, its runs against the beginner, medium (share 0.75) and habit: mean 0.13 to
+# 0.14 s, longest 4.25 s, in the run against medium (the time cap is 4 s; the option being tried then finishes).
 max_mean_s = 0.25
 max_decision_s = 5.0
 pairs = [["hard", "beginner"], ["hard", "medium"], ["hard", "habit"]]   # hard first: its times are the ones checked

@@ -1,6 +1,7 @@
 # Hard bot profile: the move planner (armada/bots/planner.py). For the ship it activates it tries every maneuver, plays
 # the rest of the activation out with the habits, and keeps the maneuver that leaves the best position.
-# First values, 2026-12-26: from the lab's prototype, which ran without the final table safety check; not yet tuned.
+# Values from the lab's prototype, which ran without the final table safety check. close and course_cap were measured on
+# the mixed set, 2026-12-26, and no tried value was kept; the evaluator weights are the beginner's and were not tuned.
 
 kind = "planner"
 habits = "habits"                 # habits file, resolved like a profile name; they answer every other decision

@@ -683,7 +683,11 @@ def test_a_course_that_destroys_the_ship_by_overlap_is_rated_not_an_error(rulese
 
 def test_same_seed_same_game():
     def record():
-        return play(RULESET, SCENARIO, [make_seat("hard", 3, 0), make_seat("medium", 3, 1)], 3)
+        """Hard against medium, seeded as the registry seeds them, without the time cap: nothing hangs on the clock."""
+        profiles = [load_planner_profile(name) for name in ("hard", "medium")]
+        seats = [PlannerSeat(3 * 2 + player, replace(p, planner=replace(p.planner, time_cap_s=None)))
+                 for player, p in enumerate(profiles)]
+        return play(RULESET, SCENARIO, seats, 3)
 
     assert record() == record()
 

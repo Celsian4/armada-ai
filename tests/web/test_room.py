@@ -412,6 +412,21 @@ def test_reloaded_room_plays_to_the_end():
     assert ends[0] == ends[1]  # the dice after a reload depend only on the seed and where the record ended
 
 
+def test_planner_levels_play_through_the_room_and_a_reload():
+    r = room(("hard", "medium"))
+    for _ in range(25):
+        r.bot_move()
+    assert not r.over
+    answered = r.view(0)["answered"]
+    back = GameRoom.from_record(GameRecord.from_json(r.record().to_json()), TEXT)
+    assert back.view(0)["answered"] == answered > 0
+    while back.bot_to_move:
+        back.bot_move()
+    final = back.record()
+    assert back.over and final.seats == ("hard", "medium") and final.result is not None
+    assert back.view(0)["answered"] > answered
+
+
 def test_reload_of_a_finished_game():
     r = _finished((BOT, BOT), SEED)
     back = GameRoom.from_record(r.record(), TEXT)

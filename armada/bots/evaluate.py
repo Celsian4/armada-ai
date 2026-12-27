@@ -129,7 +129,8 @@ EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], tuple[float, fl
 }
 
 
-# The weight names each evaluator reads; a profile's [search.weights] must have exactly these keys.
+# The weight names each evaluator reads; a profile's weights ([search.weights], or [planner.weights] for a planner) must
+# have exactly these keys.
 _MATERIAL_WEIGHTS = ("damage", "shields", "threat")
 EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": _MATERIAL_WEIGHTS, "material_capped": _MATERIAL_WEIGHTS}
 
