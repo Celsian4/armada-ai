@@ -106,8 +106,9 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
         assert area["width_in"] == pytest.approx(areas[area["name"]].width_mm / MM_PER_INCH)
         assert area["length_in"] == pytest.approx(areas[area["name"]].depth_mm / MM_PER_INCH)
     assert options["play_areas"]["custom"] == {"min_in": cfg.custom_area_min_in, "max_in": cfg.custom_area_max_in}
-    bots = [name for name in seat_names() if name != HUMAN]
-    assert bots and [b["name"] for b in options["bots"]] == bots
+    assert [b["name"] for b in options["bots"]] == list(cfg.bots_offered)
+    assert list(options["bot_labels"]) == [name for name in seat_names() if name != HUMAN]  # offered or not
+    assert options["bot_labels"] == dict(cfg.bot_labels)
     for bot in options["bots"]:
         styles = seat_styles(bot["name"])
         assert bot["styles"] == [{"name": f"{bot['name']}{STYLE_SEP}{style}", "style": style, "label": label}
@@ -156,7 +157,9 @@ def test_options_label_bots_and_tables_from_the_settings(cfg, tmp_path):
         play_area_labels={name: f"Table {i}" for i, name in enumerate(cfg.play_area_labels)})
     with serve(relabelled, tmp_path) as client:
         options = client.get("/api/options").json()
-    assert {b["name"]: b["label"] for b in options["bots"]} == dict(relabelled.bot_labels)
+    assert options["bot_labels"] == dict(relabelled.bot_labels)
+    assert {b["name"]: b["label"] for b in options["bots"]} == {
+        name: relabelled.bot_labels[name] for name in relabelled.bots_offered}
     assert {a["name"]: a["label"] for a in options["play_areas"]["presets"]} == dict(relabelled.play_area_labels)
 
 

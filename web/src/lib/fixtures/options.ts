@@ -98,8 +98,6 @@ const fixture: Options = {
     "custom": {"min_in": 36, "max_in": 72}
   },
   "bots": [
-    {"name": "random", "label": "Random", "styles": []},
-    {"name": "habit", "label": "Habit", "styles": []},
     {
       "name": "beginner",
       "label": "Beginner",
@@ -110,8 +108,11 @@ const fixture: Options = {
         {"name": "beginner@aggressive", "style": "aggressive", "label": "Aggressive"},
         {"name": "beginner@hyperaggressive", "style": "hyperaggressive", "label": "Hyperaggressive"}
       ]
-    }
+    },
+    {"name": "medium", "label": "Medium", "styles": []},
+    {"name": "hard", "label": "Hard", "styles": []}
   ],
+  "bot_labels": {"random": "Random", "habit": "Habit", "beginner": "Beginner", "medium": "Medium", "hard": "Hard"},
   "name_max_chars": 24,
   "passcode_length": 6,
   "passcode_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789"

@@ -193,6 +193,11 @@ def _bots() -> list[str]:
     return [name for name in seat_names() if name != HUMAN]
 
 
+def _offering(*bots: str) -> list[str]:
+    """The packaged ``bots_offered`` with ``bots`` added: a default bot must be offered."""
+    return list(dict.fromkeys([*_raw()["bots_offered"], *bots]))
+
+
 def _styled_bot() -> str:
     return next(bot for bot in _bots() if seat_styles(bot))
 
@@ -248,11 +253,30 @@ def test_default_bot_must_be_a_bot_and_its_style_one_of_its_own(tmp_path):
         load_web_config(_write(tmp_path, default_bot=_styled_bot(), default_bot_style=""))
     style = seat_styles(_styled_bot())[0][0]
     with pytest.raises(ValueError, match="default_bot_style"):  # a bot without styles takes none
-        load_web_config(_write(tmp_path, default_bot=_plain_bot(), default_bot_style=style))
-    plain = load_web_config(_write(tmp_path, default_bot=_plain_bot(), default_bot_style=""))
+        load_web_config(_write(tmp_path, default_bot=_plain_bot(), bots_offered=_offering(_plain_bot()),
+                               default_bot_style=style))
+    plain = load_web_config(_write(tmp_path, default_bot=_plain_bot(), bots_offered=_offering(_plain_bot()),
+                                   default_bot_style=""))
     assert (plain.default_bot, plain.default_bot_style) == (_plain_bot(), "")
     with pytest.raises(ValueError, match="default_bot_style"):
         load_web_config(_write(tmp_path, default_bot_style=3))
+
+
+def test_the_lobby_offers_the_three_levels_in_order():
+    cfg = load_web_config()
+    assert cfg.bots_offered == ("beginner", "medium", "hard")
+    assert [cfg.bot_labels[bot] for bot in cfg.bots_offered] == ["Beginner", "Medium", "Hard"]
+
+
+def test_offered_bots_must_be_different_bots_with_the_default_among_them(tmp_path):
+    offered = _raw()["bots_offered"]
+    for bad in ([], "beginner", [3], [*offered, offered[0]], [*offered, "no_such_bot"], [*offered, HUMAN]):
+        with pytest.raises(ValueError, match="bots_offered"):
+            load_web_config(_write(tmp_path, bots_offered=bad))
+    default = _raw()["default_bot"]
+    with pytest.raises(ValueError, match="default_bot.*bots_offered"):
+        load_web_config(_write(tmp_path, bots_offered=[bot for bot in offered if bot != default]))
+    assert load_web_config(_write(tmp_path, bots_offered=[default])).bots_offered == (default,)
 
 
 @pytest.mark.parametrize("key", ["bot_labels", "play_area_labels"])

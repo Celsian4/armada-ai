@@ -112,6 +112,8 @@ export const OPTIONS: Options = {
       ],
     },
   ],
+  // every bot the server has, offered or not
+  bot_labels: { drifter: 'Wanderer', cadet: 'Trainee', relic: 'Old hand' },
   name_max_chars: 12,
   passcode_length: 6,
   passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',

@@ -97,7 +97,10 @@ export interface Options {
   defaults: OptionDefaults
   points: { presets: number[]; min: number; max: number }
   play_areas: { presets: PlayAreaPreset[]; custom: { min_in: number; max_in: number } }
+  /** The bots the lobby offers, in order. */
   bots: BotOption[]
+  /** Every bot's label by name, offered or not: for naming a seat of a saved lobby or game. */
+  bot_labels: Record<string, string>
   name_max_chars: number
   passcode_length: number
   passcode_alphabet: string

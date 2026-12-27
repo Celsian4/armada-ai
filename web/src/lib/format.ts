@@ -34,12 +34,13 @@ function botParts(seatBot: string, options: Options | null): { bot: string; styl
     const style = bot.styles.find((s) => s.name === seatBot)
     if (style) return { bot: bot.label, style: style.label.toLowerCase() }
   }
-  return { bot: seatBot, style: null }
+  return { bot: options?.bot_labels[seatBot] ?? seatBot, style: null }
 }
 
 /**
  * A bot seat in words ("Beginner bot, aggressive"), from the name `set_bot` took and the labels the
- * server gives. A bot this page was not told about keeps the server's name.
+ * server gives. A bot that is not offered is called by
+ * its label in `bot_labels`; one this page was not told about keeps the server's name.
  */
 export function botLabel(seatBot: string, options: Options | null): string {
   const { bot, style } = botParts(seatBot, options)
