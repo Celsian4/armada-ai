@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 
 import pytest
 
@@ -11,12 +12,14 @@ from armada.bots.evaluate import (
     earned,
     get_evaluator,
     material,
+    material_capped_rating,
     material_rating,
     threat,
 )
-from armada.bots.habits import die_expected_damage
-from armada.bots.profiles import load_profile
+from armada.bots.habits import die_expected_damage, habit_choice
+from armada.bots.profiles import load_habits, load_profile
 from armada.engine.setup import new_game
+from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
 from armada.scenarios.scenario import load_scenario
 
@@ -129,9 +132,66 @@ def test_threat_weight_adds_to_earned_and_difference(game):
     assert material_rating(g, 0, w) == (pytest.approx(e[0] - e[1]), pytest.approx(e[0] + e[1]))
 
 
+def _mid_game(ruleset, seed, round_):
+    """A learning game played by the habits to the first course decision of ``round_``."""
+    g = new_game(ruleset, load_scenario("core_learn"), seed)
+    habits, rng = load_habits(), random.Random(seed)
+    while (d := g.current()) is not None:
+        if isinstance(d, Chance):
+            g.resolve_chance()
+        elif d.kind == "course" and g.state.round == round_:
+            return g
+        else:
+            g.apply(habit_choice(g, d, habits, rng))
+    raise AssertionError("the game ended first")
+
+
+# (seed, round): threat, and material_rating for player 0, as they were before the capped variant existed (2026-12-26).
+BEFORE_THE_CAP = {
+    (0, 3): ((76.05, 55.78125), (51.037499999999994, 276.6625)),
+    (1, 4): ((67.8, 55.78125), (5.187499999999993, 359.3125)),
+    (2, 5): ((42.75, 31.875), (35.725, 316.475)),
+    (3, 4): ((51.3, 39.84375), (23.662499999999994, 271.5375)),
+    (5, 3): ((24.75, 55.78125), (-61.1875, 184.6875)),
+    (7, 5): ((42.75, 31.875), (47.725, 285.475)),
+}
+
+
+@pytest.mark.parametrize("at", BEFORE_THE_CAP)
+def test_material_is_unchanged_by_the_capped_variant(ruleset, at):
+    g = _mid_game(ruleset, *at)
+    assert (threat(g), material_rating(g, 0, W)) == BEFORE_THE_CAP[at]
+
+
+def test_capped_threat_equals_threat_against_healthy_targets(game):
+    g = game.clone()
+    _face_off(g, 250.0)
+    assert min(threat(g)) > 0
+    assert threat(g, capped=True) == threat(g)
+    for p in (0, 1):
+        assert material_capped_rating(g, p, W) == material_rating(g, p, W)
+
+
+def test_capped_threat_counts_no_more_than_hull_and_shields_left(game):
+    g = game.clone()
+    own, enemy = _face_off(g, 250.0)
+    card = g.ctx.cards[enemy.card_id]
+    plain = threat(g)
+    enemy.facedown = ["c"] * (card.hull - 1)
+    enemy.shields = {zone: 0 for zone in enemy.shields}
+    per_hull = card.points / card.hull
+    assert plain[0] > per_hull
+    assert threat(g, capped=True)[0] == pytest.approx(per_hull)  # one attack reaches it, with one hull point left
+    enemy.shields = {zone: 1 for zone in enemy.shields}
+    assert threat(g, capped=True)[0] == pytest.approx(min(2 * per_hull, plain[0]))
+    assert threat(g) == plain  # without the cap neither hull nor shields count
+    assert threat(g, capped=True)[1] == plain[1]
+
+
 def test_registry(game):
     assert EVALUATORS["material"] is material_rating
     assert get_evaluator("material") is material_rating
+    assert get_evaluator("material_capped") is material_capped_rating
     with pytest.raises(ValueError, match="material"):
         get_evaluator("nope")
 

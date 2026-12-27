@@ -57,7 +57,8 @@ class WebConfig:
     timeout_dial: str  # the command dial set for a person who is out of time
     default_points: int  # what a new game starts from on the home screen
     default_play_area: str  # one of ``play_area_presets``
-    default_bot: str  # a seat of the registry, offered first when a seat is filled with a bot
+    bots_offered: tuple[str, ...]  # seats of the registry the lobby offers, in this order
+    default_bot: str  # one of ``bots_offered``, chosen at first when a seat is filled with a bot
     default_bot_style: str  # one of that bot's play styles; empty when it has none
     bot_labels: Mapping[str, str]  # the name shown for each bot of the registry
     play_area_labels: Mapping[str, str]  # the name shown for each of ``play_area_presets``
@@ -73,7 +74,7 @@ _WHOLE_NUMBERS = ("port", "finished_games_kept", "unfinished_games_idle_days", "
 _NAMES = ("host", "data_dir", "default_ruleset", "default_play_area", "default_bot",
           "timeout_dial")  # text that may not be empty
 _YES_NO = ("trust_proxy",)
-_NAME_LISTS = ("play_area_presets", "obstacle_kinds")
+_NAME_LISTS = ("play_area_presets", "obstacle_kinds", "bots_offered")
 _LABELS = ("bot_labels", "play_area_labels")  # tables of name = "what the page calls it"
 _BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"),
            ("move_timer_min_s", "move_timer_max_s"))
@@ -154,9 +155,12 @@ def _check_names_exist(raw: dict[str, Any]) -> None:
     if raw["default_play_area"] not in raw["play_area_presets"]:
         raise ValueError(f"default_play_area must be one of play_area_presets, not {raw['default_play_area']!r}")
     bots = [name for name in seat_names() if name != HUMAN]
+    unknown = [name for name in raw["bots_offered"] if name not in bots]
+    if unknown:
+        raise ValueError(f"bots_offered has unknown bots: {', '.join(unknown)}; known are {', '.join(bots)}")
     bot, style = raw["default_bot"], raw["default_bot_style"]
-    if bot not in bots:
-        raise ValueError(f"default_bot must be one of the bots ({', '.join(bots)}), not {bot!r}")
+    if bot not in raw["bots_offered"]:
+        raise ValueError(f"default_bot must be one of bots_offered ({', '.join(raw['bots_offered'])}), not {bot!r}")
     styles = [name for name, _ in seat_styles(bot)]
     if style not in (styles or [""]):
         offered = f"one of {bot}'s play styles ({', '.join(styles)})" if styles else f"empty: {bot} has no play styles"

@@ -38,21 +38,31 @@ with a warning; rerun `python -m armada.build_fast` to rebuild.
 
 ## Playing against the bots
 
-Two bots play from what their side can see (hidden dials and the damage deck stay hidden): `habit`, a fixed set of
-rules of thumb, and `beginner`, a small search that plays the habit bot forward to compare its options (about 0.12 s per
-decision in the core game and 0.6 s in 400 point games). Their numbers live in `armada/data/bots/*.toml`.
+The website offers three levels. All play from what their side can see (hidden dials and the damage deck stay hidden).
+
+| Level | Seat name | How it is built | Settings (in `armada/data/bots/`) |
+| --- | --- | --- | --- |
+| Beginner | `beginner` | A small search that plays the habit bot forward to compare its options (about 0.12 s per decision in the core game and 0.6 s in 400 point games). The only level with play styles. | `beginner.toml`, `styles/` |
+| Medium | `medium` | Hard, held back: it plans the maneuver in only a share (`plan_share`) of its ships' activations, and the habits move the ship in the others. | `medium.toml` |
+| Hard | `hard` | A move planner: for the ship it activates it tries the maneuvers, plays the rest of the activation out with the habits, and keeps the one that leaves the best position, with a drive to get into the fight. | `hard.toml` |
+
+Two more seats are not offered on the website but work on the command line and in tests: `habit`, a fixed set of rules
+of thumb that also answers every decision Medium and Hard do not plan (`habits.toml`), and `random`. Which bots the
+website offers, and what it calls them, is `bots_offered` and `bot_labels` in `armada/web/web.toml`. How the levels
+measured against each other:
+[docs/superpowers/notes/2026-12-26-ai-levels-measurements.md](docs/superpowers/notes/2026-12-26-ai-levels-measurements.md).
 
 ```bash
-python -m armada.seats.runner --seats terminal beginner   # you are player 0; also: habit, random
+python -m armada.seats.runner --seats terminal beginner   # you are player 0; also: medium, hard, habit, random
 python -m armada.bots.arena beginner habit --games 20 --seed 0   # many games, sides alternating: wins, margin,
                                                                  # mean points destroyed and lost, damage dealt,
                                                                  # ships off the table, games nobody scored in
 python -m armada.bots.arena beginner habit --benchmark mixed --jobs 4   # a test set: every match-up from both sides,
                                                                         # in 4 processes (the result is the same)
-.venv/bin/pytest -m slow     # routine strength checks, about 6 min on 4 cores (thresholds: tests/bots/data/strength.toml)
-.venv/bin/pytest -m mixed    # the paired test set, about 30 min on 4 cores, compiled: run before merging bot changes
+.venv/bin/pytest -m slow     # routine strength checks, about 9 min on 4 cores (thresholds: tests/bots/data/strength.toml)
+.venv/bin/pytest -m mixed    # the paired test set, about 57 min on 4 cores, compiled: run before merging bot changes
 .venv/bin/pytest -m styles   # play-style ordering, about 20 min: run before merging and after retuning a style
-ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benchmark-only   # beginner speed
+ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benchmark-only   # beginner and Hard speed
 ```
 
 One scenario says little about a bot, and there the better fleet or side can decide a match. A test set is a list of
@@ -66,7 +76,7 @@ and faction.
 
 A bot never chooses an option that dooms one of its ships to leave the table while another of its options does not.
 The check removes such options before the bot weighs the rest; if every option dooms a ship, all stay. It applies to
-`habit` and `beginner`, not to you or to the `random` seat. It is set in `[table_safety]` of
+`habit`, `beginner`, `medium` and `hard`, not to you or to the `random` seat. It is set in `[table_safety]` of
 `armada/data/bots/habits.toml`: `enabled = false` switches it off, `node_budget` bounds the work spent on one decision,
 and `fragile_courses` is how few safe courses a fleet mate still to move must have left before a ship avoids ending its
 move where it would take them all. The check cannot foresee everything (where ships will be in later rounds, damage
@@ -91,8 +101,7 @@ Each style is a small file in `armada/data/bots/styles/` that overrides the sear
 the total score of both sides counts besides the margin) and some habit and search values; the measurements behind
 the values are in each file's comments. Adding a style is adding a file. The styles are ordered by total score
 (points destroyed plus lost), not by damage dealt: the aggressive ones mostly trade worse rather than hit harder.
-Since bots stopped flying off the table (2026-12-26) the order no longer holds between neutral and aggressive; the check
-is marked as an expected failure until the styles are tuned again.
+Aggressive and hyperaggressive were measured almost equal (2026-12-26).
 The habit bot has no styles (measured, they made no difference or the opposite one), so `habit@aggressive` is
 rejected.
 

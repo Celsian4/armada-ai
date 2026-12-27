@@ -1,9 +1,9 @@
 # Hyperaggressive: ignores its own losses entirely.
-# Measured 2026-12-02 (Task 7, against the neutral beginner that closes in) with armada.bots.arena, 20 games against
-# the neutral beginner on core_learn (seed 0, sides alternating): wins 4-16, mean destroyed 19.55, lost 71.75 (total
-# 91.3), damage dealt 3.2 per game (aggressive: total 74.6).
-# Not more damaging: it destroys 19.55 a game (neutral ~26.6 per seat) and deals 3.2 damage (neutral ~3.4); the styles
-# are ordered by total score only, and it mainly trades badly (it loses far more), not hits harder.
+# Measured 2026-12-26 (ships kept on the table) with armada.bots.arena, 20 games against the neutral beginner on
+# core_learn (seed 0, sides alternating): wins 4-16, mean destroyed 4.4, lost 45.05 (total 49.45), damage dealt 1.9 per
+# game (aggressive: total 49.2). Not re-tuned: with the usual engage distance (5) it scored 34.2.
+# Not more damaging: it loses far more ships than neutral, it does not destroy more. The styles are ordered by total
+# score only.
 label = "Hyperaggressive"
 order = 4
 

@@ -21,3 +21,7 @@ random_game = 32372.0   # one whole random-vs-random game (random scenario, ~60-
 # Lowered 2026-12-26, compiled geometry, the table safety check on: 120900 us mean over 102 searched decisions (193200 us
 # before the attack options cache and the course rule without copies: 1.60 times faster), mean x 1.5.
 beginner_decision = 181350.0   # one searched beginner decision, including its observation
+# Measured 2026-12-26 on a cloud container (one core), compiled geometry: hard_course_decision 32100 us (one planned
+# course decision of PlannerSeat.choose at plan_share 1, mean over 30 course decisions from 3 seeded core games, three
+# runs within 1%), mean x 1.5. Medium plans with the same code, so it has no target of its own.
+hard_course_decision = 48150.0

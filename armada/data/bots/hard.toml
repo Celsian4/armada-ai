@@ -1,0 +1,47 @@
+# Hard bot profile: the move planner (armada/bots/planner.py). For the ship it activates it tries every maneuver, plays
+# the rest of the activation out with the habits, and keeps the maneuver that leaves the best position.
+# Values from the lab's prototype, which ran without the final table safety check. close and course_cap were measured on
+# the mixed set, 2026-12-26, and no tried value was kept; the evaluator weights are the beginner's and were not tuned.
+
+kind = "planner"
+habits = "habits"                 # habits file, resolved like a profile name; they answer every other decision
+
+[planner]
+plan_share = 1.0                  # share of activations whose maneuver is planned (0 to 1); the habits move the rest
+rely_on_navigate_token = false    # false: leave out options that keep a ship on the table only by a navigate token held
+                                  # for a later round, while there are others: a damage card can take every token.
+                                  # Measured 2026-12-26 on core with the drive's first form, 40 games each: against
+                                  # habit true lost 2 ships off the table, against itself 3; false lost none. With the
+                                  # drive as it is now neither lost any and the results were the same
+samples = 1                       # rolls of the dice averaged for each option
+course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice.
+                                  # Measured 2026-12-26 against the beginner, mixed set: 200 played all 18 games to the
+                                  # same margins as 400, +70.8 (33.3), so 400 stays
+time_cap_s = 4.0                  # once a decision has taken this many seconds no further option is tried (leave it out
+                                  # for no cap). The check of the table edge inside a playout is not cut short
+evaluator = "material_capped"     # "material", the beginner's, with each threatened attack counted for no more than its
+                                  # target has left: a crippled enemy was worth more alive than destroyed. Measured
+                                  # 2026-12-26, 40 core games each, capped and not: against habit 36 wins (+67.8) and 34
+                                  # (+60.7), against beginner 29 (+16.1) and 30 (+18.2): no difference beyond chance.
+                                  # Capped against not capped: 17 wins (-4.7), the same as capped against itself
+
+[planner.weights]                 # evaluator weights; those of beginner.toml
+damage = 1.0
+shields = 0.25
+threat = 2.0
+
+[planner.drive]                   # what makes it seek a fight: a cost for ships that are out of their own attack range,
+                                  # nothing once an enemy is in range
+when = "not_ahead"                # whether it applies, decided before a decision's options are tried. "not_ahead":
+                                  # unless ahead on points; "losing": only if the game would not be its win if it ended
+                                  # now (a tie is the second player's win); "always"; "never"
+                                  # Measured 2026-12-26, mixed set, 18 games each, paired margin (standard error),
+                                  # against beginner and against habit: "not_ahead" +70.8 (33.3) and +105.4 (26.7);
+                                  # "losing" +59.1 (33.4) and +63.2 (26.8); "always" +63.7 (31.7) and +111.3 (23.9);
+                                  # "never" +12.1 (18.4) and +117.9 (39.0). None beat "not_ahead" by more than a
+                                  # standard error. See docs/superpowers/notes/2026-12-26-ai-levels-measurements.md
+close = 0.02                      # cost per mm from each of its ships to the nearest enemy, beyond the ship's longest
+                                  # attack range. Measured 2026-12-26 against the beginner, mixed set, one value at a
+                                  # time: 0.02 +70.8 (33.3); 0.01 +69.9 (32.2), 0.9 less with a standard error of 4.6 on
+                                  # the difference; 0.04 the same margins in every match-up. Neither beat 0.02
+distance_cap_mm = 2000.0          # an enemy farther away than this counts as this far

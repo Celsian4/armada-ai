@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from armada.bots.arena import ArenaResult, arena, damage_dealt, main
+from armada.bots.profiles import load_planner_profile, load_profile
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
 from armada.geometry import compiled
@@ -137,6 +138,39 @@ def test_beginner_is_not_clearly_worse_than_habit():
     assert result.paired_margin >= -t["max_deficit"], result
 
 
+# ---- the ladder of levels ----
+
+@pytest.mark.mixed
+@pytest.mark.parametrize("step", STRENGTH["ladder"]["steps"], ids=lambda s: f"{s['above']}-over-{s['below']}")
+def test_ladder_step(step):
+    """A guard against a level getting worse than measured, not a proof of the order: see [ladder]."""
+    result = mixed_result(step["above"], step["below"])
+    assert result.paired_margin >= step["min_margin"], result
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize("pair", STRENGTH["hard_speed"]["pairs"] or [[]],  # an empty list must fail, not skip
+                         ids="-".join)
+def test_hard_is_fast_enough(pair):
+    """On the games the ladder and the off-table check play anyway, four at once: a decision uses one core."""
+    assert pair, "[hard_speed] pairs is empty"
+    t = STRENGTH["hard_speed"]
+    result = mixed_result(*pair)
+    assert result.planned[0] > 0, result
+    assert result.plan_mean_seconds[0] <= t["max_mean_s"], result
+    assert result.plan_max_seconds[0] <= t["max_decision_s"], result
+
+
+def test_planner_grid_is_small_and_holds_mediums_share():
+    grid = STRENGTH["planner_grid"]
+    assert set(grid) == {"close", "course_cap", "plan_share"}
+    for values in grid.values():
+        assert 0 < len(values) <= 5
+        assert values == sorted(set(values))
+    assert all(0 < share < 1 for share in grid["plan_share"])
+    assert load_planner_profile("medium").planner.plan_share in grid["plan_share"]
+
+
 # ---- no ship leaves the table ----
 
 def assert_none_off_the_table(result: ArenaResult) -> None:
@@ -147,6 +181,7 @@ def assert_none_off_the_table(result: ArenaResult) -> None:
 
 CORE = STRENGTH["off_table_core"]
 CORE_PAIRS = ([(seat, seat) for seat in CORE["mirrors"]]
+              + [tuple(pair) for pair in CORE["pairs"]]
               + [(f"{CORE['styled']}@{style}", CORE["styled"]) for style in style_names() if style != NEUTRAL])
 
 
@@ -177,22 +212,33 @@ def test_no_ship_leaves_the_table_on_mixed(seat_a, seat_b):
 
 @pytest.mark.slow
 def test_neutral_beginner_engages_itself():
-    """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships)."""
+    """The neutral beginner closes in and fights: against itself, ships are damaged (it used to stop its ships), and
+    no more games than measured end with nothing destroyed (a longer run: a share needs more games than a mean)."""
     t = STRENGTH["beginner_mirror"]
     result = arena("beginner", "beginner", games=t["games"], seed=t["seed"], without=OFF)
     assert sum(result.damage_dealt) >= t["min_mean_damage"], result
+    result = arena("beginner", "beginner", games=t["standoff_games"], seed=t["seed"], without=OFF, jobs=t["jobs"])
+    assert result.standoffs <= t["max_standoff_share"], result
+
+
+def test_beginner_grid_holds_todays_values():
+    """The values the beginner was chosen from: small lists that include the ones it plays with."""
+    grid, search = STRENGTH["beginner_grid"], load_profile("beginner").search
+    assert set(grid) == {"aggression", "threat"}
+    for values, today in ((grid["aggression"], search.aggression), (grid["threat"], search.weights["threat"])):
+        assert 0 < len(values) <= 5
+        assert values == sorted(set(values))
+        assert today in values
 
 
 def test_a_total_score_step_for_every_neighbouring_pair_of_styles():
     assert len(STRENGTH["style_ordering"]["min_total_step"]) == len(style_names()) - 1
 
 
-@pytest.mark.styles  # about 20 minutes: the pre-merge / retune check, not part of -m slow
-@pytest.mark.xfail(strict=False, raises=AssertionError, reason=(
-    "with ships kept on the table the styles hardly differ: measured 2026-12-26, total scores 17.95, 26.65, "
-    "35.15, 29.6, 49.45 (steps 8.7, 8.5, -5.55, 19.85, wanted 4, 25, 10, 8); repaired in step 2 of the AI redesign"))
+@pytest.mark.styles  # about 24 minutes: the pre-merge / retune check, not part of -m slow
 def test_styles_ordered_by_total_score():
-    """Each style against the neutral beginner: the total score (destroyed plus lost) rises with the style's order."""
+    """Each style against the neutral beginner: the total score (destroyed plus lost) changes from each style to the next
+    by at least the pinned step (a negative step is a tolerated fall, not a required rise)."""
     t = STRENGTH["style_ordering"]
     names = style_names()
     totals = []

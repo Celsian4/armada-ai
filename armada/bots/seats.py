@@ -18,6 +18,7 @@ from armada.bots.table_safety import safe_options
 from armada.engine.observation import DialSampler, determinize
 
 if TYPE_CHECKING:
+    from armada.bots.planner import PlannerSeat
     from armada.engine.game import EngineContext, Game
     from armada.engine.observation import Observation
     from armada.engine.steps import Decision
@@ -51,6 +52,12 @@ class _TableSafeSeat:
         self.forced_losses += forced
         return decision if len(options) == len(decision.options) else replace(decision, options=options)
 
+    def _habit_answer(self, obs: Observation, decision: Decision, cfg: HabitConfig) -> Hashable:
+        """The habits' choice among the options of a decision already filtered."""
+        if len(decision.options) == 1:
+            return decision.options[0].payload
+        return habit_choice(determinize(obs, self.ctx, self.rng), decision, cfg, self.rng)
+
 
 class HabitSeat(_TableSafeSeat):
     """Plays by the habit policy on a determinization of what it can see; no search.
@@ -64,10 +71,7 @@ class HabitSeat(_TableSafeSeat):
         self.cfg = load_habits() if cfg is None else cfg
 
     def choose(self, obs: Observation, decision: Decision) -> Hashable:
-        decision = self._filtered(obs, decision, self.cfg)
-        if len(decision.options) == 1:
-            return decision.options[0].payload
-        return habit_choice(determinize(obs, self.ctx, self.rng), decision, self.cfg, self.rng)
+        return self._habit_answer(obs, self._filtered(obs, decision, self.cfg), self.cfg)
 
 
 def habit_seat(*, seed: int, player: int) -> HabitSeat:
@@ -157,3 +161,19 @@ class SearchSeat(_TableSafeSeat):
 def beginner_seat(*, seed: int, player: int, style: str | None = None) -> SearchSeat:
     """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
     return SearchSeat(seed * 2 + player, "beginner", style)
+
+
+def _planner_seat(profile: str, seed: int, player: int) -> PlannerSeat:
+    from armada.bots.planner import PlannerSeat  # deferred: planner imports this module
+
+    return PlannerSeat(seed * 2 + player, profile)
+
+
+def hard_seat(*, seed: int, player: int) -> PlannerSeat:
+    """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
+    return _planner_seat("hard", seed, player)
+
+
+def medium_seat(*, seed: int, player: int) -> PlannerSeat:
+    """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
+    return _planner_seat("medium", seed, player)

@@ -7,3 +7,5 @@
 random = "armada.seats.random_seat:factory"
 habit = "armada.bots.seats:habit_seat"
 beginner = { factory = "armada.bots.seats:beginner_seat", styles = "armada.bots.styles:style_choices" }
+medium = "armada.bots.seats:medium_seat"
+hard = "armada.bots.seats:hard_seat"

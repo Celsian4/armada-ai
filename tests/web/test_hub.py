@@ -823,6 +823,28 @@ def test_server_fault_tells_the_sender_and_resends_the_state(cfg, tmp_path, pool
 
 # ---- bots ----
 
+def test_a_bot_the_lobby_no_longer_offers_is_still_accepted_and_its_saved_lobby_opens(cfg, tmp_path, pool):
+    assert "habit" not in cfg.bots_offered
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        made = await hub.create(settings(cfg), "Carter")
+        passcode, token = made["passcode"], made["token"]
+        client = await connected(hub, passcode, token)
+        await hub.handle(passcode, token, {"type": "set_bot", "seat": GUEST_SEAT, "bot": "habit",
+                                           "faction": factions(cfg)[GUEST_SEAT]})
+        assert client.last("lobby")["lobby"]["seats"][GUEST_SEAT]["bot"] == "habit"
+        await hub.shutdown()
+
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        back = await connected(hub, passcode, token)
+        assert back.last("lobby")["lobby"]["seats"][GUEST_SEAT]["bot"] == "habit"
+        await hub.shutdown()
+
+    asyncio.run(go())
+
+
 def test_nothing_touches_the_room_while_a_bot_thinks(cfg, tmp_path, monkeypatch):
     thinking, go_on = threading.Event(), threading.Event()
     seen_while_thinking: list[str] = []

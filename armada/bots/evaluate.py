@@ -23,12 +23,14 @@ if TYPE_CHECKING:
     from armada.engine.game import Game
 
 
-def threat(game: Game) -> tuple[float, float]:
+def threat(game: Game, capped: bool = False) -> tuple[float, float]:
     """Each player's threat: for each of its surviving ships, as if it attacked from where it stands, the expected
     damage of its best ``attacks_per_activation`` hull zones, each against its best legal target (in arc, in range, in
     sight; only the dice usable at that range), valued in the target's fleet points per hull point.
 
-    A heuristic: it ignores obstruction (an obstructed attack loses a die), so it slightly overestimates such attacks."""
+    A heuristic: it ignores obstruction (an obstructed attack loses a die), so it slightly overestimates such attacks.
+    ``capped``: an attack counts for no more damage than its target has left in the hull zone attacked: the ship's
+    remaining hull points and that zone's shields. Each attack is capped by itself, so two may count the same points."""
     ctx, state = game.ctx, game.state
     by_uid = {s.uid: s for s in state.ships}
     out = [0.0, 0.0]
@@ -40,8 +42,12 @@ def threat(game: Game) -> tuple[float, float]:
             dice = _battery(ctx, ship, zone)
             best = 0.0
             for t in targets(state, ctx, ship.uid, zone):
-                card = ctx.cards[by_uid[t.defender].card_id]
+                target = by_uid[t.defender]
+                card = ctx.cards[target.card_id]
                 hits = sum(die_expected_damage(ctx, c) for c in _dice_at(ctx, dice, t.range))
+                if capped:
+                    hull = max(0, card.hull - len(target.faceup) - len(target.facedown))
+                    hits = min(hits, hull + target.shields[t.zone])
                 best = max(best, hits * card.points / card.hull)
             zones.append(best)
         zones.sort(reverse=True)
@@ -49,9 +55,9 @@ def threat(game: Game) -> tuple[float, float]:
     return out[0], out[1]
 
 
-def _threats(game: Game, weights: Mapping[str, float]) -> tuple[float, float]:
+def _threats(game: Game, weights: Mapping[str, float], capped: bool = False) -> tuple[float, float]:
     """``threat`` when its weight is nonzero; else zeros, without the cost of working it out."""
-    return threat(game) if weights["threat"] else (0.0, 0.0)
+    return threat(game, capped) if weights["threat"] else (0.0, 0.0)
 
 
 def material(game: Game, player: int, weights: Mapping[str, float],
@@ -101,20 +107,32 @@ def earned(game: Game, weights: Mapping[str, float],
     return e0, e1
 
 
+def _rating(game: Game, player: int, weights: Mapping[str, float], threats: tuple[float, float]) -> tuple[float, float]:
+    e0, e1 = earned(game, weights, threats)
+    return material(game, player, weights, threats), e0 + e1
+
+
 def material_rating(game: Game, player: int, weights: Mapping[str, float]) -> tuple[float, float]:
     """``material`` for ``player``, and the total both players have ``earned``; ``threat`` is worked out once."""
-    t = _threats(game, weights)
-    e0, e1 = earned(game, weights, t)
-    return material(game, player, weights, t), e0 + e1
+    return _rating(game, player, weights, _threats(game, weights))
+
+
+def material_capped_rating(game: Game, player: int, weights: Mapping[str, float]) -> tuple[float, float]:
+    """``material_rating`` with the ``capped`` threat: threatening a crippled ship is not worth more than what is left
+    of it, which could make destroying it look like a loss."""
+    return _rating(game, player, weights, _threats(game, weights, capped=True))
 
 
 EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], tuple[float, float]]] = {
     "material": material_rating,
+    "material_capped": material_capped_rating,
 }
 
 
-# The weight names each evaluator reads; a profile's [search.weights] must have exactly these keys.
-EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": ("damage", "shields", "threat")}
+# The weight names each evaluator reads; a profile's weights ([search.weights], or [planner.weights] for a planner) must
+# have exactly these keys.
+_MATERIAL_WEIGHTS = ("damage", "shields", "threat")
+EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": _MATERIAL_WEIGHTS, "material_capped": _MATERIAL_WEIGHTS}
 
 
 def check_weights(name: str, weights: Mapping[str, float]) -> None:

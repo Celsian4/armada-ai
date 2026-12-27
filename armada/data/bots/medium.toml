@@ -1,0 +1,27 @@
+# Medium bot profile: the move planner of hard.toml, held back by plan_share alone. In the activations it does not plan,
+# the habits move the ship. The other settings are hard's and are explained there; a test requires them to match.
+
+kind = "planner"
+habits = "habits"
+
+[planner]
+plan_share = 0.75                 # measured 2026-12-26, mixed set, 18 games each, paired margin (standard error) of
+                                  # medium against beginner and of hard against medium: 0.25: -16.7 (21.4) and +89.9
+                                  # (23.8); 0.5: -39.3 (28.2) and +54.3 (20.9); 0.75: +26.6 (26.9) and +37.4 (24.2).
+                                  # 0.75 has the two closest to equal and is the only one with both above zero. Neither
+                                  # is proven: +26.6 is within one standard error of zero, +37.4 within two
+rely_on_navigate_token = false    # measured with hard, 2026-12-26: see hard.toml
+samples = 1
+course_cap = 400
+time_cap_s = 4.0
+evaluator = "material_capped"
+
+[planner.weights]
+damage = 1.0
+shields = 0.25
+threat = 2.0
+
+[planner.drive]
+when = "not_ahead"
+close = 0.02
+distance_cap_mm = 2000.0

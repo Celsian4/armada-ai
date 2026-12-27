@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 
+import { OPTIONS as FAKES } from '../testing/fakes'
 import { options as OPTIONS } from './fixtures'
-import { durationText, moveTimerText, tidyShipName } from './format'
+import { botLabel, botName, durationText, moveTimerText, tidyShipName } from './format'
+
+describe('a bot seat in words', () => {
+  it('uses the label of a bot the lobby does not offer', () => {
+    expect(FAKES.bots.map((bot) => bot.name)).not.toContain('relic')
+    expect(botLabel('relic', FAKES)).toBe('Old hand bot')
+    expect(botName('relic', FAKES)).toBe('Old hand bot')
+  })
+
+  it('keeps the server\'s name for a bot it has no label for, or before the options arrive', () => {
+    expect(botLabel('stranger', FAKES)).toBe('stranger bot')
+    expect(botLabel('relic', null)).toBe('relic bot')
+  })
+})
 
 const MAX = OPTIONS.ship_name_max_chars
 const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}' // one emoji: three joined by zero-width joiners

@@ -681,7 +681,7 @@ describe('Setup', () => {
     )
     expect(rows[0]).toContain('You')
     expect(rows[0]).toContain(`0 of ${TABLE.unplaced[0].length} placed`)
-    expect(rows[1]).toContain(OPTIONS.bots.find((b) => b.name === bot.bot)!.label)
+    expect(rows[1]).toContain(OPTIONS.bot_labels[bot.bot!])
     expect(rows[1]).toContain(`1 of ${TABLE.unplaced[1].length + 1} placed`)
   })
 

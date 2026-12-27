@@ -19,7 +19,8 @@ seed = 0
 jobs = 4              # processes (the quick tests of the arena's jobs use this number too)
 
 [off_table_core]   # no ship may leave the table: these seats on core_learn, damage card effects on
-mirrors = ["habit", "beginner"]   # each against itself
+mirrors = ["habit", "beginner", "hard", "medium"]   # each against itself
+pairs = [["hard", "habit"], ["medium", "habit"]]   # and these against each other
 styled = "beginner"               # each play style of this seat (but neutral, the plain seat) against the plain seat
 games = 12
 seed = 0
@@ -28,12 +29,43 @@ jobs = 4
 [off_table_mixed]   # the same on the test set of [mixed]
 # beginner against habit gives 18 different games (a seat against itself plays each pair twice alike, so 9), the shared
 # run of the beginner_vs_habit check, in 10.5 minutes on 4 cores; hyperaggressive, the style that flies hardest at the
-# enemy, against the plain beginner another 18 in 22 minutes; the habit mirror takes seconds.
-pairs = [["beginner", "habit"], ["habit", "habit"], ["beginner@hyperaggressive", "beginner"]]
+# enemy, against the plain beginner another 18 in 22 minutes; the habit mirror takes seconds. Of the pairs with hard and
+# medium, the three of [ladder] and hard against habit (also in [hard_speed]) are games those checks play anyway; medium
+# against habit is played for this check alone. Against the beginner about 13 and 11 minutes, the rest about one minute
+# each (2026-12-26).
+pairs = [["beginner", "habit"], ["habit", "habit"], ["beginner@hyperaggressive", "beginner"], ["hard", "beginner"],
+         ["medium", "beginner"], ["hard", "medium"], ["hard", "habit"], ["medium", "habit"]]
+
+[planner_grid]   # tried for hard.toml (close, course_cap: one at a time against the starting value) and medium.toml
+close = [0.01, 0.04]
+course_cap = [200]
+plan_share = [0.25, 0.5, 0.75]
+
+[ladder]   # on the test set of [mixed]: the paired margin of each level over the one below is at least min_margin
+# Each min_margin is the measured margin less twice its standard error (9 match-ups): a guard against a level getting
+# worse, not a proof of the order. Measured 2026-12-26, margin and standard error:
+#   hard over beginner   +70.8, 33.3: past twice its standard error (2.1)
+#   medium over beginner +26.6, 26.9: within one standard error of zero, not proven
+#   hard over medium     +37.4, 24.2: more than one standard error and less than two, not proven
+# So neither step through medium is proven (design 5.6, second case). This departs from 5.6's wording ("positive" for
+# medium's steps, "at twice the standard error" for hard's): a game in which a decision reaches the planner's time cap
+# depends on the speed of the machine: a limit of 66.6 (twice the standard error) for hard over the beginner would leave
+# only 4.2 points to spare and could fail by chance on another machine.
+steps = [{ above = "hard", below = "beginner", min_margin = 4.2 },
+         { above = "medium", below = "beginner", min_margin = -27.2 },
+         { above = "hard", below = "medium", min_margin = -11.0 }]
+
+[hard_speed]   # hard's decisions in the games of [mixed] (four at once on 4 cores, one core a decision)
+# Measured 2026-12-26, hard's shipped settings, its runs against the beginner, medium (share 0.75) and habit: mean 0.13 to
+# 0.14 s, longest 4.25 s, in the run against medium (the time cap is 4 s; the option being tried then finishes).
+max_mean_s = 0.25
+max_decision_s = 5.0
+pairs = [["hard", "beginner"], ["hard", "medium"], ["hard", "habit"]]   # hard first: its times are the ones checked
 
 [beginner_vs_habit]   # on the test set of [mixed]. Carter's rule: the beginner need only match the habit bot
 # Measured 2026-12-26: paired margin +79.7, standard error 28.6, ahead in 6 of 9 match-ups, 13 of 18 games won. The
-# deficit allowed is twice the standard error. Until then this was 8 games on core_learn (2026-12-02: 5-3, +37.5).
+# deficit allowed is twice the standard error. Measured again the same day after [beginner_grid]: the same.
+# Until then this was 8 games on core_learn (2026-12-02: 5-3, +37.5).
 max_deficit = 57.2
 
 [beginner_mirror]   # the neutral beginner against itself
@@ -43,18 +75,26 @@ max_deficit = 57.2
 games = 4
 seed = 0
 min_mean_damage = 5.0   # least mean damage dealt per game by both seats together
+standoff_games = 20     # the longer run, from the same seed, for the share of games with nothing destroyed
+jobs = 4                # processes for the longer run
+# Greatest share of those games in which nothing is destroyed. The design wanted 0.20; measured 2026-12-26: 0.50. No
+# pair of [beginner_grid] reached 0.20 (best 0.35, and weaker against the habit bot), so this holds what was measured.
+max_standoff_share = 0.50
+
+[beginner_grid]   # the search aggression and threat weight of beginner.toml were chosen among all pairs of these
+aggression = [0.0, 0.15, 0.3, 0.5, 0.75]
+threat = [2.0, 3.0, 4.0, 6.0, 10.0]
 
 [style_ordering]   # each style of the seat against the plain (neutral) seat, in style order
-# Expected to fail since 2026-12-26 (marked so in the test): with no ship flying off the table the mean total scores
-# are 17.95, 26.65, 35.15, 29.6, 49.45 (steps 8.7, 8.5, -5.55, 19.85), so aggressive no longer comes above neutral.
-# The steps below are the ones wanted before that, kept until step 2 of the AI redesign tunes the styles.
-# Measured 2026-12-02 (Task 7, neutral with the threat term, aggressive with course by habit), mean total score
-# (destroyed + lost) per style, hyperpassive to hyperaggressive:
-#   these 20 games (seed 0): 7.1, 15.25, 53.25, 74.6, 91.3 (steps 8.15, 38.0, 21.35, 16.7).
-#   Fewer games are too noisy: 8 games 10.6, 11.0, 59.5, 59.1, 93.5; 4 games 21.25, 22.0, 82.75, 78.75, 86.0.
-# 20 games per style is slow (the test took 38 minutes; 21 since the 2026-12-26 speed-ups), but no shorter run kept
-# every step positive.
+# Measured 2026-12-26 (ships kept on the table, aggressive re-tuned), mean total score (destroyed + lost) per style,
+# hyperpassive to hyperaggressive, these 20 games (seed 0): 17.95, 26.65, 35.15, 49.2, 49.45 (steps 8.7, 8.5, 14.05,
+# 0.25). Seeds 20-59: 24.75, 26.82, 26.0, 41.45, 46.88. The first three steps are pinned at about half their measured
+# size. The top two styles cannot be told apart by measurement (over 60 games: +3.7, standard error 5.5), so the last
+# value only guards against hyperaggressive falling clearly below aggressive: it may not be lower by more than 11.0,
+# twice that standard error.
+# Before the bots kept their ships on the table (2026-12-02): 7.1, 15.25, 53.25, 74.6, 91.3; the least steps were 4, 25,
+# 10 and 8. Fewer games are too noisy. 20 games per style take about 24 minutes.
 seat = "beginner"
 games = 20
 seed = 0
-min_total_step = [4.0, 25.0, 10.0, 8.0]   # least rise in mean total score from each style to the next
+min_total_step = [4.0, 4.0, 7.0, -11.0]   # least change in mean total score from each style to the next

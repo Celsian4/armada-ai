@@ -215,7 +215,7 @@
                 {:else if options && bot}
                   <form class="bot" aria-label="Fill this seat with a bot" onsubmit={(event) => addBot(event, index)}>
                     <ChoicePills
-                      legend="Bot"
+                      legend="Difficulty"
                       name="bot"
                       choices={bots.map((b) => ({ value: b.name, label: b.label }))}
                       bind:value={() => bot.name, (chosen) => (botWanted = chosen)}

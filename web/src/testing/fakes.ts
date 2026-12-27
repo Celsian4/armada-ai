@@ -112,6 +112,8 @@ export const OPTIONS: Options = {
       ],
     },
   ],
+  // every bot the server has, offered or not
+  bot_labels: { drifter: 'Wanderer', cadet: 'Trainee', relic: 'Old hand' },
   move_timer: { presets: [45, 90], min: 20, max: 600, default: 0, warn: 10 },
   name_max_chars: 12,
   ship_name_max_chars: 16,
