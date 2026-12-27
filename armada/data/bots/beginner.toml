@@ -50,6 +50,10 @@ expansion = "policy_first"        # "listed": a node tries its options in the en
 [search.weights]                  # evaluator weights
 damage = 1.0
 shields = 0.25
+squadron_damage = 1.0             # credit per point of an enemy squadron's worth lost with its hull; like damage
+squadron_threat = 1.0             # like threat, for each squadron against its best target within a move and distance 1.
+                                  # A first guess, half of threat: in the Squadron phase one either moves or attacks.
+                                  # Playouts stop before that phase, so this is all they see of it
 threat = 2.0                      # credit per point of expected damage (in fleet points) each side's ships threaten
                                   # next round from where they stand. Without it the round-end cutoff hid any gain
                                   # from moving and the beginner stopped its ships: against itself (20 games, seed 0)

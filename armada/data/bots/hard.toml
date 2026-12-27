@@ -29,6 +29,8 @@ evaluator = "material_capped"     # "material", the beginner's, with each threat
 damage = 1.0
 shields = 0.25
 threat = 2.0
+squadron_damage = 1.0
+squadron_threat = 1.0
 
 [planner.drive]                   # what makes it seek a fight: a cost for ships that are out of their own attack range,
                                   # nothing once an enemy is in range

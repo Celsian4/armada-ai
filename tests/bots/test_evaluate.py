@@ -14,14 +14,18 @@ from armada.bots.evaluate import (
     material,
     material_capped_rating,
     material_rating,
+    squadron_credit,
     threat,
 )
 from armada.bots.habits import die_expected_damage, habit_choice
 from armada.bots.profiles import load_habits, load_profile
+from armada.bots.squadron_habits import attack_in_reach
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
 from armada.scenarios.scenario import load_scenario
+from tests.engine.ship_only_games import CASES, _new_game, load
+from tests.squadrons import table_game
 
 W = load_profile("beginner").search.weights
 SEED = 3
@@ -208,3 +212,111 @@ def test_check_weights_names_missing_and_unknown_keys():
         check_weights("material", {k: 1.0 for k in keys[1:]})
     with pytest.raises(ValueError, match="unknown.*bogus"):
         check_weights("material", {**{k: 1.0 for k in keys}, "bogus": 1.0})
+
+
+# ---- squadrons ----
+
+# What the evaluators said before there were squadrons (commit 005c035), as (difference, total) of ``material`` and of
+# ``material_capped`` for player 0 with damage 1.0, shields 0.25 and threat 2.0, to the last bit: (stored game, answers
+# given) -> values.
+BEFORE_SQUADRONS = {
+    ("habit-core_learn", 73): (
+        "0x1.8ec0000000000p+6", "0x1.8aa0000000000p+7", "0x1.8ec0000000000p+6", "0x1.8aa0000000000p+7"),
+    ("habit-core_learn", 110): (
+        "0x1.9a4ccccccccccp+5", "0x1.146999999999ap+8", "0x1.9a4ccccccccccp+5", "0x1.146999999999ap+8"),
+    ("habit-core_learn", 165): (
+        "-0x1.6666666666680p+0", "0x1.2a9999999999ap+8", "-0x1.6666666666680p+0", "0x1.2a9999999999ap+8"),
+    ("habit-core_learn", 220): (
+        "-0x1.2d33333333334p+4", "0x1.056cccccccccdp+8", "-0x1.0666666666668p+3", "0x1.f59999999999ap+7"),
+    ("hard-core_learn", 76): (
+        "-0x1.7633333333334p+5", "0x1.11f999999999ap+8", "-0x1.7633333333334p+5", "0x1.11f999999999ap+8"),
+    ("hard-core_learn", 115): (
+        "0x1.9099999999998p+6", "0x1.cd4ccccccccccp+7", "0x1.9099999999998p+6", "0x1.cd4ccccccccccp+7"),
+    ("hard-core_learn", 172): (
+        "-0x1.3333333333333p+3", "0x1.e79999999999ap+6", "-0x1.3333333333333p+3", "0x1.e79999999999ap+6"),
+    ("hard-core_learn", 229): (
+        "0x1.0566666666666p+5", "0x1.cf66666666666p+5", "0x1.0566666666666p+5", "0x1.cf66666666666p+5"),
+    ("habit-empire-republic", 238): (
+        "-0x1.8d33cf3cf3cf8p+6", "0x1.6f1edb6db6db7p+9", "-0x1.8d33cf3cf3cf8p+6", "0x1.6f1edb6db6db7p+9"),
+    ("habit-empire-republic", 358): (
+        "-0x1.cd75555555557p+7", "0x1.db3d555555556p+9", "-0x1.e1d5555555554p+5", "0x1.85fd555555555p+9"),
+    ("habit-empire-republic", 537): (
+        "-0x1.c09c71c71c71dp+7", "0x1.afd8e38e38e39p+9", "-0x1.8b7c71c71c71dp+7", "0x1.a290e38e38e39p+9"),
+    ("habit-empire-republic", 715): (
+        "-0x1.4e31451451452p+8", "0x1.95275d75d75d8p+9", "-0x1.b6628a28a28a4p+7", "0x1.5ba75d75d75d8p+9"),
+    ("habit-separatists-rebels", 294): (
+        "0x1.304444444446cp+3", "0x1.4bef777777777p+10", "-0x1.c3bbbbbbbbb94p+3", "0x1.4607777777777p+10"),
+    ("habit-separatists-rebels", 441): (
+        "0x1.7feaaaaaaaaa8p+7", "0x1.2a39111111111p+10", "0x1.7feaaaaaaaaa8p+7", "0x1.2a39111111111p+10"),
+    ("habit-separatists-rebels", 661): (
+        "0x1.6066666666663p+6", "0x1.1d30000000000p+10", "0x1.76e6666666663p+6", "0x1.1bc8000000000p+10"),
+    ("habit-separatists-rebels", 881): (
+        "-0x1.441999999999ap+6", "0x1.64bcccccccccdp+9", "-0x1.441999999999ap+6", "0x1.64bcccccccccdp+9"),
+}
+
+
+def stored_position(name, count):
+    """The stored ship-only game ``name`` after ``count`` of its answers."""
+    case = next(c for c in CASES if c.name == name)
+    g = _new_game(case)
+    for answer in load(case).record.answers[:count]:
+        (g.resolve_chance if isinstance(g.current(), Chance) else g.apply)(answer)
+    g.current()
+    return g
+
+
+@pytest.mark.parametrize("at", BEFORE_SQUADRONS, ids=lambda at: f"{at[0]}-{at[1]}")
+def test_a_rating_without_squadrons_is_the_same_to_the_last_bit(at):
+    g = stored_position(*at)
+    assert squadron_credit(g, W) is None
+    for squadron_weight in (0.0, W["squadron_damage"], 0.1):
+        weights = {"damage": 1.0, "shields": 0.25, "threat": 2.0, "squadron_damage": squadron_weight,
+                   "squadron_threat": squadron_weight}
+        values = [x.hex() for rate in (material_rating, material_capped_rating) for x in rate(g, 0, weights)]
+        assert tuple(values) == BEFORE_SQUADRONS[at]
+
+
+def with_squadrons():
+    """An X-wing (uid 2, player 0) that reaches a TIE fighter (uid 3), which reaches it; the ships are out of reach."""
+    ships = ((0, "cr90-corvette-a", Pose(100.0, 100.0, 0.0)), (1, "cr90-corvette-a", Pose(800.0, 100.0, 0.0)))
+    return table_game(ships, [(0, "x-wing-squadron", (450.0, 450.0)), (1, "tie-fighter-squadron", (450.0, 550.0))])
+
+
+@pytest.mark.parametrize("rate", (material_rating, material_capped_rating))
+def test_hull_that_squadrons_lost_counts_for_the_other_side(rate):
+    g = with_squadrons()
+    before = rate(g, 0, W | {"squadron_threat": 0.0})
+    mine = g.state.squadrons[0]
+    card = g.ctx.squadron_cards[mine.card_id]
+    mine.hull -= 2
+    lost = W["squadron_damage"] * card.points * 2 / card.hull
+    after = rate(g, 0, W | {"squadron_threat": 0.0})
+    assert (after[0] - before[0], after[1] - before[1]) == pytest.approx((-lost, lost))
+    assert rate(g, 1, W | {"squadron_threat": 0.0})[0] == pytest.approx(-after[0])
+
+
+def test_what_squadrons_threaten_counts_for_their_side():
+    g = with_squadrons()
+    none = W | {"squadron_threat": 0.0}
+    reach = attack_in_reach(g, 2), attack_in_reach(g, 3)
+    assert reach[0] > 0 and reach[1] > 0 and reach[0] != reach[1]
+    (difference, total), (without, total_without) = material_rating(g, 0, W), material_rating(g, 0, none)
+    assert difference - without == pytest.approx(W["squadron_threat"] * (reach[0] - reach[1]))
+    assert total - total_without == pytest.approx(W["squadron_threat"] * sum(reach))
+    assert material(g, 0, W) == pytest.approx(difference)
+    assert sum(earned(g, W)) == pytest.approx(total)
+
+
+def test_a_destroyed_squadron_counts_by_the_score_alone():
+    g = with_squadrons()
+    theirs = g.state.squadrons[1]
+    theirs.hull, theirs.destroyed = 0, True
+    assert squadron_credit(g, W) == (0.0, 0.0)  # neither threatens anything now
+    assert material(g, 0, W) == pytest.approx(g.ctx.squadron_cards[theirs.card_id].points)
+
+
+def test_rating_squadrons_leaves_the_game_unchanged():
+    g = with_squadrons()
+    before = g.clone().state
+    material_rating(g, 0, W)
+    assert g.state.squadrons == before.squadrons and g.state.rng.getstate() == before.rng.getstate()

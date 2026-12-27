@@ -328,3 +328,9 @@ def test_no_style_searches_what_the_beginner_leaves_to_the_habits_about_squadron
     kinds = {k for k in beginner.habit_only if "squadron" in k} | {"reroll_dice", "clear_raid_tokens", "raid_command"}
     assert kinds <= set(beginner.habit_only) and kinds <= set(styled.habit_only)
     assert styled.habit_for_squadrons
+
+
+@pytest.mark.parametrize("name", ("hard", "medium"))
+def test_every_planner_weighs_squadrons(name):
+    weights = load_planner_profile(name).planner.weights
+    assert weights["squadron_damage"] > 0 and weights["squadron_threat"] > 0
