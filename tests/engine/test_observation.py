@@ -25,6 +25,7 @@ from armada.rules.flow.command_phase import DIAL_SET, SET_DIAL
 from armada.rules.flow.end import OVER
 from armada.rules.windows import OpenMoment
 from armada.scenarios.scenario import load_scenario
+from tests.squadrons import squadron_scenario
 
 BASE = "amg-1.6.0"
 SEEDS = range(6)
@@ -376,3 +377,56 @@ def test_determinized_game_plays_to_game_over(states):
         while d.current() is not None:
             step(d, pick)
         assert d.state.phase == OVER
+
+
+# ---- squadrons and raid tokens: public ----
+
+def squadron_states():
+    """Snapshots of a game with squadrons on both sides, of which some are hurt, spent, activated or destroyed, and
+    with raid tokens on a ship of each player. Nothing in the rules does that yet, so the test does."""
+    g = new_game(BASE, squadron_scenario(), 0)
+    pick = random.Random(0)
+    out = []
+    while g.current() is not None:
+        s = g.state
+        squadron = pick.choice(s.squadrons)
+        squadron.hull = pick.randint(0, g.ctx.squadron_cards[squadron.card_id].hull)
+        squadron.destroyed = squadron.hull == 0
+        squadron.activated = pick.random() < 0.5
+        squadron.tokens = [(kind, pick.choice(("ready", "exhausted", "discarded"))) for kind, _ in squadron.tokens]
+        squadron.centre = (squadron.centre[0] + pick.random(), squadron.centre[1])
+        pick.choice(s.ships).raid_tokens.append(pick.choice(g.ctx.ruleset.rules.commands))
+        out.append(g.clone())
+        step(g, pick)
+    return out
+
+
+def test_squadrons_and_raid_tokens_are_public():
+    for g in squadron_states()[::5]:
+        a, b = observe(g, 0), observe(g, 1)
+        assert a.squadrons == b.squadrons and len({v.owner for v in a.squadrons}) == 2
+        for squadron, view in zip(g.state.squadrons, a.squadrons, strict=True):
+            for f in dataclasses.fields(squadron):
+                value = getattr(squadron, f.name)
+                assert getattr(view, f.name) == (tuple(value) if f.name == "tokens" else value)
+        for obs in (a, b):
+            assert [v.raid_tokens for v in obs.ships] == [tuple(s.raid_tokens) for s in g.state.ships]
+            hash(obs)
+
+
+def test_determinize_round_trip_with_squadrons():
+    states = squadron_states()
+    assert any(s.activated for g in states for s in g.state.squadrons)
+    assert any(s.destroyed for g in states for s in g.state.squadrons)
+    for i, g in enumerate(states[::3]):
+        for player in (0, 1):
+            obs = observe(g, player)
+            d = determinize(obs, g.ctx, random.Random(i))
+            assert observe(d, player) == obs
+            assert d.state.squadrons == g.state.squadrons
+            assert all(mine is not true for mine, true in zip(d.state.squadrons, g.state.squadrons))
+
+
+def test_a_game_without_squadrons_shows_none():
+    obs = observe(new_game(BASE, scenario(), 0), 0)
+    assert obs.squadrons == () and all(v.raid_tokens == () for v in obs.ships)

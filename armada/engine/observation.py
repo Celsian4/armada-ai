@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from armada.engine.events import Event
 from armada.engine.game import EngineContext, Game
-from armada.engine.state import DeckState, GameState, PlayerState, ShipState, TokenState
+from armada.engine.state import DeckState, GameState, PlayerState, ShipState, SquadronState, TokenState
 from armada.engine.steps import Chance, Decision, Step
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import Obstacle
@@ -55,6 +55,21 @@ class ShipView:
     resolved_commands: tuple[str, ...]
     activated: bool
     destroyed: bool
+    raid_tokens: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SquadronView:
+    """A squadron. Everything about it is public."""
+
+    uid: int
+    owner: int
+    card_id: str
+    centre: tuple[float, float]
+    hull: int
+    tokens: tuple[tuple[str, TokenState], ...]
+    activated: bool
+    destroyed: bool
 
 
 @dataclass(frozen=True)
@@ -74,6 +89,7 @@ class Observation:
     first_player: int
     turn_player: int
     ships: tuple[ShipView, ...]  # in the game's ship order (by uid)
+    squadrons: tuple[SquadronView, ...]  # by uid
     players: tuple[PlayerView, ...]
     # Fixed by the scenario for the whole game; obstacles compare by identity, so they are left out of equality.
     obstacles: tuple[Obstacle, ...] = field(compare=False)
@@ -94,7 +110,12 @@ def _ship_view(s: ShipState, player: int) -> ShipView:
         dials=tuple(s.dials) if s.owner == player else None, revealed_dial=s.revealed_dial,
         command_tokens=tuple(s.command_tokens), faceup=tuple(s.faceup), facedown_count=len(s.facedown),
         resolved_commands=tuple(s.resolved_commands), activated=s.activated, destroyed=s.destroyed,
+        raid_tokens=tuple(s.raid_tokens),
     )
+
+
+def _squadron_view(s: SquadronState) -> SquadronView:
+    return SquadronView(s.uid, s.owner, s.card_id, s.centre, s.hull, tuple(s.tokens), s.activated, s.destroyed)
 
 
 def observe(g: Game, player: int) -> Observation:
@@ -106,6 +127,7 @@ def observe(g: Game, player: int) -> Observation:
     return Observation(
         player=player, ruleset_id=s.ruleset_id, round=s.round, phase=s.phase, first_player=s.first_player,
         turn_player=s.turn_player, ships=tuple(_ship_view(x, player) for x in s.ships),
+        squadrons=tuple(_squadron_view(x) for x in s.squadrons),
         players=tuple(PlayerView(p.index, p.score, p.pass_tokens, p.passed_with_token_last_turn) for p in s.players),
         obstacles=s.obstacles, deck_of_player=s.deck_of_player,
         deck_counts=tuple(len(d.draw) for d in s.decks),
@@ -172,15 +194,18 @@ def determinize(obs: Observation, ctx: EngineContext, rng: random.Random, dial_s
     ships = [
         ShipState(v.uid, v.owner, v.card_id, v.pose, v.speed, dict(v.shields), list(v.tokens), dials[i],
                   v.revealed_dial, list(v.command_tokens), list(v.faceup), facedown[i], list(v.resolved_commands),
-                  v.activated, v.destroyed)
+                  v.activated, v.destroyed, list(v.raid_tokens))
         for i, v in enumerate(obs.ships)
     ]
+    squadrons = [SquadronState(v.uid, v.owner, v.card_id, v.centre, v.hull, list(v.tokens), v.activated, v.destroyed)
+                 for v in obs.squadrons]
     state = GameState(
         ruleset_id=obs.ruleset_id, round=obs.round, phase=obs.phase, first_player=obs.first_player,
         turn_player=obs.turn_player, players=[PlayerState(p.index, p.score, p.pass_tokens, p.passed_with_token_last_turn)
                                          for p in obs.players], ships=ships,
         obstacles=obs.obstacles, decks=decks, deck_of_player=obs.deck_of_player, stack=list(obs.stack),
         rng=random.Random(rng.getrandbits(64)), history=[], events=list(obs.events), bindings=dict(obs.bindings),
+        squadrons=squadrons,
     )
     game = Game(state, ctx, auto_single)
     game._pending = obs.pending  # the step on top of the stack already asked it

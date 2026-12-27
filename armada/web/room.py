@@ -136,7 +136,7 @@ class GameRoom:
         if record.seats is None:
             raise ValueError("the record does not say who played")
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
-        check_record_data(record, scenario.card_ids())
+        check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
         return cls(compiled, scenario, scenario_text, record.seed, record.seats, names=names,
                    timeouts=timeouts, _recorded=record.answers)
 

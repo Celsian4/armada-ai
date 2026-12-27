@@ -14,12 +14,19 @@ is wrong, not the file. ``write`` therefore refuses to replace a file; it was ru
 
 A file (JSON, gzip) holds the case, its scenario as a scenario file, the game's record, what was asked for every answer
 of the record (``Asked``), and the end (``end_state``). Not stored, so not held to: the labels of the options, which
-only people read, and the event log.
+only people read, and the event log. Nor is whether a question is hidden from the opponent
+(``Decision.hidden_from_opponent``); it is held to by a rule instead: exactly the ``set_dial`` questions are, which a
+test checks at every question of the stored games.
+
+Every case is played twice, with the ``squadrons`` feature off, as stored, and on (``with_squadrons``), as a game
+without squadrons is by default: it goes the same either way. The stored record has the hash of the rules without the feature,
+so ``replay`` takes it only with the feature off.
 
 A game must differ only when the code plays it differently, never by chance or by the machine:
 
 - The bots run without their wall-clock caps (``seats_of``), so a slow computer does not cut a search short.
-- A case names the features that are on. Any other feature of the ruleset, such as one added later, is off.
+- A case names the features that are on. Any other feature of the ruleset, such as one added later, is off; so a
+  stored case has ``squadrons`` off.
 - A stored case is played from the scenario in its file (``scenario_of``), so it does not matter to the game how a
   match-up is made now. Whether it is still made the same has a test of its own, against ``live_scenario``.
 - The poses at the end are compared within ``POSE_TOLERANCE``, as the last bit of a sine is up to the C library.
@@ -31,8 +38,8 @@ import gzip
 import hashlib
 import json
 import tempfile
-from collections.abc import Hashable, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Hashable, Iterator, Sequence
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest import mock
@@ -58,6 +65,7 @@ POSE_TOLERANCE = 1e-6  # mm and radians
 
 # Every feature the ruleset had when the games were stored.
 FEATURES = ("damage_effects", "scatter_token", "contain_token", "salvo_token", "flotillas")
+SQUADRONS = "squadrons"  # the feature this build adds
 SEATS = ("random", "habit", "beginner", "medium", "hard")
 MATCHUPS = ("empire-republic", "separatists-rebels")  # between them: all four factions, and every feature is used
 SCENARIOS = ("core_learn", *MATCHUPS)
@@ -74,6 +82,11 @@ class Case:
 
 
 CASES = tuple(Case(f"{seat}-{scenario}", scenario, (seat, seat), SEED) for scenario in SCENARIOS for seat in SEATS)
+
+
+def with_squadrons(case: Case) -> Case:
+    """The same game with the ``squadrons`` feature on. It keeps the name, and so the file, of ``case``."""
+    return replace(case, features=(*case.features, SQUADRONS))
 
 
 class Asked(NamedTuple):
@@ -131,7 +144,12 @@ def seats_of(case: Case) -> list[Seat]:
 def play(case: Case) -> list[Asked]:
     """Play the case's game: every answer in order, those of chance and those the engine gives itself included."""
     record = runner.play(ruleset_of(case), scenario_of(case), seats_of(case), case.seed)
-    return [_asked(pending, answer) for pending, answer in apply_answers(_new_game(case), record.answers)]
+    return [_asked(pending, answer) for pending, answer in questions(case, record.answers)]
+
+
+def questions(case: Case, answers: Sequence[Hashable]) -> Iterator[tuple[Decision | Chance, Hashable]]:
+    """What the case's game asks when it is given ``answers``, each question with its answer."""
+    return apply_answers(_new_game(case), answers)
 
 
 def finished(case: Case, played: Sequence[Asked]) -> Game:

@@ -3,13 +3,15 @@ from dataclasses import replace
 
 import pytest
 
-from armada.engine.records import GameRecord, record_switches, replay
+from armada.engine.records import GameRecord, apply_answers, record_switches, replay
 from armada.engine.setup import new_game
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import load_scenario
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import play
+from tests.engine.ship_only_games import CASES, end_state, load
+from tests.squadrons import squadron_scenario
 
 RS = "amg-1.6.0"
 SCENARIO = "core_learn"
@@ -83,3 +85,35 @@ def test_a_feature_added_after_the_record_replays_off(tmp_path, features):
     game = replay(record)
     assert game.result() == record.result
     assert dict(game.ctx.ruleset.raw.features) == {**OFF, "later": False}
+
+
+def test_a_record_of_a_game_with_squadrons_replays():
+    scenario = squadron_scenario()
+    record = play(RS, scenario, [RandomSeat(1), RandomSeat(2)], 5)
+    game = replay(GameRecord.from_json(record.to_json()), scenario)
+    assert dict(game.ctx.ruleset.raw.features)["squadrons"] is True
+    assert game.result() == record.result
+    assert [(s.card_id, *s.centre) for s in game.state.squadrons] == [
+        (p.card_id, p.x, p.y) for fleet in scenario.squadrons for p in fleet]
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["squadrons_off", "squadrons_on"])
+def test_a_record_from_main_without_squadrons_replays_with_the_switch_on_and_off(on):
+    """Its own switches do not name ``squadrons``, so ``replay`` has it off. With it on the rules have another hash,
+    so the answers are given to a new game: they still fit."""
+    stored = load(CASES[0])
+    record = stored.record
+    assert "squadrons" not in dict(record.features)
+    switches = record_switches(record, RS)
+    assert switches["squadrons"] is False
+    if on:
+        game = new_game(load_ruleset(RS, features=switches | {"squadrons": True}), stored.scenario, record.seed,
+                        auto_single=False)
+        for _ in apply_answers(game, record.answers):
+            pass
+    else:
+        game = replay(record, stored.scenario)
+    assert dict(game.ctx.ruleset.raw.features)["squadrons"] is on
+    assert game.result() == record.result
+    end = end_state(game)
+    assert end["ships"] == stored.end["ships"]

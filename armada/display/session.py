@@ -91,7 +91,7 @@ class Session:
             if record.scenario == INLINE_SCENARIO:
                 raise ValueError("the record is of an inline scenario: pass it to from_record")
             scenario = load_scenario(record.scenario)
-        check_record_data(record, scenario.card_ids())
+        check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
         names = seats if seats is not None else record.seats if record.seats is not None else (HUMAN, HUMAN)
         s = cls(compiled, scenario, record.scenario, record.seed, names, config, seat_factory)
         for answer in record.answers:

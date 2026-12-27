@@ -1,0 +1,3 @@
+# Squadrons (RRG Squadron Phase; feature squadrons).
+[squadrons]
+per_turn = 2  # squadrons a player activates in one turn of the Squadron phase

@@ -4,7 +4,7 @@ import pytest
 
 from armada.data.cards import BATTERY_COLORS, load_ship_card
 from armada.engine.game import EngineContext
-from armada.engine.state import ShipState
+from armada.engine.state import ShipState, SquadronState
 from armada.geometry.primitives import Pose
 from armada.rules import conditions, registry
 from armada.rules.conditions import eval_condition, eval_value
@@ -184,3 +184,15 @@ def test_unbound_range_and_unknown_size_raise_ruleset_error():
     with pytest.raises(RulesetError) as e:
         eval_condition({"attacker_size": "larger"}, g, ctx, {"attacker": 2, "defender": 1})
     assert (e.value.file, e.value.field) == ("game.toml", "size_classes")
+
+
+def test_units_are_ships_and_squadrons():
+    g, _ = _world([(SMALL, _ship(0, SMALL)), (SMALL, _ship(1, SMALL))])
+    g.squadrons = [SquadronState(uid=2, owner=1, card_id="x-wing-squadron", centre=(0.0, 0.0), hull=5, tokens=[])]
+    ship, squadron = g.ships[1], g.squadrons[0]
+    assert conditions._unit(g, 1) is ship is conditions._ship(g, 1)
+    assert conditions._unit(g, 2) is squadron is conditions._squadron(g, 2)
+    assert [conditions.is_squadron(g, uid) for uid in (0, 1, 2, 3)] == [False, False, True, False]
+    for lookup, uid in ((conditions._ship, 2), (conditions._squadron, 1), (conditions._unit, 3)):
+        with pytest.raises(ValueError, match=f"uid {uid}"):
+            lookup(g, uid)

@@ -116,6 +116,7 @@ def _true_view(s: ShipState) -> ShipView:
         tokens=tuple(s.tokens), dial_count=len(s.dials), dials=tuple(s.dials), revealed_dial=s.revealed_dial,
         command_tokens=tuple(s.command_tokens), faceup=tuple(s.faceup), facedown_count=len(s.facedown),
         resolved_commands=tuple(s.resolved_commands), activated=s.activated, destroyed=s.destroyed,
+        raid_tokens=tuple(s.raid_tokens),
     )
 
 

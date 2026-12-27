@@ -53,6 +53,12 @@ const fixture: Options = {
         "title": "Scatter defense token",
         "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
         "default": true
+      },
+      {
+        "name": "squadrons",
+        "title": "Squadrons",
+        "description": "Fleets may hold squadrons, with the Squadron phase and command. Off: ships only.",
+        "default": true
       }
     ],
     "tournament-2025": [
@@ -84,6 +90,12 @@ const fixture: Options = {
         "name": "scatter_token",
         "title": "Scatter defense token",
         "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
+        "default": true
+      },
+      {
+        "name": "squadrons",
+        "title": "Squadrons",
+        "description": "Fleets may hold squadrons, with the Squadron phase and command. Off: ships only.",
         "default": true
       }
     ]

@@ -8,6 +8,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from armada.data.cards import ShipCard
+from armada.data.squadrons import SquadronCard
 from armada.engine.state import GameState
 from armada.engine.steps import Chance, Decision, RunResult
 
@@ -33,6 +34,7 @@ class EngineContext:
     entries_for: Callable[..., tuple] = field(default=_no_entries)  # (g, ctx, moment, bindings)
     cards: Mapping[str, ShipCard] = _EMPTY
     play_area: Any = None  # the scenario's PlayArea
+    squadron_cards: Mapping[str, SquadronCard] = _EMPTY
 
 
 class Game:

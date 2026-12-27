@@ -30,7 +30,7 @@ include = ["armada*"]
 testpaths = ["tests"]
 addopts = "--benchmark-skip -m 'not slow and not styles and not parity and not e2e and not mixed'"
 markers = [
-    "slow: heavier whole-game variants; run with -m slow tests/bots (the routine strength check, about 9 minutes on 4 cores); -m slow tests/engine takes about 25 on one",
+    "slow: heavier whole-game variants; run with -m slow tests/bots (the routine strength check, about 9 minutes on 4 cores); -m slow tests/engine takes about 50 on one",
     "styles: the play-style ordering check; run with -m styles before merging or after retuning (about 20 minutes)",
     "mixed: the paired mixed-set checks; run with -m mixed before merging a change to the bots (about 57 minutes on 4 cores, compiled geometry)",
     "parity: compiled vs pure geometry give identical game records; run with -m parity after python -m armada.build_fast",

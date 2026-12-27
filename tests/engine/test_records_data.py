@@ -17,6 +17,7 @@ from armada.seats.runner import play
 from armada.web import stats
 from armada.web.replay import replays
 from armada.web.room import GameRoom
+from tests.squadrons import squadron_scenario
 
 RS = "amg-1.6.0"
 SCENARIO = "core_learn"
@@ -224,3 +225,42 @@ def test_hash_ignores_a_squadrons_name(data_copy, card_ids):
     _rewrite_squadron(data_copy[3], "x-wing-squadron", name="Another name")
     assert squadrons.load_squadron_card("x-wing-squadron").name == "Another name"
     assert ship_data_hash(card_ids, SQUADRON_IDS) == before
+
+
+def _every_replay(record, scenario):
+    """Every way to play a record again, each called with no argument."""
+    text, config = scenario_to_toml(scenario), load_display_config()
+    return (lambda: replay(record, scenario), lambda: GameRoom.from_record(record, text),
+            lambda: replays(record, text), lambda: stats.moves(record, scenario),
+            lambda: Session.from_record(record, config, scenario=scenario))
+
+
+@pytest.fixture(scope="module")
+def squadron_record() -> GameRecord:
+    return replace(play(RS, squadron_scenario(), [RandomSeat(1), RandomSeat(2)], 5), seats=("random", "random"))
+
+
+def test_a_record_names_the_data_of_its_squadrons_and_every_replay_takes_it(squadron_record):
+    scenario = squadron_scenario()
+    assert squadron_record.data_hash == ship_data_hash(scenario.card_ids(), scenario.squadron_ids())
+    assert squadron_record.data_hash != ship_data_hash(scenario.card_ids())
+    for replayed in _every_replay(squadron_record, scenario):
+        replayed()
+    room = GameRoom.from_record(squadron_record, scenario_to_toml(scenario))
+    assert room.record().data_hash == squadron_record.data_hash
+    session = Session.from_record(squadron_record, load_display_config(), scenario=scenario)
+    assert session.record().data_hash == squadron_record.data_hash
+
+
+def test_every_replay_refuses_other_squadron_data(data_copy, squadron_record):
+    _rewrite_squadron(data_copy[3], "x-wing-squadron", hull=6)
+    for replayed in _every_replay(squadron_record, squadron_scenario()):
+        with pytest.raises(ValueError, match=REFUSED):
+            replayed()
+
+
+def test_every_replay_refuses_another_squadron_base(data_copy, squadron_record):
+    _set_squadron_base(data_copy[2], "diameter_mm = 40.0")
+    for replayed in _every_replay(squadron_record, squadron_scenario()):
+        with pytest.raises(ValueError, match=REFUSED):
+            replayed()

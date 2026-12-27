@@ -32,6 +32,7 @@ class GameRules:
     overlap_damage_cards: int  # face-down cards dealt to a ship that overlapped another, and to the closest one
     attack_kinds: dict[str, AttackKind]  # by name, the ``kind`` of an attack
     overlap_spares_non_flotillas: bool  # an overlap with a flotilla deals cards to the flotillas only
+    squadrons_per_turn: int  # squadrons a player activates in one turn of the Squadron phase; 0: no squadrons
 
 
 @dataclass(frozen=True)
@@ -143,12 +144,27 @@ def _attack_kinds(raw: RawRuleset) -> dict[str, AttackKind]:
             for name in sorted(f.table)}
 
 
+def _squadrons_per_turn(raw: RawRuleset) -> int:
+    """``per_turn`` of the ``[squadrons]`` table; 0 for a ruleset without the table, which has no squadrons."""
+    file = "squadron_attacks.toml"
+    if "squadrons" not in raw.data:
+        return 0
+    f = _Fields(_table(raw, "squadrons", file), file, "squadrons")
+    for key in f.table:
+        if key != "per_turn":
+            raise f.err(f"unknown key {key!r}", key)
+    per_turn = f.integer("per_turn")
+    if per_turn < 1:
+        raise f.err(f"per_turn must be 1 or more, got {per_turn}", "per_turn")
+    return per_turn
+
+
 def game_rules(raw: RawRuleset) -> GameRules:
     f = _Fields(_table(raw, "game", "game.toml"), "game.toml", "game")
     return GameRules(f.integer("rounds"), f.integer("attacks_per_activation"), f.string("max_command_tokens"),
                      f.strs("size_classes"), f.strs("hull_zones"), f.integer("min_speed"),
                      f.integer("first_player_pass_token_reduction"), f.strs("commands"), f.integer("overlap_damage_cards"),
-                     _attack_kinds(raw), f.boolean("overlap_spares_non_flotillas"))
+                     _attack_kinds(raw), f.boolean("overlap_spares_non_flotillas"), _squadrons_per_turn(raw))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:

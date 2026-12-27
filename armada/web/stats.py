@@ -96,7 +96,7 @@ def moves(record: GameRecord, scenario: Scenario) -> tuple[Game, list[Move]]:
     the game.
     """
     compiled = record_ruleset(record)
-    check_record_data(record, scenario.card_ids())
+    check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     out: list[Move] = []
     before = _snapshot(game)

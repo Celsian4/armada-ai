@@ -125,3 +125,18 @@ def test_a_bad_attack_kind_is_an_error(kind):
     with pytest.raises(RulesetError) as e:
         game_rules(dataclasses.replace(raw, data={**raw.data, "attack_kinds": {"ship": kind}}))
     assert "attack_kinds" in e.value.entry
+
+
+def test_squadrons_per_turn_is_data_of_the_feature(raw):
+    assert game_rules(raw).squadrons_per_turn == 2
+    assert game_rules(load_raw_ruleset(BASE, features={"squadrons": False})).squadrons_per_turn == 0
+
+
+@pytest.mark.parametrize("table, field", [
+    ({}, "per_turn"), ({"per_turn": 0}, "per_turn"), ({"per_turn": True}, "per_turn"),
+    ({"per_turn": "two"}, "per_turn"), ({"per_turn": 2, "per_round": 4}, "per_round"),
+])
+def test_bad_squadrons_table_raises(raw, table, field):
+    with pytest.raises(RulesetError) as e:
+        game_rules(dataclasses.replace(raw, data={**raw.data, "squadrons": table}))
+    assert (e.value.file, e.value.entry, e.value.field) == ("squadron_attacks.toml", "squadrons", field)

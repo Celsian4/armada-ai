@@ -55,7 +55,8 @@ class GameRecord:
     # The feature switches the ruleset was loaded with, by name; None in records made before switches existed,
     # which replay with every feature off.
     features: tuple[tuple[str, bool], ...] | None = None
-    # ``ship_data_hash`` of the game's ships; None in records made before it was kept, which cannot be replayed.
+    # ``ship_data_hash`` of the game's ships and squadrons; None in records made before it was kept, which cannot be
+    # replayed.
     data_hash: str | None = None
 
     def to_json(self) -> str:
@@ -134,13 +135,15 @@ def make_record(game: Game, compiled: CompiledRuleset, scenario_name: str, seed:
     return GameRecord(compiled.raw.id, compiled.raw.content_hash, scenario_name, seed, __version__,
                       tuple(game.state.history), game.result() if game.is_over() else None,
                       compiled.raw.ref or None, None if seats is None else tuple(seats), compiled.raw.features,
-                      ship_data_hash(ship.card_id for ship in game.state.ships))
+                      ship_data_hash((ship.card_id for ship in game.state.ships),
+                                     (squadron.card_id for squadron in game.state.squadrons)))
 
 
-def check_record_data(record: GameRecord, card_ids: Iterable[str]) -> None:
-    """ValueError when the ship data of ``card_ids`` (the cards of the record's scenario) is not what ``record``
-    was made with, or the record does not say: its answers may no longer lead to the same game."""
-    now = ship_data_hash(card_ids)
+def check_record_data(record: GameRecord, card_ids: Iterable[str], squadron_ids: Iterable[str] = ()) -> None:
+    """ValueError when the data of ``card_ids`` and ``squadron_ids`` (the ship and squadron cards of the record's
+    scenario) is not what ``record`` was made with, or the record does not say: its answers may no longer lead to the
+    same game."""
+    now = ship_data_hash(card_ids, squadron_ids)
     if record.data_hash != now:
         raise ValueError(f"the ship data has changed since the record was made (hash {now} != {record.data_hash})")
 
@@ -203,7 +206,7 @@ def replay(record: GameRecord, scenario: Scenario | None = None,
         if record.scenario == INLINE_SCENARIO:
             raise ValueError("the record is of an inline scenario: pass it to replay")
         scenario = load_scenario(record.scenario)
-    check_record_data(record, scenario.card_ids())
+    check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     for _ in apply_answers(game, record.answers, partial=partial):
         pass

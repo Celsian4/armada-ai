@@ -5,6 +5,7 @@ import pytest
 
 from armada.data.cards import load_ship_card, ship_ids
 from armada.data.config import PlayArea, load_measurements, load_obstacles, playable_ship_ids
+from armada.data.squadrons import load_squadron_card
 from armada.engine.deck import RESHUFFLE, ReshuffleDeck, draw_card
 from armada.engine.setup import build_context, new_game, pass_tokens
 from armada.engine.state import DeckState
@@ -17,8 +18,9 @@ from armada.rules.attack import ROLL, DealCards
 from armada.rules.compiler import load_ruleset
 from armada.rules.entries import entries_for
 from armada.rulesets.loader import RulesetError
-from armada.scenarios import SCENARIO_DIR, Scenario, ShipPlacement, load_scenario
+from armada.scenarios import SCENARIO_DIR, Scenario, ShipPlacement, SquadronPlacement, load_scenario
 from tests.scenarios.conftest import BASE, ToyStart
+from tests.squadrons import SQUADRONS, squadron_scenario
 
 CORE_SHIPS = ("victory-ii-class-star-destroyer", "cr90-corvette-a", "nebulon-b-escort-frigate")
 
@@ -106,6 +108,13 @@ BAD_OBSTACLE = '[[obstacle]]\nname = "moon"\nx = 1.0\ny = 1.0\nheading_deg = 0.0
     (HEAD + ONE_FLEET, "fleet"),
     (HEAD + GOOD_FLEETS + BAD_OBSTACLE, "obstacle[0].name"),
     (HEAD + 'colour = "red"\n' + GOOD_FLEETS, "colour"),
+    (HEAD + GOOD_FLEETS + 'squadrons = 3\n', "fleet[1].squadrons"),
+    (HEAD + GOOD_FLEETS + 'squadrons = [ { card = "tie-x", x = 1.0, y = 1.0 } ]\n', "fleet[1].squadrons[0].card"),
+    (HEAD + GOOD_FLEETS + 'squadrons = [ { card = "x-wing-squadron", x = 1.0 } ]\n', "fleet[1].squadrons[0].y"),
+    (HEAD + GOOD_FLEETS + 'squadrons = [ { card = "x-wing-squadron", x = "a", y = 1.0 } ]\n',
+     "fleet[1].squadrons[0].x"),
+    (HEAD + GOOD_FLEETS + 'squadrons = [ { card = "x-wing-squadron", x = 1.0, y = 1.0, speed = 3 } ]\n',
+     "fleet[1].squadrons[0].speed"),
 ])
 def test_scenario_errors_name_file_and_field(tmp_path, body, field):
     path = write(tmp_path, body)
@@ -213,6 +222,84 @@ def test_build_context(stub_flow):
     assert ctx.entries_for is entries_for
     assert {"suffer_damage", "deal_damage_card", "choose"} <= set(registry.BLOCKS)
     assert new_game(rs, s, seed=1).ctx.shapes.keys() == ctx.shapes.keys()
+
+
+def test_build_context_with_squadrons(stub_flow):
+    ids = ["x-wing-squadron", "tie-fighter-squadron", "x-wing-squadron"]
+    ctx = build_context(load_ruleset(BASE), (), None, ids)
+    assert dict(ctx.squadron_cards) == {i: load_squadron_card(i) for i in ids}
+    assert dict(build_context(load_ruleset(BASE)).squadron_cards) == {}
+
+
+# ---- squadrons ----
+
+def test_squadron_ids_name_every_squadron_fleet_by_fleet():
+    assert squadron_scenario().squadron_ids() == tuple(p.card_id for fleet in SQUADRONS for p in fleet)
+    assert load_scenario("core_learn").squadron_ids() == ()
+
+
+def test_squadrons_start_after_the_ships_with_full_hull_and_ready_tokens(stub_flow):
+    s = squadron_scenario()
+    g = new_game(BASE, s, seed=3)
+    assert g.state.ships == new_game(BASE, load_scenario("core_learn"), seed=3).state.ships
+    order = [(owner, p) for owner, fleet in enumerate(s.squadrons) for p in fleet]
+    first = len(g.state.ships)
+    assert [q.uid for q in g.state.squadrons] == list(range(first, first + len(order)))
+    for squadron, (owner, p) in zip(g.state.squadrons, order):
+        card = load_squadron_card(p.card_id)
+        assert (squadron.owner, squadron.card_id, squadron.centre) == (owner, p.card_id, (p.x, p.y))
+        assert (squadron.hull, squadron.activated, squadron.destroyed) == (card.hull, False, False)
+        assert squadron.tokens == [(t, "ready") for t in card.defense_tokens]
+    assert any(squadron.tokens for squadron in g.state.squadrons)
+    assert set(g.ctx.squadron_cards) == set(s.squadron_ids())
+
+
+def test_squadrons_do_not_count_for_pass_tokens(stub_flow):
+    plain, held = (new_game(BASE, s, seed=1) for s in (load_scenario("core_learn"), squadron_scenario()))
+    assert held.state.players == plain.state.players
+
+
+def test_new_game_refuses_squadrons_under_rules_without_them(stub_flow):
+    off = load_ruleset(BASE, features={"squadrons": False})
+    with pytest.raises(ValueError, match=r"^this game's rules have no squadrons.*\.$"):
+        new_game(off, squadron_scenario(), seed=1)
+    assert new_game(off, load_scenario("core_learn"), seed=1).state.squadrons == []
+
+
+def _one_x_wing(x, y):
+    return squadron_scenario(((), (SquadronPlacement("x-wing-squadron", x, y),)))
+
+
+def test_new_game_refuses_a_squadron_over_a_ship(stub_flow):
+    pose = load_scenario("core_learn").fleets[0][0].pose
+    x_wing, ship = load_squadron_card("x-wing-squadron").name, load_ship_card(CORE_SHIPS[0]).name
+    with pytest.raises(ValueError, match=rf"^{x_wing} at .* overlaps {ship}\.$"):
+        new_game(BASE, _one_x_wing(pose.x, pose.y), seed=1)
+
+
+def test_new_game_refuses_squadrons_that_overlap_but_not_that_touch(stub_flow):
+    m = load_measurements()
+    width = m.squadron_base.diameter_mm
+
+    def pair(gap):
+        return squadron_scenario(((SquadronPlacement("tie-fighter-squadron", 200.0, 300.0),),
+                                  (SquadronPlacement("x-wing-squadron", 200.0 + width + gap, 300.0),)))
+
+    x_wing, tie = (load_squadron_card(f"{i}-squadron").name for i in ("x-wing", "tie-fighter"))
+    with pytest.raises(ValueError, match=rf"^{x_wing} at .* overlaps {tie}\.$"):
+        new_game(BASE, pair(-10 * m.epsilon_mm), seed=1)
+    assert len(new_game(BASE, pair(0.0), seed=1).state.squadrons) == 2
+
+
+def test_new_game_refuses_a_squadron_not_wholly_on_the_table(stub_flow):
+    area, m = load_scenario("core_learn").play_area, load_measurements()
+    radius, off = m.squadron_base.radius_mm, 10 * m.epsilon_mm
+    x_wing = load_squadron_card("x-wing-squadron").name
+    for x, y in ((radius - off, 300.0), (300.0, radius - off), (area.width_mm - radius + off, 300.0),
+                 (300.0, area.depth_mm - radius + off), (math.nan, 300.0), (300.0, math.inf)):
+        with pytest.raises(ValueError, match=rf"^{x_wing} at .* is not wholly on the table\.$"):
+            new_game(BASE, _one_x_wing(x, y), seed=1)
+    new_game(BASE, _one_x_wing(radius, 300.0), seed=1)  # touching the edge is on the table
 
 
 # ---- the damage deck running out (Review Focus 4) ----

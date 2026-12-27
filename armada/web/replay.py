@@ -62,7 +62,7 @@ def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | N
         raise ValueError("only a finished game has a replay")
     compiled = record_ruleset(record)
     scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
-    check_record_data(record, scenario.card_ids())
+    check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     game.current()  # runs the game on to its first question, where the live room makes its log
     log = PublicLog(game)

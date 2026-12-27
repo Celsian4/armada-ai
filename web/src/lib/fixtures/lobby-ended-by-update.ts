@@ -16,7 +16,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "damage_effects": true,
         "flotillas": true,
         "salvo_token": true,
-        "scatter_token": true
+        "scatter_token": true,
+        "squadrons": true
       },
       "move_seconds": null
     },

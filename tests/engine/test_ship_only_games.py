@@ -7,6 +7,8 @@ import os
 import pytest
 
 from armada.engine.records import replay
+from armada.engine.steps import Decision
+from armada.rules.flow.command_phase import SET_DIAL
 from tests.engine.ship_only_games import (
     BENCHMARK,
     CASES,
@@ -24,15 +26,21 @@ from tests.engine.ship_only_games import (
     load,
     path_of,
     play,
+    questions,
     seats_of,
+    with_squadrons,
     write,
 )
 
-# Marked slow, for their games take long: the beginner's up to 16 minutes. The other cases together take about one
-# minute, medium's mixed game among them: it plans some activations and leaves the rest to the habits.
+# Marked slow, for their games take long: the beginner's up to 16 minutes. The other cases together take about two
+# minutes (each is played twice), medium's mixed game among them: it plans some activations and leaves the rest to the
+# habits.
 SLOW = {"beginner-empire-republic", "hard-empire-republic",
         "beginner-separatists-rebels", "medium-separatists-rebels", "hard-separatists-rebels"}
 every_case = pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+off_and_on = pytest.mark.parametrize("squadrons", [False, True], ids=["squadrons_off", "squadrons_on"])
+# The settings that hold a bot's wall-clock cap, by seat. The other seats have none.
+CAPPED_SETTINGS = {"beginner": "search", "medium": "planner", "hard": "planner"}
 
 
 def check_end(case, game, stored):
@@ -45,10 +53,13 @@ def check_end(case, game, stored):
 @pytest.mark.parametrize("case", [
     pytest.param(case, id=case.name, marks=[pytest.mark.slow] if case.name in SLOW else []) for case in CASES
 ])
-def test_the_game_goes_as_stored(case):
-    if os.environ.get(WRITE_ENV):
+@off_and_on
+def test_the_game_goes_as_stored(case, squadrons):
+    if os.environ.get(WRITE_ENV) and not squadrons:
         write(case)
     stored = load(case)
+    if squadrons:
+        case = with_squadrons(case)
     played = play(case)
     if difference := first_difference(stored.asked, played):
         pytest.fail(f"{case.name}: {difference}", pytrace=False)
@@ -59,6 +70,16 @@ def test_the_game_goes_as_stored(case):
 def test_the_stored_record_still_replays(case):
     stored = load(case)
     check_end(case, replay(stored.record, stored.scenario), stored)
+
+
+@every_case
+@off_and_on
+def test_exactly_the_dials_are_hidden_from_the_opponent(case, squadrons):
+    answers = load(case).record.answers
+    asked = [question for question, _ in questions(with_squadrons(case) if squadrons else case, answers)
+             if isinstance(question, Decision)]
+    assert {question.kind for question in asked if question.hidden_from_opponent} == {SET_DIAL}
+    assert all(question.hidden_from_opponent for question in asked if question.kind == SET_DIAL)
 
 
 @every_case
@@ -81,10 +102,11 @@ def test_no_stored_game_is_left_over():
 
 @every_case
 def test_no_seat_stops_for_the_clock(case):
-    for seat in seats_of(case):
-        profile = getattr(seat, "profile", None)  # the random and habit seats have none
-        for settings in (getattr(profile, "search", None), getattr(profile, "planner", None)):
-            assert settings is None or settings.time_cap_s is None
+    for name, seat in zip(case.seats, seats_of(case), strict=True):
+        if name in CAPPED_SETTINGS:
+            assert getattr(seat.profile, CAPPED_SETTINGS[name]).time_cap_s is None
+        else:
+            assert not hasattr(seat, "profile"), f"the seat {name} has a profile: does it have a wall-clock cap?"
 
 
 def test_a_stored_game_is_never_replaced():

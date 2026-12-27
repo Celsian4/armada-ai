@@ -22,7 +22,7 @@ from armada.rulesets.loader import RulesetError
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
-    from armada.engine.state import GameState, ShipState
+    from armada.engine.state import GameState, ShipState, SquadronState
 
 # Rules vocabulary (range band names), not game numbers.
 RANGE_BANDS = ("close", "medium", "long", "extreme")
@@ -39,6 +39,22 @@ def _ship(g: GameState, uid: int) -> ShipState:
         if s.uid == uid:
             return s
     raise ValueError(f"no ship with uid {uid}")
+
+
+def _squadron(g: GameState, uid: int) -> SquadronState:
+    for s in g.squadrons:
+        if s.uid == uid:
+            return s
+    raise ValueError(f"no squadron with uid {uid}")
+
+
+def _unit(g: GameState, uid: int) -> ShipState | SquadronState:
+    """The ship or squadron with this uid: they share one number space."""
+    return _squadron(g, uid) if is_squadron(g, uid) else _ship(g, uid)
+
+
+def is_squadron(g: GameState, uid: int) -> bool:
+    return any(s.uid == uid for s in g.squadrons)
 
 
 def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
