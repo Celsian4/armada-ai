@@ -93,10 +93,11 @@ def facing(attacker, defender, band, *, extra0=(), extra1=()):
                                                    *extra1))
 
 
-def start(fleets, first_player=0, seed=1, ruleset=BASE):
+def start(fleets, first_player=0, seed=1, ruleset=BASE, squadrons=((), ())):
     """A game at the first activate_ship decision; every dial is set to navigate (it resolves at the stubbed
     maneuver, so it never asks during these tests)."""
-    s = Scenario(BASE, PlayArea.from_preset(load_measurements(), "core"), fleets, (), first_player)
+    s = Scenario(BASE, PlayArea.from_preset(load_measurements(), "core"), fleets, (), first_player,
+                 squadrons=squadrons)
     g = new_game(ruleset, s, seed, auto_single=False)
     assert "navigate" in g.ctx.ruleset.rules.commands
     while isinstance(p := g.current(), Decision) and p.kind == "set_dial":

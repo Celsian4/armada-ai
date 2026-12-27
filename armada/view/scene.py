@@ -26,9 +26,9 @@ from typing import Any, Literal
 
 from armada.data.config import load_ship_geometry
 from armada.engine.game import EngineContext, Game
-from armada.engine.observation import ShipView, observe
+from armada.engine.observation import Observation, ShipView, observe
 from armada.engine.records import _encode
-from armada.engine.state import ShipState
+from armada.engine.state import GameState, ShipState
 from armada.engine.steps import Chance, Decision
 from armada.geometry.maneuver import Side, final_pose, tool_footprint
 from armada.geometry.primitives import Polygon, Pose
@@ -103,7 +103,8 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
         "trace": None if course is None else _trace(ctx, course, by_uid[course.ship]),
     }
     if table:
-        out.update(rules=_rules(ctx), measures=_measures(ctx), attack=None if attack is None else _attack(ctx, attack))
+        out.update(rules=_rules(ctx), measures=_measures(ctx),
+                   attack=None if attack is None else _attack(facts, ctx, attack))
     return out
 
 
@@ -149,11 +150,12 @@ def _numbers(ctx: EngineContext, ships: list[ShipView]) -> dict[int, tuple[int, 
     return out
 
 
-def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
+def _attack(facts: GameState | Observation, ctx: EngineContext, a: AttackState) -> dict[str, Any]:
     """The attack being resolved, under the engine's names (``armada.rules.attack.AttackState``); its ``deferred``
     steps are the engine's own business and are left out. ``pool`` is the dice as they lie, each with the icons
     its face shows; ``damage`` is the engine's total once it has totaled it (and as defense tokens then change
-    it), None before; ``pool_damage`` is what the engine would total from the pool as it is now."""
+    it), None before; ``pool_damage`` is what the engine would total from the pool as it is now. ``facts`` says who
+    is a squadron."""
     icons = ctx.ruleset.dice.icons
     return {
         "attacker": a.attacker, "attacking_zone": a.attacking_zone, "defender": a.defender,
@@ -163,7 +165,7 @@ def _attack(ctx: EngineContext, a: AttackState) -> dict[str, Any]:
         "spent_dice": list(a.spent_dice), "locked": list(a.locked), "locked_tokens": list(a.locked_tokens),
         "spent_tokens": list(a.spent_tokens), "spent_types": list(a.spent_types), "critical": a.critical,
         "prevented_criticals": list(a.prevented_criticals),
-        "damage": a.damage, "pool_damage": pool_damage(ctx, a), "redirects": _encode(a.redirects),
+        "damage": a.damage, "pool_damage": pool_damage(facts, ctx, a), "redirects": _encode(a.redirects),
     }
 
 

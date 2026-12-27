@@ -166,7 +166,7 @@ def test_attack_is_the_engines_attack_state():
                 "locked_tokens": list(a.locked_tokens), "spent_tokens": list(a.spent_tokens),
                 "spent_types": list(a.spent_types), "critical": a.critical, "damage": a.damage,
                 "prevented_criticals": list(a.prevented_criticals),
-                "pool_damage": pool_damage(s.ctx, a), "redirects": [list(r) for r in a.redirects],
+                "pool_damage": pool_damage(s.game.state, s.ctx, a), "redirects": [list(r) for r in a.redirects],
             }
             json.dumps(got)
         if a is not None:
@@ -195,7 +195,7 @@ def test_pool_damage_is_what_the_engine_totals():
         icons = s.ctx.ruleset.dice.icons
         want = sum(icons[face]["hit"] + icons[face]["crit"] for i, (_, face) in enumerate(a.pool)
                    if i not in a.spent_dice)
-        assert pool_damage(s.ctx, a) == want
+        assert pool_damage(s.game.state, s.ctx, a) == want
         state = s.game.state.clone()
         set_attack(state, replace(a, damage=None))
         TotalDamage().run(state, s.ctx)

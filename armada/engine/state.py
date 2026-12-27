@@ -83,6 +83,9 @@ class SquadronState:
         return _placed_squadron(self.centre, m)
 
 
+Unit = ShipState | SquadronState
+
+
 @dataclass(slots=True)
 class PlayerState:
     index: int

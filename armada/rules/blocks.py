@@ -30,7 +30,7 @@ from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_s
     remove_die_to_roll, set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
-from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
+from armada.rules.conditions import _ship, _subject, _unit, eval_condition, eval_value
 from armada.rules.registry import ParamType, block
 from armada.rules.windows import DONE, OpenMoment
 
@@ -190,8 +190,8 @@ def run_deferred(g: GameState, ctx: EngineContext, moment: str, bindings: Bindin
 # ---- shared lookups ----
 
 def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
-    """A ``who`` role: a ship-valued name means that ship's owner; ``owner`` is the owner binding; ``opponent`` is
-    the other player."""
+    """A ``who`` role: a ship-valued name means the owner of that ship or squadron; ``owner`` is the owner binding;
+    ``opponent`` is the other player."""
     if who == "owner":
         return env["owner"]
     if who == registry.OPPONENT:
@@ -200,7 +200,7 @@ def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
             raise ValueError(f"'opponent' needs exactly one other player, not {len(others)}")
         return others[0]
     if who in ("attacker", "defender", "ship"):
-        return _ship(g, env[who]).owner
+        return _unit(g, env[who]).owner
     raise ValueError(f"unknown role {who!r}")
 
 
@@ -483,7 +483,7 @@ class RemoveDieToRoll(BlockImpl):
         if not a.to_roll:
             return None
         options = tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in a.to_roll)
-        return Decision(_ship(g, a.attacker).owner, BLOCK_CHOICE, REMOVE_DIE_TO_ROLL, options, context=r.bindings)
+        return Decision(_unit(g, a.attacker).owner, BLOCK_CHOICE, REMOVE_DIE_TO_ROLL, options, context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
         set_attack(g, remove_die_to_roll(attack_state(g), payload))
@@ -609,7 +609,7 @@ class DiscardSpentToken(BlockImpl):
     """Discard the defender's token of ``type`` spent in this attack (such as evade against a larger attacker)."""
 
     def do(self, r, g, ctx, args, env):
-        d = _ship(g, attack_state(g).defender)
+        d = _unit(g, attack_state(g).defender)
         for i in attack_state(g).spent_tokens:
             if d.tokens[i][0] == args.get("type"):
                 d.tokens[i] = (d.tokens[i][0], DISCARDED)

@@ -38,8 +38,8 @@ DEALT_FACEUP = "damage_card.dealt_faceup"  # moment: a card was just dealt face 
 class AttackState:
     attacker: int
     defender: int
-    attacking_zone: str
-    defending_zone: str
+    attacking_zone: str | None  # None on a squadron's side: it attacks and defends all round
+    defending_zone: str | None
     range: str
     obstructed: bool
     pool: tuple[tuple[str, str], ...]  # (color, face)

@@ -78,6 +78,10 @@ def check_state(g, ctx, tracker):
         assert set(ship.dials) <= commands
         if ship.destroyed:
             assert not ship.dials and not ship.command_tokens, ship.uid
+    for squadron in s.squadrons:
+        card = ctx.squadron_cards[squadron.card_id]
+        assert (squadron.hull == 0) if squadron.destroyed else (0 < squadron.hull <= card.hull)
+        assert [t for t, _ in squadron.tokens] == ([] if squadron.destroyed else list(card.defense_tokens))
     tracker.check(s)
     # clone equals original, and its pending question matches
     c = g.clone()
@@ -149,10 +153,11 @@ class SquadronTracker:
     def check(self, g):
         m, area = g.ctx.measurements, g.ctx.play_area
         radius, eps = m.squadron_base.radius_mm, m.epsilon_mm
-        for i, squadron in enumerate(g.state.squadrons):
+        in_play = [s for s in g.state.squadrons if not s.destroyed]
+        for i, squadron in enumerate(in_play):
             (x, y), edge = squadron.centre, radius - eps
             assert edge <= x <= area.width_mm - edge and edge <= y <= area.depth_mm - edge
-            for other in g.state.squadrons[:i]:
+            for other in in_play[:i]:
                 assert math.dist(squadron.centre, other.centre) >= 2 * radius - eps
         if self.mover is not None:
             self.moved += 1
@@ -184,7 +189,10 @@ def play_checked(seed, scenario=None, ruleset=RULESET, reached=None, squadrons=N
             squadrons.check(g)
         check_state(g, g.ctx, tracker)
     ctx = g.ctx
-    score = [sum(ctx.cards[x.card_id].points for x in g.state.ships if x.destroyed and x.owner != p) for p in (0, 1)]
+    lost = ([(x.owner, ctx.cards[x.card_id].points) for x in g.state.ships if x.destroyed]
+            + [(x.owner, ctx.squadron_cards[x.card_id].points) for x in g.state.squadrons if x.destroyed])
+    score = [sum(points for owner, points in lost if owner != p) for p in (0, 1)]
+    assert [x.score for x in g.state.players] == score
     r = g.result()
     floor = ctx.ruleset.scoring.fleet_wipe_floor
     if floor is None:
@@ -282,12 +290,24 @@ def squadron_game(seed, sizes):
     return scatter_squadrons(random_scenario(RS, FLEETS, PA, pick, KINDS), sizes, pick)
 
 
-@pytest.mark.parametrize("seed", range(3))
-@pytest.mark.parametrize("sizes", SIZES)
-def test_games_with_squadrons_play_and_replay(sizes, seed):
+@lru_cache(maxsize=None)
+def play_squadron_game(seed, sizes):
+    """The scenario and the finished game, played once."""
     scenario, tracker = squadron_game(seed, sizes), SquadronTracker()
     played = play_checked(seed, scenario, squadrons=tracker)
     assert played.is_over() and tracker.moved > 0
+    return scenario, played
+
+
+def test_ships_damage_and_destroy_squadrons_in_these_games():
+    kinds = {e.kind for sizes in SIZES for seed in range(3) for e in play_squadron_game(seed, sizes)[1].state.events}
+    assert {"squadron_damaged", "squadron_destroyed"} <= kinds
+
+
+@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("sizes", SIZES)
+def test_games_with_squadrons_play_and_replay(sizes, seed):
+    scenario, played = play_squadron_game(seed, sizes)
     record = make_record(played, RULESET, INLINE_SCENARIO, seed)
     again = replay(GameRecord.from_json(record.to_json()), scenario)
     assert again.result() == record.result

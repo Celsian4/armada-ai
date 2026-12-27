@@ -1,8 +1,10 @@
-"""What a hull zone can attack, and with which dice: the legal targets of ``attack.ship_vs_ship`` (spec 8.3; RRG Attack).
+"""What a hull zone can attack, and with which dice: the legal targets of ``attack.ship_vs_ship`` (spec 8.3; squadrons
+design 7.4; RRG Attack).
 
-A target is legal when the defending zone is in the attacking zone's arc, at an attack range no farther than the
-zone's battery dice reach, and line of sight is not blocked (obstructed marks the attack). ``targets`` remembers its
-answers.
+``targets`` are enemy ships, each with a defending hull zone, attacked with the zone's battery. ``squadron_targets`` are
+enemy squadrons, attacked with the ship's anti-squadron dice. A target is legal when it is in the attacking zone's arc,
+at an attack range no farther than those dice reach, and line of sight is not blocked (obstructed marks the attack).
+Range is measured to the closest point of a squadron's base, line of sight to its centre. Both remember their answers.
 """
 
 from __future__ import annotations
@@ -10,20 +12,25 @@ from __future__ import annotations
 import math
 import threading
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable, Sequence
+from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
 
 from armada.data.cards import BATTERY_COLORS
 from armada.data.config import load_performance
 from armada.geometry.arcs import in_arc
 from armada.geometry.ranges import attack_range
+from armada.geometry.shapes import PlacedSquadron
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks
 from armada.rules.conditions import RANGE_BANDS, _ship
 
 if TYPE_CHECKING:
+    from armada.data.config import Measurements
     from armada.engine.game import EngineContext
     from armada.engine.state import GameState, ShipState
+    from armada.geometry.primitives import Point
+    from armada.geometry.shapes import Obstacle, PlacedShip
 
 BLOCKED, OBSTRUCTED = "blocked", "obstructed"  # line of sight statuses: no target; an obstructed attack
 
@@ -35,14 +42,35 @@ class Target(NamedTuple):
     obstructed: bool
 
 
+class SquadronTarget(NamedTuple):
+    defender: int
+    range: str
+    obstructed: bool
+
+
 def _rank(band: str) -> int | None:
     return RANGE_BANDS.index(band) if band in RANGE_BANDS else None
 
 
+def _colors(counts: tuple[int, ...]) -> tuple[str, ...]:
+    """An armament's dice, one color per die, in battery order."""
+    return tuple(color for color, n in zip(BATTERY_COLORS, counts) for _ in range(n))
+
+
 def _battery(ctx: EngineContext, ship: ShipState, zone: str) -> tuple[str, ...]:
     """The zone's battery dice, one color per die, in battery order."""
-    counts = ctx.cards[ship.card_id].battery[zone]
-    return tuple(color for color, n in zip(BATTERY_COLORS, counts) for _ in range(n))
+    return _colors(ctx.cards[ship.card_id].battery[zone])
+
+
+def _anti_squadron(ctx: EngineContext, ship: ShipState) -> tuple[str, ...]:
+    """The ship's anti-squadron dice, the same for each hull zone, one color per die, in battery order."""
+    return _colors(ctx.cards[ship.card_id].anti_squadron)
+
+
+def _reach(ctx: EngineContext, dice: tuple[str, ...]) -> int:
+    """The rank of the farthest attack range at which one of ``dice`` can be used."""
+    spec = ctx.ruleset.dice.dice
+    return max(_rank(spec[c].max_range) for c in dice)
 
 
 def _dice_at(ctx: EngineContext, dice: tuple[str, ...], band: str) -> tuple[str, ...]:
@@ -120,8 +148,7 @@ def _targets_uncached(g: GameState, ctx: EngineContext, uid: int, zone: str) -> 
     dice = _battery(ctx, attacker, zone)
     if not dice:
         return ()
-    spec = ctx.ruleset.dice.dice
-    reach = max(_rank(spec[c].max_range) for c in dice)
+    reach = _reach(ctx, dice)
     eps = ctx.measurements.epsilon_mm
     me = attacker.placed(ctx.shapes)
     alive = sorted((s for s in g.ships if not s.destroyed), key=lambda s: s.uid)
@@ -143,3 +170,60 @@ def _targets_uncached(g: GameState, ctx: EngineContext, uid: int, zone: str) -> 
             if sight.status != BLOCKED and checks.may_target(g, ctx, attacker, obstructed):
                 out.append(Target(enemy.uid, dz, band, obstructed))
     return tuple(out)
+
+
+# ---- squadrons ----
+
+def _squadrons_in_reach(me: PlacedShip, zone: str, reach: int, enemies: tuple[tuple[int, Point], ...],
+                        ships: Sequence[PlacedShip], obstacles: Sequence[Obstacle],
+                        m: Measurements) -> tuple[SquadronTarget, ...]:
+    """Those of ``enemies`` (uid and centre) in ``zone``'s arc at a range of rank ``reach`` or nearer. Line of
+    sight to a squadron can be obstructed, never blocked."""
+    out = []
+    for uid, centre in enemies:
+        base = PlacedSquadron.at(centre, m)
+        if not in_arc(me, zone, base, m.epsilon_mm):
+            continue
+        band, _ = attack_range(me, zone, base, m)
+        rank = _rank(band)
+        if rank is None or rank > reach:
+            continue
+        sight = line_of_sight(me, zone, base, ships, obstacles, m.epsilon_mm)
+        out.append(SquadronTarget(uid, band, sight.status == OBSTRUCTED))
+    return tuple(out)
+
+
+# Like the lines of sight in ``armada.rules.engagement``: the arguments are all that ``_squadrons_in_reach`` reads, so
+# an answer is only ever given to the position it is for. Standing rules are asked about each time, outside the cache.
+# The size comes from performance.toml (cache.squadron_targets_entries), read on the first call; 0 remembers nothing.
+@lru_cache(maxsize=None)
+def _remembered_squadrons() -> Callable[..., tuple[SquadronTarget, ...]]:
+    return lru_cache(maxsize=load_performance().squadron_targets_cache_entries)(_squadrons_in_reach)
+
+
+def clear_squadron_targets_cache() -> None:
+    """Forget every answer, and the size of the cache."""
+    _remembered_squadrons.cache_clear()
+
+
+def squadron_targets(g: GameState, ctx: EngineContext, ship: int, zone: str) -> tuple[SquadronTarget, ...]:
+    """Each enemy squadron that ``zone`` of ship ``ship`` can attack, by uid.
+
+    The attacker's standing rules may forbid a range band or an obstructed target."""
+    if not g.squadrons:
+        return ()
+    attacker = _ship(g, ship)
+    enemies = tuple([(s.uid, s.centre) for s in g.squadrons if s.owner != attacker.owner and not s.destroyed])
+    dice = _anti_squadron(ctx, attacker)
+    if not enemies or not dice:
+        return ()
+    ships = tuple([s.placed(ctx.shapes) for s in g.ships if not s.destroyed])
+    found = _remembered_squadrons()(attacker.placed(ctx.shapes), zone, _reach(ctx, dice), enemies, ships, g.obstacles,
+                                    ctx.measurements)
+    return tuple([t for t in found if checks.may_attack_at(g, ctx, attacker, t.range)
+                  and checks.may_target(g, ctx, attacker, t.obstructed)])
+
+
+def squadron_dice(ctx: EngineContext, ship: ShipState, band: str) -> tuple[str, ...]:
+    """The dice ``ship`` gathers against a squadron at attack range ``band``."""
+    return _dice_at(ctx, _anti_squadron(ctx, ship), band)

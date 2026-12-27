@@ -32,7 +32,7 @@ def end_game(g: GameState) -> None:
 
 def _fleet_remains(g: GameState, ctx: EngineContext, player: int) -> bool:
     """Whether the player has a ship left that keeps the fleet alive: any ship, or (when the ruleset's scoring says
-    flotillas do not hold a fleet) any ship that is not a flotilla."""
+    flotillas do not hold a fleet) any ship that is not a flotilla. Squadrons never do."""
     hold = ctx.ruleset.scoring.flotillas_hold_fleet
     return any(s.owner == player and not s.destroyed and (hold or not ctx.cards[s.card_id].flotilla) for s in g.ships)
 
@@ -85,7 +85,8 @@ def _tournament_points(spec, winner: int, margin: int) -> tuple[int, int]:
 
 
 def result(g: GameState, ctx: EngineContext) -> GameResult:
-    """Each player scores the fleet points of destroyed enemy ships; the margin is the difference in scores.
+    """Each player scores the fleet points of destroyed enemy ships and squadrons; the margin is the difference in
+    scores.
 
     When one fleet is destroyed and the other is not, the player whose fleet remains wins (RRG Winning and
     Losing). Otherwise (after the last round, or both fleets destroyed at once) the higher score wins, and a
@@ -94,7 +95,9 @@ def result(g: GameState, ctx: EngineContext) -> GameResult:
     into tournament points (see ``ScoringSpec``).
     """
     spec = ctx.ruleset.scoring
-    score = [sum(ctx.cards[s.card_id].points for s in g.ships if s.destroyed and s.owner != p) for p in (0, 1)]
+    lost = ([(s.owner, ctx.cards[s.card_id].points) for s in g.ships if s.destroyed]
+            + [(s.owner, ctx.squadron_cards[s.card_id].points) for s in g.squadrons if s.destroyed])
+    score = [sum(points for owner, points in lost if owner != p) for p in (0, 1)]
     remaining = [_fleet_remains(g, ctx, p) for p in (0, 1)]
     if spec.fleet_wipe_floor is not None:
         for p in (0, 1):

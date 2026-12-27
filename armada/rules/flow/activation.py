@@ -21,7 +21,7 @@ from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.blocks import Bindings, RunBlocks, no_reveal, speed_changed
-from armada.rules.conditions import _ship, eval_value
+from armada.rules.conditions import _ship, eval_value, is_squadron
 from armada.rules.flow import enter
 from armada.rules.windows import OpenMoment
 
@@ -57,10 +57,11 @@ def _halves(ship: ShipState, command: str) -> tuple[str, ...]:
 
 @registry.entry_gatherer(COMMAND)
 def gather_commands(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings) -> tuple:
-    """The activating ship's commands that can resolve now, in the ruleset's command order."""
+    """The activating ship's commands that can resolve now, in the ruleset's command order. An attacking
+    squadron has none."""
     bound = dict(bindings)
     role = next((r for r in SHIP_ROLES if r in bound), None)
-    if role is None:
+    if role is None or is_squadron(g, bound[role]):
         return ()
     ship = _ship(g, bound[role])
     return tuple((ship.owner, (c, ship.uid)) for c in ctx.ruleset.rules.commands

@@ -16,7 +16,7 @@ from armada.rules import registry
 from armada.rules.attack import DEALT_FACEUP, Bindings
 from armada.rules.blocks import BlockImpl, Outcome
 from armada.rules.compiler import EntryTemplate
-from armada.rules.conditions import _ship
+from armada.rules.conditions import _ship, is_squadron
 from armada.rules.registry import block
 
 if TYPE_CHECKING:
@@ -29,10 +29,11 @@ DAMAGE_CARD = registry.entry_kind("damage_card")  # the entry kind of damage car
 @registry.entry_gatherer(DAMAGE_CARD)
 def gather_damage_cards(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings) -> tuple:
     """Face-up cards as ``(owner, (slug, ship_uid, index))``: at ``dealt_faceup`` only the bound card; at attack
-    moments the attacker's cards; at other moments the bound ship's. Destroyed ships contribute nothing."""
+    moments the attacker's cards; at other moments the bound ship's. Destroyed ships contribute nothing, nor does
+    an attacking squadron."""
     bound = dict(bindings)
     role = "attacker" if registry.in_attack(moment) else "ship"
-    if role not in bound:
+    if role not in bound or is_squadron(g, bound[role]):
         return ()
     ship = _ship(g, bound[role])
     if ship.destroyed:

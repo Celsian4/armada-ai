@@ -7,8 +7,8 @@ number, a registered quantity name, or ``{ half = <value>, round = "up" | "down"
 are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
 the only entry points the compiler and blocks need.
 
-Ship-valued bindings (``ship``, ``attacker``, ``defender``) hold ship uids. Conditions and
-quantities about "the ship" read the ``ship`` binding if bound, else ``defender``.
+Ship-valued bindings (``ship``, ``attacker``, ``defender``) hold uids; the last two may name a squadron.
+Conditions and quantities about "the ship" read the ``ship`` binding if bound, else ``defender``.
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ from armada.rulesets.loader import RulesetError
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
-    from armada.engine.state import GameState, ShipState, SquadronState
+    from armada.engine.observation import Observation
+    from armada.engine.state import GameState, ShipState, SquadronState, Unit
 
 # Rules vocabulary (range band names), not game numbers.
 RANGE_BANDS = ("close", "medium", "long", "extreme")
@@ -48,21 +49,26 @@ def _squadron(g: GameState, uid: int) -> SquadronState:
     raise ValueError(f"no squadron with uid {uid}")
 
 
-def _unit(g: GameState, uid: int) -> ShipState | SquadronState:
+def _unit(g: GameState, uid: int) -> Unit:
     """The ship or squadron with this uid: they share one number space."""
     return _squadron(g, uid) if is_squadron(g, uid) else _ship(g, uid)
 
 
-def is_squadron(g: GameState, uid: int) -> bool:
+def is_squadron(g: GameState | Observation, uid: int) -> bool:
     return any(s.uid == uid for s in g.squadrons)
 
 
-def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
-    """The ship a condition or quantity is about: the ``ship`` binding, else ``defender``."""
+def _subject_uid(bindings: Mapping[str, Any]) -> int:
+    """What a condition or quantity is about: the ``ship`` binding, else ``defender``."""
     key = "ship" if "ship" in bindings else "defender"
     if key not in bindings:
         raise ValueError("no 'ship' or 'defender' binding")
-    return _ship(g, bindings[key])
+    return bindings[key]
+
+
+def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
+    """The ship a condition or quantity is about (``_subject_uid``)."""
+    return _ship(g, _subject_uid(bindings))
 
 
 # ---- argument checks, shared by the evaluators and the compiler's static check ----
@@ -133,10 +139,14 @@ def _speed_above(g, ctx, bindings, arg) -> bool:
 
 @condition("attacker_size", {"attacker_size": ParamType.STR}, needs=frozenset({"attacker", "defender"}))
 def _attacker_size(g, ctx, bindings, arg) -> bool:
+    """How the attacking ship's size compares to the defending ship's; never true with a squadron on either side."""
     _check_attacker_size(arg, "if")
+    roles = ("attacker", "defender")
+    if any(is_squadron(g, bindings[role]) for role in roles):
+        return False
     order = ctx.ruleset.rules.size_classes  # ctx.ruleset is a CompiledRuleset
     rank = {name: i for i, name in enumerate(order)}
-    sizes = [ctx.cards[_ship(g, bindings[role]).card_id].size for role in ("attacker", "defender")]
+    sizes = [ctx.cards[_ship(g, bindings[role]).card_id].size for role in roles]
     for size in sizes:
         if size not in rank:
             raise RulesetError(f"ship size {size!r} is not in the ruleset's size_classes {order}",
@@ -148,7 +158,7 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
 @condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
-    return any(t == arg and state != "discarded" for t, state in _subject(g, bindings).tokens)
+    return any(t == arg and state != "discarded" for t, state in _unit(g, _subject_uid(bindings)).tokens)
 
 
 @condition("saved", {"saved": ParamType.STR})
