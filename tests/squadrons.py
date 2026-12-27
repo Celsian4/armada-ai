@@ -52,11 +52,12 @@ def scatter_squadrons(scenario: Scenario, sizes: tuple[int, int], rng: random.Ra
     return replace(scenario, squadrons=tuple(sides))
 
 
-def table_game(ships, squadrons, *steps, features=None, obstacles=()) -> Game:
+def table_game(ships, squadrons, *steps, features=None, obstacles=(), dials=None, tokens=None) -> Game:
     """A game with these ``steps`` to run, first one first; by default the Squadron phase and nothing after it.
 
     ``ships`` are (owner, card, pose) and ``squadrons`` (owner, card, centre). Uids: ships by owner, then squadrons by
-    owner, each in the order given. ``features`` are the switches of the ruleset that are not as they come."""
+    owner, each in the order given. ``features`` are the switches of the ruleset that are not as they come. ``dials``
+    and ``tokens`` give ships, by uid, the command dials and command tokens they have."""
     fleets = tuple(tuple(ShipPlacement(card, pose, 1) for owner, card, pose in ships if owner == side)
                    for side in (0, 1))
     sides = tuple(tuple(SquadronPlacement(card, *centre) for owner, card, centre in squadrons if owner == side)
@@ -64,4 +65,8 @@ def table_game(ships, squadrons, *steps, features=None, obstacles=()) -> Game:
     scenario = replace(load_scenario("core_learn"), fleets=fleets, squadrons=sides, obstacles=tuple(obstacles))
     game = new_game(load_ruleset("amg-1.6.0", features=features), scenario, 1)
     game.state.stack = list(reversed(steps or [enter(game.ctx, "squadron_phase")]))
+    for uid, given in (dials or {}).items():
+        game.state.ships[uid].dials = list(given)
+    for uid, given in (tokens or {}).items():
+        game.state.ships[uid].command_tokens = list(given)
     return Game.from_state(game.state, game.ctx, auto_single=False)

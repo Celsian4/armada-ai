@@ -3,7 +3,7 @@
 The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
 features added for them off, and replay each game's record. The last games also have squadrons, which move
-and attack.
+and attack, in the Squadron phase and by the Squadron command.
 """
 
 import dataclasses
@@ -27,7 +27,9 @@ from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
+from armada.rules.flow.attack import NO_MORE
 from armada.rules.flow.squadron_activation import SQUADRON_MOVE
+from armada.rules.flow.squadron_command import COMMAND_SQUADRON
 from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.seats.random_seat import RandomSeat
 from tests.squadrons import scatter_squadrons
@@ -139,12 +141,14 @@ class SquadronTracker:
 
     def __init__(self):
         self.started = set()  # (round, uid)
+        self.commanded = 0  # of those, the ones a Squadron command activated
         self.moved = 0
 
     def note_answer(self, g, pending, payload):
         """Before the answer: remember what it is about."""
         self.mover = None
-        if pending.kind == ACTIVATE_SQUADRON:
+        if pending.kind in (ACTIVATE_SQUADRON, COMMAND_SQUADRON) and payload != NO_MORE:
+            self.commanded += pending.kind == COMMAND_SQUADRON
             start = g.state.round, payload[1]
             assert start not in self.started, f"squadron {payload[1]} activated twice in round {g.state.round}"
             self.started.add(start)
@@ -298,14 +302,14 @@ def play_squadron_game(seed, sizes):
     scenario, tracker = squadron_game(seed, sizes), SquadronTracker()
     played = play_checked(seed, scenario, squadrons=tracker)
     assert played.is_over() and tracker.moved > 0
-    return scenario, played
+    return scenario, played, tracker.commanded
 
 
 def test_squadrons_attack_squadrons_and_ships_in_these_games():
     seen = set()
     for sizes in SIZES:
         for seed in range(3):
-            scenario, played = play_squadron_game(seed, sizes)
+            scenario, played, _ = play_squadron_game(seed, sizes)
             game, ships = new_game(RULESET, scenario, seed, auto_single=False), len(played.state.ships)
             for payload in played.state.history:
                 if isinstance(game.current(), Chance):
@@ -316,6 +320,10 @@ def test_squadrons_attack_squadrons_and_ships_in_these_games():
                 if attack is not None:
                     seen.add((attack.kind, attack.attacker < ships, attack.defender < ships))
     assert {("squadron", False, False), ("squadron", False, True), ("ship", True, False)} <= seen
+
+
+def test_ships_command_squadrons_in_these_games():
+    assert sum(play_squadron_game(seed, sizes)[2] for sizes in SIZES for seed in range(3)) > 0
 
 
 def test_every_combination_of_the_switches_about_attacks_plays_with_squadrons():
@@ -336,7 +344,7 @@ def test_ships_damage_and_destroy_squadrons_in_these_games():
 @pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("sizes", SIZES)
 def test_games_with_squadrons_play_and_replay(sizes, seed):
-    scenario, played = play_squadron_game(seed, sizes)
+    scenario, played, _ = play_squadron_game(seed, sizes)
     record = make_record(played, RULESET, INLINE_SCENARIO, seed)
     again = replay(GameRecord.from_json(record.to_json()), scenario)
     assert again.result() == record.result

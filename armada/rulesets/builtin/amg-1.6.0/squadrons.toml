@@ -1,0 +1,6 @@
+# The Squadron command (RRG Commands; feature squadrons), added to the entry in commands.toml. The dial gives the ship's
+# squadron value and the token one; each point activates one squadron near the ship.
+[command.squadron]
+dial = [ { gain_points = { pool = "squadron", amount = "squadron" } } ]
+token = [ { gain_points = { pool = "squadron", amount = 1 } } ]
+then = [ { activate_squadrons = {} } ]

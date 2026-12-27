@@ -10,7 +10,7 @@ dial = [ { change_speed = { by = 1 } }, { add_yaw = { by = 1 } } ]
 token = [ { change_speed = { by = 1 } } ]
 
 [command.squadron]
-# Squadrons do not exist yet: resolving this command has no effect.
+# What it does comes from squadrons.toml (feature squadrons): without it, resolving this command has no effect.
 when = "activation.after_reveal"
 optional = false
 
