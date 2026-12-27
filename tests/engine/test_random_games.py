@@ -95,9 +95,10 @@ def check_state(g, ctx, tracker):
             assert not ship.dials and not ship.command_tokens and not ship.raid_tokens, ship.uid
     for squadron in s.squadrons:
         card = ctx.squadron_cards[squadron.card_id]
-        # One whose hull is gone is destroyed, unless its destruction waits for its answer to the attack.
+        # One whose hull is gone is destroyed, unless its destruction waits for its answer to the attack in progress.
         assert 0 <= squadron.hull <= card.hull
-        assert not squadron.hull if squadron.destroyed else squadron.hull or is_held(s, squadron.uid)
+        waits = is_held(s, squadron.uid) and ATTACK in s.bindings
+        assert not squadron.hull if squadron.destroyed else squadron.hull or waits
         assert [t for t, _ in squadron.tokens] == ([] if squadron.destroyed else list(card.defense_tokens))
     tracker.check(s)
     # clone equals original, and its pending question matches
@@ -360,15 +361,17 @@ EVERY_CARD = (("gladiator-i-class-star-destroyer", "assault-frigate-mark-ii-a", 
 
 
 class KeywordTracker(SquadronTracker):
-    """Notes what the keywords did too (``reached``), and checks what holds of every question: each suggested spot is
+    """Notes what the keywords did too (``reached``) and which kinds were asked (``asked``), and checks what holds of every question: each suggested spot is
     legal, and a game made from what a player sees looks the same to that player."""
 
     def __init__(self):
         super().__init__()
         self.reached = set()
+        self.asked = set()
 
     def note_answer(self, g, pending, payload):
         super().note_answer(g, pending, payload)
+        self.asked.add(pending.kind)
         step, context = g.state.stack[-1], dict(pending.context)
         if pending.open:
             for option in pending.options:
@@ -438,8 +441,10 @@ def test_the_keywords_do_what_they_do_in_these_games():
 @pytest.mark.parametrize("combination", range(len(COMBINATIONS)))
 @pytest.mark.parametrize("game", range(len(EVERY_CARD)))
 def test_games_with_every_keyword_play_and_replay(game, combination):
-    ruleset, scenario, played, _ = play_keyword_game(game, combination)
+    ruleset, scenario, played, tracker = play_keyword_game(game, combination)
     assert played.is_over()
+    if played.state.squadrons:
+        assert "reroll_dice" in tracker.asked
     record = make_record(played, ruleset, INLINE_SCENARIO, game)
     again = replay(GameRecord.from_json(record.to_json()), scenario)
     assert again.result() == record.result

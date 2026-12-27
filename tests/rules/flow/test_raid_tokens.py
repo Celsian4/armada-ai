@@ -7,13 +7,14 @@ import pytest
 
 from armada.data.cards import load_ship_card
 from armada.engine.observation import observe
+from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
 from armada.rules.attack import attack_state
 from armada.rules.conditions import _ship
 from armada.rules.flow.damage import destroy
 from armada.rules.flow.squadron_activation import ActivateSquadron
 from tests.rules.flow.test_attack import DONE, answer, ask, face, payloads, roll
-from tests.rules.test_keywords import C, NEAR_SHIP, Enter, SHIPS, arena, around
+from tests.rules.test_keywords import C, NEAR_SHIP, Enter, SHIPS, arena, around, commanded
 from tests.rules.test_spots import SMALL
 from tests.squadrons import table_game
 
@@ -88,6 +89,36 @@ def test_a_die_spent_for_a_raid_token_is_no_damage():
 def test_assault_is_offered_with_a_hit_and_a_command_to_block(faces, raid, offered):
     _, asked = assaulting(*faces, raid=raid)
     assert (asked is not None and asked.kind == "use_effect") == offered
+
+
+def asked_after_the_roll(words):
+    """The questions a squadron with Assault and ``words``, activated by a command, is asked after it rolled hits
+    against ship 1, each answered with its first option, before the defender is."""
+    g = arena([(0, {**words, "assault": 1}, C)], commanded(), ships=NEAR_SHIP)
+    answer(g, "squadron_action", ATTACK_IT)
+    answer(g, "attack_target", ("ship", 1))
+    g.apply(next(o.payload for o in ask(g, "defending_zone").options))
+    roll(g, lambda color: face(g, color, hit=1))
+    asked = []
+    while (pending := g.current()).kind != "spend_defense_token":
+        if isinstance(pending, Chance):
+            g.resolve_chance()
+        else:
+            asked.append(pending)
+            g.apply(pending.options[0].payload)
+    return asked
+
+
+@pytest.mark.parametrize("words, before", [
+    ({"adept": 1}, ["reroll_dice"]),
+    ({"ai_battery": 1}, ["block_choice"]),
+    ({"ai_battery": 1, "adept": 1}, ["block_choice", "reroll_dice"]),
+])
+def test_assault_comes_after_all_that_changes_the_dice_because_it_is_optional(words, before):
+    """It states no order, and would come first by it: what is mandatory at a moment comes before what is optional."""
+    asked = asked_after_the_roll(words)
+    assert [d.kind for d in asked[:len(before) + 3]] == [*before, "use_effect", "block_choice", "raid_command"]
+    assert payloads(asked[len(before)]) == (USE_ASSAULT, DONE)
 
 
 def test_a_ship_gets_no_second_raid_token_of_a_type():

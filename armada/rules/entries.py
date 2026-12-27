@@ -9,6 +9,8 @@ How an entry runs is per kind too: a kind may register a step builder with ``reg
 command flow does, so commands ask which halves to spend); any other entry runs its ``cost`` then its ``steps``.
 Entries that apply at one moment come in the order they state (``order``, 0 if they say nothing); those of one order by
 kind, then as their gatherer names them.
+The window runs the mandatory entries before it offers the optional ones (``armada.rules.windows``), so an order counts
+only within each of the two: Assault states none and still comes after AI, Adept and Swarm, because it is optional.
 A kind with names of its own (``registry.entry_kind``) has them bound for its entries, worked out from the object.
 """
 

@@ -295,6 +295,21 @@ def test_a_crowd_keeps_one_spot_for_each_reachable_enemy(monkeypatch):
         assert any(engages(g, ctx, spot, enemy) for spot in got)
 
 
+def test_no_more_than_the_real_most_are_suggested(monkeypatch):
+    """Sixteen enemies all round, eight of them farther out: more spots than ``max_spots`` as the file has it."""
+    ring = [(450.0 + (270 + 40 * (a % 2)) * math.cos(math.tau * a / 16),
+             450.0 + (270 + 40 * (a % 2)) * math.sin(math.tau * a / 16)) for a in range(16)]
+    g, ctx = table([(0, SMALL, Pose(60.0, 60.0, 0.0)), (1, SMALL, Pose(850.0, 850.0, 0.0))],
+                   [(0, (450.0, 450.0)), *((1, centre) for centre in ring)])
+    got = check_suggestions(g, ctx, 2, BANDS[4])
+    assert len(got) == SETTINGS.max_spots
+    with monkeypatch.context() as patch:
+        patch.setattr(spots, "squadron_spots", lambda: replace(SETTINGS, max_spots=1000))
+        assert len(suggested_moves(g, ctx, 2, BANDS[4])) > len(got)
+    for enemy in g.squadrons[1:]:
+        assert any(engages(g, ctx, spot, enemy) for spot in got)
+
+
 def test_suggestions_do_not_change_in_a_determinized_copy():
     game = new_game("amg-1.6.0", squadron_scenario(), 1)
     game.current()
