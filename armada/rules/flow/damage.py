@@ -106,6 +106,7 @@ def destroy(g: GameState, ctx: EngineContext, uid: int) -> None:
     ship.tokens.clear()
     ship.dials.clear()
     ship.command_tokens.clear()
+    ship.raid_tokens.clear()
     ship.revealed_dial = None
     ship.destroyed = True
     g.players[1 - ship.owner].score += ctx.cards[ship.card_id].points

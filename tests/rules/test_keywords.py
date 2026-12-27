@@ -30,8 +30,6 @@ from tests.rules.flow.test_attack import DONE, NONE, answer, ask, face, payloads
 from tests.rules.test_spots import BANDS, M, R, SMALL
 from tests.squadrons import table_game
 
-# These come with the attacks and moves of their own that Task 11 builds, which empties this list.
-NOT_YET = {"assault"}
 MOVE, ATTACK_IT = ("move",), ("attack",)
 C = (300.0, 500.0)  # where the squadron a test is about is
 FAR = (700.0, 700.0)
@@ -111,9 +109,7 @@ def attacked(g):
 def test_every_working_keyword_has_an_entry_and_every_entry_a_keyword(ref):
     entries = {i.partition(".")[2] for i in load_ruleset(ref).entries if i.startswith("keyword.")}
     works = {name for name, keyword in squadron_keywords().items() if keyword.works}
-    assert entries | NOT_YET >= works and not entries & NOT_YET
-    assert entries <= set(squadron_keywords())
-    assert entries - works == {"strategic"}
+    assert entries == works | {"strategic"} <= set(squadron_keywords())
 
 
 def test_without_squadrons_there_are_no_keywords():
@@ -900,7 +896,8 @@ BELBULLAB = "belbullab-22-starfighter-squadron"  # it has Screen
 
 
 def test_screen_can_be_asked_of_an_observation_in_and_outside_an_attack():
-    g = table_game(SHIPS, [(0, "x-wing-squadron", C), (1, BELBULLAB, around(0)), (1, "tie-fighter-squadron", around(1))],
+    friend = "tie-fighter-squadron"
+    g = table_game(SHIPS, [(0, "x-wing-squadron", C), (1, BELBULLAB, around(0)), (1, friend, around(1))],
                    ActivateSquadron(2, by_command=False))
     assert "screen" in dict(load_squadron_card(BELBULLAB).keywords)
     dodges = []

@@ -79,6 +79,12 @@ def set_attack(g: GameState, a: AttackState) -> None:
     g.bindings[ATTACK] = a
 
 
+def pool_icons(ctx: EngineContext, a: AttackState, icon: str) -> list[int]:
+    """Pool indexes of unspent dice showing ``icon``, once per icon."""
+    icons = ctx.ruleset.dice.icons
+    return [i for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice for _ in range(icons[face][icon])]
+
+
 # ---- damage card helpers (the damage flow, armada.rules.flow.damage, builds on these) ----
 # They change state now and return the steps still to run, in order (as ``Outcome.steps``): when the
 # damage deck runs out mid-deal, a reshuffle, then the rest of the deal; after a face-up card, its moment, then

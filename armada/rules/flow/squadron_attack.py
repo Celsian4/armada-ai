@@ -62,8 +62,8 @@ class SquadronAttack(Step):
 
 @dataclass(frozen=True)
 class CounterAttack(Step):
-    """The answer of squadron ``own`` to the attack of squadron ``attacker`` that has just ended, obstructed if that was.
-    ``own`` has not been destroyed yet, whatever hull it has left."""
+    """The answer of squadron ``own`` to the attack of squadron ``attacker`` that has just ended, obstructed if that one
+    was. ``own`` has not been destroyed yet, whatever hull it has left."""
 
     own: int
     attacker: int

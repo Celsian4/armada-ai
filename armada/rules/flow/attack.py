@@ -38,7 +38,7 @@ from armada.data.cards import BATTERY_COLORS
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.attack import (
-    ATTACK, SALVO_ATTACK, SHIP_ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack,
+    ATTACK, SALVO_ATTACK, SHIP_ATTACK, AttackState, RollPool, attack_state, pool_icons, remove_die_to_roll, set_attack,
 )
 from armada.rules.blocks import RunBlocks, holds, run_deferred
 from armada.rules.conditions import _ship, _squadron, _unit, is_squadron
@@ -78,12 +78,6 @@ def _bindings(a: AttackState) -> tuple[tuple[str, Hashable], ...]:
             ("defending_zone", a.defending_zone), ("pool", POOL), ("range", a.range))
 
 
-def _icons(ctx: EngineContext, a: AttackState, icon: str) -> list[int]:
-    """Pool indexes of unspent dice showing ``icon``, once per icon."""
-    icons = ctx.ruleset.dice.icons
-    return [i for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice for _ in range(icons[face][icon])]
-
-
 def counts_criticals(g: GameState | Observation, ctx: EngineContext, a: AttackState) -> bool:
     """Whether critical icons are damage in attack ``a``, and a critical effect may be resolved: when the defender is a
     ship and the attacker is one too, or a squadron whose standing rules say so."""
@@ -95,7 +89,7 @@ def counts_criticals(g: GameState | Observation, ctx: EngineContext, a: AttackSt
 
 def pool_damage(g: GameState | Observation, ctx: EngineContext, a: AttackState) -> int:
     """The damage the pool shows now: each unspent die's hit icons, and its critical icons where they count."""
-    return len(_icons(ctx, a, "hit")) + (len(_icons(ctx, a, "crit")) if counts_criticals(g, ctx, a) else 0)
+    return len(pool_icons(ctx, a, "hit")) + (len(pool_icons(ctx, a, "crit")) if counts_criticals(g, ctx, a) else 0)
 
 
 def _drop_attack(g: GameState) -> None:
@@ -315,7 +309,7 @@ class SpendAccuracy(Step):
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
         attacker, defender = _unit(g, a.attacker), _unit(g, a.defender)
-        if not _icons(ctx, a, "accuracy") or not checks.may_spend_accuracy(g, ctx, attacker):
+        if not pool_icons(ctx, a, "accuracy") or not checks.may_spend_accuracy(g, ctx, attacker):
             return None
         lockable = [(i, t) for i, (t, state) in enumerate(defender.tokens)
                     if state != DISCARDED and i not in a.locked_tokens]
@@ -328,7 +322,7 @@ class SpendAccuracy(Step):
         if payload == DONE:
             return
         a = attack_state(g)
-        die = _icons(ctx, a, "accuracy")[0]
+        die = pool_icons(ctx, a, "accuracy")[0]
         set_attack(g, replace(a, locked_tokens=a.locked_tokens + (payload[1],),  # type: ignore[index]
                               spent_dice=a.spent_dice + (die,)))
         g.stack.append(self)
@@ -388,7 +382,7 @@ class CriticalEffect(Step):
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         a = attack_state(g)
-        if (not counts_criticals(g, ctx, a) or STANDARD in a.prevented_criticals or not _icons(ctx, a, "crit")
+        if (not counts_criticals(g, ctx, a) or STANDARD in a.prevented_criticals or not pool_icons(ctx, a, "crit")
                 or not checks.may_resolve_critical(g, ctx, _unit(g, a.attacker))):
             return None
         options = (Option(STANDARD, "standard: the first damage card face up"), Option(NO_CRITICAL, "none"))

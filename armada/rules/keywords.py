@@ -5,6 +5,9 @@ squadron that has it, and ``x``, its value. What no block can say is a standing 
 ``may`` are what the flow asks about through ``armada.rules.checks``, so the flow never names a keyword; ``grant``
 gives a keyword to the squadron itself or to its friends nearby.
 
+The blocks of Counter and Assault are here too. What a ship can do about the raid token that Assault gives is in
+``armada.rules.flow.activation``.
+
 ``keyword_value`` and ``keywords_of`` say what a squadron has now, printed and granted. Only what is printed on a card
 grants anything: a granted keyword passes nothing on. Both can be asked of an ``Observation`` too, for everything about
 a squadron is public.
@@ -12,18 +15,21 @@ a squadron is public.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Hashable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from armada.data.squadrons import squadron_keywords
+from armada.engine.events import Event
+from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.geometry.shapes import PlacedSquadron
 from armada.rules import registry
-from armada.rules.attack import ATTACK, attack_state, set_attack
-from armada.rules.blocks import Bindings, BlockImpl, Outcome, value
+from armada.rules.attack import ATTACK, AttackState, attack_state, pool_icons, set_attack
+from armada.rules.blocks import BLOCK_CHOICE, Bindings, BlockImpl, Outcome, value
 from armada.rules.compiler import STANDING_VALUES, TO_OWN, Table
-from armada.rules.conditions import _squadron, is_squadron
+from armada.rules.conditions import _ship, _squadron, is_squadron
 from armada.rules.engagement import at_distance_1, engaged_with
+from armada.rules.registry import ParamType
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -31,6 +37,9 @@ if TYPE_CHECKING:
     from armada.engine.state import GameState
 
 KEYWORD = registry.entry_kind("keyword", ("own", "x"))  # the entry kind of squadron keywords
+RAID_COMMAND = registry.decision_kind("raid_command")
+RAID_TOKEN_GAINED = "raid_token_gained"  # event kind: (ship, command)
+SPEND_DIE_FOR_RAID = "spend_die_for_raid"  # the block, and the prompt of the ``block_choice`` for its die
 SCREEN = "screen"  # the keyword that ``screening_squadrons`` leaves out
 
 
@@ -152,3 +161,54 @@ class Counter(BlockImpl):
     def do(self, r, g, ctx, args, env):
         set_attack(g, replace(attack_state(g), counter=True))
         return Outcome()
+
+
+def _raid_dice(ctx: EngineContext, a: AttackState) -> tuple[int, ...]:
+    """The pool indexes of the unspent dice that show a hit."""
+    return tuple(dict.fromkeys(pool_icons(ctx, a, "hit")))
+
+
+def _raid_commands(g: GameState, ctx: EngineContext, uid: int) -> tuple[str, ...]:
+    """The commands that ship ``uid`` has no raid token of: it can have one of each."""
+    raided = _ship(g, uid).raid_tokens
+    return tuple(c for c in ctx.ruleset.rules.commands if c not in raided)
+
+
+@registry.condition("can_raid", {"can_raid": ParamType.BOOL}, needs=frozenset({"pool", "defender"}))
+def _can_raid(g, ctx, bindings, arg) -> bool:
+    """Whether the attacker has (or, with false, has not) a die to spend for a raid token that the defending ship can
+    get."""
+    return bool(_raid_dice(ctx, attack_state(g)) and _raid_commands(g, ctx, bindings["defender"])) == arg
+
+
+@dataclass(frozen=True)
+class GiveRaidToken(Step):
+    """``player`` chooses the command of the raid token that ship ``ship`` gets."""
+
+    player: int
+    ship: int
+    bindings: Bindings
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        return Decision(self.player, RAID_COMMAND, "choose the command to block",
+                        tuple(Option(c, c) for c in _raid_commands(g, ctx, self.ship)), context=self.bindings)
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        _ship(g, self.ship).raid_tokens.append(payload)  # type: ignore[arg-type]
+        g.events.append(Event(RAID_TOKEN_GAINED, tuple(range(len(g.players))), (self.ship, payload)))
+
+
+@registry.block(SPEND_DIE_FOR_RAID, {}, frozenset({"pool", "own", "defender"}))
+class SpendDieForRaid(BlockImpl):
+    """The squadron's player spends a die that shows a hit; the defending ship then gets a raid token of that player's
+    choice. Its entry asks ``can_raid`` first."""
+
+    def ask(self, r, g, ctx, args, env):
+        pool = attack_state(g).pool
+        options = tuple(Option(i, " ".join(pool[i])) for i in _raid_dice(ctx, attack_state(g)))
+        return Decision(_squadron(g, env["own"]).owner, BLOCK_CHOICE, SPEND_DIE_FOR_RAID, options, context=r.bindings)
+
+    def answer(self, r, g, ctx, args, env, payload):
+        a = attack_state(g)
+        set_attack(g, replace(a, spent_dice=(*a.spent_dice, payload)))
+        return Outcome(steps=(GiveRaidToken(_squadron(g, env["own"]).owner, env["defender"], r.bindings),))

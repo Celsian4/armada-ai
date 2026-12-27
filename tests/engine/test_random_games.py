@@ -4,7 +4,8 @@ The games of ``test_game_invariants`` use the three ships of the learning scenar
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
 features added for them off, and replay each game's record. The last games also have squadrons, which move
 and attack, in the Squadron phase and by the Squadron command, and which ships move over; in some of them
-every squadron card flies once, so every keyword is there.
+every squadron card flies once, so every keyword is there: under both rulesets and every combination of the
+switches that squadrons meet.
 """
 
 import dataclasses
@@ -20,11 +21,13 @@ from hypothesis import strategies as st
 from armada.data.cards import load_ship_card
 from armada.data.config import PlayArea, load_measurements, playable_ship_ids
 from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_keywords
+from armada.engine.observation import determinize, observe
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.primitives import circle_overlaps_polygon
-from armada.rules.attack import ATTACK, attack_state
+from armada.rules.attack import ATTACK, ROLL, attack_state
+from armada.rules.blocks import CHOOSE_NONE
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
@@ -32,10 +35,12 @@ from armada.scenarios.scenario import load_scenario
 from armada.rules.flow.damage import is_held
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
 from armada.rules.flow.attack import NO_MORE
-from armada.rules.flow.squadron_activation import SQUADRON_MOVE
-from armada.rules.flow.squadron_command import COMMAND_SQUADRON
+from armada.rules.flow.squadron_activation import ACTIVE_SQUADRON, SQUADRON_ACTION, SQUADRON_MOVE
+from armada.rules.flow.squadron_command import COMMAND_SQUADRON, in_command_range
 from armada.rules.flow.squadron_overlap import PLACE_SQUADRON, PlaceOverlapped, PlaceSquadron
 from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
+from armada.rules.keywords import RAID_TOKEN_GAINED
+from armada.rules.windows import DONE
 from armada.seats.random_seat import RandomSeat
 from tests.squadrons import crowd_cards, scatter_squadrons
 
@@ -85,8 +90,9 @@ def check_state(g, ctx, tracker):
         assert all(state in TOKEN_STATES for _, state in ship.tokens)
         assert len(ship.dials) <= card.command
         assert set(ship.dials) <= commands
+        assert set(ship.raid_tokens) <= commands and len(set(ship.raid_tokens)) == len(ship.raid_tokens)
         if ship.destroyed:
-            assert not ship.dials and not ship.command_tokens, ship.uid
+            assert not ship.dials and not ship.command_tokens and not ship.raid_tokens, ship.uid
     for squadron in s.squadrons:
         card = ctx.squadron_cards[squadron.card_id]
         # One whose hull is gone is destroyed, unless its destruction waits for its answer to the attack.
@@ -306,7 +312,7 @@ def squadron_game(seed, sizes):
 @lru_cache(maxsize=None)
 def play_squadron_game(seed, sizes):
     """The scenario and the finished game, played once."""
-    scenario, tracker = squadron_game(seed, sizes), SquadronTracker()
+    scenario, tracker = squadron_game(seed, sizes), KeywordTracker()
     played = play_checked(seed, scenario, squadrons=tracker)
     assert played.is_over() and tracker.moved > 0
     return scenario, played, tracker
@@ -353,41 +359,88 @@ EVERY_CARD = (("gladiator-i-class-star-destroyer", "assault-frigate-mark-ii-a", 
               ("munificent-class-comms-frigate", "acclamator-i-class-assault-ship", slice(None)))
 
 
-class KindTracker(SquadronTracker):
-    """Notes the kind of every decision too."""
+class KeywordTracker(SquadronTracker):
+    """Notes what the keywords did too (``reached``), and checks what holds of every question: each suggested spot is
+    legal, and a game made from what a player sees looks the same to that player."""
 
     def __init__(self):
         super().__init__()
-        self.kinds = set()
+        self.reached = set()
 
     def note_answer(self, g, pending, payload):
         super().note_answer(g, pending, payload)
-        self.kinds.add(pending.kind)
+        step, context = g.state.stack[-1], dict(pending.context)
+        if pending.open:
+            for option in pending.options:
+                step.validate(g.state, g.ctx, option.payload)
+        obs = g.observe(pending.player)
+        assert observe(determinize(obs, g.ctx, random.Random(0), auto_single=False), pending.player) == obs
+        if pending.kind == "reroll_dice" and payload != DONE:
+            self.reached.add("reroll")
+        elif pending.kind == COMMAND_SQUADRON and payload != NO_MORE:
+            if not in_command_range(g.state, g.ctx, step.ship, payload[1]):
+                self.reached.add("relay")
+        elif pending.kind == "block_choice" and pending.prompt == "color_in_pool" and "own" in context:
+            if payload != CHOOSE_NONE:
+                self.reached.add("ai_die")
+        elif pending.kind == SQUADRON_ACTION and step.done and not step.by_command and payload != DONE:
+            self.reached.add("rogue")
+        elif pending.kind == SQUADRON_MOVE and ACTIVE_SQUADRON not in g.state.bindings:
+            squadron = next(s for s in g.state.squadrons if s.uid == context["squadron"])
+            if squadron.centre != payload[1:]:
+                self.reached.add("cloak")
+
+    def check(self, g):
+        super().check(g)
+        pending = g.current()
+        if isinstance(pending, Chance) and pending.kind == ROLL:  # the dice of an attack
+            self.reached.add(attack_state(g.state).kind)
+
+
+# The switches that squadrons meet, and the rulesets that have them.
+SQUADRON_SWITCHES = ("squadrons", "damage_effects", "salvo_token")
+COMBINATIONS = [(ref, dict(zip(SQUADRON_SWITCHES, on)))
+                for ref in (RS, "tournament-2025") for on in itertools.product((True, False), repeat=3)]
 
 
 @lru_cache(maxsize=None)
-def play_keyword_game(game):
-    """The scenario of game ``game`` of ``EVERY_CARD``, the finished game and the decision kinds it asked."""
+def play_keyword_game(game, combination=0):
+    """Game ``game`` of ``EVERY_CARD`` under ``COMBINATIONS[combination]``: its ruleset, its scenario, the finished game
+    and its tracker. Without squadrons only its ships play."""
     *ships, part = EVERY_CARD[game]
     cards = tuple([i for i in squadron_ids() if load_squadron_card(i).faction == load_ship_card(ship).faction][part]
                   for ship in ships)
-    pick = random.Random(game)
-    scenario = crowd_cards(random_scenario(RS, tuple((ship,) * 2 for ship in ships), PA, pick, KINDS), cards, pick)
-    asked = KindTracker()
-    return scenario, play_checked(game, scenario, squadrons=asked), asked.kinds
+    ref, features = COMBINATIONS[combination]
+    ruleset, pick = load_ruleset(ref, features=features), random.Random(game)
+    scenario = random_scenario(RS, tuple((ship,) * 2 for ship in ships), PA, pick, KINDS)
+    if features["squadrons"]:
+        scenario = crowd_cards(scenario, cards, pick)
+    tracker = KeywordTracker()
+    played = play_checked(game, scenario, ruleset, squadrons=tracker)
+    return ruleset, scenario, played, tracker
 
 
 def test_these_fleets_hold_every_squadron_card_and_so_every_keyword():
-    cards = [s.card_id for game in range(len(EVERY_CARD)) for s in play_keyword_game(game)[1].state.squadrons]
+    cards = [s.card_id for game in range(len(EVERY_CARD)) for s in play_keyword_game(game)[2].state.squadrons]
     assert sorted(cards) == squadron_ids()
     assert {name for card in cards for name, _ in load_squadron_card(card).keywords} == set(squadron_keywords())
 
 
+def test_the_keywords_do_what_they_do_in_these_games():
+    """No raid token is cleared in them: tests/rules/flow/test_raid_tokens.py has that."""
+    games = [play_keyword_game(game, combination)[2:]
+             for game in range(len(EVERY_CARD)) for combination in range(len(COMBINATIONS))]
+    games += [play_squadron_game(seed, sizes)[1:] for sizes in SIZES for seed in range(3)]
+    reached = set().union(*(tracker.reached | {e.kind for e in played.state.events} for played, tracker in games))
+    assert {"reroll", "relay", "ai_die", "rogue", "counter", "snipe", "cloak", RAID_TOKEN_GAINED} <= reached
+
+
+@pytest.mark.parametrize("combination", range(len(COMBINATIONS)))
 @pytest.mark.parametrize("game", range(len(EVERY_CARD)))
-def test_games_with_every_keyword_play_and_replay(game):
-    scenario, played, asked = play_keyword_game(game)
-    assert played.is_over() and "reroll_dice" in asked
-    record = make_record(played, RULESET, INLINE_SCENARIO, game)
+def test_games_with_every_keyword_play_and_replay(game, combination):
+    ruleset, scenario, played, _ = play_keyword_game(game, combination)
+    assert played.is_over()
+    record = make_record(played, ruleset, INLINE_SCENARIO, game)
     again = replay(GameRecord.from_json(record.to_json()), scenario)
     assert again.result() == record.result
     assert end_state(again) == end_state(played)
