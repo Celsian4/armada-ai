@@ -122,6 +122,35 @@ def test_forced_off_table_sums_the_seats_own_count(tmp_path, monkeypatch):
     assert arena("counting", "random", games=3, seed=0).forced_off_table == (2, 0)  # player 0 in games 0 and 2
 
 
+class TimedSeat(RandomSeat):
+    """A random seat that reports the plan times of a planner: as player 0 two decisions, as player 1 one."""
+
+    def __init__(self, seed: int, player: int) -> None:
+        super().__init__(seed * 2 + player)
+        self.planned, self.plan_seconds, self.plan_max_seconds = ((2, 1.0, 0.75), (1, 2.0, 2.0))[player]
+
+
+def timed(*, seed: int, player: int) -> TimedSeat:
+    return TimedSeat(seed, player)
+
+
+def test_plan_times_are_gathered_per_seat(tmp_path, monkeypatch):
+    table = tmp_path / "seats.toml"
+    table.write_text(f'[seats]\nrandom = "armada.seats.random_seat:factory"\ntimed = "{__name__}:timed"\n')
+    monkeypatch.setattr("armada.seats.registry.DEFAULT_TABLE", table)
+    result = arena("timed", "random", games=3, seed=0)  # player 0 in games 0 and 2
+    assert result.planned == (5, 0)
+    assert result.plan_mean_seconds == (pytest.approx(4.0 / 5), 0.0)
+    assert result.plan_max_seconds == (2.0, 0.0)
+
+
+def test_plan_times_come_back_from_the_worker_processes():
+    one, many = (arena("medium", "random", games=2, seed=0, jobs=jobs) for jobs in (1, MIXED["jobs"]))
+    assert one == many  # the times are left out of the comparison
+    assert many.planned == one.planned and many.planned[0] > 0 and many.planned[1] == 0
+    assert 0 < many.plan_mean_seconds[0] <= many.plan_max_seconds[0]
+
+
 # ---- paired play ----
 
 def test_paired_games_swap_sides_on_one_seed(tiny):

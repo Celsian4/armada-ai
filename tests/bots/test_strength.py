@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from armada.bots.arena import ArenaResult, arena, damage_dealt, main
-from armada.bots.profiles import load_profile
+from armada.bots.profiles import load_planner_profile, load_profile
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
 from armada.geometry import compiled
@@ -138,6 +138,37 @@ def test_beginner_is_not_clearly_worse_than_habit():
     assert result.paired_margin >= -t["max_deficit"], result
 
 
+# ---- the ladder of levels ----
+
+@pytest.mark.mixed
+@pytest.mark.parametrize("step", STRENGTH["ladder"]["steps"], ids=lambda s: f"{s['above']}-over-{s['below']}")
+def test_ladder_step(step):
+    result = mixed_result(step["above"], step["below"])
+    assert result.paired_margin >= step["min_margin"], result
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize(("seat_a", "seat_b"),
+                         [tuple(pair) for pair in STRENGTH["off_table_mixed"]["pairs"] if pair[0] == "hard"])
+def test_hard_is_fast_enough(seat_a, seat_b):
+    """On the games the ladder and the off-table check play anyway, four at once: a decision uses one core."""
+    t = STRENGTH["hard_speed"]
+    result = mixed_result(seat_a, seat_b)
+    assert result.planned[0] > 0, result
+    assert result.plan_mean_seconds[0] <= t["max_mean_s"], result
+    assert result.plan_max_seconds[0] <= t["max_decision_s"], result
+
+
+def test_planner_grid_is_small_and_holds_mediums_share():
+    grid = STRENGTH["planner_grid"]
+    assert set(grid) == {"close", "course_cap", "plan_share"}
+    for values in grid.values():
+        assert 0 < len(values) <= 5
+        assert values == sorted(set(values))
+    assert all(0 < share < 1 for share in grid["plan_share"])
+    assert load_planner_profile("medium").planner.plan_share in grid["plan_share"]
+
+
 # ---- no ship leaves the table ----
 
 def assert_none_off_the_table(result: ArenaResult) -> None:
@@ -148,6 +179,7 @@ def assert_none_off_the_table(result: ArenaResult) -> None:
 
 CORE = STRENGTH["off_table_core"]
 CORE_PAIRS = ([(seat, seat) for seat in CORE["mirrors"]]
+              + [tuple(pair) for pair in CORE["pairs"]]
               + [(f"{CORE['styled']}@{style}", CORE["styled"]) for style in style_names() if style != NEUTRAL])
 
 

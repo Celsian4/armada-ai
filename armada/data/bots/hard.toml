@@ -13,7 +13,9 @@ rely_on_navigate_token = false    # false: leave out options that keep a ship on
                                   # habit true lost 2 ships off the table, against itself 3; false lost none. With the
                                   # drive as it is now neither lost any and the results were the same
 samples = 1                       # rolls of the dice averaged for each option
-course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice
+course_cap = 400                  # of more courses than this, an evenly spaced subset is tried, and the habits' choice.
+                                  # Measured 2026-12-26 against the beginner, mixed set: 200 played all 18 games to the
+                                  # same margins as 400, +70.8 (33.3), so 400 stays
 time_cap_s = 4.0                  # once a decision has taken this many seconds no further option is tried (leave it out
                                   # for no cap). The check of the table edge inside a playout is not cut short
 evaluator = "material_capped"     # "material", the beginner's, with each threatened attack counted for no more than its
@@ -38,5 +40,7 @@ when = "not_ahead"                # whether it applies, decided before a decisio
                                   # "never" +12.1 (18.4) and +117.9 (39.0). None beat "not_ahead" by more than a
                                   # standard error. See docs/superpowers/notes/2026-12-26-ai-levels-measurements.md
 close = 0.02                      # cost per mm from each of its ships to the nearest enemy, beyond the ship's longest
-                                  # attack range
+                                  # attack range. Measured 2026-12-26 against the beginner, mixed set, one value at a
+                                  # time: 0.02 +70.8 (33.3); 0.01 +69.9 (32.2), 0.9 less with a standard error of 4.6 on
+                                  # the difference; 0.04 the same margins in every match-up. Neither beat 0.02
 distance_cap_mm = 2000.0          # an enemy farther away than this counts as this far

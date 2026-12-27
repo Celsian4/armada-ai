@@ -212,3 +212,93 @@ time to try, so on a slower or busier computer the same game can go differently.
 The speed check times one kind of decision, the choice of a course, on the small table: 32 ms on average, with a
 target of 48 ms. It covers Medium too, because Medium plans with the same code and settings and only plans fewer of its
 activations.
+
+## Part 3: Hard's settings, Medium, and the ladder of levels
+
+### In short
+
+- **The three levels finished in the intended order on the mixed set.** Hard finished 70.8 points per match-up ahead of
+  the beginner, Hard 37.4 ahead of Medium, and Medium 26.6 ahead of the beginner.
+- **Only the outer step passes the rule of twice the standard error, and narrowly.** That is Hard over the beginner,
+  4.2 points more than the rule asks.
+- **Medium's two steps are not proven.** Medium over the beginner (+26.6, standard error 26.9) is within one standard
+  error of zero, so it is not measurable: Medium could be no stronger than the beginner. Hard over Medium (+37.4,
+  standard error 24.2) is more than one standard error and less than two.
+- **Medium plans three of every four activations** (`plan_share` 0.75). In the others the ship moves exactly as the
+  habit bot would move it.
+- **Hard's other settings did not change.** None of the three other values tried did better.
+
+This is the second of the three cases the design allows for: Hard is clearly ahead of the beginner, but the two steps
+through Medium cannot both be proven with nine match-ups. The levels are kept in this order and you are told that the
+middle step is not proven.
+
+### Hard's settings
+
+Each value was tried alone against the beginner on the mixed set (seed 0, 18 games), and compared match-up by match-up
+with the starting values. A value was to be kept only if it did better by more than the standard error of that
+difference.
+
+| Setting | Value | Margin against the beginner (standard error) | Difference from the start (standard error) |
+| --- | --- | --- | --- |
+| **starting values** | close 0.02, course cap 400 | **+70.8 (33.3)** | |
+| `close` | 0.01 | +69.9 (32.2) | -0.9 (4.6) |
+| `close` | 0.04 | +70.8 (33.3) | 0 in every match-up |
+| `course_cap` | 200 | +70.8 (33.3) | 0 in every match-up |
+
+`close` is how strongly the bot is pulled towards an enemy it cannot yet reach. `course_cap` is the most courses it
+tries in one decision. All starting values stay.
+
+### Medium's share of planned activations
+
+| `plan_share` | Medium against beginner (standard error) | Ahead in | Games won of 18 | Hard against Medium (standard error) | Ahead in | Games Hard won of 18 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.25 | -16.7 (21.4) | 4 of 9 | 10 | +89.9 (23.8) | 8 of 9 | 13 |
+| 0.5 | -39.3 (28.2) | 3 of 9 | 8 | +54.3 (20.9) | 6 of 9 | 10 |
+| **0.75** | **+26.6 (26.9)** | 6 of 9 | 10 | **+37.4 (24.2)** | 5 of 9 | 11 |
+
+The design asked for the value at which the two margins are closest to equal. That is 0.75, and it is also the only
+value with both margins above zero. No ship of Medium's left the table in any of these games.
+
+These margins are noisy. Medium at 0.5 came out below Medium at 0.25 against the beginner. Match-up by match-up that
+difference is -22.6 with a standard error of 16.5, so it may well be chance. The step from 0.5 to 0.75 against the
+beginner is +65.8 with a standard error of 38.9, which is not proven either.
+
+In the activations it does not plan, Medium plays the habit bot's move, so holding back looks like plainer play. With no
+planning at all Medium is the habit bot, which finished 79.7 points behind the beginner on this set (Part 1).
+
+### Decisions cut off by the time limit
+
+In the two runs of Hard with its shipped settings against the beginner and against the habit bot, 6 of 2090 planned
+decisions took longer than the limit of 4 seconds (0.29%): 1 against the beginner and 5 against the habit bot. All were
+in the first round of one match-up, rebels against republic. In other runs a second match-up, separatists against
+empire, reached the limit too. No run in this part had more than 0.5% of a bot's decisions over the limit.
+
+We timed one of them. It is the choice whether to use the navigate command. For each answer Hard tries every speed, for
+each speed every added turn, and for each of those every course, and plays each one out, so the numbers multiply. With
+the limit taken off, that one decision tried 599 courses and took 16 seconds with the measuring tool running. About 45%
+of the time went on the check that the ship can stay on the table, which is repeated at each later choice inside the
+tries. About 27% went on the habit rules picking courses inside the tries.
+
+In such a decision the bot plays the best option it had time to try, so on a slower or busier computer these games can
+go differently. The limit was not changed.
+
+### Checks
+
+| Check | What it asks | Result |
+| --- | --- | --- |
+| Hard over the beginner, mixed set | at least 66.6 points, twice the standard error measured | passed |
+| Medium over the beginner, mixed set | not behind by more than 53.8 points, twice the standard error | passed |
+| Hard over Medium, mixed set | not behind | passed |
+| No ship of Hard's or Medium's leaves the table, small table | none, each against itself and against the habit bot | passed |
+| No ship leaves the table, mixed set | none; now also Hard and Medium against the beginner, each other and the habit bot | passed |
+| Hard's speed, mixed set | mean under 0.25 s and no decision over 5 s | passed |
+
+The speed check uses the games the other checks play, four at a time on four cores, each decision on one core. In the
+runs of this part Hard's mean was between 0.13 and 0.16 s and its longest decision 4.31 s.
+
+The ladder checks replay the same games each time. They guard against a change to the bots that upsets the order; they
+do not add proof. Hard over the beginner has only 4.2 points to spare, and a machine of a different speed could cut off
+different decisions and move a margin.
+
+The long checks on the mixed set now take 57 minutes on four cores. The long checks of the bots on the small table take
+8 minutes 43 seconds, of which the new Hard and Medium pairings are about 38 seconds.
