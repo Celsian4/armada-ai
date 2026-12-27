@@ -2,7 +2,9 @@
 
 ``ActivateSquadron`` asks what the squadron does until it is done or there is nothing left that it can do, and then
 marks it activated. In the Squadron phase it does one thing; activated by a command it may do each once, in either
-order. An engaged squadron may be held (``armada.rules.engagement.held``), and then it cannot move.
+order. An engaged squadron may be held (``armada.rules.engagement.held``), and then it cannot move. It can attack when
+it has a target (``armada.rules.flow.attack_targets.squadron_attack_choices``); the ``attack`` module does the rest.
+A squadron destroyed by the answer to its attack does nothing more.
 
 ``MoveSquadron`` asks for a spot. It lists suggestions and takes any legal spot (``armada.rules.spots``). Staying where
 it is counts as moving.
@@ -20,6 +22,8 @@ from armada.geometry.overlap import squadron_move_reach
 from armada.rules import registry, spots
 from armada.rules.conditions import _squadron
 from armada.rules.engagement import held
+from armada.rules.flow import enter
+from armada.rules.flow.attack_targets import squadron_attack_choices
 from armada.rules.flow.end import OVER
 from armada.rules.windows import DONE
 
@@ -31,7 +35,8 @@ SQUADRON_ACTION = registry.decision_kind("squadron_action")
 SQUADRON_MOVE = registry.decision_kind("squadron_move")
 SQUADRON_ACTIVATED, SQUADRON_MOVED = "squadron_activated", "squadron_moved"  # event kinds
 ACTIVE_SQUADRON = "active_squadron"  # g.bindings key while a squadron activates: (its uid, whether by a command)
-MOVE = "move"  # what a squadron can do; the ``squadron_action`` payloads are ``(MOVE,)`` and DONE
+# What a squadron can do; the ``squadron_action`` payloads are ``(MOVE,)``, ``(ATTACK,)`` and DONE.
+MOVE, ATTACK = "move", "attack"
 
 
 def _tell(g: GameState, kind: str, *data: Hashable) -> None:
@@ -50,9 +55,12 @@ class ActivateSquadron(Step):
         """What the squadron can do now, besides ending its activation."""
         if self.done and not self.by_command:
             return ()
+        out = []
         if MOVE not in self.done and not held(g, ctx, self.squadron):
-            return (Option((MOVE,), "move"),)
-        return ()
+            out.append(Option((MOVE,), "move"))
+        if ATTACK not in self.done and squadron_attack_choices(g, ctx, self.squadron):
+            out.append(Option((ATTACK,), "attack"))
+        return tuple(out)
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         squadron = _squadron(g, self.squadron)
@@ -75,7 +83,9 @@ class ActivateSquadron(Step):
         if payload == DONE:
             g.stack.append(EndSquadronActivation(self.squadron))
             return
-        g.stack.extend([replace(self, done=(*self.done, MOVE)), MoveSquadron(self.squadron)])
+        (action,) = payload  # type: ignore[misc]
+        step = MoveSquadron(self.squadron) if action == MOVE else enter(ctx, "attack", squadron=self.squadron)
+        g.stack.extend([replace(self, done=(*self.done, action)), step])
 
 
 @dataclass(frozen=True)

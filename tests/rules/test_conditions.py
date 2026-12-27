@@ -111,6 +111,20 @@ def test_attack_kind_and_can_salvo():
         conditions.check_condition({"can_salvo": 1})
 
 
+def test_attacker_is_and_defender_is():
+    g, ctx = _world([(SMALL, _ship(0, SMALL)), (SMALL, _ship(1, SMALL))])
+    g.squadrons = [SquadronState(uid=2, owner=1, card_id="x-wing-squadron", centre=(0.0, 0.0), hull=5, tokens=[])]
+    for role, other in (("attacker", "defender"), ("defender", "attacker")):
+        for uid, kind in ((0, "ship"), (2, "squadron")):
+            bound = {role: uid, other: 1}
+            assert [k for k in ("ship", "squadron") if eval_condition({f"{role}_is": k}, g, ctx, bound)] == [kind]
+        assert conditions.check_condition({f"{role}_is": "ship"}) == {role}
+        with pytest.raises(RulesetError):
+            conditions.check_condition({f"{role}_is": "station"})
+        with pytest.raises(RulesetError):
+            eval_condition({f"{role}_is": 1}, g, ctx, {role: 0})
+
+
 def test_combinators_nested():
     s = _ship(1, SMALL, speed=2, tokens=[("brace", "ready")])
     g, ctx = _world([(SMALL, s)])

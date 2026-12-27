@@ -1,18 +1,19 @@
-"""attack.ship_vs_ship: a ship's attacks, against ships and squadrons, from up to ``attacks_per_activation`` different
-hull zones (spec 8.3, 12.7; squadrons design 7.4; RRG Attack, Defense Tokens, Dice Icons). The name is from before there
-were squadrons.
+"""attack.ship_vs_ship: attacks between ships and squadrons, and how a ship declares its own, from up to
+``attacks_per_activation`` different hull zones (spec 8.3, 12.7; squadrons design 7.4; RRG Attack, Defense Tokens,
+Dice Icons). The name is from before there were squadrons. ``begin`` starts a ship's attacks or one attack of a
+squadron; how a squadron declares it is in ``armada.rules.flow.squadron_attack``, and then it takes the same steps.
 
-Each attack: the attacker picks a hull zone with a legal target (or no more attacks), then a target: a ship and its
-defending hull zone, or a squadron (``armada.rules.flow.attack_targets`` says what is legal). Then the attack's moments
-open in spec 12.7 order, each first running the steps deferred to it (``at``):
+Each attack of a ship: the attacker picks a hull zone with a legal target (or no more attacks), then a target: a ship
+and its defending hull zone, or a squadron (``armada.rules.flow.attack_targets`` says what is legal). Then the attack's
+moments open in spec 12.7 order, each first running the steps deferred to it (``at``):
 
-declared; before_roll (the dice usable at that range are gathered in ``to_roll``, from the zone's battery against a ship
-and the ship's anti-squadron armament against a squadron; an entry may remove some); remove an obstructed die; roll what
-is left as one chance event (none left: no attack); dice_rolled; resolve_attack_effects (commands such as concentrate
-fire), then spend accuracy icons, each locking one defender token; spend_defense_tokens, then the defender spends tokens
-(a token's entry runs its blocks); resolve_damage, after the attacker picks a critical effect; the damage is totaled;
-damage_totaled; apply_damage, then the damage is suffered (a ship's redirected shields first, then the damage module);
-end. Critical icons count only from ship to ship (``counts_criticals``).
+declared; before_roll (the dice usable at that range are gathered in ``to_roll``, from the zone's or the squadron's
+battery against a ship and the attacker's anti-squadron armament against a squadron; an entry may remove some); remove
+an obstructed die; roll what is left as one chance event (none left: no attack); dice_rolled; resolve_attack_effects
+(commands such as concentrate fire), then spend accuracy icons, each locking one defender token; spend_defense_tokens,
+then the defender spends tokens (a token's entry runs its blocks); resolve_damage, after the attacker picks a critical
+effect; the damage is totaled; damage_totaled; apply_damage, then the damage is suffered (a ship's redirected shields
+first, then the damage module); end. Critical icons count only from ship to ship (``counts_criticals``).
 
 After an attack on a squadron the same hull zone may attack another squadron, one after the other
 (``MoreSquadronTargets``). Each is an attack of its own; together they are one of the ship's attacks.
@@ -22,7 +23,8 @@ The attack lives in ``g.bindings["attack"]`` while it runs; ``EndAttack`` remove
 remaining steps down to ``EndAttack``.
 
 A defender that spent a salvo token then performs a ``SalvoAttack``: the same steps again, from its own battery
-against the hull zone that attacked it, at the first attack's range and obstruction. Its destruction waits for that.
+against the hull zone that attacked it, or with its anti-squadron dice against the squadron that did, at the first
+attack's range and obstruction. Its destruction waits for that.
 """
 
 from __future__ import annotations
@@ -96,6 +98,13 @@ def _drop_attack(g: GameState) -> None:
     """Drop the rest of the current attack's steps, down to (not including) its EndAttack."""
     while g.stack and not isinstance(g.stack[-1], EndAttack):
         g.stack.pop()
+
+
+def _drop_more_squadron_targets(g: GameState) -> None:
+    """Drop the offer of further squadrons that follows the current attack, if there is one. Call it with that attack's
+    ``EndAttack`` on top: ``_attack_squadron`` puts the offer directly beneath it, and nothing else ever goes there."""
+    if len(g.stack) > 1 and isinstance(g.stack[-2], MoreSquadronTargets):
+        del g.stack[-2]
 
 
 def _open_attack(g: GameState, attacker: int, attacking_zone: str | None, defender: int, defending_zone: str | None,
@@ -286,8 +295,7 @@ class RollGathered(Step):
             g.stack.append(RollPool(a.to_roll))
         else:
             _drop_attack(g)
-            if len(g.stack) > 1 and isinstance(g.stack[-2], MoreSquadronTargets):  # beneath the EndAttack
-                del g.stack[-2]
+            _drop_more_squadron_targets(g)
         return None
 
 
@@ -444,21 +452,22 @@ class EndAttack(Step):
 
 @dataclass(frozen=True)
 class SalvoAttack(Step):
-    """The salvo of ship ``attacker`` with hull zone ``battery``'s dice against the hull zone that attacked it, at that
-    attack's range and obstruction; arcs are ignored. Nothing if the target is destroyed or there is no die to roll.
+    """The salvo of ship ``attacker`` at that attack's range and obstruction: with hull zone ``battery``'s dice against
+    the hull zone that attacked it, or with its anti-squadron dice against the squadron that did (``defending_zone`` is
+    then None); arcs are ignored. Nothing if the target is destroyed or there is no die to roll.
 
     It is no attack of an activation and does not count toward the ship's attacks this round."""
 
     attacker: int
     defender: int
     battery: str
-    defending_zone: str
+    defending_zone: str | None
     range: str
     obstructed: bool
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
-        dice = salvo_dice(g, ctx, _ship(g, self.attacker), self.battery, self.range, self.obstructed)
-        if _ship(g, self.defender).destroyed or not dice:
+        dice = salvo_dice(g, ctx, _ship(g, self.attacker), self.defender, self.battery, self.range, self.obstructed)
+        if _unit(g, self.defender).destroyed or not dice:
             return None
         _open_attack(g, self.attacker, self.battery, self.defender, self.defending_zone, self.range, self.obstructed,
                      dice, SALVO_ATTACK)
@@ -466,8 +475,13 @@ class SalvoAttack(Step):
         return None
 
 
-def begin(ship: int) -> Step:
-    return ShipAttacks(ship)
+def begin(ship: int | None = None, squadron: int | None = None) -> Step:
+    """The attacks of ship ``ship``, or one attack of squadron ``squadron``."""
+    from armada.rules.flow.squadron_attack import SquadronAttack  # it imports this module
+
+    if (ship is None) == (squadron is None):
+        raise ValueError(f"the attack module begins for a ship or a squadron, got ship={ship}, squadron={squadron}")
+    return ShipAttacks(ship) if ship is not None else SquadronAttack(squadron)
 
 
 @registry.flow_module("attack.ship_vs_ship")

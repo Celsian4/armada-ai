@@ -154,7 +154,6 @@ NULLABLE = {
     "preview: result.option_index",
     "preview: result.planned",
     "preview: result.actual",
-    "catalog: damage_cards[][].switch",
 }
 # Objects whose keys are names (rulesets, cards): their values are one place, like the items of a list.
 BY_NAME = (("catalog", "damage_cards"), ("catalog", "damage_cards", "[]"))

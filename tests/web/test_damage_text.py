@@ -29,8 +29,6 @@ def test_text_is_the_card_s_own_but_for_the_brackets_and_the_misprint():
 @pytest.mark.parametrize("ruleset", RULESETS)
 def test_what_each_card_does_is_read_from_the_rules(ruleset):
     cards = damage_cards(ruleset)
-    squadrons_only = cards.pop("point_defense_failure")
-    assert squadrons_only["works"] is False and squadrons_only["switch"] is None
     assert all(card["works"] is True and card["switch"] == "damage_effects" for card in cards.values())
 
 

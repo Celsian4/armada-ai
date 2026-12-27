@@ -1,10 +1,17 @@
-"""What a hull zone can attack, and with which dice: the legal targets of ``attack.ship_vs_ship`` (spec 8.3; squadrons
-design 7.4; RRG Attack).
+"""What a hull zone or a squadron can attack, and with which dice: the legal targets of ``attack.ship_vs_ship`` (spec
+8.3; squadrons design 7.4; RRG Attack).
 
 ``targets`` are enemy ships, each with a defending hull zone, attacked with the zone's battery. ``squadron_targets`` are
 enemy squadrons, attacked with the ship's anti-squadron dice. A target is legal when it is in the attacking zone's arc,
 at an attack range no farther than those dice reach, and line of sight is not blocked (obstructed marks the attack).
-Range is measured to the closest point of a squadron's base, line of sight to its centre. Both remember their answers.
+Both remember their answers.
+
+``squadron_attack_choices`` are what a squadron can attack: enemy squadrons with its anti-squadron dice and hull zones
+of enemy ships with its battery, all round, at the distance of its kind of attack.
+
+Range and distance to or from a squadron are measured to the closest point of its base, exactly: the distance from its
+centre less its radius (``squadron_attack_distance``, which ``attack_range`` uses for a base too, or the closest point
+inside the arc if that one is outside). Line of sight goes to or from its centre.
 """
 
 from __future__ import annotations
@@ -19,16 +26,18 @@ from typing import TYPE_CHECKING, NamedTuple
 from armada.data.cards import BATTERY_COLORS
 from armada.data.config import load_performance
 from armada.geometry.arcs import in_arc
-from armada.geometry.ranges import attack_range
+from armada.geometry.ranges import attack_range, distance_band_of, squadron_attack_distance
 from armada.geometry.shapes import PlacedSquadron
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks
-from armada.rules.conditions import RANGE_BANDS, _ship
+from armada.rules.conditions import RANGE_BANDS, _ship, _squadron, is_squadron
+from armada.rules.engagement import engaged_with
 
 if TYPE_CHECKING:
     from armada.data.config import Measurements
     from armada.engine.game import EngineContext
-    from armada.engine.state import GameState, ShipState
+    from armada.engine.state import GameState, ShipState, SquadronState
+    from armada.geometry.arcs import Target as ArcTarget
     from armada.geometry.primitives import Point
     from armada.geometry.shapes import Obstacle, PlacedShip
 
@@ -45,6 +54,15 @@ class Target(NamedTuple):
 class SquadronTarget(NamedTuple):
     defender: int
     range: str
+    obstructed: bool
+
+
+class AttackChoice(NamedTuple):
+    """An attack that a squadron can declare."""
+
+    kind: str  # of the ruleset's ``attack_kinds``
+    defender: int
+    zone: str | None  # the defending hull zone; None for a squadron
     obstructed: bool
 
 
@@ -79,13 +97,15 @@ def _dice_at(ctx: EngineContext, dice: tuple[str, ...], band: str) -> tuple[str,
     return tuple(c for c in dice if _rank(spec[c].max_range) >= _rank(band))
 
 
-def salvo_dice(g: GameState, ctx: EngineContext, ship: ShipState, battery: str, band: str,
+def salvo_dice(g: GameState, ctx: EngineContext, ship: ShipState, target: int, battery: str, band: str,
                obstructed: bool) -> tuple[str, ...]:
-    """The dice ``ship`` gathers for a salvo from hull zone ``battery`` at attack range ``band``; none if its standing
-    rules forbid such an attack, or if the die an obstructed attack loses is the only one."""
+    """The dice ``ship`` gathers for a salvo against ``target`` at attack range ``band``: those of hull zone ``battery``
+    against a ship, all its anti-squadron dice against a squadron. None if its standing rules forbid such an attack, or
+    if the die an obstructed attack loses is the only one."""
     if not checks.may_attack_at(g, ctx, ship, band) or not checks.may_target(g, ctx, ship, obstructed):
         return ()
-    dice = _dice_at(ctx, _battery(ctx, ship, battery), band)
+    dice = (_anti_squadron(ctx, ship) if is_squadron(g, target)
+            else _dice_at(ctx, _battery(ctx, ship, battery), band))
     return () if obstructed and len(dice) == 1 else dice
 
 
@@ -227,3 +247,45 @@ def squadron_targets(g: GameState, ctx: EngineContext, ship: int, zone: str) -> 
 def squadron_dice(ctx: EngineContext, ship: ShipState, band: str) -> tuple[str, ...]:
     """The dice ``ship`` gathers against a squadron at attack range ``band``."""
     return _dice_at(ctx, _anti_squadron(ctx, ship), band)
+
+
+# ---- a squadron's own attacks ----
+
+def squadron_attack_dice(ctx: EngineContext, squadron: SquadronState, kind: str, at_squadron: bool) -> tuple[str, ...]:
+    """The dice ``squadron`` gathers for an attack of ``kind`` on a squadron or a ship, one color per die."""
+    spec, card = ctx.ruleset.rules.attack_kinds[kind], ctx.squadron_cards[squadron.card_id]
+    if spec.keyword is not None:
+        return (spec.color,) * dict(card.keywords).get(spec.keyword, 0) if at_squadron else ()
+    return _colors(card.anti_squadron if at_squadron else card.battery)
+
+
+def squadron_attack_choices(g: GameState, ctx: EngineContext, uid: int) -> tuple[AttackChoice, ...]:
+    """Each attack that squadron ``uid`` can declare now: by kind, then on ships by uid and hull zone, then on squadrons
+    by uid. None on a ship while it can attack a squadron it is engaged with."""
+    me, m = _squadron(g, uid), ctx.measurements
+    if me.destroyed:
+        return ()
+    base = me.placed(m)
+    enemy_ships = [s.uid for s in g.ships if s.owner != me.owner and not s.destroyed]
+    enemy_squadrons = [s for s in g.squadrons if s.owner != me.owner and not s.destroyed]
+    placed = {s.uid: s.placed(ctx.shapes) for s in g.ships if not s.destroyed}
+    ships = tuple(placed.values())
+    found: list[AttackChoice] = []
+    for name, kind in ctx.ruleset.rules.attack_kinds.items():
+        if kind.distance is None:
+            continue
+        near: list[tuple[int, str | None, ArcTarget]] = []
+        if squadron_attack_dice(ctx, me, name, at_squadron=False):
+            near += [(s, zone, (placed[s], zone)) for s in enemy_ships for zone in ctx.ruleset.rules.hull_zones]
+        if squadron_attack_dice(ctx, me, name, at_squadron=True):
+            near += [(s.uid, None, s.placed(m)) for s in enemy_squadrons]
+        for defender, zone, target in near:
+            if distance_band_of(squadron_attack_distance(base, target), m) != kind.distance:
+                continue
+            status = line_of_sight(base, None, target, ships, g.obstacles, m.epsilon_mm).status
+            if status != BLOCKED:
+                found.append(AttackChoice(name, defender, zone, status == OBSTRUCTED))
+    at_squadrons = tuple([c for c in found if c.zone is None])
+    if len(at_squadrons) < len(found) and {c.defender for c in at_squadrons} & set(engaged_with(g, ctx, uid)):
+        return at_squadrons
+    return tuple(found)

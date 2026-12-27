@@ -76,16 +76,10 @@ describe('a face-up damage card', () => {
   })
 
   it('says when the card is about squadrons, whatever the switch', async () => {
-    show({ ...CARD, switch: null, works: false }, false)
+    show({ ...CARD, works: false }, false)
     await fireEvent.click(chip())
     expect(words()).toBe(`Loose Rivets Your ship rattles. ${TEXT.cardNotYet}`)
     expect(TEXT.cardNotYet).toBe('This card is about squadrons, which are not in the game yet.')
-  })
-
-  it('has nothing to say about a switch that does not take its effect', async () => {
-    show({ ...CARD, switch: null }, false)
-    await fireEvent.click(chip())
-    expect(words()).toBe('Loose Rivets Your ship rattles.')
   })
 
   it('opens two copies of one card separately', async () => {

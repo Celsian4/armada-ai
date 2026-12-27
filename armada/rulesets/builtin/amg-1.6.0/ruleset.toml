@@ -45,3 +45,4 @@ description = "Fleets may hold squadrons, with the Squadron phase and command. O
 default = true
 data = ["squadron_attacks.toml"]
 flow_replace = { "squadron_phase.none" = "squadron_phase.standard" }
+rules_with = { damage_effects = ["squadron_damage_cards.toml"] }

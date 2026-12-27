@@ -2,10 +2,12 @@
 
 The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
-features added for them off, and replay each game's record. The last games also have squadrons, which move.
+features added for them off, and replay each game's record. The last games also have squadrons, which move
+and attack.
 """
 
 import dataclasses
+import itertools
 import math
 import random
 from functools import lru_cache
@@ -297,6 +299,33 @@ def play_squadron_game(seed, sizes):
     played = play_checked(seed, scenario, squadrons=tracker)
     assert played.is_over() and tracker.moved > 0
     return scenario, played
+
+
+def test_squadrons_attack_squadrons_and_ships_in_these_games():
+    seen = set()
+    for sizes in SIZES:
+        for seed in range(3):
+            scenario, played = play_squadron_game(seed, sizes)
+            game, ships = new_game(RULESET, scenario, seed, auto_single=False), len(played.state.ships)
+            for payload in played.state.history:
+                if isinstance(game.current(), Chance):
+                    game.resolve_chance(payload)
+                else:
+                    game.apply(payload)
+                attack = game.state.bindings.get(ATTACK)
+                if attack is not None:
+                    seen.add((attack.kind, attack.attacker < ships, attack.defender < ships))
+    assert {("squadron", False, False), ("squadron", False, True), ("ship", True, False)} <= seen
+
+
+def test_every_combination_of_the_switches_about_attacks_plays_with_squadrons():
+    for i, (effects, salvo) in enumerate(itertools.product((False, True), repeat=2)):
+        ruleset = load_ruleset(RS, features={"damage_effects": effects, "salvo_token": salvo})
+        pick = random.Random(i)
+        scenario = scatter_squadrons(random_scenario(RS, DEALT[i], PA, pick, KINDS), (5, 5), pick)
+        played = play_checked(i, scenario, ruleset)
+        again = replay(GameRecord.from_json(make_record(played, ruleset, INLINE_SCENARIO, i).to_json()), scenario)
+        assert end_state(again) == end_state(played)
 
 
 def test_ships_damage_and_destroy_squadrons_in_these_games():

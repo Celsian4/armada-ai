@@ -41,7 +41,7 @@
   const note = $derived.by(() => {
     if (!card) return null
     if (!card.works) return TEXT.cardNotYet
-    return card.switch !== null && !on ? TEXT.damageEffectsOff : null
+    return on ? null : TEXT.damageEffectsOff
   })
 
   function hover(): void {

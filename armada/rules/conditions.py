@@ -1,7 +1,7 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``has_token``, ``saved``, ``attack_kind``, ``can_salvo``)
+``attacker_size``, ``attacker_is``, ``defender_is``, ``has_token``, ``saved``, ``attack_kind``, ``can_salvo``)
 or a combinator (``all``, ``any``, ``not``). A value is a
 number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
 are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 # Rules vocabulary (range band names), not game numbers.
 RANGE_BANDS = ("close", "medium", "long", "extreme")
 SIZE_RELATIONS = ("larger", "smaller", "same")
+UNIT_KINDS = ("ship", "squadron")
 ROUNDINGS = ("up", "down")
 
 
@@ -87,6 +88,11 @@ def _check_speed(arg: Any, field: str) -> None:
 def _check_attacker_size(arg: Any, field: str) -> None:
     if arg not in SIZE_RELATIONS:
         raise _bad(f"attacker_size must be one of {SIZE_RELATIONS}, got {arg!r}", field)
+
+
+def _check_unit_kind(arg: Any, field: str) -> None:
+    if arg not in UNIT_KINDS:
+        raise _bad(f"attacker_is and defender_is must be one of {UNIT_KINDS}, got {arg!r}", field)
 
 
 def _check_has_token(arg: Any, field: str) -> None:
@@ -155,6 +161,21 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
     return {"larger": a > d, "smaller": a < d, "same": a == d}[arg]
 
 
+def _is_kind(g: GameState, uid: int, arg: Any) -> bool:
+    _check_unit_kind(arg, "if")
+    return is_squadron(g, uid) == (arg == "squadron")
+
+
+@condition("attacker_is", {"attacker_is": ParamType.STR}, needs=frozenset({"attacker"}))
+def _attacker_is(g, ctx, bindings, arg) -> bool:
+    return _is_kind(g, bindings["attacker"], arg)
+
+
+@condition("defender_is", {"defender_is": ParamType.STR}, needs=frozenset({"defender"}))
+def _defender_is(g, ctx, bindings, arg) -> bool:
+    return _is_kind(g, bindings["defender"], arg)
+
+
 @condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
@@ -178,12 +199,13 @@ def _attack_kind(g, ctx, bindings, arg) -> bool:
 
 @condition("can_salvo", {"can_salvo": ParamType.STR}, needs=frozenset({"pool"}))
 def _can_salvo(g, ctx, bindings, arg) -> bool:
-    """Whether the defender could answer the current attack with a salvo from hull zone ``arg``'s battery."""
+    """Whether the defender could answer the current attack with a salvo: from hull zone ``arg``'s battery, or with its
+    anti-squadron dice if a squadron attacks."""
     from armada.rules.attack import attack_state  # both import this module
     from armada.rules.flow.attack_targets import salvo_dice
 
     a = attack_state(g)
-    return bool(salvo_dice(g, ctx, _ship(g, a.defender), arg, a.range, a.obstructed))
+    return bool(salvo_dice(g, ctx, _ship(g, a.defender), a.attacker, arg, a.range, a.obstructed))
 
 
 @condition("all", {"all": ParamType.CONDITION})
@@ -203,7 +225,8 @@ def _not(g, ctx, bindings, arg) -> bool:
 
 # Each checks its argument; ``saved`` also gives the name it reads.
 _ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "speed_above": _check_speed,
-               "attacker_size": _check_attacker_size, "has_token": _check_has_token, "saved": _check_saved}
+               "attacker_size": _check_attacker_size, "attacker_is": _check_unit_kind, "defender_is": _check_unit_kind,
+               "has_token": _check_has_token, "saved": _check_saved}
 
 
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:

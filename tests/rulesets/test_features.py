@@ -131,6 +131,32 @@ def test_rules_with_of_owner_listed_after_named_feature(tmp_path):
     assert "early_a" in load_raw_ruleset("w", search=[tmp_path]).rules["defense_token"]
 
 
+@pytest.mark.parametrize("extra", [True, False])
+def test_a_later_features_rules_win_over_an_earlier_features_rules_with(tmp_path, extra):
+    """``rules_with`` files are merged in the turn of the feature that lists them, not after all features."""
+    late = 'default = true\nrules = ["late.toml"]\n'
+    with_base(tmp_path, WITH.replace("[features.late]\ndefault = true\n", "[features.late]\n" + late))
+    (tmp_path / "w" / "late.toml").write_text("[defense_token.shared]\nkind = 9\n")
+    raw = load_raw_ruleset("w", search=[tmp_path], features={"extra": extra})
+    assert raw.rules["defense_token"]["shared"] == ({"kind": 9, "late": 1} if extra else {"kind": 9})
+    assert raw.sources["defense_token.shared"].endswith("/late.toml")
+
+
+@pytest.mark.parametrize("ruleset", ["amg-1.6.0", "tournament-2025"])
+def test_the_damage_cards_about_squadrons_need_both_features(ruleset):
+    def cards(**features):
+        return load_raw_ruleset(ruleset, features=features).rules.get("damage_card", {})
+
+    munitions, defense = "damaged_munitions", "point_defense_failure"
+    both, ships_only = cards(), cards(squadrons=False)
+    assert "if" not in ships_only[munitions] and defense not in ships_only
+    assert both[munitions] == ships_only[munitions] | {"if": {"defender_is": "ship"}}
+    assert both[defense] == ships_only[munitions] | {"if": {"defender_is": "squadron"}}
+    assert {k: v for k, v in both.items() if k not in (munitions, defense)} == {
+        k: v for k, v in ships_only.items() if k != munitions}
+    assert cards(damage_effects=False) == cards(damage_effects=False, squadrons=False) == {}
+
+
 def test_overlay_rules_with_replaces_and_is_relative_to_overlay(tmp_path):
     with_base(tmp_path)
     ov = make(tmp_path, "ov", 'extends = "w"\n[features.extra]\nrules_with = { early = ["mine.toml"] }\n',

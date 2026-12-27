@@ -1,0 +1,12 @@
+# The two damage cards that ask who is attacked (features squadrons and damage_effects together; damage_cards.toml has
+# the others). Each belongs to the attacking ship.
+
+# Damaged Munitions: when attacking a ship. (The rest of its entry is in damage_cards.toml.)
+[damage_card.damaged_munitions]
+if = { defender_is = "ship" }
+
+# Point-Defense Failure: when attacking a squadron, before you roll your attack pool, remove 1 die of your choice.
+[damage_card.point_defense_failure]
+when  = "attack.before_roll"
+if    = { defender_is = "squadron" }
+steps = [ { remove_die_to_roll = {} } ]

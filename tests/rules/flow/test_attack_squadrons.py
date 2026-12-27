@@ -315,6 +315,20 @@ def test_evade_rerolls_one_die_and_is_kept(flow, band):
     assert wat.hull == load_squadron_card(WAT).hull - 1
 
 
+def test_evade_at_long_range_cancels_a_die(flow):
+    g = against(MUNIFICENT, (WAT, ahead(MUNIFICENT, "long")))
+    activate(g)
+    fire_at(g, 2)
+    assert len(roll(g, hits(g))) == 1  # the red die
+    answer(g, "spend_defense_token", ("token", 1))
+    answer(g, "block_choice", 0)
+    answer(g, "spend_defense_token", DONE)
+    assert ask(g, "attack_zone")
+    wat = _squadron(g.state, 2)
+    assert wat.hull == load_squadron_card(WAT).hull
+    assert wat.tokens == [("brace", "ready"), ("evade", "exhausted")]  # kept, though the attacker is a ship
+
+
 @pytest.mark.parametrize("card", [CORRAN, WAT])
 def test_scatter_cancels_all_dice(flow, card):
     """No squadron card has the token yet."""
@@ -476,7 +490,7 @@ def test_an_attacking_squadron_brings_no_cards_and_no_commands(flow):
 
 
 def test_criticals_count_only_from_ship_to_ship(flow):
-    """Every pairing, asked directly: squadrons do not attack yet."""
+    """Every pairing, asked directly."""
     g = against(NEBULON, (XWING, ahead(NEBULON, "close")))
     crit = ("blue", face(g, "blue", crit=1))
     base = AttackState(attacker=0, defender=1, attacking_zone="front", defending_zone="front", range="close",

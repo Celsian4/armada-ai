@@ -206,6 +206,24 @@ steps = [ { discard_damage_card = {} } ]
 """))
 
 
+# ---- who attacks whom ----
+
+@pytest.mark.parametrize(("moment", "condition", "good"), [
+    ("attack.before_roll", '{ attacker_is = "squadron" }', True),
+    ("attack.before_roll", '{ not = { defender_is = "ship" } }', True),
+    ("attack.before_roll", '{ defender_is = "squadrons" }', False),
+    ("maneuver.executed", '{ defender_is = "ship" }', False),  # nobody attacks there
+    ("maneuver.executed", '{ attacker_is = "ship" }', False),
+])
+def test_attacker_is_and_defender_is_are_checked_at_load(tmp_path, moment, condition, good):
+    rules = f'[damage_card.t]\nwhen = "{moment}"\nif = {condition}\nsteps = []\n'
+    if good:
+        load_ruleset(overlay(tmp_path, rules))
+    else:
+        err = rules_error(tmp_path, rules)
+        assert err.entry == "damage_card.t" and err.field.startswith("if"), str(err)
+
+
 # ---- python entries are not supported yet ----
 
 def test_python_entry_rejected(tmp_path):

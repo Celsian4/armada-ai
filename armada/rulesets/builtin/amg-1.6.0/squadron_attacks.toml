@@ -1,3 +1,8 @@
-# Squadrons (RRG Squadron Phase; feature squadrons).
+# Squadrons (RRG Squadron Phase, Attack; feature squadrons).
 [squadrons]
 per_turn = 2  # squadrons a player activates in one turn of the Squadron phase
+
+# The attack an activating squadron makes, on a squadron or a ship at this distance.
+[attack_kinds.squadron]
+add_dice = true
+distance = 1

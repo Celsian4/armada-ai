@@ -171,8 +171,8 @@ export interface Catalog {
 export interface DamageCardInfo {
   title: string
   text: string
-  /** The rules' switch whose being off takes the effect away; null when no switch does. */
-  switch: string | null
+  /** The rules' switch whose being off takes the effect away. */
+  switch: string
   /** False when the rules give the card no effect even with every switch on. */
   works: boolean
 }

@@ -137,8 +137,18 @@ def test_doing_nothing_is_allowed_and_ends_the_activation():
 @pytest.mark.parametrize("by_command", [False, True])
 def test_a_held_squadron_is_not_offered_a_move(by_command):
     game = play_of([(0, (300.0, 300.0)), (1, (300.0, 300.0 + 2 * R + BANDS[0]))], ActivateSquadron(2, by_command))
-    assert answer_all(game) == []  # nor can it do anything else yet
+    assert [o.payload for o in game.current().options] == [ATTACK, DONE]
+    game.apply(DONE)
+    assert game.current() is None
     assert game.state.squadrons[0].activated and events(game, ACTIVATED) == [(2, by_command)]
+
+
+def test_an_activation_with_nothing_to_do_ends_without_a_question():
+    game = play_of([(0, (300.0, 300.0)), (1, (300.0, 300.0 + 2 * R + BANDS[0]))], ActivateSquadron(2, False))
+    unarmed = {uid: replace(card, anti_squadron=(0, 0, 0)) for uid, card in game.ctx.squadron_cards.items()}
+    game.ctx = replace(game.ctx, squadron_cards=unarmed)
+    assert answer_all(game) == []
+    assert game.state.squadrons[0].activated and events(game, ACTIVATED) == [(2, False)]
 
 
 @pytest.mark.parametrize("by_command", [False, True])

@@ -1420,8 +1420,8 @@ const fixture: Catalog = {
       "point_defense_failure": {
         "title": "Point-Defense Failure",
         "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": null,
-        "works": false
+        "switch": "damage_effects",
+        "works": true
       },
       "power_failure": {
         "title": "Power Failure",
@@ -1554,8 +1554,8 @@ const fixture: Catalog = {
       "point_defense_failure": {
         "title": "Point-Defense Failure",
         "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": null,
-        "works": false
+        "switch": "damage_effects",
+        "works": true
       },
       "power_failure": {
         "title": "Power Failure",

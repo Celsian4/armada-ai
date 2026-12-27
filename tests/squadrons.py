@@ -1,4 +1,5 @@
-"""Scenarios with squadrons for tests: the learning game with some on both sides, and any scenario with random ones."""
+"""Scenarios with squadrons for tests: the learning game with some on both sides, any scenario with random ones, and a
+game of given ships and squadrons in the middle of something."""
 
 from __future__ import annotations
 
@@ -8,9 +9,13 @@ from dataclasses import replace
 from armada.data.cards import load_ship_card
 from armada.data.config import load_measurements, load_ship_geometry
 from armada.data.squadrons import load_squadron_card, squadron_ids
+from armada.engine.game import Game
+from armada.engine.setup import new_game
 from armada.geometry.overlap import components_overlap
 from armada.geometry.shapes import PlacedShip, PlacedSquadron, ShipShape
-from armada.scenarios.scenario import Scenario, SquadronPlacement, load_scenario
+from armada.rules.compiler import load_ruleset
+from armada.rules.flow import enter
+from armada.scenarios.scenario import Scenario, ShipPlacement, SquadronPlacement, load_scenario
 
 # Clear of the learning game's ships and of each other. Two of player 0's are of one card, and some places are floats
 # that no short decimal gives back. Corran Horn has defense tokens.
@@ -45,3 +50,18 @@ def scatter_squadrons(scenario: Scenario, sizes: tuple[int, int], rng: random.Ra
                 side.append(SquadronPlacement(rng.choice(cards), *centre))
         sides.append(tuple(side))
     return replace(scenario, squadrons=tuple(sides))
+
+
+def table_game(ships, squadrons, *steps, features=None, obstacles=()) -> Game:
+    """A game with these ``steps`` to run, first one first; by default the Squadron phase and nothing after it.
+
+    ``ships`` are (owner, card, pose) and ``squadrons`` (owner, card, centre). Uids: ships by owner, then squadrons by
+    owner, each in the order given. ``features`` are the switches of the ruleset that are not as they come."""
+    fleets = tuple(tuple(ShipPlacement(card, pose, 1) for owner, card, pose in ships if owner == side)
+                   for side in (0, 1))
+    sides = tuple(tuple(SquadronPlacement(card, *centre) for owner, card, centre in squadrons if owner == side)
+                  for side in (0, 1))
+    scenario = replace(load_scenario("core_learn"), fleets=fleets, squadrons=sides, obstacles=tuple(obstacles))
+    game = new_game(load_ruleset("amg-1.6.0", features=features), scenario, 1)
+    game.state.stack = list(reversed(steps or [enter(game.ctx, "squadron_phase")]))
+    return Game.from_state(game.state, game.ctx, auto_single=False)
