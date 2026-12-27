@@ -19,8 +19,8 @@ only people read, and the event log. Nor is whether a question is hidden from th
 test checks at every question of the stored games.
 
 Every case is played twice, with the ``squadrons`` feature off, as stored, and on (``with_squadrons``), as a game
-without squadrons is by default: it goes the same either way. The stored record has the hash of the rules without the feature,
-so ``replay`` takes it only with the feature off.
+without squadrons is by default: it goes the same either way. The stored record has the hash of the rules without the
+feature, so ``replay`` takes it only with the feature off.
 
 A game must differ only when the code plays it differently, never by chance or by the machine:
 
@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from unittest import mock
 
+import armada.bots.styles  # noqa: F401  (keeps BOTS_DIR as it is at import: not while ``seats_of`` has it replaced)
 from armada.bots import profiles
 from armada.engine.game import Game
 from armada.engine.records import INLINE_SCENARIO, GameRecord, apply_answers, make_record
