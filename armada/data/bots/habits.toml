@@ -50,3 +50,20 @@ fragile_courses = 4               # a ship does not end its move where it takes 
                                   # move, if that mate has at most this many safe courses left (0: not looked at). 4 is
                                   # the most ways out seen on a mate that really was lost by it, in 1170 habit games of
                                   # the mixed test set (2026-12-26); with more, a mate stopped short stayed on the table
+
+[squadrons]  # how squadrons are played (armada/bots/squadron_habits.py). First guesses, in fleet points where they are
+             # bonuses: a hit on a ship is worth 8 to 25 points, one on a squadron 2 to 5
+dial_min_ready = 2                # set the Squadron dial when it would activate at least this many squadrons that have
+                                  # an enemy in reach. With 1 a ship gives up its own command for a single squadron, which
+                                  # activates in the Squadron phase anyway; no ship activates more than 1 by a token
+return_fire_weight = 1.0          # what the enemy's fire at a place counts against the attack from there. At 1 a
+                                  # squadron does not stop where it would lose more than it deals; less is bolder
+hold_bomber_bonus = 6.0           # for each enemy squadron with Bomber held at a place: it cannot attack a ship from
+                                  # there. More than a fighter's attack on a bomber is worth, less than a bomber's on a
+                                  # ship, so a fighter holds a bomber rather than hit a ship, and a bomber goes on
+shield_friend_bonus = 2.0         # for a place beside a friendly ship, between it and a bomber that can reach it.
+                                  # Small: it decides where a squadron waits, not whether it fights
+finish_bonus = 0.5                # share of a target's points added when an attack is expected to destroy it: a dead
+                                  # squadron or ship shoots no more, and only the dead score
+playout_spots = 4                 # inside a playout a squadron's move weighs only staying and this many of the
+                                  # suggested spots, the first ones: a bot plays 60 or more playouts for one decision

@@ -15,6 +15,7 @@ from collections.abc import Callable, Hashable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from armada.bots import squadron_habits
 from armada.bots.dice_value import _DIE_DAMAGE, die_expected_damage, expected_damage  # noqa: F401  (re-exported)
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.geometry.shapes import PlacedShip
@@ -28,10 +29,11 @@ from armada.rules.blocks import (
     CREW_PANIC_DISCARD,
 )
 from armada.rules.conditions import _unit, is_squadron
-from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
+from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_MORE, STANDARD, counts_criticals, pool_damage
 from armada.rules.flow.maneuver import NO_YAW, move_end
 from armada.rules.flow.ship_phase import PASS
+from armada.rules.keywords import KEYWORD, SPEND_DIE_FOR_RAID
 from armada.rules.windows import DONE
 
 if TYPE_CHECKING:
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
 
 Rule = Callable[["Game", "Decision", "HabitConfig", random.Random], Hashable]
 
+ASSAULT = f"{KEYWORD}.assault"  # the entry of the keyword that gives raid tokens
 CONTAIN = "contain"  # the defense token type ``contain_only_against_critical`` is about
 
 
@@ -74,15 +77,20 @@ def _shields_low(game: Game, ship: ShipState, cfg: HabitConfig) -> bool:
 
 
 def _wanted_dial(game: Game, ship: ShipState, cfg: HabitConfig) -> str:
+    """The command the ship's position most needs."""
     if _shields_low(game, ship, cfg):
         return cfg.dial_repair
+    if squadron_habits.wants_squadron_dial(game, ship, cfg):
+        return squadron_habits.SQUADRON
     return cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
 
 
 def _useful_commands(game: Game, ship: ShipState, cfg: HabitConfig) -> tuple[str, ...]:
-    """The commands worth resolving for ``ship`` now: the one for its position, and repair if shields are low."""
+    """The commands worth resolving for ``ship`` now: the one for its position, repair if shields are low, and squadron
+    if one near it has something to attack."""
     near_or_far = cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
-    return (near_or_far, cfg.dial_repair) if _shields_low(game, ship, cfg) else (near_or_far,)
+    useful = (near_or_far, cfg.dial_repair) if _shields_low(game, ship, cfg) else (near_or_far,)
+    return (*useful, squadron_habits.SQUADRON) if squadron_habits.ready_squadrons(game, ship) else useful
 
 
 def _context(decision: Decision) -> dict:
@@ -171,6 +179,8 @@ def dial_or_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.
 
 
 def use_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    if decision.prompt == squadron_habits.SQUADRON and game.state.squadrons:
+        return squadron_habits.use_squadron_command(game, decision, cfg, rng)
     payloads = [o.payload for o in decision.options]
     if BOTH in payloads:
         return BOTH
@@ -232,8 +242,33 @@ def discard_command_token(game: Game, decision: Decision, cfg: HabitConfig, rng:
 
 
 def use_effect(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Use an optional effect when one is offered."""
-    return next((o.payload for o in decision.options if o.payload != DONE), _first(decision))
+    """Use an optional effect when one is offered. Assault costs a die, so only for the raid token that hurts."""
+    return next((o.payload for o in decision.options
+                 if o.payload != DONE and (o.payload[0] != ASSAULT or _raid_pays(game, cfg))), DONE)
+
+
+def _raid_pays(game: Game, cfg: HabitConfig) -> bool:
+    """Whether the ship under attack can still use the command that its position most needs."""
+    ship = ship_by_uid(game, _attack(game).defender)
+    return _wanted_dial(game, ship, cfg) not in ship.raid_tokens
+
+
+def raid_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Block the command that the ship's position most needs, by the habit for its dial."""
+    ship = ship_by_uid(game, _context(decision)["defender"])
+    return _offered(decision, _wanted_dial(game, ship, cfg))
+
+
+def clear_raid_tokens(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """When the revealed dial's command is blocked, clear it: with the command token of that command, which leaves the
+    dial, else with the dial, which is of no use. A token of the command that the position most needs is spent on it
+    too, for while it is blocked the token is of no use either. Anything else stays as it is."""
+    ship = ship_by_uid(game, _context(decision)["ship"])
+    payloads = [o.payload for o in decision.options]
+    for command in (ship.revealed_dial, _wanted_dial(game, ship, cfg)):
+        if (TOKEN, command) in payloads:
+            return TOKEN, command
+    return (DIAL,) if ship.revealed_dial in ship.raid_tokens else DONE
 
 
 # ---- block_choice: the rule depends on what is being chosen (decision.prompt) ----
@@ -269,6 +304,12 @@ def _choose_die(game: Game, decision: Decision) -> Hashable:
     if not mine and len(value) < len(decision.options) and not value[best]:
         return CHOOSE_NONE
     return best
+
+
+def _choose_die_to_spend(game: Game, decision: Decision) -> Hashable:
+    """The die that does the least damage."""
+    pool = _attack(game).pool
+    return min((o.payload for o in decision.options), key=lambda i: _die_damage(game, pool[i][1]))
 
 
 def _choose_redirect_zone(game: Game, decision: Decision) -> Hashable:
@@ -358,6 +399,7 @@ CONFIGURED_BLOCK_RULES: dict[str, Callable[[Game, Decision, HabitConfig], Hashab
 BLOCK_RULES: dict[str, Callable[[Game, Decision], Hashable]] = {
     "color_in_pool": _choose_color,
     "attack_die": _choose_die,
+    SPEND_DIE_FOR_RAID: _choose_die_to_spend,
     "adjacent_hull_zone": _choose_redirect_zone,
     "hull_zone": lambda g, d: _zone_by_shields(g, d, _ship_choosing(g, d), most=True),  # damage lands on shields
     "damage_card": _choose_damage_card,
@@ -408,17 +450,27 @@ def _ship_hull_left(game: Game, uid: int) -> int:
 
 
 def attack_zone(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Attack from the hull zone whose battery has the most expected damage; stop attacking only when none can."""
+    """Attack from the hull zone whose battery has the most expected damage; stop attacking only when none can. A zone
+    that has only squadrons to attack counts for its anti-squadron dice."""
     ship = ship_by_uid(game, _context(decision)["ship"])
-    battery = game.ctx.cards[ship.card_id].battery
+    card = game.ctx.cards[ship.card_id]
+
+    def rating(zone: str) -> float:
+        if squadron_habits.only_squadrons(game, ship, zone):
+            return expected_damage(game.ctx, card.anti_squadron, criticals=False)
+        return expected_damage(game.ctx, card.battery[zone])
+
     zones = [o for o in decision.options if o.payload != NO_MORE]
     if not zones:
         return _first(decision)
-    return max(zones, key=lambda o: expected_damage(game.ctx, battery[o.payload[1]])).payload  # first of equals
+    return max(zones, key=lambda o: rating(o.payload[1])).payload  # first of equals
 
 
 def attack_target(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Finish the weakest target: the fewest hull points left, ties the lowest uid."""
+    """Finish the weakest target: the fewest hull points left, ties the lowest uid. With a squadron on a side or among
+    the targets, the one worth most (``squadron_habits.attack_target``)."""
+    if squadron_habits.among_squadrons(game, decision):
+        return squadron_habits.attack_target(game, decision, cfg, rng)
     ships = [o for o in decision.options if o.payload[0] == "ship"]
     if not ships:
         return _first(decision)
@@ -453,6 +505,9 @@ RULES: dict[str, Rule] = {
     "attack_zone": attack_zone,
     "attack_target": attack_target,
     "defending_zone": defending_zone,
+    "raid_command": raid_command,
+    "clear_raid_tokens": clear_raid_tokens,
+    **squadron_habits.RULES,
 }
 
 

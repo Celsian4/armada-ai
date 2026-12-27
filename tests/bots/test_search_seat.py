@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 import shutil
 from dataclasses import replace
 
@@ -24,9 +25,13 @@ from armada.bots.seats import (
 from armada.bots.styles import style_names, styled_habits
 from armada.engine.observation import determinize, observe
 from armada.engine.steps import Chance, Decision
+from armada.geometry.primitives import Pose
+from armada.rules.flow.squadron_activation import ActivateSquadron
+from armada.rules.flow.squadron_phase import SquadronPhase
 from armada.seats.random_seat import RandomSeat
 from armada.seats.runner import main, play
 from tests.bots.placed_ships import ONE_COURSE, SOME_COURSES, leaves_the_table, near_the_edge, no_way_out
+from tests.squadrons import squadron_scenario, table_game
 
 RS = "amg-1.6.0"
 TEST_ITERATIONS = 8  # the tests' own small search budget, so whole games stay quick
@@ -129,9 +134,8 @@ def test_no_peeking(game_at, kind, seed):
 
 def test_habit_only_kinds_skip_search(game_at, tmp_path, monkeypatch):
     text = (BOTS_DIR / "beginner.toml").read_text()
-    lines = ['habit_only = ["set_dial"]' if ln.split("=")[0].strip() == "habit_only" else ln
-             for ln in text.splitlines()]
-    (tmp_path / "habit_dials.toml").write_text("\n".join(lines) + "\n")
+    text = re.sub(r"^habit_only = \[.*?\]", 'habit_only = ["set_dial"]', text, flags=re.M | re.S)
+    (tmp_path / "habit_dials.toml").write_text(text)
     shutil.copy(BOTS_DIR / "habits.toml", tmp_path / "habits.toml")
     profile = load_profile(tmp_path / "habit_dials.toml")
     assert "set_dial" in profile.search.habit_only
@@ -469,3 +473,76 @@ def test_engine_search_game_restricts_the_root_decision_only(game_at):
     assert before.pending() == replace(d, options=kept)  # nothing was applied to it
     before.apply(kept[0].payload)
     assert before.pending() == plain.pending()
+
+
+# ---- squadrons ----
+
+SHIPS = ((0, "cr90-corvette-a", Pose(100.0, 100.0, 0.0)), (1, "cr90-corvette-a", Pose(450.0, 700.0, 0.0)))
+SQUADRONS = [(0, "x-wing-squadron", (400.0, 400.0)), (0, "x-wing-squadron", (480.0, 400.0)),
+             (1, "tie-fighter-squadron", (400.0, 520.0)), (1, "tie-fighter-squadron", (480.0, 520.0))]
+
+
+def watched_playouts(monkeypatch):
+    """The decisions that playouts answer, noted as they are asked."""
+    asked = []
+
+    def policy(game, decision, cfg, rng):
+        asked.append(decision)
+        return habit_choice(game, decision, cfg, rng)
+
+    monkeypatch.setitem(PLAYOUT_POLICIES, "habit", policy)
+    return asked
+
+
+@pytest.mark.parametrize("expansion", EXPANSIONS)
+def test_a_playout_never_answers_an_activate_squadron(small_profile, monkeypatch, expansion):
+    """The next squadron to activate is where the evaluator takes over, at every depth, for both players."""
+    asked, rated = watched_playouts(monkeypatch), []
+    profile = _with_expansion(small_profile, expansion)
+    seat = SearchSeat(0, replace(profile, search=replace(profile.search, habit_for_squadrons=False, habit_only=())))
+    evaluate = seat.evaluator
+
+    def rate(game, *args):
+        rated.append(game.current())
+        return evaluate(game, *args)
+
+    seat.evaluator = rate
+    g = table_game(SHIPS, SQUADRONS, ActivateSquadron(2, True), SquadronPhase())
+    d = g.current()
+    assert d.kind == "squadron_action"
+    assert _choice(seat, g, d) in {o.payload for o in d.options}
+    assert asked and "activate_squadron" not in {x.kind for x in asked}
+    assert "activate_squadron" in {x.kind for x in rated if x is not None}
+
+
+def test_decisions_about_squadrons_skip_the_search(small_profile, monkeypatch):
+    searched = []
+
+    def spy(*args, **kwargs):
+        searched.append(1)
+        return search_stats(*args, **kwargs)
+
+    monkeypatch.setattr(seats_module, "search_stats", spy)
+    for habit, count in ((True, 0), (False, 1)):
+        profile = replace(small_profile, search=replace(small_profile.search, habit_for_squadrons=habit, habit_only=()))
+        g = table_game(SHIPS, SQUADRONS, ActivateSquadron(2, True))
+        d = g.current()
+        assert _choice(SearchSeat(0, profile), g, d) in {o.payload for o in d.options}
+        assert len(searched) == count
+
+
+def test_a_playout_sees_only_the_first_suggestions_of_a_move(small_profile, monkeypatch):
+    asked = watched_playouts(monkeypatch)
+    profile = replace(small_profile, search=replace(small_profile.search, habit_for_squadrons=False, habit_only=()))
+    g = table_game(SHIPS, SQUADRONS, ActivateSquadron(2, True))
+    _choice(SearchSeat(0, profile), g, g.current())
+    moves = [d for d in asked if d.kind == "squadron_move"]
+    assert moves and {len(d.options) for d in moves} == {1 + profile.habits.squadrons_playout_spots}
+
+
+def test_beginner_reproducible_with_squadrons(small_profile):
+    def answers():
+        profile = replace(small_profile, search=replace(small_profile.search, iterations=2))
+        return play(RS, squadron_scenario(), [SearchSeat(2, profile), HabitSeat(3)], 2).answers
+
+    assert answers() == answers()

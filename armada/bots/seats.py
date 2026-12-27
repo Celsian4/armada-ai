@@ -13,6 +13,7 @@ from armada.bots.habits import habit_choice
 from armada.bots.ismcts import pick, search_stats
 from armada.bots.profiles import POLICY_FIRST, BotProfile, HabitConfig, load_habits, load_profile
 from armada.bots.search_game import EngineSearchGame
+from armada.bots.squadron_habits import about_squadrons, short_look
 from armada.bots.styles import NEUTRAL, styled_profile
 from armada.bots.table_safety import safe_options
 from armada.engine.observation import DialSampler, determinize
@@ -103,8 +104,9 @@ def _lookup(registry: dict, name: str, what: str) -> object:
 class SearchSeat(_TableSafeSeat):
     """Chooses by MO-ISMCTS over determinizations of its observation, with the budgets and policies of a profile.
 
-    Decision kinds in the profile's ``habit_only`` are answered by the habit policy, without search. Either way the
-    choice is among the options the table safety check keeps; playouts are not filtered.
+    Decision kinds in the profile's ``habit_only`` are answered by the habit policy, without search, and so is any
+    decision about squadrons (``about_squadrons``) if the profile says ``habit_for_squadrons``. Either way the choice is
+    among the options the table safety check keeps; playouts are not filtered.
 
     ``style`` lays a play style over a named or file profile: the search's aggression and the bot's own habits change.
     The opponent is modelled with the unstyled profile's habits in playouts. A ready ``BotProfile`` takes no style
@@ -132,7 +134,7 @@ class SearchSeat(_TableSafeSeat):
         asked, decision = decision, self._filtered(obs, decision, habits, self.guesser)
         if len(decision.options) == 1:
             return decision.options[0].payload
-        if decision.kind in s.habit_only:
+        if decision.kind in s.habit_only or (s.habit_for_squadrons and about_squadrons(obs, decision)):
             return habit_choice(determinize(obs, ctx, self.rng, self.guesser), decision, habits, self.rng)
 
         kept = None if decision is asked else {o.payload for o in decision.options}
@@ -144,7 +146,8 @@ class SearchSeat(_TableSafeSeat):
             return EngineSearchGame(game, tuple(o for o in game.current().options if o.payload in kept))
 
         def playout(g: EngineSearchGame, d: Decision, rng: random.Random) -> Hashable:
-            return self.policy(g.game, d, habits if d.player == obs.player else neutral, rng)
+            cfg = habits if d.player == obs.player else neutral
+            return self.policy(g.game, short_look(d, cfg), cfg, rng)
 
         def evaluate(g: EngineSearchGame, p: int) -> tuple[float, float]:
             return self.evaluator(g.game, p, s.weights)  # search divides by reward_scale

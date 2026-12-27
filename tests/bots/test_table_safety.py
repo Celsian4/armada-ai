@@ -80,6 +80,19 @@ def test_top_speed_at_a_near_edge_is_doomed_unless_navigate_is_in_hand(game):
     assert grade(game) == Grade.SAFE  # its own token by default
 
 
+def test_navigate_that_a_raid_token_blocks_is_no_way_out(game):
+    """Neither the dial nor the token counts while the ship has the raid token, in this round or a later one."""
+    last_rounds(game, 1)
+    ship = ship_of(game)
+    face_edge(game, travel(game, top_speed(game)) / 2, top_speed(game))
+    ship.dials, ship.command_tokens = [NAV], [NAV]
+    assert grade(game) is Grade.SAFE
+    ship.raid_tokens = [NAV]
+    assert grade(game) is Grade.DOOMED
+    ship.raid_tokens = [OTHER]
+    assert grade(game) is Grade.SAFE
+
+
 def test_an_unset_dial_that_could_be_navigate_is_needs_navigate(game):
     last_rounds(game, 2)
     face_edge(game, travel(game, 1), 1)

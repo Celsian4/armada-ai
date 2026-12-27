@@ -2,10 +2,10 @@
 
 ``PlannerSeat`` plans the maneuver decisions of its own ship (whether to use navigate, the speed, the joint for added
 yaw, the course); the habits answer everything else, as in ``HabitSeat``. For each option it clones a determinization of
-what it sees, and plays on with the habits answering for both players until the next ship is to be activated or the next
-dial set, or the game ends. A later maneuver decision of the same activation is searched in the same way, so using
-navigate is judged by the best speed, yaw and course it leads to. (The engine answers a decision with one option by
-itself, so a playout runs on through the activation of a player with one ship left to activate.)
+what it sees, and plays on with the habits answering for both players until the next ship or squadron is to be activated
+or the next dial set, or the game ends. A later maneuver decision of the same activation is searched in the same way, so
+using navigate is judged by the best speed, yaw and course it leads to. (The engine answers a decision with one option
+by itself, so a playout runs on through the activation of a player with one ship left to activate.)
 
 A position is rated by the profile's evaluator, less the drive when it applies: a cost for each ship's distance to the
 nearest enemy beyond its own longest attack range. It only pulls ships into range. Whether it applies is decided once
@@ -30,6 +30,7 @@ from armada.bots.evaluate import check_weights, get_evaluator
 from armada.bots.habits import habit_choice, nearest_enemy_distance
 from armada.bots.profiles import DRIVE_WHEN, PlannerProfile, load_planner_profile
 from armada.bots.seats import _TableSafeSeat
+from armada.bots.squadron_habits import short_look
 from armada.bots.table_safety import NAVIGATE, options_without_token, safe_options
 from armada.data.cards import BATTERY_COLORS
 from armada.engine.observation import determinize
@@ -40,6 +41,7 @@ from armada.rules.flow.attack import _dice_at
 from armada.rules.flow.command_phase import SET_DIAL
 from armada.rules.flow.maneuver import ADD_YAW, COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 
 if TYPE_CHECKING:
     from armada.bots.profiles import PlannerConfig
@@ -48,7 +50,7 @@ if TYPE_CHECKING:
     from armada.engine.steps import Decision
 
 MANEUVER = (CHANGE_SPEED, ADD_YAW, COURSE)  # planned, and so is USE_COMMAND for navigate
-STOPS = (ACTIVATE_SHIP, SET_DIAL)  # a playout ends when one of these is asked, of either player
+STOPS = (ACTIVATE_SHIP, ACTIVATE_SQUADRON, SET_DIAL)  # a playout ends when one of these is asked, of either player
 
 Evaluator = Callable[["Game", int, Mapping[str, float]], tuple[float, float]]
 
@@ -235,5 +237,5 @@ class PlannerSeat(_TableSafeSeat):
                 kept, _ = safe_options(game, pending, habits)
                 return self._best(game, self._without_token(game, replace(pending, options=kept)), plan)[1]
             else:
-                game.apply(habit_choice(game, pending, habits, game.state.rng))
+                game.apply(habit_choice(game, short_look(pending, habits), habits, game.state.rng))
         return position_score(game, player, self.profile.planner, self.evaluator, plan.drive)

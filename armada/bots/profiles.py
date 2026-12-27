@@ -26,6 +26,9 @@ DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
 DAMAGE_CARD_KEYS = {"injured_crew_token_order", "projector_tie_zone_order", "crew_panic_discard_when_shields_below"}
 TABLE_SAFETY = "table_safety"  # the habits.toml table of the table safety check
 TABLE_SAFETY_KEYS = {"enabled", "node_budget", "fragile_courses"}
+SQUADRONS = "squadrons"  # the habits.toml table of the habits about squadrons
+SQUADRONS_WHOLE = {"dial_min_ready": 1, "playout_spots": 0}  # its whole numbers, each with the least it may be
+SQUADRONS_POINTS = {"return_fire_weight", "hold_bomber_bonus", "shield_friend_bonus", "finish_bonus"}  # 0 or more
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,13 @@ class HabitConfig:
     table_safety_enabled: bool  # remove options that doom a ship to leave the table (armada/bots/table_safety.py)
     table_safety_node_budget: int  # positions the check looks at in one decision before it gives up
     table_safety_fragile_courses: int  # do not block a fleet mate that has at most this many courses left (0: never)
+    # Squadrons (armada/bots/squadron_habits.py); bonuses are in fleet points.
+    squadrons_dial_min_ready: int  # set the Squadron dial when it would activate this many with an enemy in reach
+    squadrons_return_fire_weight: float  # what enemy fire at a place counts, against the attack from there
+    squadrons_hold_bomber_bonus: float  # for each enemy squadron with Bomber that is held at a place
+    squadrons_shield_friend_bonus: float  # for a place between a friendly ship and a bomber that can reach it
+    squadrons_finish_bonus: float  # share of a target's points on top, when an attack is expected to destroy it
+    squadrons_playout_spots: int  # suggested moves weighed inside a playout, besides staying
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,7 @@ class SearchConfig:
     aggression: float  # -1 (hyperpassive) to 1 (hyperaggressive): weight of the overall-score term in the reward
     opponent_aggression: float  # the aggression the search assumes for the opponent's own tree
     habit_only: tuple[str, ...]
+    habit_for_squadrons: bool  # habits also answer the other kinds when a squadron acts or is all there is to choose
     time_cap_s: float | None
     weights: Mapping[str, float]  # evaluator weights, e.g. damage, shields
     # Which of a node's untried options comes next: the first the engine lists, or the playout policy's choice. The
@@ -163,7 +174,9 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     """Validate a raw habits table (``path`` only names it in errors) and build the config."""
     cards = DAMAGE_CARD_KEYS
     safety = {f"{TABLE_SAFETY}_{k}" for k in TABLE_SAFETY_KEYS}
-    fields = {f for f in HabitConfig.__dataclass_fields__} - cards - safety | {DAMAGE_CARDS, TABLE_SAFETY}
+    squadrons = {f"{SQUADRONS}_{k}" for k in SQUADRONS_WHOLE.keys() | SQUADRONS_POINTS}
+    fields = (set(HabitConfig.__dataclass_fields__) - cards - safety - squadrons
+              | {DAMAGE_CARDS, TABLE_SAFETY, SQUADRONS})
     _check_keys(raw, path, "", fields)
     if not isinstance(raw[DAMAGE_CARDS], dict):
         raise ValueError(f"{path}: key {DAMAGE_CARDS!r} must be a table")
@@ -183,6 +196,7 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
     _typed(raw[TABLE_SAFETY], path, "fragile_courses", int, f"{TABLE_SAFETY}.")
     if raw[TABLE_SAFETY]["fragile_courses"] < 0:
         raise ValueError(f"{path}: key '{TABLE_SAFETY}.fragile_courses' must be >= 0")
+    squadron_settings = _squadron_settings(raw[SQUADRONS], path)
     for key in ("engage_distance_band", "brace_damage_threshold"):
         _typed(raw, path, key, int)
     for key in ("repair_shield_fraction", "edge_margin_mm", "offboard_penalty"):
@@ -223,7 +237,23 @@ def build_habits(raw: dict, path: Path) -> HabitConfig:
         table_safety_enabled=raw[TABLE_SAFETY]["enabled"],
         table_safety_node_budget=raw[TABLE_SAFETY]["node_budget"],
         table_safety_fragile_courses=raw[TABLE_SAFETY]["fragile_courses"],
+        **squadron_settings,
     )
+
+
+def _squadron_settings(table: object, path: Path) -> dict[str, float]:
+    """The checked ``[squadrons]`` table of a habits file, as fields of ``HabitConfig``."""
+    if not isinstance(table, dict):
+        raise ValueError(f"{path}: key {SQUADRONS!r} must be a table")
+    where = f"{SQUADRONS}."
+    _check_keys(table, path, where, SQUADRONS_WHOLE.keys() | SQUADRONS_POINTS)
+    out = {}
+    for key, value in table.items():
+        out[f"{SQUADRONS}_{key}"] = _typed(table, path, key, int if key in SQUADRONS_WHOLE else float, where)
+        least = SQUADRONS_WHOLE.get(key, 0)
+        if not value >= least:
+            raise ValueError(f"{path}: key '{where}{key}' must be >= {least}")
+    return out
 
 
 def build_search(raw: dict, path: Path) -> SearchConfig:
@@ -246,6 +276,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         raise ValueError(f"{path}: key 'search.reward_scale' must be > 0")
     if raw["cutoff"] not in CUTOFFS:
         raise ValueError(f"{path}: key 'search.cutoff' must be one of {CUTOFFS}, got {raw['cutoff']!r}")
+    habit_for_squadrons = _typed(raw, path, "habit_for_squadrons", bool, "search.")
     expansion = _typed(raw, path, "expansion", str, "search.") if "expansion" in raw else LISTED
     if expansion not in EXPANSIONS:
         raise ValueError(f"{path}: key 'search.expansion' must be one of {EXPANSIONS}, got {expansion!r}")
@@ -265,6 +296,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         aggression=float(raw["aggression"]),
         opponent_aggression=float(raw["opponent_aggression"]),
         habit_only=_strings(raw, path, "habit_only", "search."),
+        habit_for_squadrons=habit_for_squadrons,
         time_cap_s=time_cap,
         weights=weights,
         expansion=expansion,

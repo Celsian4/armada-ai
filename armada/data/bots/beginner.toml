@@ -31,9 +31,14 @@ aggression = 0.0                  # -1 (hyperpassive) to 1 (hyperaggressive); 0 
                                   # standard error 28.6), so this pair stays. On seeds 20-59 both this pair and
                                   # 0 with 3.0 gave 0.55. More aggression did not mean fewer such games
 opponent_aggression = 0.0         # the aggression the search assumes for its opponent; 0 is neutral
-habit_only = ["set_dial"]         # decision kinds answered by the habit policy without search. set_dial takes effect
-                                  # in later rounds, past the round-end cutoff: searching it lost to the habit bot
-                                  # (4-16, margin -50) where the habit dial did better (8-12, -24), both at temperature 0.5
+# Decision kinds answered by the habit policy without search. set_dial takes effect in later rounds, past the round-end
+# cutoff: searching it lost to the habit bot (4-16, margin -50) where the habit dial did better (8-12, -24), both at
+# temperature 0.5. The others came with squadrons, whose many small decisions the habits play for every level. A play
+# style that has a list of its own has to name them too.
+habit_only = ["set_dial", "activate_squadron", "command_squadron", "squadron_action", "squadron_move",
+              "overlapped_squadron", "place_squadron", "reroll_dice", "clear_raid_tokens", "raid_command"]
+habit_for_squadrons = true        # the habits also answer every other kind when a squadron is what acts (its target,
+                                  # its dice, its defense tokens) or when only squadrons are offered. false: search those
 expansion = "policy_first"        # "listed": a node tries its options in the engine's order; "policy_first": the
                                   # playout policy's choice first, then the rest at random, and ties go to the
                                   # better mean reward. Measured 2026-12-26 against "listed" on the mixed test set (9

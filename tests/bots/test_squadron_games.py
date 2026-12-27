@@ -19,6 +19,7 @@ from tests.squadrons import every_card_scenario, squadron_scenario
 # The bots' budgets here, so that whole games stay quick. The games marked slow have the profiles' own.
 TEST_ITERATIONS = 4  # of the beginner's search
 TEST_COURSES = 12  # that the planners try in one decision, besides the habits' choice
+TEST_NODES = 300  # of the planners' table check
 SCENARIOS = {"learning": squadron_scenario(), "cards-0": every_card_scenario(0), "cards-1": every_card_scenario(1)}
 
 
@@ -31,8 +32,11 @@ def seat_of(name, seed, full=False):
         iterations = profile.search.iterations if full else TEST_ITERATIONS
         return SearchSeat(seed, replace(profile, search=replace(profile.search, iterations=iterations)))
     profile = load_planner_profile(name)
-    courses = profile.planner.course_cap if full else TEST_COURSES
-    return PlannerSeat(seed, replace(profile, planner=replace(profile.planner, time_cap_s=None, course_cap=courses)))
+    profile = replace(profile, planner=replace(profile.planner, time_cap_s=None))
+    if not full:
+        profile = replace(profile, planner=replace(profile.planner, course_cap=TEST_COURSES),
+                          habits=replace(profile.habits, table_safety_node_budget=TEST_NODES))
+    return PlannerSeat(seed, profile)
 
 
 def play_and_replay(name, scenario, full=False, seed=0):

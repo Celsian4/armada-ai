@@ -12,4 +12,8 @@ order = 3
 
 [search]
 aggression = 0.9
-habit_only = ["set_dial", "change_speed", "course"]  # speed and course by habit, towards the nearest enemy
+# Speed and course by habit, towards the nearest enemy.
+# The kinds about squadrons are those of beginner.toml, whose list this one replaces.
+habit_only = ["set_dial", "change_speed", "course", "activate_squadron", "command_squadron", "squadron_action",
+              "squadron_move", "overlapped_squadron", "place_squadron", "reroll_dice", "clear_raid_tokens",
+              "raid_command"]

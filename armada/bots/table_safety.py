@@ -28,9 +28,11 @@ discarding another, but the model does not count on it); the attacks change whic
 the opponent the next move; and the hull zone chosen for Crew Panic's damage can destroy the ship. A ship's navigate and
 speed are weighed for itself only, not for the fleet mates its course may then box in.
 
+A raid token on navigate blocks the command for every round left, dial and token alike.
+
 Left out so that the model sees fewer ways out than there are: keeping a navigate dial as a token when another token
-would have to go, and yaw already added this round (``grade_ship`` only; ``safe_options`` counts it). Left out although
-it can take away a way out the model counts on:
+would have to go, yaw already added this round (``grade_ship`` only; ``safe_options`` counts it), and clearing a raid
+token to navigate in a later round. Left out although it can take away a way out the model counts on:
 
 - other ships and obstacles in rounds to come (design 8);
 - in the ship's own activation, changes before it moves: the coming move is the engine's own (``move_end``), ships in
@@ -200,6 +202,7 @@ class _Planner:
         entry = self.ctx.ruleset.entries.get(NAVIGATE_ENTRY)
         # (speed change, added yaw) of each half of navigate
         self.halves = {h: self._effect(getattr(entry, h) if entry else ()) for h in (DIAL, TOKEN)}
+        self.blocked = NAVIGATE in ship.raid_tokens  # navigate cannot be resolved
         self.tokens = _others(ship.command_tokens)
         self.cap = _token_cap(self.g, self.ctx, ship)
         self.dead: set[tuple] = set()
@@ -233,7 +236,9 @@ class _Planner:
 
     def ways(self, speed: int, token: bool, dial: bool) -> tuple[Turn, ...]:
         """Every turn open to a ship that may resolve navigate now with its revealed dial and/or its held token,
-        slowest first, less each one another turn covers."""
+        slowest first, less each one another turn covers. None resolves navigate while a raid token blocks it."""
+        if self.blocked:
+            return tuple(self.spend(speed, token, ()))
         halves = [()] + [(TOKEN,)] * token + [(DIAL,)] * dial + [(DIAL, TOKEN)] * (token and dial)
         return self._best(t for h in halves for t in self.spend(speed, token, h))
 
