@@ -12,6 +12,7 @@ import pytest
 from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_keywords
 from armada.engine.observation import observe
 from armada.engine.steps import Chance, Step
+from armada.geometry.overlap import squadron_move_reach
 from armada.geometry.primitives import Pose
 from armada.rules import checks
 from armada.rules.attack import ATTACK, attack_state
@@ -30,7 +31,7 @@ from tests.rules.test_spots import BANDS, M, R, SMALL
 from tests.squadrons import table_game
 
 # These come with the attacks and moves of their own that Task 11 builds, which empties this list.
-NOT_YET = {"assault", "cloak"}
+NOT_YET = {"assault"}
 MOVE, ATTACK_IT = ("move",), ("attack",)
 C = (300.0, 500.0)  # where the squadron a test is about is
 FAR = (700.0, 700.0)
@@ -653,6 +654,58 @@ def test_counter_to_an_obstructed_attack_is_obstructed(counter):
     if counter > 1:
         roll(g, hit(g))
     assert g.current() is None and _squadron(g.state, 2).hull == 9 - (counter - 1)
+
+
+# ---- Cloak ----
+
+PHANTOM = "tie-phantom-squadron"
+
+
+def to_the_end_of_the_phase(g):
+    """Every squadron does nothing; then the next question."""
+    while (asked := g.current()) is not None and asked.kind in ("activate_squadron", "squadron_action"):
+        g.apply(DONE if asked.kind == "squadron_action" else asked.options[0].payload)
+    return asked
+
+
+def test_two_phantoms_cloak_at_the_end_of_the_phase_one_of_them_engaged():
+    g = table_game(SHIPS, [(0, PHANTOM, C), (0, PHANTOM, FAR), (1, "x-wing-squadron", around(0))])
+    assert is_held(g, 2) and not is_held(g, 3)
+    for uid, centre in ((2, C), (3, FAR)):
+        asked = to_the_end_of_the_phase(g)
+        assert (asked.kind, asked.player, dict(asked.context)["squadron"]) == ("squadron_move", 0, uid)
+        assert payloads(asked)[0] == ("spot", *centre)  # it may stay
+        reach = squadron_move_reach(_squadron(g.state, uid).placed(M), 1, M)
+        with pytest.raises(ValueError, match="far"):
+            g.apply(("spot", centre[0] - reach - 0.1, centre[1]))
+        g.apply(("spot", centre[0] - reach, centre[1]))
+        assert _squadron(g.state, uid).centre == (centre[0] - reach, centre[1])
+    assert to_the_end_of_the_phase(g) is None
+    assert not is_held(g, 2)
+
+
+def test_each_player_cloaks_the_first_player_first_and_a_destroyed_squadron_does_not():
+    g = arena([(0, {"cloak": 1}, C), (0, {"cloak": 1}, FAR), (1, {"cloak": 1}, around(0))], PHASE)
+    g.state.first_player = 1
+    asked = to_the_end_of_the_phase(g)
+    _squadron(g.state, 3).destroyed = True
+    movers = []
+    while asked is not None:
+        movers.append((asked.player, dict(asked.context)["squadron"]))
+        g.apply(asked.options[0].payload)
+        asked = g.current()
+    assert movers == [(1, 4), (0, 2)]
+
+
+def test_a_cloaked_squadron_with_no_room_may_only_stay():
+    apart, rows = 2 * R + 1.0, range(-3, 4)  # three rings of others around it, in every place there is
+    others = [(1, {}, (C[0] + apart * (i + j / 2), C[1] + apart * j * math.sqrt(3) / 2))
+              for i in rows for j in rows if (i or j) and abs(i + j) <= 3]
+    g = arena([(0, {"cloak": 1}, C), *others], PHASE)
+    asked = to_the_end_of_the_phase(g)
+    assert asked.kind == "squadron_move" and payloads(asked) == (("spot", *C),)
+    g.apply(("spot", *C))
+    assert g.current() is None
 
 
 # ---- Rogue ----

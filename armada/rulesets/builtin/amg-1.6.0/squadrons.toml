@@ -19,7 +19,7 @@ steps    = [ { recover_hull = { by = 1 } } ]
 # read "own", the squadron that has the keyword, and "x", its value: printed and granted together. A standing rule says
 # what the squadron cannot or may do, or what it grants. optional = false: the steps ask whether to use it.
 # "order" says which comes first of those that apply at one moment: dice are added before any is rerolled.
-# Not here yet, for they need a move or tokens of their own: assault, cloak.
+# Not here yet, for they need tokens of their own: assault.
 
 [keyword.adept]
 when     = "attack.resolve_attack_effects"
@@ -47,6 +47,12 @@ steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optiona
 
 [keyword.bomber]
 standing = { may = "count_criticals" }
+
+# At the end of the Squadron phase, engaged or not. It may stay where it is, so nothing else asks whether it moves.
+[keyword.cloak]
+when     = "squadron_phase.end"
+optional = false
+steps    = [ { move_squadron = { distance = 1 } } ]
 
 # After an attack of the kind "squadron", which only squadrons make: not after a snipe, a counter or a ship's attack.
 [keyword.counter]

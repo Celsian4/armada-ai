@@ -165,3 +165,13 @@ class RecoverHull(BlockImpl):
             squadron.hull += gained
             _tell(g, SQUADRON_RECOVERED, squadron.uid, gained, squadron.hull)
         return Outcome()
+
+
+# ---- a move that a keyword gives ----
+
+@registry.block("move_squadron", {"distance": ParamType.INT}, frozenset({"own"}))
+class MoveOwnSquadron(BlockImpl):
+    """The squadron whose keyword it is moves up to distance ``distance``, whoever it is engaged with."""
+
+    def do(self, r, g, ctx, args, env):
+        return Outcome(steps=(MoveSquadron(env["own"], args.get("distance")),))
