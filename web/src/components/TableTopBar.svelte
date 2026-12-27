@@ -1,19 +1,20 @@
 <!--
   The game table's top row: the screen's heading and the round ("Round 2 of 6": how many rounds
   there are is the game's own, `scene.rules.rounds`), the phases of the round, whose decision it
-  is, the score, the connection, and the way out.
+  is, the clocks of the move timer (when the game has one), the score, the connection, and the way out.
 
   "Leave game" asks first while the game is still being played, in the row itself (no browser
   dialog): "Stay" has the focus, so a stray Enter keeps the player at the table. Once the game is
   over there is nothing to lose and it leaves at once.
 -->
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { type ComponentProps, tick } from 'svelte'
   import type { Readable } from 'svelte/store'
 
   import type { TablePlayer } from '../lib/table'
   import type { ConnectionStatus as Status, PlayerIndex, Scene } from '../lib/types'
   import { Button, ConnectionStatus } from '../lib/ui'
+  import MoveClock from './MoveClock.svelte'
   import PhaseTracker from './PhaseTracker.svelte'
   import SideMark from './SideMark.svelte'
 
@@ -24,13 +25,15 @@
     players: TablePlayer[]
     /** Who the game waits for, in words; null when for nobody (the game is over, or no view yet). */
     turnOf: { player: PlayerIndex; text: string } | null
+    /** The move timer's clocks as they stand now; null in a game without one. */
+    clocks: Omit<ComponentProps<typeof MoveClock>, 'players' | 'stacked'> | null
     status: Readable<Status>
     /** The screen is in its one-column layout (a narrow window): the row may wrap. */
     stacked?: boolean
     onleave: () => void
   }
 
-  let { scene, players, turnOf, status, stacked = false, onleave }: Props = $props()
+  let { scene, players, turnOf, clocks, status, stacked = false, onleave }: Props = $props()
 
   const playing = $derived(scene !== null && !scene.game_over)
   let asking = $state(false)
@@ -61,8 +64,9 @@
   <PhaseTracker phases={scene?.rules?.phases ?? []} phase={scene?.phase ?? ''} over={scene?.game_over ?? false} />
   <span class="gap"></span>
   {#if turnOf}
-    <span class="whose"><SideMark player={turnOf.player} tone={players[turnOf.player]?.tone ?? 'plain'} />{turnOf.text}</span>
+    <span class="whose"><SideMark player={turnOf.player} tone={players[turnOf.player]?.tone ?? 'plain'} /><span class="text">{turnOf.text}</span></span>
   {/if}
+  {#if clocks}<MoveClock {...clocks} {players} {stacked} />{/if}
   {#if scene}
     <span class="score">
       <span class="muted">Score</span>
@@ -110,8 +114,23 @@
     font-weight: var(--weight-display);
   }
 
+  /* Takes what is left, and with nothing left no more than the space between two things. */
   .gap {
     flex: 1;
+    margin-left: calc(-1 * var(--space-4));
+  }
+
+  /*
+   * Where the row is too narrow for all of it, the phases go into two lines first (the space under the row has room
+   * for that); then what says whose decision it is and the names beside the clocks are cut short. Nothing else gives.
+   */
+  .top:not(.stacked) > :global(:not(.phases, .whose, .clocks)) {
+    flex-shrink: 0;
+  }
+
+  .top:not(.stacked) > :global(.phases) {
+    flex: 100 0 var(--phases-width-min); /* before the gap, so one line whenever there is room for it */
+    max-width: max-content;
   }
 
   .whose,
@@ -125,8 +144,14 @@
   }
 
   .whose {
+    min-width: 0;
     font-family: var(--font-display);
     font-weight: var(--weight-display-strong);
+  }
+
+  .text {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* A narrow window: the row wraps instead of being cut off. */

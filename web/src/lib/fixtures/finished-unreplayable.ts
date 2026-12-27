@@ -18,7 +18,8 @@ const fixture: ServerMessage[] = [
           "flotillas": true,
           "salvo_token": true,
           "scatter_token": true
-        }
+        },
+        "move_seconds": null
       },
       "seats": [
         {
@@ -32,7 +33,8 @@ const fixture: ServerMessage[] = [
           "ready": true,
           "ships": 2,
           "points": 170,
-          "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"]
+          "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
+          "names": ["", ""]
         },
         {
           "taken": true,
@@ -45,7 +47,8 @@ const fixture: ServerMessage[] = [
           "ready": true,
           "ships": 3,
           "points": 171,
-          "fleet": ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate", "nebulon-b-escort-frigate"]
+          "fleet": ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate", "nebulon-b-escort-frigate"],
+          "names": ["", "", ""]
         }
       ],
       "is_host": true,

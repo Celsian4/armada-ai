@@ -11,7 +11,8 @@ from types import MappingProxyType
 from typing import Any
 
 from armada.data.config import load_measurements, load_obstacles
-from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME
+from armada.rulesets.data import game_rules
+from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, load_raw_ruleset
 from armada.seats.registry import HUMAN, seat_names, seat_styles
 
 DEFAULT_CONFIG = Path(__file__).with_name("web.toml")
@@ -32,6 +33,7 @@ class WebConfig:
     passcode_length: int
     passcode_alphabet: str
     name_max_chars: int
+    ship_name_max_chars: int  # a longer ship name is cut to this
     fleet_max_cards: int  # a longer fleet list is refused outright
     join_attempts_per_minute: int  # passcode attempts per visitor's address: joins, replays, refused sockets
     create_attempts_per_minute: int  # lobbies one address may make
@@ -46,6 +48,13 @@ class WebConfig:
     custom_area_max_in: int
     obstacle_kinds: tuple[str, ...]  # names in armada/data/obstacles.toml
     default_ruleset: str
+    move_timer_presets_s: tuple[int, ...]
+    move_timer_min_s: int  # bounds of a custom move timer
+    move_timer_max_s: int
+    default_move_timer_s: int  # 0: off
+    move_timer_grace_seconds: int  # past zero, before a person's move is made for them
+    move_timer_warn_seconds: int  # the page draws attention to a clock with less than this left
+    timeout_dial: str  # the command dial set for a person who is out of time
     default_points: int  # what a new game starts from on the home screen
     default_play_area: str  # one of ``play_area_presets``
     default_bot: str  # a seat of the registry, offered first when a seat is filled with a bot
@@ -54,16 +63,23 @@ class WebConfig:
     play_area_labels: Mapping[str, str]  # the name shown for each of ``play_area_presets``
 
 
-_WHOLE_NUMBERS = ("port", "finished_games_kept", "unfinished_games_idle_days", "passcode_length", "name_max_chars", "fleet_max_cards",
+_WHOLE_NUMBERS = ("port", "finished_games_kept", "unfinished_games_idle_days", "passcode_length", "name_max_chars",
+                  "ship_name_max_chars", "fleet_max_cards",
                   "join_attempts_per_minute", "create_attempts_per_minute", "replay_cache_games",
                   "replay_cache_seconds", "bot_workers", "points_min", "points_max",
                   "custom_area_min_in", "custom_area_max_in",
-                  "max_message_bytes", "ws_send_queue", "default_points")
-_NAMES = ("host", "data_dir", "default_ruleset", "default_play_area", "default_bot")  # text that may not be empty
+                  "max_message_bytes", "ws_send_queue", "default_points",
+                  "move_timer_min_s", "move_timer_max_s", "move_timer_grace_seconds", "move_timer_warn_seconds")
+_NAMES = ("host", "data_dir", "default_ruleset", "default_play_area", "default_bot",
+          "timeout_dial")  # text that may not be empty
 _YES_NO = ("trust_proxy",)
 _NAME_LISTS = ("play_area_presets", "obstacle_kinds")
 _LABELS = ("bot_labels", "play_area_labels")  # tables of name = "what the page calls it"
-_BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"))
+_BOUNDS = (("points_min", "points_max"), ("custom_area_min_in", "custom_area_max_in"),
+           ("move_timer_min_s", "move_timer_max_s"))
+# Lists of numbers offered as buttons, each with the bounds they lie between.
+_PRESETS = {"points_presets": ("points_min", "points_max"),
+            "move_timer_presets_s": ("move_timer_min_s", "move_timer_max_s")}
 
 
 def _is_positive_int(value: Any) -> bool:
@@ -94,13 +110,18 @@ def _check(raw: dict[str, Any]) -> None:
     for low, high in _BOUNDS:
         if raw[low] > raw[high]:
             raise ValueError(f"{low} must not be greater than {high}")
-    presets = raw["points_presets"]
-    if not isinstance(presets, list) or not presets or not all(_is_positive_int(p) for p in presets):
-        raise ValueError("points_presets must be a non-empty list of positive whole numbers")
-    if not all(raw["points_min"] <= p <= raw["points_max"] for p in presets):
-        raise ValueError("points_presets must lie between points_min and points_max")
+    for key, (low, high) in _PRESETS.items():
+        presets = raw[key]
+        if not isinstance(presets, list) or not presets or not all(_is_positive_int(p) for p in presets):
+            raise ValueError(f"{key} must be a non-empty list of positive whole numbers")
+        if not all(raw[low] <= p <= raw[high] for p in presets):
+            raise ValueError(f"{key} must lie between {low} and {high}")
     if not raw["points_min"] <= raw["default_points"] <= raw["points_max"]:
         raise ValueError("default_points must lie between points_min and points_max")
+    timer = raw["default_move_timer_s"]
+    if type(timer) is not int or (timer != 0 and not raw["move_timer_min_s"] <= timer <= raw["move_timer_max_s"]):
+        raise ValueError("default_move_timer_s must be 0 (off) or a whole number between move_timer_min_s and "
+                         "move_timer_max_s")
     if not isinstance(raw["default_bot_style"], str):
         raise ValueError("default_bot_style must be text (empty for a bot without play styles)")
     for key in _LABELS:
@@ -109,9 +130,14 @@ def _check(raw: dict[str, Any]) -> None:
             raise ValueError(f"{key} must be a table of names, each with the non-empty text shown for it")
 
 
+def _commands(ruleset: str) -> tuple[str, ...]:
+    """The commands a dial can be set to under a built-in ruleset."""
+    return game_rules(load_raw_ruleset(ruleset)).commands
+
+
 def _check_names_exist(raw: dict[str, Any]) -> None:
-    """Raise ``ValueError`` naming the setting that names a table, obstacle, ruleset, bot or play style the game
-    does not have, or that leaves a bot or table preset without a label."""
+    """Raise ``ValueError`` naming the setting that names a table, obstacle, ruleset, command, bot or play style the
+    game does not have, or that leaves a bot or table preset without a label."""
     known = {"play_area_presets": load_measurements().play_areas, "obstacle_kinds": load_obstacles()}
     for key, names in known.items():
         unknown = [n for n in raw[key] if n not in names]
@@ -120,6 +146,11 @@ def _check_names_exist(raw: dict[str, Any]) -> None:
     ruleset = raw["default_ruleset"]
     if not (BUILTIN_DIR / ruleset / MANIFEST_NAME).is_file():
         raise ValueError(f"default_ruleset must be a built-in ruleset, not {ruleset!r}")
+    for built_in in sorted(manifest.parent.name for manifest in BUILTIN_DIR.glob(f"*/{MANIFEST_NAME}")):
+        commands = _commands(built_in)
+        if raw["timeout_dial"] not in commands:
+            raise ValueError(f"timeout_dial must be a command of every ruleset ({built_in} has {', '.join(commands)}), "
+                             f"not {raw['timeout_dial']!r}")
     if raw["default_play_area"] not in raw["play_area_presets"]:
         raise ValueError(f"default_play_area must be one of play_area_presets, not {raw['default_play_area']!r}")
     bots = [name for name in seat_names() if name != HUMAN]
@@ -141,7 +172,7 @@ def _check_names_exist(raw: dict[str, Any]) -> None:
 
 def load_web_config(path: Path | None = None) -> WebConfig:
     """Read ``path`` (default: the packaged ``web.toml``); unknown, missing or senseless settings are errors,
-    and so is a table preset, obstacle kind, default or label for something the game does not have.
+    and so is a table preset, obstacle kind, command, default or label for something the game does not have.
 
     A relative ``data_dir`` is resolved against the config file's folder; the environment variable
     ``ARMADA_WEB_DATA`` replaces it.
@@ -160,6 +191,6 @@ def load_web_config(path: Path | None = None) -> WebConfig:
     _check_names_exist(raw)
     override = os.environ.get(DATA_DIR_ENV)
     data_dir = Path(override) if override else path.parent / raw["data_dir"]
-    values = {**raw, "data_dir": data_dir, **{k: tuple(raw[k]) for k in ("points_presets", *_NAME_LISTS)},
+    values = {**raw, "data_dir": data_dir, **{k: tuple(raw[k]) for k in (*_PRESETS, *_NAME_LISTS)},
               **{k: MappingProxyType(dict(raw[k])) for k in _LABELS}}
     return WebConfig(**values)

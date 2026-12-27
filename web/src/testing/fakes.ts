@@ -112,7 +112,9 @@ export const OPTIONS: Options = {
       ],
     },
   ],
+  move_timer: { presets: [45, 90], min: 20, max: 600, default: 0, warn: 10 },
   name_max_chars: 12,
+  ship_name_max_chars: 16,
   passcode_length: 6,
   passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
 }
@@ -123,6 +125,7 @@ export const CATALOG: Catalog = {
     'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
     'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
   },
+  damage_cards: {},
 }
 
 export interface ApiAnswer {

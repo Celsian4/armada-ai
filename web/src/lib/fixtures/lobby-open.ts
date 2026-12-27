@@ -17,7 +17,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "flotillas": true,
         "salvo_token": true,
         "scatter_token": true
-      }
+      },
+      "move_seconds": null
     },
     "seats": [
       {
@@ -31,7 +32,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "ready": false,
         "ships": 0,
         "points": 0,
-        "fleet": []
+        "fleet": [],
+        "names": []
       },
       {
         "taken": false,

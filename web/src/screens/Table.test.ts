@@ -5,14 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, RECONNECT_DELAYS_MS, REDUCED_MOTION_QUERY, SEND_PENDING_MS, TABLE_ONE_COLUMN_QUERY, TABLE_WHEEL, TABLE_ZOOM, TEXT } from '../config'
 import {
   gameAttack, gameAttackDamage, gameAttackTarget, gameCourse, gameDecision, gameDefenseToken, gameDialRevealed, gameFaceup, gameFleetDecision, gameHidden,
-  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice,
+  gameOpponent, gameOver, gameOverWhole, lobbyWithBot, options as OPTIONS, previewIllegal, previewLegal, gameSpeed, gameDefendingZone, gameDamageChoice, gameTimed, gameTimedOut,
+  catalog as CATALOG,
 } from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import { centreOf, tableView, toSvg } from '../lib/table'
-import type { GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
+import type { GameClock, GameView, Lobby as LobbyState, LobbySeat, Pending, PendingDecision } from '../lib/types'
 import { groupRepeats, logSentence, plain, sentence } from '../lib/wording'
 import { option, withDecision } from '../testing/decisions'
-import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
+import { type ApiAnswer, FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Table from './Table.svelte'
 
 const SEAT = { passcode: 'ABC234', token: 'secret-token' }
@@ -35,8 +36,8 @@ const settleControl = async () => {
   await settle()
 }
 /** The server sends a view. `ready: false` stops right there: the control that came up is still locked. */
-const tell = async (view: GameView, { ready = true } = {}) => {
-  FakeSocket.last.receive({ type: 'game', view })
+const tell = async (view: GameView, { ready = true, clock = null as GameClock | null } = {}) => {
+  FakeSocket.last.receive({ type: 'game', view, clock })
   await settle()
   if (ready) await settleControl()
 }
@@ -46,14 +47,17 @@ const refuse = async (message: string) => {
 }
 
 let requests: { path: string }[] = []
-async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true } = {}) {
-  requests = installFakeApi({ '/options': { status: 200, body: OPTIONS } })
+/** What the server says of the cards and of what it offers: the real server's answers, unless a test has them fail. */
+let catalogAnswer: ApiAnswer = { status: 200, body: CATALOG }
+let optionsAnswer: ApiAnswer = { status: 200, body: OPTIONS }
+async function table(view: GameView | null, { open = true, lobby = lobbyOf(view?.you ?? 0), ready = true, clock = null as GameClock | null } = {}) {
+  requests = installFakeApi({ '/options': () => optionsAnswer, '/catalog': () => catalogAnswer })
   enter(SEAT)
   const rendered = render(Table, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
   FakeSocket.last.receive({ type: 'lobby', lobby })
   await settle()
-  if (view) await tell(view, { ready })
+  if (view) await tell(view, { ready, clock })
   return rendered
 }
 
@@ -103,7 +107,11 @@ const DEFENDING = withDecision(gameCourse.view, {
   ],
 })
 
-beforeEach(installFakeSocket)
+beforeEach(() => {
+  installFakeSocket()
+  catalogAnswer = { status: 200, body: CATALOG }
+  optionsAnswer = { status: 200, body: OPTIONS }
+})
 afterEach(() => {
   leave()
   removeFakeSocket()
@@ -159,7 +167,7 @@ describe('whose decision it is', () => {
       const view: GameView = { ...gameDecision.view, scene: { ...gameDecision.view.scene, pending: pending as unknown as Pending } }
       const { unmount } = await table(view)
       expect(decisionArea()).toBeNull()
-      expect(within(document.querySelector<HTMLElement>('.turn')!).getByRole('status').textContent).toBe('The game is working out what happens next…')
+      expect(document.querySelector('.turn .waiting')!.textContent).toBe('The game is working out what happens next…')
       expect(screen.getAllByRole('tab')).toHaveLength(view.scene.ships.length)
       expect(shipsOnTable().length).toBeGreaterThan(0)
       unmount()
@@ -505,13 +513,13 @@ describe('ship by ship', () => {
     expect(panel.textContent).toContain(`Speed ${ship.speed}`)
   })
 
-  it('takes hull and shield limits from the scene\'s own ship, and asks the server for no catalog', async () => {
+  it('takes hull and shield limits from the scene\'s own ship, not the catalog\'s', async () => {
     const ships = gameDecision.view.scene.ships.map((ship) => (ship.uid === 2 ? { ...ship, hull: 9, max_shields: ship.max_shields.map(([zone]) => [zone, 7] as [string, number]) } : ship))
     await table({ ...gameDecision.view, scene: { ...gameDecision.view.scene, ships } })
     const text = shipPanel().textContent!.replace(/\s+/g, ' ')
     expect(text).toContain('Hull 9 of 9')
     expect(shipPanel().querySelector('[data-shield="front"]')!.textContent!.replace(/\s+/g, ' ')).toMatch(/3 ?of ?\/7/)
-    expect(requests.map((request) => request.path)).toEqual(['/options'])
+    expect(requests.map((request) => request.path).sort()).toEqual(['/catalog', '/options'])
   })
 
   it('draws the opponent\'s unrevealed dials face down, with no command named', async () => {
@@ -577,6 +585,43 @@ describe('ship by ship', () => {
     expect(within(within(panel).getByRole('list', { name: 'Damage cards' })).getByText(sentence(plain(card)))).toBeTruthy()
     expect(panel.textContent!.replace(/\s+/g, ' ')).toContain(`Hull ${ship.hull - (ship.faceup.length + ship.facedown_count)} of ${ship.hull}`)
     expect(within(screen.getByRole('log')).getAllByRole('listitem').at(-1)!.textContent).toContain(`face-up damage card: ${plain(card)}`)
+  })
+
+  it('says what a face-up damage card does, and that its effects are off when the game has them off', async () => {
+    const lobby = lobbyOf(1)
+    const off = { ...lobby, settings: { ...lobby.settings, features: { ...lobby.settings.features, damage_effects: false } } }
+    await table(gameFaceup.view, { lobby: off })
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
+    const text = screen.getByRole('tooltip').textContent!.replace(/\s+/g, ' ')
+    expect(text).toContain('You cannot have any command tokens.')
+    expect(text).toContain(TEXT.damageEffectsOff)
+  })
+
+  it('does not say a card is off in a game with the effects on', async () => {
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
+    expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
+  })
+
+  it('counts the face-down damage cards as text, never as a control: there is nothing to read', async () => {
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    const ship = gameFaceup.view.scene.ships.find((one) => one.uid === 0)!
+    const items = within(within(shipPanel()).getByRole('list', { name: 'Damage cards' })).getAllByRole('listitem')
+    const facedown = items.find((item) => item.textContent === `${ship.facedown_count} face down`)!
+    expect(within(facedown).queryByRole('button')).toBeNull()
+    expect(facedown.closest('button')).toBeNull()
+    expect(facedown.tabIndex).toBe(-1)
+  })
+
+  it('shows the plain chip while the catalog has not come', async () => {
+    catalogAnswer = { status: 500, body: { error: 'No.' } }
+    await table(gameFaceup.view)
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    expect(within(shipPanel()).getByRole('list', { name: 'Damage cards' }).textContent).toContain('Life support failure')
+    expect(within(shipPanel()).queryByRole('button', { name: 'Life support failure' })).toBeNull()
   })
 
   it('asks the choice a face-up damage card leaves to you in words of its own, with every option it offers', async () => {
@@ -960,6 +1005,278 @@ describe('the table as a control, and what is drawn on it', () => {
   })
 })
 
+describe('the move timer', () => {
+  const { warn } = OPTIONS.move_timer
+  const clockOf = (left: (number | null)[], running: number | null): GameClock => ({ seconds: 60, left, running })
+  const timers = () => screen.queryByRole('list', { name: 'Move timer' })
+  /** The clocks as they are read: whose, the time, and whether it runs. */
+  const read = () => within(timers()!).getAllByRole('listitem').map((item) => {
+    const words = item.cloneNode(true) as HTMLElement
+    words.querySelector('[aria-live]')?.remove()
+    return words.textContent!.replace(/\s+/g, ' ').trim()
+  })
+  const warned = () => [...timers()!.querySelectorAll<HTMLElement>('[data-low]')].map((item) => item.dataset.clock)
+  const said = () => [...timers()!.querySelectorAll('[aria-live="polite"]')].map((item) => item.textContent!.trim()).filter(Boolean)
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await settle()
+  }
+  /** Not the battle log's line, which says the same. */
+  const lockLine = () => within(document.querySelector<HTMLElement>('.turn')!).queryByText(TEXT.outOfTime)
+  const again = (view: GameView, clock: GameClock) => tell(view, { clock, ready: false })
+
+  /** You (Ada) set a command dial; and the game waits for Grace. */
+  const MINE = gameTimed.view
+  const THEIRS = gameTimedOut.view
+
+  it('is not there in a game without one', async () => {
+    await table(MINE)
+    expect(timers()).toBeNull()
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows both clocks with their names, and only the running one counts down', async () => {
+    await table(MINE, { ready: false, clock: clockOf([60, 42], 0) })
+    expect(read()).toEqual(['You 1:00 running', 'Grace 0:42'])
+    await pass(999)
+    expect(read()).toEqual(['You 1:00 running', 'Grace 0:42'])
+    await pass(1)
+    expect(read()).toEqual(['You 0:59 running', 'Grace 0:42'])
+    await pass(9000)
+    expect(read()).toEqual(['You 0:50 running', 'Grace 0:42'])
+    await again(next(MINE), clockOf([49.8, 42], 1)) // the server's word, whatever was counted here
+    expect(read()).toEqual(['You 0:50', 'Grace 0:42 running'])
+    await pass(2000)
+    expect(read()).toEqual(['You 0:50', 'Grace 0:40 running'])
+  })
+
+  it('a real game against a bot: the bot has no clock, and while it moves nothing ticks', async () => {
+    await table(gameTimed.view, { clock: gameTimed.clock, ready: false })
+    expect(read()).toEqual(['You 0:48 running'])
+    await again(gameTimedOut.view, gameTimedOut.clock!)
+    expect(read()).toEqual(['You 0:00'])
+    expect(lockLine()).toBeNull() // it is not you the game waits for
+    await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('never goes below 0:00, and stops ticking there', async () => {
+    await table(MINE, { ready: false, clock: clockOf([3, 42], 0) })
+    await pass(60_000)
+    expect(read()).toEqual(['You 0:00 running', 'Grace 0:42'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('leaves no timer behind when the screen goes', async () => {
+    const { unmount } = await table(MINE, { clock: clockOf([60, 60], 0) })
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stands still while the connection is lost, and goes on from what the server says then', async () => {
+    await table(MINE, { ready: false, clock: clockOf([60, 42], 0) })
+    await pass(5000)
+    FakeSocket.last.drop()
+    await settle()
+    expect(read()).toEqual(['You 0:55', 'Grace 0:42'])
+    await pass(RECONNECT_DELAYS_MS[0])
+    expect(read()).toEqual(['You 0:55', 'Grace 0:42'])
+    FakeSocket.last.open()
+    await again(MINE, clockOf([54.2, 42], 0))
+    expect(read()).toEqual(['You 0:55 running', 'Grace 0:42'])
+  })
+
+  it('is marked and says so once, politely, when little is left of it; a new turn takes that back', async () => {
+    await table(MINE, { ready: false, clock: clockOf([warn + 2, 42], 0) })
+    await pass(1000)
+    expect(warned()).toEqual([])
+    expect(said()).toEqual([])
+    const heard: string[] = []
+    const region = timers()!.querySelector('[data-clock="0"] [aria-live="polite"]')!
+    const listener = new MutationObserver(() => heard.push(region.textContent!.trim()))
+    listener.observe(region, { childList: true, characterData: true, subtree: true })
+    await pass(1000)
+    expect(read()[0]).toBe(`You 0:${warn} running`)
+    expect(warned()).toEqual(['0'])
+    // The same turn goes on: a view that gives a little more than was counted here, a decision of the other player's.
+    await again(next(MINE), clockOf([warn + 0.4, 42], 0))
+    await again(next(THEIRS, 2), clockOf([warn - 3, 42], 1))
+    await again(next(MINE, 3), clockOf([warn - 3, 41], 0))
+    await pass(5000)
+    expect(said()).toEqual(['You have less than 15 seconds left.'])
+    expect(heard).toEqual(said())
+
+    await again(next(MINE, 4), clockOf([60, 60], 0))
+    expect(warned()).toEqual([])
+    expect(said()).toEqual([])
+    await pass((60 - warn) * 1000)
+    expect(heard).toEqual([said()[0], '', said()[0]])
+    listener.disconnect()
+  })
+
+  it('says it of the other player\'s clock by their name', async () => {
+    await table(MINE, { clock: clockOf([60, warn - 1], 1) })
+    expect(warned()).toEqual(['1'])
+    expect(said()).toEqual(['Grace has less than 15 seconds left.'])
+  })
+
+  it('asks again what the server warns at when the connection opens, if it was not told', async () => {
+    const asked = (path: string) => requests.filter((request) => request.path === path).length
+    optionsAnswer = { status: 503, body: {} }
+    catalogAnswer = { status: 503, body: {} }
+    await table(MINE, { ready: false, clock: clockOf([warn - 1, 42], 0) })
+    expect(asked('/options')).toBe(1)
+    expect(warned()).toEqual([])
+    optionsAnswer = { status: 200, body: OPTIONS }
+    catalogAnswer = { status: 200, body: CATALOG }
+    const reconnect = async () => {
+      FakeSocket.last.drop()
+      await pass(RECONNECT_DELAYS_MS[0])
+      FakeSocket.last.open()
+      await again(MINE, clockOf([warn - 1, 42], 0))
+    }
+    await reconnect()
+    expect(warned()).toEqual(['0'])
+    expect([asked('/options'), asked('/catalog')]).toEqual([2, 2])
+    await reconnect() // it knows by now
+    expect([asked('/options'), asked('/catalog')]).toEqual([2, 2])
+  })
+
+  describe('at zero', () => {
+    const lock = () => button('Lock in dial')
+
+    it('your choices are locked and one sentence says why; the next view with time left unlocks them', async () => {
+      await table(MINE, { clock: clockOf([2, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
+      lock().focus()
+      await pass(2000)
+      expect(lock().disabled).toBe(true)
+      expect(lockLine()).toBeTruthy()
+      expect(document.activeElement).toBe(document.querySelector('.turn')) // not lost with the disabled button
+      lock().disabled = false
+      await fireEvent.click(lock())
+      expect(sent()).toEqual([]) // the page neither takes an answer nor sends one by itself
+
+      await again(MINE, clockOf([60, 60], 0)) // the server could not answer: full clocks, the same decision
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
+      expect(radio('Navigate').checked).toBe(true) // what was chosen is still there
+    })
+
+    it('a decision that comes when your time is already up is locked from the start', async () => {
+      await table(MINE, { clock: clockOf([0, 42], 0) })
+      expect(lockLine()).toBeTruthy()
+      expect(radio('Navigate').closest('fieldset')!.disabled).toBe(true)
+    })
+
+    it('the sentence comes into a place that was there before it, so that a screen reader says it', async () => {
+      await table(THEIRS, { clock: clockOf([1, 42], 1) })
+      const places = [...document.querySelectorAll('.turn [role="status"]')]
+      await again(next(MINE), clockOf([1, 42], 0))
+      expect(lockLine()).toBeNull()
+      await pass(1000)
+      const line = lockLine()!
+      expect(places).toContain(line.closest('[role="status"]'))
+      await again(next(THEIRS, 2), clockOf([0, 42], 1))
+      expect(line.isConnected && line.textContent).toBe('')
+      await again(next(MINE, 3), clockOf([0, 42], 0)) // a decision that comes too late from the start
+      expect(lockLine()).toBe(line)
+    })
+
+    it('a ship clicked on the table is only looked at', async () => {
+      const view = gameAttackTarget.view // you (Ada) choose between Grace's ships 2 and 4
+      const click = (uid: number) =>
+        fireEvent.click(shipsOnTable()[view.scene.ships.filter((ship) => !ship.destroyed).findIndex((ship) => ship.uid === uid)])
+      await table(view, { lobby: lobbyOf(0), clock: clockOf([1, 42], 0) })
+      await pass(1000)
+      await click(4)
+      expect(sent()).toEqual([])
+      expect(selectedTab().id).toBe('ship-tab-4')
+      await again(view, clockOf([60, 42], 0))
+      await click(4)
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('"Move ship" does not go out, even from a button that forgot to disable itself', async () => {
+      const courses = () => sent().filter((message) => message.type === 'course')
+      await table(gameCourse.view, { clock: clockOf([42, 1], 1) })
+      FakeSocket.last.receive({ ...previewLegal, ...straight() })
+      await settle()
+      expect(button('Move ship').disabled).toBe(false)
+      await pass(1000)
+      expect(button('Move ship').disabled).toBe(true)
+      button('Move ship').disabled = false
+      await press('Move ship')
+      expect(courses()).toEqual([])
+      await again(gameCourse.view, clockOf([42, 60], 1))
+      await press('Move ship')
+      expect(courses()).toHaveLength(1)
+    })
+
+    it('an answer that was on its way and is refused leaves the choices locked, with both sentences and the focus kept', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      lock().focus()
+      await fireEvent.click(lock())
+      lock().blur() // a browser drops the focus of a control that is disabled
+      await pass(1500)
+      expect(lockLine()).toBeNull()
+      await refuse('That decision has already been answered.')
+      await settle()
+      expect(screen.getByRole('alert').textContent).toBe('That decision has already been answered.')
+      expect(lockLine()).toBeTruthy()
+      expect(lock().disabled).toBe(true)
+      expect(document.activeElement).toBe(document.querySelector('.turn'))
+      lock().disabled = false
+      await fireEvent.click(lock())
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('stays locked when the connection is lost and comes back, until the server gives more time', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await fireEvent.click(radio('Navigate'))
+      await pass(1000)
+      FakeSocket.last.drop()
+      await settle()
+      expect(lock().disabled).toBe(true)
+      await pass(RECONNECT_DELAYS_MS[0])
+      FakeSocket.last.open()
+      await settle()
+      expect(lock().disabled).toBe(true) // connected, and the server has not spoken yet
+      expect(lockLine()).toBeTruthy()
+      await again(MINE, clockOf([0, 42], 0))
+      expect(lock().disabled).toBe(true)
+      expect(lockLine()).toBeTruthy()
+      await again(MINE, clockOf([60, 42], 0))
+      expect(lock().disabled).toBe(false)
+      expect(lockLine()).toBeNull()
+    })
+
+    it('a choice already sent is not called too late: its answer is waited for', async () => {
+      await table(MINE, { clock: clockOf([1, 42], 0) })
+      await lockIn()
+      await pass(1500)
+      expect(sent()).toHaveLength(1)
+      expect(lockLine()).toBeNull()
+      expect(lock().disabled).toBe(true)
+      await again(next(THEIRS), clockOf([0, 42], 1))
+      expect(decisionArea()).toBeNull()
+      expect(sent()).toHaveLength(1)
+    })
+
+    it('the other player\'s clock at zero locks nothing', async () => {
+      await table(MINE, { clock: clockOf([30, 0], 0) })
+      expect(lockLine()).toBeNull()
+      await lockIn()
+      expect(sent()).toHaveLength(1)
+    })
+  })
+})
+
 describe('the way out and the narrow layout', () => {
   it('"Leave game" asks first while the game is being played, in the page, with "Stay" in focus', async () => {
     await table(gameDecision.view)
@@ -1010,5 +1327,40 @@ describe('the way out and the narrow layout', () => {
     expect(wheelOn({ ctrlKey: true })).toBe(true)
     await settle()
     expect(scale()).toBeCloseTo(TABLE_WHEEL.perNotch)
+  })
+})
+
+describe('ships with names', () => {
+  const VIEW = gameFaceup.view // the real server's: Ada's second ship is Relentless, Grace's last Redemption
+  const RELENTLESS = VIEW.scene.ships.find((ship) => ship.given_name === 'Relentless')!
+
+  it('calls a named ship by its name in its tab, on the table and in the panel, over its class and number', async () => {
+    await table(VIEW)
+    const named = screen.getAllByRole('tab').find((one) => Number(one.dataset.uid) === RELENTLESS.uid)!
+    expect(named.textContent).toContain('Relentless')
+    expect(named.textContent).not.toContain(RELENTLESS.name)
+    expect(labelOf(RELENTLESS.uid, VIEW).textContent!.replace(/\s+/g, ' ')).toContain('Relentless')
+    await fireEvent.click(named)
+    expect(within(shipPanel()).getByRole('heading').textContent).toBe('Relentless')
+    expect(within(shipPanel()).getByText(RELENTLESS.class_title)).toBeTruthy()
+  })
+
+  it('shows an unnamed ship as before: its title once, and no class under it', async () => {
+    await table(VIEW)
+    const unnamed = VIEW.scene.ships.find((ship) => ship.owner === VIEW.you && !ship.given_name)!
+    await fireEvent.click(screen.getAllByRole('tab').find((one) => Number(one.dataset.uid) === unnamed.uid)!)
+    expect(within(shipPanel()).getAllByText(unnamed.class_title)).toHaveLength(1)
+    expect(within(shipPanel()).getByRole('heading').textContent).toBe(unnamed.class_title)
+  })
+
+  it('offers its activation and writes the battle log by its name', async () => {
+    const log = [{ kind: 'ship_activated', ship: RELENTLESS.uid }] as GameView['log']
+    const view = withDecision({ ...VIEW, you: 0, log }, {
+      kind: 'activate_ship', prompt: 'activate a ship', player: 0,
+      options: [option(0, 'x', { kind: 'ship', ship: RELENTLESS.uid })],
+    })
+    await table(view)
+    expect(button('Activate Relentless')).toBeTruthy()
+    expect(document.querySelector('.log')!.textContent).toContain('Your Relentless activated.')
   })
 })

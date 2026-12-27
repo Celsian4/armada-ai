@@ -56,6 +56,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "nebulon-b-escort-frigate",
         "art": "nebulon-b",
         "name": "Nebulon-B Escort Frigate",
+        "given_name": null,
         "owner": 1,
         "x": 324.29905895433535,
         "y": 783.2438749296396,
@@ -232,12 +233,14 @@ const fixture: ServerMessageOf<'setup'> = {
           ["right", [-1.2740000000000011, -19.823999999999998]],
           ["rear", [-40.082, 0.0]]
         ]
-      }
+      },
+      "given_name": null
     },
     "unplaced": [
       ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
       ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate"]
     ],
+    "unplaced_names": [["", ""], ["", ""]],
     "done": false
   }
 }

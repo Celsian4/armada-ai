@@ -26,6 +26,7 @@ unfinished_games_idle_days = 14     # a lobby or game not yet over in which noth
 passcode_length = 6
 passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
 name_max_chars = 24                 # display names are trimmed to this
+ship_name_max_chars = 24            # and so are the names players give their ships
 fleet_max_cards = 40                # a longer fleet list is refused outright
 join_attempts_per_minute = 10       # per address: joining, asking for a replay, and sockets refused for an unknown
                                     # passcode or seat all count; guards passcode guessing
@@ -48,6 +49,17 @@ custom_area_min_in = 36             # bounds of a custom table's width and lengt
 custom_area_max_in = 72
 obstacle_kinds = ["station", "asteroid_field_1", "debris_field_1"]  # names in armada/data/obstacles.toml
 default_ruleset = "amg-1.6.0"
+
+# The move timer, which a game can be made with. Every person then has a clock that is full at the start of each turn
+# and runs while the game waits for them; at zero the server answers for them, doing as little as the rules allow.
+# Times are whole seconds.
+move_timer_presets_s = [60, 120, 180, 300]  # offered as buttons
+move_timer_min_s = 30               # bounds of a custom time
+move_timer_max_s = 1800
+default_move_timer_s = 0            # what a new game starts from: 0 is off, else a time within the bounds
+move_timer_grace_seconds = 1        # past zero, before the server answers: an answer sent in time may be on its way
+move_timer_warn_seconds = 15        # the page draws attention to a clock with less than this left
+timeout_dial = "squadron"           # the command dial set for a person out of time: a command of every ruleset
 
 # What the home screen and the lobby start from, and the names they show. A default must be one of the things
 # offered above (or, for the bot, a seat of armada/seats/seats.toml and one of its play styles).

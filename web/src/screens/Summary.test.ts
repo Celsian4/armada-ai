@@ -38,7 +38,7 @@ async function summary({ you = 0, factions, stats = STATS, game = true, open = t
   const rendered = render(Summary, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
   FakeSocket.last.receive({ type: 'lobby', lobby: lobbyOf(you, factions) })
-  if (game) FakeSocket.last.receive({ type: 'game', view: { ...gameOver.view, you } })
+  if (game) FakeSocket.last.receive({ type: 'game', view: { ...gameOver.view, you }, clock: null })
   FakeSocket.last.receive({ type: 'summary', summary: stats })
   await settle()
   return { ...rendered, requests }
@@ -406,5 +406,36 @@ describe('what next', () => {
     await summary()
     await fireEvent.click(button('Leave game'))
     expect(get(connection)).toBeNull()
+  })
+})
+
+describe('ships with names', () => {
+  /** The finished game with one ship named, as the server sends it: in the scene's titles and in the figures. */
+  function named(uid: number, name: string) {
+    const rename = <T extends { uid: number; name: string }>(rows: T[]) =>
+      rows.map((row) => (row.uid === uid ? { ...row, name } : row))
+    const { scene } = gameOver.view
+    const ships = scene.ships.map((ship) => (ship.uid === uid ? { ...ship, given_name: name, title: name } : ship))
+    return {
+      stats: { ...STATS, damage_by_unit: rename(STATS.damage_by_unit), ships_lost: rename(STATS.ships_lost) },
+      view: { ...gameOver.view, scene: { ...scene, ships } },
+    }
+  }
+
+  it('says the name in the chart and among the ships lost, with the game shown and without it', async () => {
+    const { uid } = STATS.ships_lost[0]
+    const { stats, view } = named(uid, '<b>Tantive IV</b>')
+    for (const game of [true, false]) {
+      await summary({ stats, game: false })
+      if (game) FakeSocket.last.receive({ type: 'game', view, clock: null })
+      await settle()
+      expect(words(chart('damage'))).toContain('<b>Tantive IV</b>')
+      expect(words(tile('Ships lost'))).toContain('<b>Tantive IV</b>.')
+      expect(document.querySelector('.after b')).toBeNull()
+      leave()
+      removeFakeSocket()
+      installFakeSocket()
+      document.body.innerHTML = ''
+    }
   })
 })

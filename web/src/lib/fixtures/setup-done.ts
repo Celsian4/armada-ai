@@ -56,6 +56,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "victory-ii-class-star-destroyer",
         "art": "victory",
         "name": "Victory II-class Star Destroyer",
+        "given_name": null,
         "owner": 0,
         "x": 583.4816901573643,
         "y": 102.4654996794492,
@@ -154,6 +155,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "victory-ii-class-star-destroyer",
         "art": "victory",
         "name": "Victory II-class Star Destroyer",
+        "given_name": "Relentless",
         "owner": 0,
         "x": 672.4625467100574,
         "y": 116.98968648900134,
@@ -252,6 +254,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "nebulon-b-escort-frigate",
         "art": "nebulon-b",
         "name": "Nebulon-B Escort Frigate",
+        "given_name": null,
         "owner": 1,
         "x": 461.88247073655924,
         "y": 808.0087367736702,
@@ -350,6 +353,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "nebulon-b-escort-frigate",
         "art": "nebulon-b",
         "name": "Nebulon-B Escort Frigate",
+        "given_name": null,
         "owner": 1,
         "x": 608.2180626624294,
         "y": 873.9267002722934,
@@ -448,6 +452,7 @@ const fixture: ServerMessageOf<'setup'> = {
         "card_id": "nebulon-b-escort-frigate",
         "art": "nebulon-b",
         "name": "Nebulon-B Escort Frigate",
+        "given_name": "Redemption",
         "owner": 1,
         "x": 93.08243836912581,
         "y": 842.2921773196294,
@@ -547,6 +552,7 @@ const fixture: ServerMessageOf<'setup'> = {
     "to_place": null,
     "next": null,
     "unplaced": [[], []],
+    "unplaced_names": [[], []],
     "done": true
   }
 }

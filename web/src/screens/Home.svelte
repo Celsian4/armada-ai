@@ -1,5 +1,5 @@
 <!--
-  The home screen: create a game (rules, fleet points, play area), join one with a passcode, or go
+  The home screen: create a game (rules, fleet points, play area, move timer), join one with a passcode, or go
   back into a recent one. What a new game can be set to comes from the server (`api.options()`);
   what the server refuses is shown, in its own words, beside the form that was sent, and the field
   the sentence is about (when it says which) is marked and tied to it. Only one of the two forms is
@@ -11,15 +11,16 @@
 <script lang="ts">
   import { FIELD_OF_ERROR, PLAYER_NAME_STORAGE_KEY } from '../config'
   import { api } from '../lib/api'
-  import { presetLabel, sentenceOf, tidyPasscode } from '../lib/format'
+  import { durationText, minutesOf, presetLabel, secondsOf, sentenceOf, tidyPasscode } from '../lib/format'
   import { type RecentGame, loadRecentGames, recentGames, rememberGame } from '../lib/recent'
   import { enter, forgetInvite, invitedTo, notice, resumeSetAside, setAside } from '../lib/session'
   import type { FeatureOption, NewSettings, Options, Seat } from '../lib/types'
   import { Button, ChoicePills, Panel, TextField } from '../lib/ui'
 
-  /** The value of the "Custom" pill; a preset's value is its points, or its name after `PRESET`. */
+  /** The value of the "Custom" pill; a preset's value is its points or seconds, or its name after `PRESET`. */
   const CUSTOM = 'custom'
   const PRESET = 'preset:'
+  const NO_TIMER = 'off'
 
   function savedName(): string {
     try {
@@ -49,6 +50,8 @@
   let areaChoice = $state(CUSTOM)
   let customWidth = $state<number | null>(null)
   let customLength = $state<number | null>(null)
+  let timerChoice = $state(NO_TIMER)
+  let customMinutes = $state<number | null>(null)
   /** By ruleset id, each of its switches as chosen: changing the rules keeps each one's own choices. */
   let switches = $state<Record<string, Record<string, boolean>>>({})
   const offeredSwitches = $derived<FeatureOption[]>(options?.features[ruleset] ?? [])
@@ -59,9 +62,10 @@
     optionsError = null
     try {
       const offered = await api.options()
-      // Start from the server's defaults. Default points that are not a preset, and the sides of a
-      // custom table, start in the "custom" fields.
+      // Start from the server's defaults. Default points and a default move timer that are not a preset,
+      // and the sides of a custom table, start in the "custom" fields.
       const { points, play_area } = offered.defaults
+      const timer = offered.move_timer
       const area = offered.play_areas.presets.find((preset) => preset.name === play_area)
       ruleset = offered.default_ruleset
       pointsChoice = offered.points.presets.includes(points) ? String(points) : CUSTOM
@@ -69,6 +73,8 @@
       areaChoice = area ? PRESET + area.name : CUSTOM
       customWidth = area?.width_in ?? offered.play_areas.custom.min_in
       customLength = area?.length_in ?? offered.play_areas.custom.min_in
+      timerChoice = !timer.default ? NO_TIMER : timer.presets.includes(timer.default) ? String(timer.default) : CUSTOM
+      customMinutes = minutesOf(timer.default || timer.min)
       switches = Object.fromEntries(
         Object.entries(offered.features).map(([id, features]) => [
           id,
@@ -103,10 +109,17 @@
   let joinError = $state<string | null>(null)
   const createErrorId = `${uid}-create-error`
   const joinErrorId = `${uid}-join-error`
-  const createAbout = $derived(fieldOf(createError, ['name', 'points', 'size']))
+  const createAbout = $derived(fieldOf(createError, ['name', 'points', 'size', 'timer']))
   const joinAbout = $derived(fieldOf(joinError, ['name', 'passcode']))
   /** The id of the sentence that says what is wrong with the name, whichever form it stands in. */
   const nameErrorId = $derived(createAbout === 'name' ? createErrorId : joinAbout === 'name' ? joinErrorId : null)
+
+  /** The move timer in seconds, null for off. */
+  function moveSeconds(): number | null {
+    if (timerChoice !== CUSTOM) return timerChoice === NO_TIMER ? null : Number(timerChoice)
+    // No time in the custom field is a mistake, but null and 0 would be "off" to the server: '' it refuses, in its words.
+    return secondsOf(customMinutes ?? 0) || ('' as unknown as number)
+  }
 
   function settings(): NewSettings {
     // An empty number field is sent as it is (null): the server says what it must be.
@@ -116,6 +129,7 @@
       play_area:
         areaChoice === CUSTOM ? [customWidth as number, customLength as number] : areaChoice.slice(PRESET.length),
       features: { ...switches[ruleset] },
+      move_seconds: moveSeconds(),
     }
   }
 
@@ -308,6 +322,42 @@
                 <p class="muted small">
                   Each side from {options.play_areas.custom.min_in} to {options.play_areas.custom.max_in} inches. Deployment
                   zones and obstacles are fitted to the table.
+                </p>
+              {/if}
+            </div>
+
+            <div class="rows tight">
+              <ChoicePills
+                legend="Move timer"
+                name="move-timer"
+                choices={[
+                  { value: NO_TIMER, label: 'Off' },
+                  ...options.move_timer.presets.map((seconds) => ({
+                    value: String(seconds),
+                    label: durationText(seconds, true),
+                  })),
+                  { value: CUSTOM, label: 'Custom' },
+                ]}
+                bind:value={timerChoice}
+              />
+              {#if timerChoice === CUSTOM}
+                <TextField
+                  label="Minutes for each turn"
+                  type="number"
+                  inputmode="decimal"
+                  width="short"
+                  step="any"
+                  min={minutesOf(options.move_timer.min)}
+                  max={minutesOf(options.move_timer.max)}
+                  bind:value={customMinutes}
+                  errorId={createAbout === 'timer' ? createErrorId : null}
+                  hint="From {minutesOf(options.move_timer.min)} to {minutesOf(options.move_timer.max)}."
+                />
+              {/if}
+              {#if timerChoice !== NO_TIMER}
+                <p class="muted small">
+                  Each player's time for a turn. When it runs out, the game moves for them and does as little as the rules
+                  allow.
                 </p>
               {/if}
             </div>

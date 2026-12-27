@@ -20,7 +20,7 @@ from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
 from armada.web.config import load_web_config
-from armada.web.fleets import auto_fleet, fleet_rules
+from armada.web.fleets import auto_fleet, catalog, fleet_rules
 from armada.web import hub as hub_module
 from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub,
                             HubError, NotFound, RateLimited)
@@ -40,6 +40,10 @@ NOT_MESSAGES = [
     {"type": "fleet", "faction": "Rebel Alliance", "cards": "cr90-corvette-a"},
     {"type": "fleet", "faction": "Rebel Alliance", "cards": [["cr90-corvette-a"]]},
     {"type": "fleet", "faction": ["Rebel Alliance"], "cards": []},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": None},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": "Tantive IV"},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": [["Tantive IV"]]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": []},
     {"type": "set_bot", "seat": "1", "bot": BOT, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": {"name": BOT}, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT},
@@ -144,10 +148,12 @@ def factions(cfg) -> tuple[str, ...]:
     return fleet_rules(cfg.default_ruleset).factions
 
 
-def fleet_message(cfg, seat: int) -> dict:
+def fleet_message(cfg, seat: int, first_name: str | None = None) -> dict:
+    """The seat's automatic fleet; with ``first_name``, its first ship has that name and the others none."""
     faction = factions(cfg)[seat]
     cards = auto_fleet(faction, cfg.points_presets[0], fleet_rules(cfg.default_ruleset))
-    return {"type": "fleet", "faction": faction, "cards": list(cards)}
+    message = {"type": "fleet", "faction": faction, "cards": list(cards)}
+    return message if first_name is None else {**message, "names": [first_name, *[""] * (len(cards) - 1)]}
 
 
 async def connected(hub: Hub, passcode: str, token: str) -> Client:
@@ -156,16 +162,16 @@ async def connected(hub: Hub, passcode: str, token: str) -> Client:
     return client
 
 
-async def two_people(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
-    """A lobby with two people connected, building fleets."""
-    made = await hub.create(settings(cfg), "Carter")
+async def two_people(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    """A lobby (made with ``settings_``, else ``settings(cfg)``) with two people connected, building fleets."""
+    made = await hub.create(settings(cfg) if settings_ is None else settings_, "Carter")
     passcode = made["passcode"]
     tokens = [made["token"], (await hub.join(passcode, "Sam", "addr"))["token"]]
     return passcode, tokens, [await connected(hub, passcode, token) for token in tokens]
 
 
-async def two_people_playing(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
-    passcode, tokens, clients = await two_people(hub, cfg)
+async def two_people_playing(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    passcode, tokens, clients = await two_people(hub, cfg, settings_)
     for seat in PLAYERS:
         await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
         await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
@@ -190,6 +196,11 @@ async def person_and_bot(hub: Hub, cfg, start: bool = True, settings_: dict | No
         assert client.last("setup")["setup"]["to_place"] == HOST_SEAT  # the bot places its own ships
         await hub.handle(passcode, token, {"type": "auto_place"})
     return passcode, token, client
+
+
+def game_message(room: GameRoom, seat: int) -> dict:
+    """What a client of ``seat`` holds of a game without a move timer, as ``room`` stands."""
+    return {"type": "game", "view": json.loads(json.dumps(room.view(seat))), "clock": None}
 
 
 def options(view: dict) -> list[dict]:
@@ -454,7 +465,7 @@ def test_messages_are_per_player(cfg, tmp_path, pool):
             await hub.handle(passcode, tokens[decider], {"type": "answer", "option": len(options(view)) - 1,
                                                          "answered": view["answered"]})
             for seat, client in enumerate(clients):
-                assert client.messages[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(seat)))}
+                assert client.messages[-1] == game_message(room, seat)
             assert clients[0].last("game") != clients[1].last("game")
 
     asyncio.run(go())
@@ -885,7 +896,7 @@ def test_bot_seat_moves_off_loop(cfg, tmp_path, pool, monkeypatch):
         assert threads and threading.get_ident() not in threads
         assert not room.bot_to_move  # the bot has answered: it is the person's decision again, or the game is over
         assert {"type": "thinking", "player": GUEST_SEAT} in client.messages
-        assert client.last("game") == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+        assert client.last("game") == game_message(room, HOST_SEAT)
 
     asyncio.run(go())
 
@@ -1167,6 +1178,109 @@ def test_rematch(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
+def _titles(scene: dict) -> dict[int, str]:
+    return {ship["uid"]: ship["title"] for ship in scene["ships"]}
+
+
+def test_names_show_to_both_players_from_setup_on(cfg, tmp_path, pool):
+    """A name is its owner's alone while fleets are built; from setup on both players see it, also after a restart."""
+    names = ("Relentless", '"><b>x</b> \N{ROCKET}')
+
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat, names[seat]))
+        for seat, client in enumerate(clients):
+            seats = client.last("lobby")["lobby"]["seats"]
+            assert seats[seat]["names"][0] == names[seat] and "names" not in seats[1 - seat]
+            assert not any(json.dumps(names[1 - seat]) in json.dumps(message) for message in client.sent)
+        for token in tokens:
+            await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        for client in clients:
+            assert [seat["names"][0] for seat in client.last("lobby")["lobby"]["seats"]] == list(names)
+        shown = clients[0].last("setup")["setup"]
+        assert [fleet[0] for fleet in shown["unplaced_names"]] == list(names)
+        assert shown["next"]["given_name"] == names[shown["to_place"]]
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        table = {ship["owner"]: ship["given_name"] for ship in reversed(clients[1].last("setup")["setup"]["ships"])}
+        assert table == dict(enumerate(names))  # each side's first ship
+        return passcode, tokens, [_titles(client.last("game")["view"]["scene"]) for client in clients]
+
+    passcode, tokens, titles = asyncio.run(go())
+    assert titles[0] == titles[1] and set(names) < set(titles[0].values())
+
+    async def restarted():
+        hub = new_hub(cfg, tmp_path, pool)
+        await hub.start()
+        for token, before in zip(tokens, titles):
+            client = await connected(hub, passcode, token)
+            assert _titles(client.last("game")["view"]["scene"]) == before
+
+    asyncio.run(restarted())
+
+
+def test_a_setup_refusal_calls_a_ship_by_its_name(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg)
+        for seat in PLAYERS:
+            faction = factions(cfg)[seat]
+            card = min((c for c in catalog() if c.kind == "ship" and c.faction == faction), key=lambda c: c.points)
+            fleet = {"type": "fleet", "faction": faction, "cards": [card.id] * 2, "names": [f"Leader {seat}", ""]}
+            await hub.handle(passcode, tokens[seat], fleet)
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        for _ in PLAYERS:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        shown = clients[0].last("setup")["setup"]
+        player = shown["to_place"]
+        first = next(ship for ship in shown["ships"] if ship["owner"] == player)
+        await hub.handle(passcode, tokens[player], {"type": "place", "x": first["x"], "y": first["y"],
+                                                    "heading_deg": first["heading_deg"], "speed": first["speed"]})
+        assert clients[player].last("error")["message"] == f"That overlaps Leader {player}."
+
+    asyncio.run(go())
+
+
+def test_names_reach_the_summary_the_replay_and_the_rematch(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        await hub.handle(passcode, token, fleet_message(cfg, HOST_SEAT, "Relentless"))
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await person_plays(hub, passcode, token)
+        assert client.last("summary")["summary"]["damage_by_unit"][0]["name"] == "Relentless"
+        steps = json.loads(gzip.decompress(await hub.replay(passcode, token)))["steps"]
+        assert all(step[scene]["ships"][0]["title"] == "Relentless" for step in steps for scene in ("scene", "open"))
+        await hub.handle(passcode, token, {"type": "rematch"})
+        assert client.last("lobby")["lobby"]["seats"][HOST_SEAT]["names"][0] == "Relentless"
+        assert Store(tmp_path / "data").load_all()[0][0].lobby.seats[HOST_SEAT].names[0] == "Relentless"
+
+    asyncio.run(go())
+
+
+def test_timeouts_reach_the_saved_game_and_the_replay(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        timed = {**settings(cfg), "move_seconds": cfg.move_timer_max_s}
+        passcode, tokens, _ = await two_people_playing(hub, cfg, timed)
+        room, pick = hub.room(passcode), random.Random(SEED)
+        room.time_out(room.waiting_on, "squadron")
+        while not room.over:
+            option = pick.randrange(len(room.game.current().options))
+            await hub.handle(passcode, tokens[room.waiting_on],
+                             {"type": "answer", "option": option, "answered": room.answered})
+        assert len(room.timeouts) == 1
+        assert Store(tmp_path / "data").load_all()[0][0].room.timeouts == room.timeouts
+        steps = json.loads(gzip.decompress(await hub.replay(passcode, tokens[HOST_SEAT])))["steps"]
+        assert [line for step in steps for line in step["log"]] == room.view(HOST_SEAT)["log"]
+
+    asyncio.run(go())
+
+
 def test_a_game_made_with_a_switch_off_is_played_recorded_replayed_and_rematched_with_it_off(cfg, tmp_path, pool):
     """The host's choice of the rules' switches reaches the game, its record, its replay and the next game."""
     feature = next(f for f in list_features(cfg.default_ruleset) if f.default)  # one that is on unless switched off
@@ -1251,7 +1365,7 @@ def test_fault_after_bot_move_resends_state(cfg, tmp_path, pool, monkeypatch, ca
         assert len(errors) == 1 and errors[0]["message"] not in (BOT_FAULT, SERVER_FAULT)
         assert "no space left" not in errors[0]["message"]
         after = client.messages[client.messages.index(errors[0]) + 1:]
-        assert after[-1] == {"type": "game", "view": json.loads(json.dumps(room.view(HOST_SEAT)))}
+        assert after[-1] == game_message(room, HOST_SEAT)
         view = after[-1]["view"]
         assert view["answered"] == room.answered and view["scene"]["pending"]["player"] == HOST_SEAT
         await hub.handle(passcode, token, {"type": "answer", "option": 0, "answered": view["answered"]})
@@ -1363,7 +1477,7 @@ def test_one_seats_failing_view_does_not_stop_the_others(cfg, tmp_path, pool, mo
             await hub.handle(passcode, tokens[decider], {"type": "answer", "option": 0, "answered": room.answered})
             monkeypatch.setattr(GameRoom, "view", view)
             fine = clients[1 - broken_seat]
-            assert fine.messages == [{"type": "game", "view": json.loads(json.dumps(room.view(1 - broken_seat)))}]
+            assert fine.messages == [game_message(room, 1 - broken_seat)]
             assert clients[broken_seat].messages == [{"type": "error", "message": SERVER_FAULT}]
             assert "the view broke" in caplog.text
 
