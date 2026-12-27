@@ -8,6 +8,10 @@ what that player could see before a step and after it, and tells the difference 
 nothing its reader could not have seen on the table, and it is the same whenever the same answers are applied
 again (a room loaded from its record tells the same log).
 
+One kind of line is not read off the game, because the game does not know of it: that a player's time ran out
+(``time_ran_out``). Whoever keeps the time tells it with ``PublicLog.note``, just before the first answer given for
+that player.
+
 One step is one answer or one chance outcome. What several rules change within a step is told together, in
 this order: the attack (declared, dice, accuracy, defense tokens, the damage total); defense tokens that changed
 otherwise (readied, or spent in the step that ended an attack); ships (activated, commands and command tokens,
@@ -60,6 +64,7 @@ ENGINE_EVENTS: dict[str, tuple[str, ...]] = {
     SHIP_DESTROYED: ("ship",),
     DECK_RESHUFFLED: ("deck",),
 }
+TIME_RAN_OUT = "time_ran_out"  # a line ``PublicLog.note`` is given: a player's time is up
 OTHER_EVENT = "event"  # an engine event this module has no names for: its kind as ``event`` and its ``data``
 
 # Every kind of line: the fields it always has, and those it may have.
@@ -92,6 +97,7 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "attack_ended": (("attacker", "attacking_zone", "defender", "defending_zone", "damage", "destroyed"), ()),
     "pass_token_spent": (("player",), ()),
     "score_changed": (("player", "score", "was"), ()),
+    TIME_RAN_OUT: (("player",), ()),
     DIAL_SET: (("ship",), ("command",)),
     DIAL_REVEALED: (("ship", "command"), ()),
     DAMAGE_CARD_DEALT: (("ship", "face"), ("card",)),
@@ -104,9 +110,9 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 class PublicLog:
     """The log of a game for each of its players, kept by whoever applies the game's steps.
 
-    Make it once the game is at its first ask, and call ``advance`` after every answer and chance outcome. Each
-    step costs the same however long the game has run: only that step's two observations are compared, and
-    ``entries`` hands out the lines from a given index on.
+    Make it once the game is at its first ask, and call ``advance`` after every answer and chance outcome;
+    ``note`` adds a line that is not the game's. Each step costs the same however long the game has run: only that
+    step's two observations are compared, and ``entries`` hands out the lines from a given index on.
 
     A fault while telling a step is logged (the game's position only, nothing a player holds) and the step's
     lines for that player are left out: the log goes on from the next step, and the game is not held up by it.
@@ -135,6 +141,14 @@ class PublicLog:
                 lines = []
             self._entries[player].extend(lines)
             added.append(lines)
+        return added
+
+    def note(self, line: dict[str, Any]) -> list[list[dict[str, Any]]]:
+        """Add a line that no step of the game tells (``kind`` and its fields, nothing one player may not know) to
+        every player's log, with the round and phase the game is in. Returns each player's new lines."""
+        added = [[_stamped(obs, dict(line))] for obs in self._last]
+        for entries, lines in zip(self._entries, added):
+            entries.extend(lines)
         return added
 
     def entries(self, player: int, start: int = 0) -> list[dict[str, Any]]:

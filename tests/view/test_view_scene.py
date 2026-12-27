@@ -72,7 +72,8 @@ def test_without_table_the_scene_is_the_dev_displays():
     for view in (0, 1, ALL):
         plain, full = game_scene(s.game, view), table_scene(s.game, view)
         assert set(full) - set(plain) == added
-        assert set(full["ships"][0]) - set(plain["ships"][0]) == {"title", "number", "hull", "command", "max_shields"}
+        assert set(full["ships"][0]) - set(plain["ships"][0]) == {
+            "title", "class_title", "given_name", "number", "hull", "command", "max_shields"}
         assert all(set(o) == {"index", "label"} for o in plain["pending"]["options"] or ())
         for key in set(plain) - {"ships", "pending"}:
             assert plain[key] == full[key]
@@ -123,6 +124,21 @@ def test_ships_carry_what_their_cards_say():
         assert shown["title"] == (card.name if len(alike) == 1 else f"{card.name} {alike.index(ship) + 1}")
     titles = [(x["owner"], x["title"]) for x in out["ships"]]
     assert len(set(titles)) == len(titles)  # a title tells a player's ships apart
+
+
+def test_a_named_ship_keeps_its_class_title_beside_its_name():
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    uid = s.game.state.ships[-1].uid
+    for view in (0, 1, ALL):
+        plain = table_scene(s.game, view)
+        named = game_scene(s.game, view, table=True, names={uid: "Tantive IV"})
+        for was, now in zip(plain["ships"], named["ships"]):
+            assert was["given_name"] is None and was["title"] == was["class_title"]
+            given = {"given_name": "Tantive IV", "title": "Tantive IV"} if was["uid"] == uid else {}
+            assert now == {**was, **given}
+        assert {**named, "ships": None} == {**plain, "ships": None}
+        # the dev display's scene knows nothing of names
+        assert game_scene(s.game, view, names={uid: "Tantive IV"}) == game_scene(s.game, view)
 
 
 def test_attack_is_the_engines_attack_state():

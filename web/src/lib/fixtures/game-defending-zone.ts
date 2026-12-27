@@ -163,6 +163,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [415.9763687815591, 295.9629799442947]]
           ],
           "title": "Victory II-class Star Destroyer 1",
+          "class_title": "Victory II-class Star Destroyer 1",
+          "given_name": null,
           "number": 1,
           "hull": 8,
           "command": 3,
@@ -275,6 +277,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [800.8899183197552, 353.707330389053]]
           ],
           "title": "Victory II-class Star Destroyer 2",
+          "class_title": "Victory II-class Star Destroyer 2",
+          "given_name": null,
           "number": 2,
           "hull": 8,
           "command": 3,
@@ -387,6 +391,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [631.6694619368143, 390.13985632081625]]
           ],
           "title": "Nebulon-B Escort Frigate 1",
+          "class_title": "Nebulon-B Escort Frigate 1",
+          "given_name": null,
           "number": 1,
           "hull": 5,
           "command": 2,
@@ -499,6 +505,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [128.82525945634157, 556.438656474119]]
           ],
           "title": "Nebulon-B Escort Frigate 2",
+          "class_title": "Nebulon-B Escort Frigate 2",
+          "given_name": null,
           "number": 2,
           "hull": 5,
           "command": 2,
@@ -611,6 +619,8 @@ const fixture: ServerMessageOf<'game'> = {
             ["rear", [806.8731998417737, 760.5993359519017]]
           ],
           "title": "Nebulon-B Escort Frigate 3",
+          "class_title": "Nebulon-B Escort Frigate 3",
+          "given_name": null,
           "number": 3,
           "hull": 5,
           "command": 2,
@@ -761,7 +771,8 @@ const fixture: ServerMessageOf<'game'> = {
     "answered": 153,
     "seats": ["human", "human"],
     "you": 1
-  }
+  },
+  "clock": null
 }
 
 export default fixture

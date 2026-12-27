@@ -29,6 +29,7 @@ function lobbyOf(seats: LobbySeat[], isHost: boolean): LobbyState {
       points_limit: OPTIONS.points.presets[1],
       play_area: 'wide',
       features: Object.fromEntries(OPTIONS.features[OPTIONS.default_ruleset].map((f, i) => [f.name, i === 0])),
+      move_seconds: null,
     },
     seats,
     is_host: isHost,
@@ -77,6 +78,16 @@ describe('Lobby', () => {
     expect(seatItem(0).getByText(/host/i)).toBeTruthy()
     expect(seatItem(0).getByText(/you/i)).toBeTruthy()
     expect(seatItem(1).getByText(/waiting for/i)).toBeTruthy()
+  })
+
+  it('says what move timer the game has', async () => {
+    const timed = asHost()
+    await lobby({ ...timed, settings: { ...timed.settings, move_seconds: 90 } })
+    const said = () => screen.getByText('Move timer').closest('div')!.querySelector('dd')!.textContent
+    expect(said()).toBe('1 minute 30 seconds')
+    FakeSocket.last.receive({ type: 'lobby', lobby: timed })
+    await settle()
+    expect(said()).toBe('Off')
   })
 
   it('shows which of the rules\' switches the game runs with, by their titles', async () => {
@@ -130,7 +141,7 @@ describe('Lobby', () => {
   it('test_host_sees_bot_controls_guest_does_not', async () => {
     await lobby(asHost())
     await press('Fill with a bot')
-    await choose('Bot', CADET.label)
+    await choose('Difficulty', CADET.label)
     await choose('Play style', 'Reckless')
     await choose('Side', FACTIONS[1].name)
     await press('Add bot')
@@ -140,8 +151,8 @@ describe('Lobby', () => {
   it('the bot form starts from the server\'s defaults and offers only real play styles', async () => {
     const requests = await lobby(asHost())
     await press('Fill with a bot')
-    expect(offeredIn('Bot')).toEqual(OPTIONS.bots.map((b) => b.label))
-    expect(chosenIn('Bot')).toBe(CADET.label) // the default bot, which is not the first
+    expect(offeredIn('Difficulty')).toEqual(OPTIONS.bots.map((b) => b.label))
+    expect(chosenIn('Difficulty')).toBe(CADET.label) // the default bot, which is not the first
     expect(offeredIn('Play style')).toEqual(CADET.styles.map((s) => s.label)) // nothing invented beside them
     expect(chosenIn('Play style')).toBe('Bold') // the default style, by the server's own name for it
     expect(offeredIn('Side')).toEqual(FACTIONS.map((side) => side.name))
@@ -154,8 +165,8 @@ describe('Lobby', () => {
     const offered = { ...OPTIONS, defaults: { ...OPTIONS.defaults, bot: DRIFTER.name, bot_style: null } }
     await lobby(asHost(), { offered })
     await press('Fill with a bot')
-    expect(chosenIn('Bot')).toBe(DRIFTER.label)
-    await choose('Bot', CADET.label)
+    expect(chosenIn('Difficulty')).toBe(DRIFTER.label)
+    await choose('Difficulty', CADET.label)
     expect(chosenIn('Play style')).toBe(CADET.styles[0].label)
   })
 
@@ -172,7 +183,7 @@ describe('Lobby', () => {
     expect(screen.getByText(lobbyOpen.lobby.passcode)).toBeTruthy()
     await press('Fill with a bot')
     const usual = realOptions.bots.find((b) => b.name === realOptions.defaults.bot)!
-    expect(chosenIn('Bot')).toBe(usual.label)
+    expect(chosenIn('Difficulty')).toBe(usual.label)
     expect(offeredIn('Play style')).toEqual(usual.styles.map((s) => s.label))
     expect(chosenIn('Play style')).toBe(usual.styles.find((s) => s.style === realOptions.defaults.bot_style)!.label)
     await press('Add bot')
@@ -181,14 +192,32 @@ describe('Lobby', () => {
     ])
     FakeSocket.last.receive(lobbyWithBot)
     await settle()
-    const seated = realOptions.bots.find((b) => b.name === lobbyWithBot.lobby.seats[1].bot)!
-    expect(seatItem(1).getByText(`${seated.label} bot`)).toBeTruthy()
+    // the example's bot is one the lobby does not offer
+    const seated = lobbyWithBot.lobby.seats[1].bot!
+    expect(realOptions.bots.map((b) => b.name)).not.toContain(seated)
+    expect(seatItem(1).getByText(`${realOptions.bot_labels[seated]} bot`)).toBeTruthy()
+  })
+
+  it('offers the three levels under "Difficulty", and a play style only for the one that has styles', async () => {
+    await lobby(lobbyOpen.lobby, { offered: realOptions })
+    await press('Fill with a bot')
+    expect(offeredIn('Difficulty')).toEqual(['Beginner', 'Medium', 'Hard'])
+    expect(screen.queryByRole('group', { name: 'Play style' })).toBeTruthy()
+    for (const level of ['Medium', 'Hard']) {
+      await choose('Difficulty', level)
+      expect(screen.queryByRole('group', { name: 'Play style' })).toBeNull()
+    }
+  })
+
+  it('names a seated bot that is no longer offered by its label', async () => {
+    await lobby(asHost(bot('habit')), { offered: realOptions })
+    expect(seatItem(1).getByText('Habit bot')).toBeTruthy()
   })
 
   it('a bot with no play styles is asked for by its name', async () => {
     await lobby(asHost())
     await press('Fill with a bot')
-    await choose('Bot', DRIFTER.label)
+    await choose('Difficulty', DRIFTER.label)
     expect(screen.queryByRole('group', { name: 'Play style' })).toBeNull()
     await press('Add bot')
     expect(sent()).toEqual([{ type: 'set_bot', seat: 1, bot: DRIFTER.name, faction: FACTIONS[0].id }])
@@ -250,7 +279,7 @@ describe('Lobby: keyboard focus in the bot form', () => {
     await lobby(asHost())
     await press('Fill with a bot')
     await settle()
-    expect(document.activeElement).toBe(radios('Bot').find((radio) => radio.checked))
+    expect(document.activeElement).toBe(radios('Difficulty').find((radio) => radio.checked))
     await press('Cancel')
     await settle()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fill with a bot' }))

@@ -40,7 +40,7 @@ from armada.web.fleets import FleetRules
 from armada.web.hub import (REPLAY_GONE, REPLAY_NOT_FOUND, REPLAY_NOT_OVER, TOO_MANY_ATTEMPTS, Hub, HubError,
                              NotFound, RateLimited)
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, Stage
-from armada.web.replay import replay_steps
+from armada.web.replay import replay_steps, replays
 from armada.web.store import RECORD_FILE, Store
 from tests.web.sentences import is_sentence
 from tests.web.test_hub import Clock, connected, new_hub, options, person_and_bot, person_plays, two_people_playing
@@ -300,6 +300,19 @@ def test_replay_steps_are_the_records_answers(finished):
     assert json.loads(json.dumps(made)) == made  # plain JSON
 
 
+def test_replay_calls_a_named_ship_by_its_name_in_every_step(finished):
+    names = {1: "Relentless"}
+    plain, named = (replays(finished.record, finished.scenario_text, names=given) for given in (None, names))
+    for was, now in zip(plain, named):
+        assert len(was["steps"]) == len(now["steps"])
+        for before, after in zip(was["steps"], now["steps"]):
+            for scene in ("scene", "open"):
+                assert [ship["title"] for ship in after[scene]["ships"]] == [
+                    names.get(ship["uid"], ship["title"]) for ship in before[scene]["ships"]]
+                assert [ship["class_title"] for ship in after[scene]["ships"]] == [
+                    ship["title"] for ship in before[scene]["ships"]]
+
+
 def test_replay_of_an_unfinished_record_is_refused_by_the_builder(playing):
     with pytest.raises(ValueError, match="finished"):
         replay_steps(playing.record, playing.scenario_text, HOST_SEAT)
@@ -317,10 +330,10 @@ def test_replay_is_built_off_the_event_loop_and_outside_the_lock(cfg, finished, 
             entry = hub._entries[finished.passcode]
             real = hub_module.replays
 
-            def watched(*args: Any) -> list[dict[str, Any]]:
+            def watched(*args: Any, **kw: Any) -> list[dict[str, Any]]:
                 seen["thread"] = threading.current_thread().name
                 seen["locked"] = entry.lock.locked()
-                return real(*args)
+                return real(*args, **kw)
 
             monkeypatch.setattr(hub_module, "replays", watched)
             body = await hub.replay(finished.passcode, finished.token)
@@ -336,9 +349,9 @@ def counted_builds(monkeypatch) -> list[str]:
     builds: list[str] = []
     real = hub_module.replays
 
-    def counted(*args: Any) -> list[dict[str, Any]]:
+    def counted(*args: Any, **kw: Any) -> list[dict[str, Any]]:
         builds.append("built")
-        return real(*args)
+        return real(*args, **kw)
 
     monkeypatch.setattr(hub_module, "replays", counted)
     return builds
@@ -393,10 +406,10 @@ def test_a_replay_that_failed_to_build_is_tried_again(cfg, finished, monkeypatch
     real = hub_module.replays
     faults = [ValueError("the rules changed")]
 
-    def once_broken(*args: Any) -> list[dict[str, Any]]:
+    def once_broken(*args: Any, **kw: Any) -> list[dict[str, Any]]:
         if faults:
             raise faults.pop()
-        return real(*args)
+        return real(*args, **kw)
 
     monkeypatch.setattr(hub_module, "replays", once_broken)
 
@@ -566,12 +579,12 @@ def test_a_build_that_fails_after_its_askers_left_is_not_kept(cfg, finished, mon
     real = hub_module.replays
     faults = [ValueError("the rules changed")]
 
-    def slow_then_broken(*args: Any) -> list[dict[str, Any]]:
+    def slow_then_broken(*args: Any, **kw: Any) -> list[dict[str, Any]]:
         if faults:
             started.set()
             release.wait()
             raise faults.pop()
-        return real(*args)
+        return real(*args, **kw)
 
     monkeypatch.setattr(hub_module, "replays", slow_then_broken)
 

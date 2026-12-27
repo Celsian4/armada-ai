@@ -8,22 +8,29 @@ import random
 
 import pytest
 
-from armada.engine.records import INLINE_SCENARIO, GameRecord, replay
-from armada.engine.steps import Decision
+from armada.engine.records import INLINE_SCENARIO, GameRecord, apply_answers, replay
+from armada.engine.setup import new_game
+from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import load_ruleset
+from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
+from armada.rules.flow.command_phase import SET_DIAL
 from armada.rules.flow.maneuver import COURSE
+from armada.rules.flow.ship_phase import ACTIVATE_SHIP
 from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
 from armada.view import moves
 from armada.view.moves import NOT_OFFERED, WRONG_JOINTS, course_limits, course_payload
 from armada.view.scene import game_scene
 from armada.web import room as room_module
-from armada.web.room import ALREADY_ANSWERED, COURSE_REFUSALS, GAME_OVER, GameRoom, RoomError
+from armada.web.replay import replays
+from armada.web.room import (ALREADY_ANSWERED, BOT_SEAT, COURSE_REFUSALS, GAME_OVER, NO_SUCH_PLAYER, NOT_YOUR_DECISION,
+                             GameRoom, RoomError)
 from tests.web.sentences import is_sentence
 
 RS = "amg-1.6.0"
 SEED = 5
 BOT = "random"
+DIAL_AT_TIMEOUT = "squadron"
 COMPILED = load_ruleset(RS)
 SCENARIO = load_scenario("core_learn")
 TEXT = scenario_to_toml(SCENARIO)
@@ -91,6 +98,21 @@ def test_view_shape():
         assert v["seats"] == [HUMAN, BOT] and v["you"] == player
         assert "thinking" not in v
         json.dumps(v)
+
+
+def test_both_players_views_call_a_named_ship_by_its_name():
+    names = {0: "Tantive IV", 2: '"><b>x</b>'}
+    plain, named = room(), GameRoom(COMPILED, SCENARIO, TEXT, SEED, (HUMAN, HUMAN), names=names)
+    assert named.names == names and plain.names == {}
+    for player in (0, 1):
+        for was, now in zip(plain.view(player)["scene"]["ships"], named.view(player)["scene"]["ships"]):
+            name = names.get(was["uid"])
+            assert was["given_name"] is None and was["title"] == was["class_title"]
+            assert now == {**was, "given_name": name, "title": name or was["class_title"]}
+        assert named.view(player)["log"] == plain.view(player)["log"]  # the log tells of ships by uid
+    back = GameRoom.from_record(named.record(), TEXT, names=names)
+    assert back.names == names and back.view(0)["scene"]["ships"] == named.view(0)["scene"]["ships"]
+    assert GameRoom.from_record(named.record(), TEXT).names == {}
 
 
 def test_view_sends_the_log_from_a_line_on():
@@ -371,6 +393,207 @@ def test_person_against_bot_takes_turns():
     assert turns == {0, 1}
 
 
+# ---- turns, and a player whose time is up ----
+
+def time_lines(r: GameRoom, player: int = 0) -> list[dict]:
+    return [line for line in r.view(player)["log"] if line["kind"] == "time_ran_out"]
+
+
+def turns_started(record: GameRecord) -> list[int]:
+    """For each number of answers, how many turns had started: one with every round (its command phase comes first)
+    and one with every question which ship to activate, also when there is only one to answer with."""
+    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    started, rounds, out = 0, 0, []
+    steps = apply_answers(game, record.answers, partial=True)
+    while True:
+        asked = game.current()
+        started += (game.state.round != rounds) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        rounds = game.state.round
+        out.append(started)
+        if next(steps, None) is None:
+            return out
+
+
+def test_a_turn_starts_with_every_command_phase_and_every_ship_to_activate():
+    r = room()
+    seen = {r.answered: r.turn}
+    pick = random.Random(SEED)
+    while not r.over:
+        r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.answered)
+        seen[r.answered] = r.turn
+    started = turns_started(r.record())
+    assert seen == {answers: started[answers] for answers in seen}
+    activated = sum(line["kind"] == "ship_activated" for line in r.view(0)["log"])
+    assert activated and r.turn == r.game.state.round + activated  # nobody has a pass token here
+    assert GameRoom.from_record(r.record(), TEXT).turn == r.turn
+
+
+def test_time_out_while_choosing_a_ship_runs_to_the_end_of_its_activation():
+    r = room()
+    play(r, random.Random(SEED), lambda r: pending(r).kind == ACTIVATE_SHIP)
+    me, turn, first = r.waiting_on, r.turn, pending(r).options[0].payload
+    n, lines = r.answered, len(r.view(me)["log"])
+    r.time_out(me, DIAL_AT_TIMEOUT)
+    assert r.game.state.history[n] == first and r.game.state.ships[first[1]].activated
+    assert r.turn > turn and r.timeouts == (n,)
+    for player in (0, 1):
+        told = r.view(player)["log"][lines:]
+        assert [line["kind"] for line in told[:2]] == ["time_ran_out", "ship_activated"]
+        assert told[0] == {"kind": "time_ran_out", "round": told[1]["round"], "phase": "ship", "player": me}
+        assert time_lines(r, player) == [told[0]]
+        assert not any(line["kind"] == "attack_declared" for line in told)
+
+
+def test_time_out_in_the_command_phase_sets_every_dial_and_leaves_the_opponents():
+    r = room()
+    assert pending(r).kind == SET_DIAL
+    me, turn = r.waiting_on, r.turn
+    r.time_out(me, DIAL_AT_TIMEOUT)
+    assert r.waiting_on == 1 - me and pending(r).kind == SET_DIAL and r.turn == turn
+    dials = [ship.dials for ship in r.game.state.ships if ship.owner == me]
+    assert dials and all(dials) and {dial for stack in dials for dial in stack} == {DIAL_AT_TIMEOUT}
+    r.time_out(1 - me, DIAL_AT_TIMEOUT)  # both can run out in one turn: a line for each
+    assert [line["player"] for line in time_lines(r)] == [me, 1 - me] and len(r.timeouts) == 2
+
+
+def defender_asked_twice() -> tuple[GameRoom, int]:
+    """A room where a player ran out of time in the other's activation and is asked again in it, and the player."""
+    def defending(r: GameRoom) -> bool:
+        return pending(r).kind == SPEND_DEFENSE_TOKEN and r.game.state.turn_player != r.waiting_on
+
+    for seed in range(20):
+        r, pick = room(seed=seed), random.Random(seed)
+        play(r, pick, defending)
+        while not r.over:
+            me, turn = r.waiting_on, r.turn
+            r.time_out(me, DIAL_AT_TIMEOUT)
+            assert r.over or r.waiting_on == 1 - me or r.turn > turn  # stopped as soon as the opponent is asked
+            play(r, pick, lambda r: r.waiting_on == me or r.turn > turn)
+            if not r.over and r.turn == turn:
+                return r, me
+            play(r, pick, defending)
+    raise AssertionError("no game asked a player twice in the other's activation")
+
+
+def test_time_out_in_the_opponents_activation_stops_when_the_opponent_is_asked():
+    r, me = defender_asked_twice()
+    turn, before, answered, lines = r.turn, r.timeouts, r.answered, time_lines(r)
+    spent = [ship.tokens for ship in r.game.state.clone().ships if ship.owner == me]
+    asked = pending(r).kind
+    r.time_out(me, DIAL_AT_TIMEOUT)  # out of time already in this turn: answered, but not told again
+    assert r.answered > answered and r.timeouts == before and time_lines(r) == lines
+    assert r.over or r.waiting_on == 1 - me or r.turn > turn
+    if asked == SPEND_DEFENSE_TOKEN:
+        assert [ship.tokens for ship in r.game.state.ships if ship.owner == me] == spent
+
+
+def test_a_reload_in_the_turn_of_a_timeout_does_not_tell_it_again():
+    r, me = defender_asked_twice()
+    back = GameRoom.from_record(r.record(), TEXT, timeouts=r.timeouts)
+    assert back.turn == r.turn and back.timeouts == r.timeouts
+    back.time_out(me, DIAL_AT_TIMEOUT)
+    assert back.timeouts == r.timeouts and time_lines(back) == time_lines(r)
+
+
+def test_time_out_is_refused_when_the_game_does_not_wait_for_that_person():
+    r = room((HUMAN, BOT))
+    play(r, random.Random(SEED), lambda r: r.waiting_on == 0)
+    n = r.answered
+    for player, refusal in ((1, BOT_SEAT), (2, NO_SUCH_PLAYER), (None, NO_SUCH_PLAYER)):
+        with pytest.raises(RoomError, match=refusal):
+            r.time_out(player, DIAL_AT_TIMEOUT)
+    play(r, random.Random(SEED), lambda r: r.waiting_on == 1)
+    with pytest.raises(RoomError, match=NOT_YOUR_DECISION):
+        r.time_out(0, DIAL_AT_TIMEOUT)
+    assert r.timeouts == () and time_lines(r) == [] and r.answered > n
+    play(r, random.Random(SEED))
+    with pytest.raises(RoomError, match=GAME_OVER):
+        r.time_out(0, DIAL_AT_TIMEOUT)
+
+
+@pytest.mark.parametrize("seats", [(HUMAN, HUMAN), (HUMAN, BOT)])
+def test_a_game_nobody_answers_in_time_is_played_to_its_end(seats):
+    r = room(seats)
+    while not r.over:
+        if r.bot_to_move:
+            r.bot_move()
+        else:
+            r.time_out(r.waiting_on, DIAL_AT_TIMEOUT)
+    assert r.record().result is not None and len(time_lines(r)) == len(r.timeouts) > r.game.state.round
+    assert seats[1] == HUMAN or {line["player"] for line in time_lines(r)} == {0}
+
+
+def _timed_out_now_and_then(seed: int = SEED) -> GameRoom:
+    """A whole game at random in which the people run out of time at about one decision in eight."""
+    r, pick = room(seed=seed), random.Random(seed)
+    while not r.over:
+        if pick.random() < 1 / 8:
+            r.time_out(r.waiting_on, DIAL_AT_TIMEOUT)
+        else:
+            r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.answered)
+    assert len(r.timeouts) > 2 and {line["player"] for line in time_lines(r)} == {0, 1}
+    return r
+
+
+def test_a_game_with_timeouts_reloads_to_the_same_state_and_log():
+    r = _timed_out_now_and_then()
+    back = GameRoom.from_record(GameRecord.from_json(r.record().to_json()), TEXT, timeouts=r.timeouts)
+    assert back.record() == r.record() and back.timeouts == r.timeouts and back.turn == r.turn
+    assert all(back.view(player) == r.view(player) for player in (0, 1))
+    untold = GameRoom.from_record(r.record(), TEXT)  # saved before there were timeouts, or their file is lost
+    assert untold.timeouts == () and time_lines(untold) == []
+    for player in (0, 1):
+        assert untold.view(player)["scene"] == r.view(player)["scene"]
+        assert untold.view(player)["log"] == [e for e in r.view(player)["log"] if e["kind"] != "time_ran_out"]
+
+
+def test_a_replay_tells_the_timeouts_at_the_answers_they_forced():
+    r = _timed_out_now_and_then()
+    for seat, made in enumerate(replays(r.record(), TEXT, timeouts=r.timeouts)):
+        steps = made["steps"]
+        assert [line for step in steps for line in step["log"]] == r.view(seat)["log"]
+        told = [n for n, step in enumerate(steps) for line in step["log"] if line["kind"] == "time_ran_out"]
+        assert told == [n + 1 for n in r.timeouts]  # step n + 1 is the one answer n made
+        assert all(steps[n]["log"][0]["kind"] == "time_ran_out" for n in told)
+
+
+def test_timeouts_that_do_not_fit_the_record_are_ignored():
+    r = _timed_out_now_and_then()
+    record = r.record()
+    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    dice = next(n for n, (asked, _) in enumerate(apply_answers(game, record.answers)) if isinstance(asked, Chance))
+    end = len(record.answers)
+    wrong = (dice, end, end + 1, -1)
+    back = GameRoom.from_record(record, TEXT, timeouts=(*wrong, *r.timeouts))
+    assert back.timeouts == r.timeouts and back.view(0) == r.view(0)  # and so they are not saved again
+    assert replays(record, TEXT, timeouts=(*wrong, *r.timeouts)) == replays(record, TEXT, timeouts=r.timeouts)
+
+
+def test_a_timeout_at_an_answer_no_person_was_waited_for_is_ignored():
+    """A bot has no clock, and a decision with one option is the room's to answer: neither can have run out."""
+    r, pick = room((HUMAN, BOT)), random.Random(SEED)
+    while not r.over:
+        if r.bot_to_move:
+            r.bot_move()
+        elif not r.timeouts:
+            r.time_out(r.waiting_on, DIAL_AT_TIMEOUT)
+        else:
+            r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.answered)
+    record = r.record()
+    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    bots, single = [], []
+    for n, (asked, _) in enumerate(apply_answers(game, record.answers)):
+        if isinstance(asked, Decision):
+            if asked.player == 1:
+                bots.append(n)
+            elif len(asked.options) == 1:
+                single.append(n)
+    assert bots and single
+    for wrong in (bots, single):
+        back = GameRoom.from_record(record, TEXT, timeouts=(*wrong, *r.timeouts))
+        assert back.timeouts == r.timeouts and back.view(0) == r.view(0)
+
+
 # ---- the record ----
 
 def test_record_has_seats_and_inline_scenario():
@@ -410,6 +633,21 @@ def test_reloaded_room_plays_to_the_end():
         assert replay(final, scenario_from_text(TEXT, "room"), COMPILED).result() == final.result
         ends.append(final)
     assert ends[0] == ends[1]  # the dice after a reload depend only on the seed and where the record ended
+
+
+def test_planner_levels_play_through_the_room_and_a_reload():
+    r = room(("hard", "medium"))
+    for _ in range(25):
+        r.bot_move()
+    assert not r.over
+    answered = r.view(0)["answered"]
+    back = GameRoom.from_record(GameRecord.from_json(r.record().to_json()), TEXT)
+    assert back.view(0)["answered"] == answered > 0
+    while back.bot_to_move:
+        back.bot_move()
+    final = back.record()
+    assert back.over and final.seats == ("hard", "medium") and final.result is not None
+    assert back.view(0)["answered"] > answered
 
 
 def test_reload_of_a_finished_game():

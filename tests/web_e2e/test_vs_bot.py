@@ -19,7 +19,7 @@ from tests.web_e2e import flows
 pytestmark = pytest.mark.e2e
 
 NAME = "Carter"
-BOT = "habit"
+BOT = "hard"
 RELOAD_ROUND = 2
 # The Clone Wars side with both a flotilla and ships with the salvo token (the Republic has no flotilla).
 CLONE_WARS_SIDE = "Separatist Alliance"

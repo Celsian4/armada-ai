@@ -26,9 +26,11 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['lobbyWithBot', fixtures.lobbyWithBot, (c) => c.lobby, fixtures.lobbyWithBot.lobby],
   ['lobbySetup', fixtures.lobbySetup, (c) => c.lobby, fixtures.lobbySetup.lobby],
   ['lobbyPlaying', fixtures.lobbyPlaying, (c) => c.lobby, fixtures.lobbyPlaying.lobby],
+  ['lobbyTimed', fixtures.lobbyTimed, (c) => c.lobby, fixtures.lobbyTimed.lobby],
   ['lobbyFinished', fixtures.lobbyFinished, (c) => c.lobby, fixtures.lobbyFinished.lobby],
   ['lobbyEndedByUpdate', fixtures.lobbyEndedByUpdate, (c) => c.lobby, fixtures.lobbyEndedByUpdate.lobby],
   ['setup', fixtures.setup, (c) => c.setup, fixtures.setup.setup],
+  ['setupNamed', fixtures.setupNamed, (c) => c.setup, fixtures.setupNamed.setup],
   ['setupDone', fixtures.setupDone, (c) => c.setup, fixtures.setupDone.setup],
   ['gameDecision', fixtures.gameDecision, (c) => c.game, held(fixtures.gameDecision)],
   ['gameFleetDecision', fixtures.gameFleetDecision, (c) => c.game, held(fixtures.gameFleetDecision)],
@@ -46,6 +48,8 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['gameYaw', fixtures.gameYaw, (c) => c.game, held(fixtures.gameYaw)],
   ['gameCourse', fixtures.gameCourse, (c) => c.game, held(fixtures.gameCourse)],
   ['gameOpponent', fixtures.gameOpponent, (c) => c.game, held(fixtures.gameOpponent)],
+  ['gameTimed', fixtures.gameTimed, (c) => c.game, held(fixtures.gameTimed)],
+  ['gameTimedOut', fixtures.gameTimedOut, (c) => c.game, held(fixtures.gameTimedOut)],
   ['gameOver', fixtures.gameOver, (c) => c.game, held(fixtures.gameOver)],
   ['gameOverWhole', fixtures.gameOverWhole, (c) => c.game, held(fixtures.gameOverWhole)],
   ['previewLegal', fixtures.previewLegal, (c) => c.preview, { clicks: fixtures.previewLegal.clicks, side: fixtures.previewLegal.side, result: fixtures.previewLegal.result, refused: false }],
@@ -131,6 +135,7 @@ describe('what the real server sends', () => {
     expect(fixtures.lobbyFinished.lobby.seats.every((seat) => 'fleet' in seat)).toBe(true) // fleets are open once play begins
     expect(fixtures.lobbyOpen.lobby.seats.map((seat) => seat.host)).toEqual([true, false])
     expect(fixtures.setup.setup.next?.local.zones.length).toBe(fixtures.setup.setup.ships[0].zones.length)
+    expect(fixtures.setupNamed.setup.next?.given_name).toBeTruthy()
     expect(fixtures.setupDone.setup).toMatchObject({ done: true, to_place: null, next: null })
     expect(fixtures.previewUndrawable.result).toMatchObject({ legal: false, planned: null, tool: [], actual: null })
 

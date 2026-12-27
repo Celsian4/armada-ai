@@ -1,6 +1,7 @@
 """Bot profiles and habit thresholds, loaded from ``armada/data/bots``.
 
-A profile file names its habits file and holds the search settings. Every number a bot uses comes from these files;
+A profile file names its habits file and holds the settings of one kind of bot: the search (the default) or, with
+``kind = "planner"``, the move planner. Every number a bot uses comes from these files;
 unknown or missing keys raise ``ValueError`` naming the file and key.
 """
 
@@ -17,6 +18,8 @@ from armada.data.config import DATA_DIR
 BOTS_DIR = DATA_DIR / "bots"
 CUTOFFS = ("round_end", "game_end")
 LISTED, POLICY_FIRST = EXPANSIONS = ("listed", "policy_first")
+SEARCH, PLANNER = PROFILE_KINDS = ("search", "planner")  # a profile's ``kind``; its settings are in the table so named
+DRIVE_WHEN = ("not_ahead", "losing", "always", "never")  # when the planner presses for a fight
 
 
 DAMAGE_CARDS = "damage_cards"  # the habits.toml table of the damage card habits
@@ -82,6 +85,26 @@ class BotProfile:
     habits: HabitConfig
 
 
+@dataclass(frozen=True)
+class PlannerConfig:
+    evaluator: str
+    weights: Mapping[str, float]  # evaluator weights
+    plan_share: float  # the share of activations whose maneuver is planned; the habits answer the others
+    rely_on_navigate_token: bool  # whether staying on the table may hang on a navigate token held for a later round
+    samples: int  # rolls of the dice averaged for each option
+    course_cap: int  # the most courses tried in one decision, besides the habits' choice
+    time_cap_s: float | None  # no further option is tried once a decision has taken this long
+    drive_when: str  # one of ``DRIVE_WHEN``
+    drive_close: float  # cost of each mm between a ship and its nearest enemy beyond the ship's longest range
+    drive_distance_cap_mm: float  # a ship farther away than this counts as this far
+
+
+@dataclass(frozen=True)
+class PlannerProfile:
+    habits: HabitConfig
+    planner: PlannerConfig
+
+
 def _read(path: Path) -> dict:
     try:
         with path.open("rb") as f:
@@ -115,6 +138,13 @@ def _strings(table: dict, path: Path, key: str, where: str = "") -> tuple[str, .
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ValueError(f"{path}: key {where}{key!r} must be a list of strings, got {value!r}")
     return tuple(value)
+
+
+def _weights(table: dict, path: Path, where: str) -> Mapping[str, float]:
+    weights = table["weights"]
+    if not isinstance(weights, dict):
+        raise ValueError(f"{path}: key '{where}weights' must be a table")  # noqa: TRY004
+    return MappingProxyType({key: _typed(weights, path, key, float, f"{where}weights.") for key in weights})
 
 
 def _resolve(name_or_path: str | Path) -> Path:
@@ -222,11 +252,7 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
     time_cap = _typed(raw, path, "time_cap_s", float, "search.") if "time_cap_s" in raw else None
     if time_cap is not None and time_cap <= 0:
         raise ValueError(f"{path}: key 'search.time_cap_s' must be > 0")
-    weights = raw["weights"]
-    if not isinstance(weights, dict):
-        raise ValueError(f"{path}: key 'search.weights' must be a table")  # noqa: TRY004
-    for key in weights:
-        _typed(weights, path, key, float, "search.weights.")
+    weights = _weights(raw, path, "search.")
     return SearchConfig(
         iterations=raw["iterations"],
         exploration=float(raw["exploration"]),
@@ -240,19 +266,62 @@ def build_search(raw: dict, path: Path) -> SearchConfig:
         opponent_aggression=float(raw["opponent_aggression"]),
         habit_only=_strings(raw, path, "habit_only", "search."),
         time_cap_s=time_cap,
-        weights=MappingProxyType({k: float(v) for k, v in weights.items()}),
+        weights=weights,
         expansion=expansion,
     )
 
 
-def read_profile_raw(name_or_path: str | Path) -> tuple[Path, dict, Path, dict]:
-    """The profile's path and raw table, and its habits file's path and raw table; only the shape is checked."""
+def build_planner(raw: dict, path: Path) -> PlannerConfig:
+    """Validate a raw ``[planner]`` table (``path`` only names it in errors) and build the config."""
+    _check_keys(raw, path, "planner.", {"evaluator", "weights", "plan_share", "rely_on_navigate_token", "samples",
+                                      "course_cap", "drive"}, frozenset({"time_cap_s"}))
+    drive = raw["drive"]
+    if not isinstance(drive, dict):
+        raise ValueError(f"{path}: key 'planner.drive' must be a table")  # noqa: TRY004
+    _check_keys(drive, path, "planner.drive.", {"when", "close", "distance_cap_mm"})
+    cfg = PlannerConfig(
+        evaluator=_typed(raw, path, "evaluator", str, "planner."),
+        weights=_weights(raw, path, "planner."),
+        plan_share=_typed(raw, path, "plan_share", float, "planner."),
+        rely_on_navigate_token=_typed(raw, path, "rely_on_navigate_token", bool, "planner."),
+        samples=_typed(raw, path, "samples", int, "planner."),
+        course_cap=_typed(raw, path, "course_cap", int, "planner."),
+        time_cap_s=_typed(raw, path, "time_cap_s", float, "planner.") if "time_cap_s" in raw else None,
+        drive_when=_typed(drive, path, "when", str, "planner.drive."),
+        drive_close=_typed(drive, path, "close", float, "planner.drive."),
+        drive_distance_cap_mm=_typed(drive, path, "distance_cap_mm", float, "planner.drive."),
+    )
+    if not 0 <= cfg.plan_share <= 1:
+        raise ValueError(f"{path}: key 'planner.plan_share' must be between 0 and 1")
+    if cfg.samples < 1:
+        raise ValueError(f"{path}: key 'planner.samples' must be >= 1")
+    if cfg.course_cap < 1:
+        raise ValueError(f"{path}: key 'planner.course_cap' must be >= 1")
+    if cfg.time_cap_s is not None and cfg.time_cap_s < 0:
+        raise ValueError(f"{path}: key 'planner.time_cap_s' must be >= 0")
+    if cfg.drive_when not in DRIVE_WHEN:
+        raise ValueError(f"{path}: key 'planner.drive.when' must be one of {DRIVE_WHEN}, got {cfg.drive_when!r}")
+    if cfg.drive_close < 0:
+        raise ValueError(f"{path}: key 'planner.drive.close' must be >= 0")
+    if cfg.drive_distance_cap_mm <= 0:
+        raise ValueError(f"{path}: key 'planner.drive.distance_cap_mm' must be > 0")
+    return cfg
+
+
+def read_profile_raw(name_or_path: str | Path, kind: str = SEARCH) -> tuple[Path, dict, Path, dict]:
+    """The profile's path and raw table, and its habits file's path and raw table; only the shape is checked, and that
+    the profile is of this ``kind`` (one that does not say is a search profile)."""
     path = _resolve(name_or_path)
     raw = _read(path)
-    _check_keys(raw, path, "", {"habits", "search"})
+    found = raw.get("kind", SEARCH)
+    if found not in PROFILE_KINDS:
+        raise ValueError(f"{path}: key 'kind' must be one of {PROFILE_KINDS}, got {found!r}")
+    if found != kind:
+        raise ValueError(f"{path}: this is a {found!r} profile, where a {kind!r} profile is needed")
+    _check_keys(raw, path, "", {"habits", kind}, frozenset({"kind"}))
     _typed(raw, path, "habits", str)
-    if not isinstance(raw["search"], dict):
-        raise ValueError(f"{path}: key 'search' must be a table")  # noqa: TRY004
+    if not isinstance(raw[kind], dict):
+        raise ValueError(f"{path}: key {kind!r} must be a table")  # noqa: TRY004
     # a bare name resolves beside the profile file, so a copied profile carries its own habits
     habits_path = path.parent / (raw["habits"] if raw["habits"].endswith(".toml") else f"{raw['habits']}.toml")
     return path, raw, habits_path, _read(habits_path)
@@ -268,3 +337,8 @@ def build_profile(path: Path, raw_search: dict, habits_path: Path, raw_habits: d
 def load_profile(name_or_path: str | Path) -> BotProfile:
     path, raw, habits_path, raw_habits = read_profile_raw(name_or_path)
     return build_profile(path, raw["search"], habits_path, raw_habits)
+
+
+def load_planner_profile(name_or_path: str | Path) -> PlannerProfile:
+    path, raw, habits_path, raw_habits = read_profile_raw(name_or_path, PLANNER)
+    return PlannerProfile(habits=build_habits(raw_habits, habits_path), planner=build_planner(raw[PLANNER], path))

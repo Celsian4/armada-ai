@@ -88,7 +88,7 @@ const fixture: Options = {
       }
     ]
   },
-  "defaults": {"points": 400, "play_area": "standard", "bot": "random", "bot_style": null},
+  "defaults": {"points": 400, "play_area": "standard", "bot": "medium", "bot_style": null},
   "points": {"presets": [180, 400, 500], "min": 100, "max": 1000},
   "play_areas": {
     "presets": [
@@ -98,8 +98,6 @@ const fixture: Options = {
     "custom": {"min_in": 36, "max_in": 72}
   },
   "bots": [
-    {"name": "random", "label": "Random", "styles": []},
-    {"name": "habit", "label": "Habit", "styles": []},
     {
       "name": "beginner",
       "label": "Beginner",
@@ -110,9 +108,14 @@ const fixture: Options = {
         {"name": "beginner@aggressive", "style": "aggressive", "label": "Aggressive"},
         {"name": "beginner@hyperaggressive", "style": "hyperaggressive", "label": "Hyperaggressive"}
       ]
-    }
+    },
+    {"name": "medium", "label": "Medium", "styles": []},
+    {"name": "hard", "label": "Hard", "styles": []}
   ],
+  "bot_labels": {"random": "Random", "habit": "Habit", "beginner": "Beginner", "medium": "Medium", "hard": "Hard"},
+  "move_timer": {"presets": [60, 120, 180, 300], "min": 30, "max": 1800, "default": 0, "warn": 15},
   "name_max_chars": 24,
+  "ship_name_max_chars": 24,
   "passcode_length": 6,
   "passcode_alphabet": "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 }

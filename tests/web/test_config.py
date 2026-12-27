@@ -11,12 +11,14 @@ import pytest
 from armada.data.config import load_measurements, load_obstacles
 from armada.rulesets.loader import BUILTIN_DIR
 from armada.seats.registry import HUMAN, seat_names, seat_styles
+from armada.web import config as config_module
 from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_config
 
-INT_FIELDS = ("port", "passcode_length", "name_max_chars", "join_attempts_per_minute", "create_attempts_per_minute",
-              "bot_workers",
+INT_FIELDS = ("port", "passcode_length", "name_max_chars", "ship_name_max_chars", "join_attempts_per_minute",
+              "create_attempts_per_minute", "bot_workers",
               "finished_games_kept", "unfinished_games_idle_days", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
-              "fleet_max_cards", "max_message_bytes", "ws_send_queue", "default_points")
+              "fleet_max_cards", "max_message_bytes", "ws_send_queue", "default_points",
+              "move_timer_min_s", "move_timer_max_s", "move_timer_grace_seconds", "move_timer_warn_seconds")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset", "default_play_area", "default_bot",
               "default_bot_style")
 EASILY_CONFUSED = "0O1IL"
@@ -187,10 +189,59 @@ def test_making_games_is_limited_like_joining_them(tmp_path):
         load_web_config(_write(tmp_path, create_attempts_per_minute=None))
 
 
+# ---- the move timer ----
+
+def test_the_packaged_move_timer_is_off_and_offers_times_within_its_bounds():
+    cfg = load_web_config()
+    assert cfg.default_move_timer_s == 0
+    assert isinstance(cfg.move_timer_presets_s, tuple) and cfg.move_timer_presets_s
+    assert all(cfg.move_timer_min_s <= seconds <= cfg.move_timer_max_s for seconds in cfg.move_timer_presets_s)
+
+
+def test_move_timer_presets_and_bounds_are_checked(tmp_path):
+    cfg = load_web_config()
+    for bad in ([], [0], ["60"], 60, [True], [cfg.move_timer_min_s - 1], [cfg.move_timer_max_s + 1]):
+        with pytest.raises(ValueError, match="move_timer_presets_s"):
+            load_web_config(_write(tmp_path, move_timer_presets_s=bad))
+    with pytest.raises(ValueError, match="move_timer_min_s"):
+        load_web_config(_write(tmp_path, move_timer_min_s=cfg.move_timer_max_s + 1))
+
+
+def test_default_move_timer_is_off_or_within_the_bounds(tmp_path):
+    cfg = load_web_config()
+    for good in (0, cfg.move_timer_min_s, cfg.move_timer_max_s):
+        assert load_web_config(_write(tmp_path, default_move_timer_s=good)).default_move_timer_s == good
+    for bad in (cfg.move_timer_min_s - 1, cfg.move_timer_max_s + 1, -1, "60", False, 60.0):
+        with pytest.raises(ValueError, match="default_move_timer_s"):
+            load_web_config(_write(tmp_path, default_move_timer_s=bad))
+
+
+def test_the_dial_set_at_a_timeout_is_a_command_of_every_ruleset(tmp_path, monkeypatch):
+    assert load_web_config(_write(tmp_path, timeout_dial="repair")).timeout_dial == "repair"
+    for bad in ("no_such_command", "", 3):
+        with pytest.raises(ValueError, match="timeout_dial"):
+            load_web_config(_write(tmp_path, timeout_dial=bad))
+    commands, first = config_module._commands, load_web_config().default_ruleset
+
+    def without_repair_in_one(ruleset: str) -> tuple[str, ...]:
+        found = commands(ruleset)
+        return found if ruleset == first else tuple(c for c in found if c != "repair")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config_module, "_commands", without_repair_in_one)
+        with pytest.raises(ValueError, match="timeout_dial.*repair"):
+            load_web_config(_write(tmp_path, timeout_dial="repair"))
+
+
 # ---- what a new game starts from, and the names shown for bots and tables ----
 
 def _bots() -> list[str]:
     return [name for name in seat_names() if name != HUMAN]
+
+
+def _offering(*bots: str) -> list[str]:
+    """The packaged ``bots_offered`` with ``bots`` added: a default bot must be offered."""
+    return list(dict.fromkeys([*_raw()["bots_offered"], *bots]))
 
 
 def _styled_bot() -> str:
@@ -248,11 +299,30 @@ def test_default_bot_must_be_a_bot_and_its_style_one_of_its_own(tmp_path):
         load_web_config(_write(tmp_path, default_bot=_styled_bot(), default_bot_style=""))
     style = seat_styles(_styled_bot())[0][0]
     with pytest.raises(ValueError, match="default_bot_style"):  # a bot without styles takes none
-        load_web_config(_write(tmp_path, default_bot=_plain_bot(), default_bot_style=style))
-    plain = load_web_config(_write(tmp_path, default_bot=_plain_bot(), default_bot_style=""))
+        load_web_config(_write(tmp_path, default_bot=_plain_bot(), bots_offered=_offering(_plain_bot()),
+                               default_bot_style=style))
+    plain = load_web_config(_write(tmp_path, default_bot=_plain_bot(), bots_offered=_offering(_plain_bot()),
+                                   default_bot_style=""))
     assert (plain.default_bot, plain.default_bot_style) == (_plain_bot(), "")
     with pytest.raises(ValueError, match="default_bot_style"):
         load_web_config(_write(tmp_path, default_bot_style=3))
+
+
+def test_the_lobby_offers_the_three_levels_in_order():
+    cfg = load_web_config()
+    assert cfg.bots_offered == ("beginner", "medium", "hard")
+    assert [cfg.bot_labels[bot] for bot in cfg.bots_offered] == ["Beginner", "Medium", "Hard"]
+
+
+def test_offered_bots_must_be_different_bots_with_the_default_among_them(tmp_path):
+    offered = _raw()["bots_offered"]
+    for bad in ([], "beginner", [3], [*offered, offered[0]], [*offered, "no_such_bot"], [*offered, HUMAN]):
+        with pytest.raises(ValueError, match="bots_offered"):
+            load_web_config(_write(tmp_path, bots_offered=bad))
+    default = _raw()["default_bot"]
+    with pytest.raises(ValueError, match="default_bot.*bots_offered"):
+        load_web_config(_write(tmp_path, bots_offered=[bot for bot in offered if bot != default]))
+    assert load_web_config(_write(tmp_path, bots_offered=[default])).bots_offered == (default,)
 
 
 @pytest.mark.parametrize("key", ["bot_labels", "play_area_labels"])

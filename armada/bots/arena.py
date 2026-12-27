@@ -3,7 +3,7 @@
 Seat A takes player 0 in even games and player 1 in odd games, so neither kind keeps the first-player side.
 Besides wins and margin, the arena reports per seat the mean points destroyed and lost (the final scores), the
 mean damage dealt and the mean number of ships that left the table, read from each game's final state, and the share
-of games in which nobody scored (stand-offs).
+of games in which nobody scored (stand-offs). Of seats that plan their moves it also reports how long planning took.
 
 ``--benchmark NAME`` plays a test set of ``armada/data/bots/benchmarks.toml`` instead of one scenario: each match-up
 twice on the same seed with the seats swapped, so that neither the better fleet nor the better side counts for a seat.
@@ -18,7 +18,7 @@ import math
 import multiprocessing
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import batched
 from statistics import mean, stdev
 from typing import Any
@@ -49,6 +49,11 @@ class ArenaResult:
     # Every game in which a ship left the table: its seed, seat A's player index, and seat A's and B's ships lost so.
     off_table_games: tuple[tuple[int, int, tuple[int, int]], ...] = ()
     standoffs: float = 0.0  # share of games in which neither side scored
+    # Per seat, its planned decisions in all, and the mean and longest seconds one took; zeros for a seat that does not
+    # plan. The times depend on the machine, so they do not count when results are compared.
+    planned: tuple[int, int] = field(default=(0, 0), compare=False)
+    plan_mean_seconds: tuple[float, float] = field(default=(0.0, 0.0), compare=False)
+    plan_max_seconds: tuple[float, float] = field(default=(0.0, 0.0), compare=False)
     # Of a benchmark only; a match-up's margin is seat A's mean margin over its two games, one from each side.
     paired_margin: float | None = None  # mean of the match-ups' margins
     paired_se: float | None = None  # its standard error; None with fewer than two match-ups
@@ -61,6 +66,9 @@ class PlayedGame:
     record: GameRecord
     scenario: Scenario  # what was played; replaying a record of a generated scenario needs it
     forced: tuple[int, int]  # seat A's and seat B's own count of forced losses; 0 for a seat that does not count
+    # Seat A's and seat B's own planned decisions, their seconds in all and the longest; zeros for a seat that does not
+    # plan.
+    plan: tuple[tuple[int, float, float], tuple[int, float, float]]
 
 
 GameSpec = tuple[int, int, Scenario | str]  # what tells one game of a match from another: a, seed, scenario
@@ -97,7 +105,12 @@ def _play_game(seat_a: str, seat_b: str, a: int, seed: int, scenario: Scenario |
     first, second = make_seat(seat_a, seed, a), make_seat(seat_b, seed, 1 - a)
     seats = (first, second) if a == 0 else (second, first)
     record = play(loaded.ruleset, scenario, seats, seed, features=features)
-    return PlayedGame(a, record, loaded, (getattr(first, "forced_losses", 0), getattr(second, "forced_losses", 0)))
+    return PlayedGame(a, record, loaded, (getattr(first, "forced_losses", 0), getattr(second, "forced_losses", 0)),
+                      (_plan_times(first), _plan_times(second)))
+
+
+def _plan_times(seat: object) -> tuple[int, float, float]:
+    return (getattr(seat, "planned", 0), getattr(seat, "plan_seconds", 0.0), getattr(seat, "plan_max_seconds", 0.0))
 
 
 def _play_games(seat_a: str, seat_b: str, specs: Sequence[GameSpec], with_: Iterable[str], without: Iterable[str],
@@ -161,7 +174,12 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
     margins: list[int] = []  # seat A's margin in each game
     left_in: list[tuple[int, int, tuple[int, int]]] = []
     destroyed, damage, left, forced = [0, 0], [0, 0], [0, 0], [0, 0]  # sums per seat (A, B)
+    planned, plan_seconds, plan_longest = [0, 0], [0.0, 0.0], [0.0, 0.0]
     for game in played:
+        for seat, (count, seconds, longest) in enumerate(game.plan):
+            planned[seat] += count
+            plan_seconds[seat] += seconds
+            plan_longest[seat] = max(plan_longest[seat], longest)
         a, result, final = game.a, game.record.result, replay(game.record, game.scenario)
         # result.winner is never None: ties go to the ruleset's tie_winner rule, so wins include tie-breaks.
         # Sides alternate between games, so the tie-break favours neither seat kind.
@@ -184,7 +202,9 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
     paired = {} if benchmark is None else _paired(margins)
     return ArenaResult((seat_a, seat_b), len(margins), (wins[0], wins[1]), sum(margins) / n, means(destroyed),
                        means(destroyed[::-1]), means(damage), means(left), (forced[0], forced[1]),
-                       tuple(left_in), standoffs / n, **paired)
+                       tuple(left_in), standoffs / n, planned=(planned[0], planned[1]),
+                       plan_mean_seconds=(plan_seconds[0] / (planned[0] or 1), plan_seconds[1] / (planned[1] or 1)),
+                       plan_max_seconds=(plan_longest[0], plan_longest[1]), **paired)
 
 
 def _paired(margins: Sequence[int]) -> dict[str, Any]:

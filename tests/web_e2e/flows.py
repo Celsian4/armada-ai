@@ -47,6 +47,7 @@ class Seat:
         self.page = page
         self.ws: Any = None
         self.view: dict[str, Any] | None = None  # the latest game view
+        self.first_view: dict[str, Any] | None = None  # the first one: the game as it started
         self.summary: dict[str, Any] | None = None
         self.refusals: list[str] = []
         self.leaks: list[str] = []  # an opponent's dials, as they reached this page
@@ -72,6 +73,7 @@ class Seat:
                 view = message["view"]
                 self._check_dials(view)
                 self.view = view
+                self.first_view = self.first_view or view
             elif message.get("type") == "summary":
                 self.summary = message["summary"]
             elif message.get("type") == "error":
@@ -195,13 +197,16 @@ class Seat:
         expect(clicks).not_to_have_text(shown, timeout=STEP_MS)
 
 
-def create_game(seat: Seat, site: str, cfg: WebConfig, name: str) -> str:
-    """Create a lobby on the core set's table with the smallest points preset; return its passcode."""
+def create_game(seat: Seat, site: str, cfg: WebConfig, name: str, timer: str | None = None) -> str:
+    """Create a lobby on the core set's table with the smallest points preset, and with the move timer whose button
+    says ``timer`` (None: none); return its passcode."""
     page = seat.page
     page.goto(site)
     page.get_by_role("textbox", name="Your name").fill(name)
     pick(page.get_by_role("radio", name=str(min(cfg.points_presets)), exact=True))
     pick(page.get_by_role("radio", name=re.compile("^" + re.escape(cfg.play_area_labels[CORE]))))
+    if timer is not None:
+        pick(page.get_by_role("group", name="Move timer").get_by_role("radio", name=timer, exact=True))
     page.get_by_role("button", name="Create game").click()
     expect(page.get_by_role("heading", name="Game lobby")).to_be_visible(timeout=STEP_MS)
     link = page.get_by_role("textbox", name="Invite link").input_value()
@@ -237,8 +242,9 @@ def _ready(seat: Seat) -> None:
     page.get_by_role("button", name="Ready", exact=True).click()
 
 
-def build_fleet(seat: Seat, side: int) -> None:
-    """Take the ``side``-th side offered, add its first ship ``FLEET_SHIPS`` times, and say Ready."""
+def build_fleet(seat: Seat, side: int, ship_name: str | None = None) -> None:
+    """Take the ``side``-th side offered, add its first ship ``FLEET_SHIPS`` times, call the first one ``ship_name``
+    when that is given, and say Ready."""
     page = seat.page
     _open_fleet_screen(seat)
     page.get_by_role("group", name="Your side").get_by_role("button").nth(side).click()
@@ -248,6 +254,8 @@ def build_fleet(seat: Seat, side: int) -> None:
     for count in range(1, FLEET_SHIPS + 1):
         first.get_by_role("button", name=re.compile("^Add .* to fleet$")).click()
         expect(first).to_contain_text(f"{count} in your fleet", timeout=STEP_MS)
+    if ship_name is not None:
+        page.get_by_role("textbox", name=re.compile("^Name for .* 1$")).fill(ship_name)
     _ready(seat)
 
 
@@ -292,6 +300,16 @@ def place_rest_automatically(seat: Seat) -> None:
 def wait_for_table(seat: Seat) -> None:
     expect(seat.page.get_by_role("heading", name="Game table")).to_be_visible(timeout=STEP_MS)
     seat.wait_for_view()
+
+
+def ship_tab(seat: Seat, text: str) -> Any:
+    """The tabs of the ships whose name on this page has ``text`` in it."""
+    return seat.page.get_by_role("tablist", name="Ships").get_by_role("tab", name=re.compile(re.escape(text)))
+
+
+def log_line(seat: Seat, sentence: str) -> Any:
+    """The battle log's lines that say ``sentence``."""
+    return seat.page.get_by_role("log", name="Battle log").get_by_role("listitem").filter(has_text=sentence)
 
 
 def play(observer: Seat, humans: dict[int, Seat], until: Callable[[], bool],

@@ -28,6 +28,7 @@ from armada.web.__main__ import HIDDEN, HideTokens, log_config
 from armada.web.app import (BUILD_COMMAND, INDEX_FILE, NOT_JSON_TYPE, SOCKET_PATH, TOKEN_PARAM, WS_MESSAGE_TOO_BIG,
                             WS_NO_SEAT, WS_SERVER_FAULT, WS_TOO_MANY_ATTEMPTS, WS_TOO_SLOW, make_app)
 from armada.web.config import DATA_DIR_ENV, load_web_config
+from armada.web.damage_text import damage_cards
 from armada.web.fleets import catalog, fleet_rules
 from armada.web.hub import NO_SUCH_GAME, NOT_A_MESSAGE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub
 from armada.web.store import Store
@@ -106,15 +107,20 @@ def test_options_lists_bots_and_presets(cfg, tmp_path):
         assert area["width_in"] == pytest.approx(areas[area["name"]].width_mm / MM_PER_INCH)
         assert area["length_in"] == pytest.approx(areas[area["name"]].depth_mm / MM_PER_INCH)
     assert options["play_areas"]["custom"] == {"min_in": cfg.custom_area_min_in, "max_in": cfg.custom_area_max_in}
-    bots = [name for name in seat_names() if name != HUMAN]
-    assert bots and [b["name"] for b in options["bots"]] == bots
+    assert [b["name"] for b in options["bots"]] == list(cfg.bots_offered)
+    assert list(options["bot_labels"]) == [name for name in seat_names() if name != HUMAN]  # offered or not
+    assert options["bot_labels"] == dict(cfg.bot_labels)
     for bot in options["bots"]:
         styles = seat_styles(bot["name"])
         assert bot["styles"] == [{"name": f"{bot['name']}{STYLE_SEP}{style}", "style": style, "label": label}
                                  for style, label in styles]
     assert any(bot["styles"] for bot in options["bots"])
     assert options["name_max_chars"] == cfg.name_max_chars
+    assert options["ship_name_max_chars"] == cfg.ship_name_max_chars
     assert options["passcode_length"] == cfg.passcode_length
+    assert options["move_timer"] == {
+        "presets": list(cfg.move_timer_presets_s), "min": cfg.move_timer_min_s, "max": cfg.move_timer_max_s,
+        "default": cfg.default_move_timer_s, "warn": cfg.move_timer_warn_seconds}
 
 
 def test_options_list_each_rulesets_switches_with_their_defaults(cfg, tmp_path):
@@ -156,7 +162,9 @@ def test_options_label_bots_and_tables_from_the_settings(cfg, tmp_path):
         play_area_labels={name: f"Table {i}" for i, name in enumerate(cfg.play_area_labels)})
     with serve(relabelled, tmp_path) as client:
         options = client.get("/api/options").json()
-    assert {b["name"]: b["label"] for b in options["bots"]} == dict(relabelled.bot_labels)
+    assert options["bot_labels"] == dict(relabelled.bot_labels)
+    assert {b["name"]: b["label"] for b in options["bots"]} == {
+        name: relabelled.bot_labels[name] for name in relabelled.bots_offered}
     assert {a["name"]: a["label"] for a in options["play_areas"]["presets"]} == dict(relabelled.play_area_labels)
 
 
@@ -185,6 +193,7 @@ def test_catalog(cfg, tmp_path):
     assert body["cards"] == [json.loads(json.dumps(card.to_json())) for card in catalog()]
     assert body["cards"]
     assert body["fleet_rules"] == {ruleset: fleet_rules(ruleset).to_json() for ruleset in rulesets}
+    assert body["damage_cards"] == {ruleset: damage_cards(ruleset) for ruleset in rulesets}
 
 
 # ---- lobbies over HTTP and the socket ----
@@ -231,6 +240,7 @@ def test_create_refusals_are_400(cfg, tmp_path):
     bad_bodies = [
         {**good, "name": "   "},
         {**good, "settings": {**settings(cfg), "points_limit": cfg.points_max + 1}},
+        {**good, "settings": {**settings(cfg), "move_seconds": cfg.move_timer_max_s + 1}},
         {**good, "settings": "standard"},
         {"name": "Carter"},
         ["Carter"],

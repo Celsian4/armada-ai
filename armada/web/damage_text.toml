@@ -1,0 +1,6 @@
+# The website's corrections to the vendored damage card text: one table per card type, [<slug>], the slug made
+# from the card title (armada/rulesets/data.py). A slug that is not in the deck is refused.
+
+# The vendored text says "[Scatter] icons"; the card stops the attacker spending accuracy icons.
+[blinded_gunners]
+text = "While attacking, you cannot spend accuracy icons."

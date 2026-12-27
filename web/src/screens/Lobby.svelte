@@ -16,7 +16,7 @@
   import { COPY_NOTE_MS, INVITE_PARAM, TEXT } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, playAreaLabel, sentenceOf } from '../lib/format'
+  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { LobbySeat, Options } from '../lib/types'
@@ -162,6 +162,10 @@
           <dt class="muted small">Play area</dt>
           <dd>{playAreaLabel($lobby.settings.play_area, options)}</dd>
         </div>
+        <div>
+          <dt class="muted small">Move timer</dt>
+          <dd>{moveTimerText($lobby.settings.move_seconds)}</dd>
+        </div>
       </dl>
 
       {#if switches.length}
@@ -211,7 +215,7 @@
                 {:else if options && bot}
                   <form class="bot" aria-label="Fill this seat with a bot" onsubmit={(event) => addBot(event, index)}>
                     <ChoicePills
-                      legend="Bot"
+                      legend="Difficulty"
                       name="bot"
                       choices={bots.map((b) => ({ value: b.name, label: b.label }))}
                       bind:value={() => bot.name, (chosen) => (botWanted = chosen)}

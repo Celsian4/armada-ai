@@ -1,5 +1,5 @@
-/** How the screens word what the server names with identifiers: play areas, bots, sides, passcodes. */
-import { INCHES_PER_FOOT } from '../config'
+/** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
+import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT } from '../config'
 import type { Options, PlayAreaChoice, PlayAreaPreset } from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
@@ -34,12 +34,13 @@ function botParts(seatBot: string, options: Options | null): { bot: string; styl
     const style = bot.styles.find((s) => s.name === seatBot)
     if (style) return { bot: bot.label, style: style.label.toLowerCase() }
   }
-  return { bot: seatBot, style: null }
+  return { bot: options?.bot_labels[seatBot] ?? seatBot, style: null }
 }
 
 /**
  * A bot seat in words ("Beginner bot, aggressive"), from the name `set_bot` took and the labels the
- * server gives. A bot this page was not told about keeps the server's name.
+ * server gives. A bot that is not offered is called by
+ * its label in `bot_labels`; one this page was not told about keeps the server's name.
  */
 export function botLabel(seatBot: string, options: Options | null): string {
   const { bot, style } = botParts(seatBot, options)
@@ -60,9 +61,53 @@ export function factionName(id: string, ruleset: string, options: Options | null
   return options?.factions[ruleset]?.find((side) => side.id === id)?.name ?? id
 }
 
+/** A time of at least a second in words: "2 minutes", "1 minute 30 seconds"; `short` for a button: "1 min 30 s". */
+export function durationText(seconds: number, short = false): string {
+  const part = (count: number, unit: string, brief: string) =>
+    count === 0 ? [] : [short ? `${count} ${brief}` : `${count} ${unit}${count === 1 ? '' : 's'}`]
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  return [...part(minutes, 'minute', 'min'), ...part(seconds % SECONDS_PER_MINUTE, 'second', 's')].join(' ')
+}
+
+/** The move timer in a game's settings (`Settings.move_seconds`; null: it has none), beside the words "Move timer". */
+export function moveTimerText(seconds: number | null): string {
+  return seconds === null ? TEXT.moveTimerOff : durationText(seconds)
+}
+
+/** A time in minutes, to two decimals: near enough to give the same whole seconds back (`secondsOf`). */
+export function minutesOf(seconds: number): number {
+  return Number((seconds / SECONDS_PER_MINUTE).toFixed(2))
+}
+
+/** Minutes as they were typed (parts of one too), in whole seconds. */
+export function secondsOf(minutes: number): number {
+  return Math.round(minutes * SECONDS_PER_MINUTE)
+}
+
 /** A passcode as the page shows it while it is typed: upper case, without blanks. */
 export function tidyPasscode(typed: string): string {
   return typed.toUpperCase().replace(/\s+/g, '')
+}
+
+/** Every blank the server knows: what the browser calls white space, and a few control characters. */
+const BLANKS = /[\s\x1c-\x1f\x85]+/u
+/** Only characters that show nothing by themselves: blanks, control and zero-width ones, a few letters and marks. */
+const NOTHING_TO_SEE =
+  /^[\p{Z}\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]*$/u
+/** What sets the direction of the text after it, a name's even beyond its end: embeddings, overrides, isolates. */
+const DIRECTIONS = /[\u202a-\u202e\u2066-\u2069]/gu
+
+/**
+ * A ship's name as the server will keep it (`_ship_name` in armada/web/lobby.py): without marks that set the
+ * text's direction, composed, no blanks around it, single ones within, at most `maxChars` characters; '' when
+ * there is nothing in it to see.
+ * The fleet screen sends names in this form, since it knows the server's answer by the names in it: what
+ * this gives, the server must leave as it is.
+ */
+export function tidyShipName(typed: string, maxChars: number | undefined): string {
+  const words = typed.replace(DIRECTIONS, '').normalize('NFC').split(BLANKS).filter((word) => word !== '')
+  const name = Array.from(words.join(' ')).slice(0, maxChars).join('').trimEnd()
+  return NOTHING_TO_SEE.test(name) ? '' : name
 }
 
 /** The sentence of a failure, for the player. */

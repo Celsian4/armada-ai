@@ -43,8 +43,9 @@
   controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
   It is told where on the table the click was, so a screen can tell the hull zone.
   `selected` (a game ship's `uid`, or a setup ship's place in the list) is outlined and named.
-  A game ship is labelled with its `title`: its name and, apart from it, the number that tells it
-  from its fleet's others of the same card (a long name is cut short; the number never is).
+  A ship is labelled with the name its player gave it, or else its card's name and, in the game, the
+  number that tells it from its fleet's others of the same card (lib/wording.ts `shipLabel`; a long name
+  is cut short; the number never is).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte'
@@ -69,6 +70,7 @@
   import type { ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
   import { type GestureState, tableGestures, viewKey } from '../lib/tableGestures'
   import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, sheetBox } from '../lib/zoom'
+  import { shipLabel } from '../lib/wording'
   import ShipToken from './ShipToken.svelte'
   import SideMark from './SideMark.svelte'
   import ZoomButtons from './ZoomButtons.svelte'
@@ -209,11 +211,6 @@
   /** A game's ship keeps its `uid`; a ship of the setup message is known by its place in the list. */
   const keyOf = (ship: SetupShip | SceneShip, index: number): number => ('uid' in ship ? ship.uid : index)
 
-  /** What a game ship's title says after its name (its number among its fleet's ships of that card), if anything. */
-  function numberOf(ship: SetupShip | SceneShip): string {
-    return 'title' in ship && ship.title.startsWith(ship.name) ? ship.title.slice(ship.name.length).trim() : ''
-  }
-
   const obstacleNames = $derived(obstacles.map((obstacle) => ({ obstacle, at: toPercent(view, middleOf(obstacle)) })))
   /** The ship under the pointer (its key): named in sight in the `hover` mode. */
   let pointed = $state<number | null>(null)
@@ -223,7 +220,7 @@
       const key = keyOf(ship, index)
       const named =
         names === 'always' || key === selected || (names === 'hover' && key === pointed) || (nameAlways?.(ship) ?? false)
-      return { ship, key, at: labelPlace(ship), named, number: numberOf(ship) }
+      return { ship, key, at: labelPlace(ship), named, ...shipLabel(ship) }
     }),
   )
 
@@ -403,7 +400,7 @@
       </span>
     {/each}
 
-    {#each shipNames as { ship, key, at, named, number } (key)}
+    {#each shipNames as { ship, key, at, named, name, number } (key)}
       <span
         class={['chip', 'ship-name', at.side, `align-${at.align}`, { named }]}
         data-ship-label={ship.card_id}
@@ -415,7 +412,7 @@
         <SideMark player={ship.owner} tone={toneOf(ship.owner)} />
         {#if players[ship.owner]}<span class="visually-hidden">{players[ship.owner].name}:</span>{/if}
         <!-- Out of sight is not out of the page: a screen reader still reads every ship's name. -->
-        <span class={['name', { 'visually-hidden': !named }]}>{ship.name}</span>
+        <span class={['name', { 'visually-hidden': !named }]}>{name}</span>
         {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
       </span>
     {/each}

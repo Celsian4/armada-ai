@@ -11,7 +11,7 @@
 <script lang="ts">
   import type { TablePlayer } from '../lib/table'
   import type { SceneShip } from '../lib/types'
-  import { owned, sentence } from '../lib/wording'
+  import { owned, sentence, shipLabel } from '../lib/wording'
   import SideMark from './SideMark.svelte'
 
   interface Props {
@@ -19,8 +19,6 @@
     ships: SceneShip[]
     /** By player index: how a tab names the owner and the owner's colour. */
     players: TablePlayer[]
-    /** What a ship's title says after its name (its number among its owner's ships of the same card); '' when nothing. */
-    numberOf: (uid: number) => string
     selected: number | null
     onselect: (uid: number) => void
     /** What to say of a ship right now, by uid. */
@@ -33,7 +31,7 @@
     you?: number | null
   }
 
-  let { ships, players, numberOf, selected, onselect, notes = {}, panelId, tabId, you = null }: Props = $props()
+  let { ships, players, selected, onselect, notes = {}, panelId, tabId, you = null }: Props = $props()
 
   let list = $state<HTMLElement>()
 
@@ -43,7 +41,7 @@
   }
 
   const tabs = $derived(
-    ships.map((ship) => ({ ship, on: ship.uid === selected, note: noteOf(ship), number: numberOf(ship.uid) })),
+    ships.map((ship) => ({ ship, on: ship.uid === selected, note: noteOf(ship), ...shipLabel(ship) })),
   )
   /** The tabs by fleet, in the order of the tabs. */
   const groups = $derived.by(() => {
@@ -85,7 +83,7 @@
         <SideMark player={group.owner} tone={players[group.owner]?.tone ?? 'plain'} />{group.caption}
       </span>
       <div class="row" role="presentation">
-  {#each group.tabs as { ship, on, note, number } (ship.uid)}
+  {#each group.tabs as { ship, on, note, name, number } (ship.uid)}
     <button
       type="button"
       role="tab"
@@ -99,7 +97,7 @@
       onkeydown={keyed}
     >
       <span class="visually-hidden">{players[ship.owner]?.name ?? `Player ${ship.owner + 1}`}:</span>
-      <span class="name">{ship.name}</span>
+      <span class="name">{name}</span>
       {#if number}<span class="number">{' '}{number}</span>{/if}
       {#if note}<span class="note">{' '}<span class="visually-hidden">, </span>{note}</span>{/if}
     </button>

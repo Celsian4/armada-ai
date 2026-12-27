@@ -133,6 +133,21 @@ def test_the_log_agrees_with_the_game():
         assert activated and set(activated.values()) == {1}  # a ship activates once a round
 
 
+def test_a_noted_line_is_told_to_both_players_before_the_next_steps_lines():
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    s.game.current()
+    log = PublicLog(s.game)
+    line = {"kind": "time_ran_out", "player": 1}
+    before = [log.entries(player) for player in PLAYERS]
+    noted = log.note(line)
+    assert noted == [[{"kind": "time_ran_out", "round": 1, "phase": s.game.state.phase, "player": 1}]] * 2
+    assert line == {"kind": "time_ran_out", "player": 1}
+    s.advance()
+    steps = log.advance(s.game)
+    assert [log.entries(player) for player in PLAYERS] == [b + n + a for b, n, a in zip(before, noted, steps)]
+    assert set(line) - {"kind"} == set(ENTRY_FIELDS["time_ran_out"][0]) and ENTRY_FIELDS["time_ran_out"][1] == ()
+
+
 def test_changes_is_a_function_of_two_observations():
     s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
     s.game.current()

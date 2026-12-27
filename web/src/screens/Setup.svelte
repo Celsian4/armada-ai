@@ -21,7 +21,8 @@
   button, or one taken out of the page, would drop the focus to the top of the page after every
   ship).
 
-  Which ship is which: the side column lists both fleets ship by ship (placed, next, waiting), and
+  Which ship is which: a ship is called by the name its player gave it, or else by its card's. The side
+  column lists both fleets ship by ship (placed, next, waiting; a named ship with its class), and
   the table writes the names by the ships unless the player turns that off; a tap or click on a
   ship names it either way.
 
@@ -61,6 +62,7 @@
   } from '../lib/table'
   import type { Catalog, ClientMessage, LobbySeat, Options, Point, SetupView } from '../lib/types'
   import { Button, ChoicePills, ConnectionStatus, Panel } from '../lib/ui'
+  import { classTitles } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
   const { lobby, setup, lastError, status } = $derived(connection)
@@ -96,6 +98,8 @@
 
   // ---- the turn ----
   const next = $derived($setup?.next ?? null)
+  /** What the ship to place now is called. */
+  const nextName = $derived(next ? (next.given_name ?? next.name) : '')
   const myTurn = $derived(next !== null && next.player === me)
   const mineLeft = $derived($setup && me !== null ? ($setup.unplaced[me]?.length ?? 0) : 0)
   /** Who the page waits for while it is not the player's turn. */
@@ -106,7 +110,10 @@
 
   // ---- the fleets, ship by ship ----
   interface FleetShip {
+    /** The name its player gave it, or its card's. */
     name: string
+    /** Its class and number, when it has a name of its own: "CR90 Corvette A 2". */
+    klass: string | null
     /** On the table; the first of the fleet still to place; or behind that one. */
     state: 'placed' | 'next' | 'waiting'
   }
@@ -123,12 +130,22 @@
   function fleetOf(table: SetupView, player: number): FleetShip[] {
     const down = table.ships.filter((ship) => ship.owner === player)
     const toCome = table.unplaced[player] ?? []
-    return [
-      ...down.map((ship): FleetShip => ({ name: ship.name, state: 'placed' })),
-      ...toCome.map((cardId, place): FleetShip => ({ name: cardName(table, cardId), state: place === 0 ? 'next' : 'waiting' })),
+    const ships = [
+      ...down.map((ship) => ({ card: ship.name, given: ship.given_name, state: 'placed' as const })),
+      ...toCome.map((cardId, place) => ({
+        card: cardName(table, cardId),
+        given: table.unplaced_names[player]?.[place],
+        state: place === 0 ? ('next' as const) : ('waiting' as const),
+      })),
     ]
+    const classes = classTitles(ships.map((ship) => ship.card))
+    return ships.map(({ card, given, state }, index) =>
+      given ? { name: given, klass: classes[index], state } : { name: card, klass: null, state },
+    )
   }
   const placedIn = (ships: FleetShip[]) => ships.filter((ship) => ship.state === 'placed').length
+  /** The ship I place next, on this turn or my next one. */
+  const mine = $derived($setup && me !== null ? fleetOf($setup, me).find((ship) => ship.state === 'next') : undefined)
 
   // ---- the ghost: where the next ship would go, until it is steered the middle of my zone, facing the other side ----
   interface Steered extends TablePose {
@@ -262,8 +279,8 @@
   const turnLine = $derived.by(() => {
     if (!$setup) return 'Waiting for the table.'
     if (!next) return 'Every ship is placed. The battle is about to begin.'
-    if (myTurn) return `Your turn: place ${next.name}.`
-    return `${titled(otherName)} is placing ${next.name}.`
+    if (myTurn) return `Your turn: place ${nextName}.`
+    return `${titled(otherName)} is placing ${nextName}.`
   })
 
   const whole = (value: number) => Math.round(value)
@@ -301,7 +318,9 @@
           zones={$setup.zones}
           highlightZone={myTurn ? me : null}
           {players}
-          label={myTurn && next ? `Play area: steer ${next.name} into your deployment zone` : 'Play area: nothing to steer until your turn'}
+          label={myTurn && next
+            ? `Play area: steer ${nextName} into your deployment zone`
+            : 'Play area: nothing to steer until your turn'}
           describedby="setup-help"
           focusable
           application
@@ -351,12 +370,13 @@
       {#if $setup && next && me !== null}
         <Panel title="Next ship" tone={myTurn ? 'accent' : 'plain'}>
           <div class="rows" data-waiting={!myTurn}>
-            {#if myTurn}
-              <h2 class="ship">{next.name}</h2>
-            {:else}
-              <h2 class="ship">{mineLeft > 0 ? cardName($setup, $setup.unplaced[me][0]) : 'All your ships are placed'}</h2>
+            <div>
+              <h2 class="ship">{mine?.name ?? 'All your ships are placed'}</h2>
+              {#if mine?.klass}<p class="muted small">{mine.klass}</p>{/if}
+            </div>
+            {#if !myTurn}
               <p class="small waiting">
-                Waiting for {otherName} to place {next.name}.
+                Waiting for {otherName} to place {nextName}.
                 {#if mineLeft > 0}These controls work again on your turn.{/if}
               </p>
             {/if}
@@ -468,7 +488,9 @@
     <ol class="ships small" aria-label={index === me ? 'Your ships' : `${who}'s ships`}>
       {#each ships as ship, place (place)}
         <li class="ship-{ship.state}">
-          <span class="ship-name">{ship.name}</span>
+          <span class="ship-name">
+            {ship.name}{#if ship.klass}{' '}<span class="muted klass">{ship.klass}</span>{/if}
+          </span>
           <span class="state">{STATE_WORDS[ship.state]}</span>
         </li>
       {/each}
@@ -501,6 +523,14 @@
     font-family: var(--font-display);
     font-size: var(--text-lg);
     font-weight: var(--weight-display);
+  }
+
+  /* What holds a ship's name, which may be one long word: it breaks within, and never widens the page on a phone. */
+  .turn,
+  .ship,
+  .waiting {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .refusal {
@@ -701,6 +731,15 @@
 
   .ship-placed .ship-name {
     color: var(--color-text-muted);
+  }
+
+  .ship-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .klass {
+    font-size: var(--text-xs);
   }
 
   .ship-next .state {

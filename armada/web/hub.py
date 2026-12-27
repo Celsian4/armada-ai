@@ -2,20 +2,24 @@
 
 One ``Hub`` owns all lobbies. ``create`` and ``join`` (the HTTP side) hand out a passcode and a seat's secret
 token; ``connect`` registers a connection (a ``send`` coroutine) for a seat and sends it the seat's current
-state; ``handle`` applies one client message. After every change the hub saves through the store and sends every
+state; ``handle`` applies one client message; ``check_clock``, which the hub calls itself in time, answers for a
+person whose move timer has run out. After every change the hub saves through the store and sends every
 connected player of that lobby their own message: nothing is ever built from the true game, every ``game``
 message is ``room.view(player)`` and every ``lobby`` message is ``Lobby.to_json(that player's token)``.
 
 Client messages (``type`` and its fields)::
 
-    set_bot {seat, bot, faction}   fleet {faction, cards}   ready {ready}   remove_player {seat}
+    set_bot {seat, bot, faction}   fleet {faction, cards, names?}   ready {ready}   remove_player {seat}
     place {x, y, heading_deg, speed}   auto_place {}
     answer {option, answered}   course {clicks, side, answered}   preview {clicks, side}
     rematch {}
 
+``names`` is one name for each card of the fleet ("" for an unnamed ship); left out, no ship has one. The names are
+the lobby's: the setup table, the game's room, its summary and its replay are given them.
+
 Server messages::
 
-    lobby {lobby}   setup {setup}   game {view}   summary {summary}   ended {message}   (the state)
+    lobby {lobby}   setup {setup}   game {view, clock}   summary {summary}   ended {message}   (the state)
     thinking {player}   preview {clicks, side, result}   error {message}
 
 What a connection is sent as state depends on the stage: ``lobby`` while seats and fleets are open; ``setup``
@@ -27,7 +31,22 @@ gets ``error`` in its place and the others get theirs.
 
 The summary of a game is worked out once, when the game finishes, and saved before the lobby is saved as
 finished; after a restart the saved one is shown. A game found over while its lobby still says it is being
-played (the server stopped in between, or a save failed) is finished when the hub starts or a player connects.
+played (the server stopped in between, or a save failed) is finished when the hub starts or a player connects; for
+the player the game itself is saved again first, since its last save may be the one that failed.
+
+The move timer. A game made with ``move_seconds`` in its settings has a ``MoveClock`` while the hub holds it: each
+person's time for the current turn of the room, not saved, so it is full again after a restart. It runs only while
+the game is being played, waits for that person, somebody (either player) is connected and the hub is not stopping;
+otherwise it stands still and later goes on from there. A ``game`` message's ``clock`` is ``MoveClock.to_json`` as it
+stands when the message is made, or null for a game without a timer or one that is over. While a clock runs, one task
+per lobby sleeps until it will be ``move_timer_grace_seconds`` past zero and then calls ``check_clock``, which decides
+by the hub's own time: too early, and the task is made anew; else the person's decisions are answered by the room
+(``GameRoom.time_out``) until the game asks someone else or a new turn starts, and that is saved, sent, and followed by
+the bot like any answer. A person asked again in the turn in which their time ran out is due at once, so they are
+answered for at once. If answering fails, what was answered before the fault is saved all the same. If answering or
+saving fails, that is logged, the players are told and sent the state again, and both clocks are full again: what is
+still to be answered is tried again when they have run out, not at once. In a game that is over no clock starts again,
+and the players are told something else: if its end could not be saved, it is finished when a player connects (above).
 
 Errors. A message that is refused (malformed, not allowed now, not legal) is answered with ``error {message}``
 to its sender only: the connection named in ``handle`` when it is one of the sender's own, or else all of that
@@ -61,6 +80,12 @@ or connects. When the bot's answer applied but saving or sending it failed, ever
 the state again, as after such a fault in ``handle``, and the bot goes on. ``shutdown()`` lets the answer being
 thought out end and starts no more.
 
+The clock is brought up to date under the lock after everything that may have changed the room, before the state is
+sent, and its task is made anew each time. A browser's answer and ``check_clock`` that come in the same moment take the
+lock one after the other: the second finds the game as the first left it, so the answer is refused as already given,
+or the person is no longer due. ``disconnect`` cannot wait for the lock and may come while a bot thinks on another
+thread: it only stops the clock, which needs nothing from the room.
+
 Keeping games. The hub keeps the ``finished_games_kept`` most recent ended games and deletes unfinished ones in
 which nothing has been saved for ``unfinished_games_idle_days``: when it starts, when a game finishes and when a
 game is made. What is deleted from the disk is dropped from the hub too; a game with a player connected is never
@@ -82,7 +107,7 @@ import logging
 import random
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import Any
@@ -94,6 +119,7 @@ from armada.scenarios.scenario import scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
 from armada.web import lobby as lobbies
 from armada.web import setup_stage
+from armada.web.clock import MoveClock
 from armada.web.config import WebConfig
 from armada.web.lobby import SEED_BITS, Lobby, LobbyError, Settings, Stage
 from armada.web.replay import replays
@@ -120,6 +146,9 @@ BOT_FAULT = "The bot ran into a problem and has not moved; it will try again whe
 AFTER_BOT_FAULT = "Something went wrong on the server after the bot moved; this is the game as it stands."
 ALREADY_STARTED = "the hub has already started"  # for the programmer, not a player
 NOT_A_MESSAGE = "That is not a message the game understands."
+TIMEOUT_FAULT = "Something went wrong on the server when a player's time ran out, so the clocks start again."
+TIMEOUT_END_FAULT = ("Something went wrong on the server when a player's time ran out and the game ended; if its "
+                     "summary does not show, reload the page.")
 BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
 NOT_IN_SETUP = "No ships are being placed right now."
 NOT_PLAYING = "No game is being played right now."
@@ -176,7 +205,7 @@ def _is_side(value: object) -> bool:
 _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "set_bot": {"seat": (_is_whole, "a whole number"), "bot": (_is_text, "text"), "faction": (_is_text, "text")},
     "remove_player": {"seat": (_is_whole, "a whole number")},
-    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list")},
+    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list"), "names": (_is_list, "a list")},
     "ready": {"ready": (_is_yes_no, "true or false")},
     "place": {"x": (_is_number, "a number"), "y": (_is_number, "a number"), "heading_deg": (_is_number, "a number"),
               "speed": (_is_whole, "a whole number")},
@@ -187,6 +216,7 @@ _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "preview": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing")},
     "rematch": {},
 }
+_OPTIONAL = {("fleet", "names")}  # (type, field): what a message may leave out; every other field must be there
 _GAME_ANSWERS = ("answer", "course")  # they change the game, not the lobby
 _READ_ONLY = ("preview",)
 
@@ -209,6 +239,8 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     fields = {}
     for name, (fits, what) in _SHAPES[kind].items():
         if name not in message:
+            if (kind, name) in _OPTIONAL:
+                continue
             raise _BadMessage(f"A {kind} message needs {name}.")
         if not fits(message[name]):
             raise _BadMessage(f"In a {kind} message, {name} must be {what}.")
@@ -216,11 +248,25 @@ def _checked(message: object) -> tuple[str, dict[str, Any]]:
     return kind, fields
 
 
-def _replay_texts(record: GameRecord, scenario_text: str) -> tuple[bytes, ...]:
+def _fleet_names(lobby: Lobby) -> list[tuple[str, ...]]:
+    """Each player's ship names in fleet order, as the setup stage takes them."""
+    return [seat.names for seat in lobby.seats]
+
+
+def _replay_texts(record: GameRecord, scenario_text: str, names: Mapping[int, str],
+                  timeouts: tuple[int, ...]) -> tuple[bytes, ...]:
     """Every seat's replay as the gzip-compressed JSON text the route answers with, in seat order. Run in the
     executor: a long game's is megabytes before it is compressed."""
     return tuple(gzip.compress(json.dumps(made, separators=(",", ":")).encode(), mtime=GZIP_MTIME)
-                 for made in replays(record, scenario_text))
+                 for made in replays(record, scenario_text, names=names, timeouts=timeouts))
+
+
+async def _ended(tasks: set[asyncio.Task[None]]) -> None:
+    """Wait until every task in ``tasks`` has ended, those added meanwhile included. A task leaves the set only in the
+    event loop's pass after it has ended, and waiting for one that has ended does not let that pass come: only those
+    that have not are waited for."""
+    while running := [task for task in tasks if not task.done()]:
+        await asyncio.gather(*running, return_exceptions=True)
 
 
 def _pass_on(target: asyncio.Future[Any], done: asyncio.Future[Any]) -> None:
@@ -269,6 +315,8 @@ class _Entry:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     connections: dict[int, _Connection] = field(default_factory=dict)
     bot_task: asyncio.Task[None] | None = None
+    clock: MoveClock | None = None  # of the game in ``room``, when it has a move timer
+    clock_task: asyncio.Task[None] | None = None  # sleeps until the running clock is due
     removed: list[int] = field(default_factory=list)  # connections of a player the host has just removed
     gone: bool = False  # deleted as old or idle: whoever was waiting for its lock finds no game
 
@@ -278,8 +326,9 @@ class Hub:
                  clock: Callable[[], float] = time.monotonic, rng: random.Random | None = None) -> None:
         """A hub with no lobbies yet; ``start()`` reads the saved ones.
 
-        ``executor`` is where bots think. ``clock`` (seconds) times the join and create limits; ``rng`` draws
-        passcodes and game seeds (seat tokens are secrets and come from the system's own source).
+        ``executor`` is where bots think. ``clock`` (seconds) times the move timers, the join and create limits and
+        how long a replay is kept; ``rng`` draws passcodes and game seeds (seat tokens are secrets and come from the
+        system's own source).
         """
         self._cfg = cfg
         self._store = store
@@ -292,8 +341,9 @@ class Hub:
         self._create_attempts: dict[str, deque[float]] = {}
         self._replays: OrderedDict[str, _Replay] = OrderedDict()  # by passcode, least recently asked for first
         self._bot_tasks: set[asyncio.Task[None]] = set()
+        self._clock_tasks: set[asyncio.Task[None]] = set()  # those asleep, and those making a person's move
         self._started = False
-        self._stopping = False  # after ``shutdown()``: no bot turn starts
+        self._stopping = False  # after ``shutdown()``: no bot turn starts and no clock runs
 
     # ---- starting ----
 
@@ -317,6 +367,7 @@ class Hub:
             if item.problem:
                 log.warning("%s", item.problem)
             entry = _Entry(item.lobby, item.setup, item.room, item.summary)
+            entry.clock = self._full_clock(entry)
             self._entries[item.lobby.passcode] = entry
             try:
                 self._finish_if_over(entry)
@@ -334,16 +385,19 @@ class Hub:
 
     async def idle(self) -> None:
         """Wait until no bot is thinking or about to (for tests; a server stops with ``shutdown()``)."""
-        while self._bot_tasks:
-            await asyncio.gather(*self._bot_tasks, return_exceptions=True)
+        await _ended(self._bot_tasks)
 
     async def shutdown(self) -> None:
-        """Stop the bots: from now on no bot turn starts, and this waits until the bot work that is running has
-        ended (the answer being thought out is applied, saved and sent; the rest of that bot's turn is taken
-        when the server next starts). Call it before shutting the executor down. Players' messages are still
-        handled; calling it again does no harm."""
+        """Stop the bots and the clocks: from now on no bot turn starts and nobody's time runs out, and this waits
+        until the bot work that is running has ended (the answer being thought out is applied, saved and sent; the
+        rest of that bot's turn is taken when the server next starts), and so has a move that is just being made for
+        a person out of time. Call it before shutting the executor down. Players' messages are still handled;
+        calling it again does no harm."""
         self._stopping = True
+        for entry in self._entries.values():
+            self._stop_clock(entry)
         await self.idle()
+        await _ended(self._clock_tasks)
 
     def room(self, passcode: str) -> GameRoom | None:
         """The true game of a lobby, hidden information and all, if it has one. NOT for anything that answers a
@@ -356,8 +410,9 @@ class Hub:
 
     async def create(self, settings: dict[str, Any], name: str, client_addr: str | None = None) -> dict[str, str]:
         """A new lobby with ``name`` as its host: ``{passcode, token}``. ``settings`` is ``{ruleset, points_limit,
-        play_area, features}`` (the ruleset may be left out for the default; ``features`` maps some of the rules'
-        switches to on or off, the rest keep the rules' defaults). ``HubError`` says what is wrong.
+        play_area, features, move_seconds}`` (the ruleset may be left out for the default; ``features`` maps some of
+        the rules' switches to on or off, the rest keep the rules' defaults; ``move_seconds`` is the move timer, off
+        when it is left out, null or 0). ``HubError`` says what is wrong.
 
         At most ``create_attempts_per_minute`` attempts per ``client_addr``, refused or not: then
         ``RateLimited``. With no address (tests, the server's own use) there is no limit.
@@ -369,7 +424,8 @@ class Hub:
             raise HubError(BAD_SETTINGS)
         area = settings["play_area"]
         wanted = Settings(settings.get("ruleset", self._cfg.default_ruleset), settings["points_limit"],
-                          tuple(area) if isinstance(area, list) else area, settings.get("features"))
+                          tuple(area) if isinstance(area, list) else area, settings.get("features"),
+                          settings.get("move_seconds"))
         while True:  # a passcode names one lobby: draw again when it is taken
             try:
                 lobby, token = lobbies.new_lobby(wanted, name, self._cfg, self._rng)
@@ -443,17 +499,17 @@ class Hub:
             if room is None:
                 raise HubError(REPLAY_GONE)
             built, start = self._replay_of(entry.lobby.passcode, room)
-            record, scenario_text = None, ""
+            record, scenario_text, names, timeouts = None, "", room.names, room.timeouts
             if start:
                 try:
                     record, scenario_text = room.record(), room.scenario_text
                 except Exception as failed:  # whoever waits for this build is told, below
                     built.texts.set_exception(failed)
                     start = False
-        if start:  # outside the lock: the build reads only the record and the scenario text
+        if start:  # outside the lock: the build reads only what was taken from the room above
             try:
                 building = asyncio.get_running_loop().run_in_executor(
-                    self._executor, _replay_texts, record, scenario_text)
+                    self._executor, _replay_texts, record, scenario_text, names, timeouts)
             except Exception as refused:  # the executor is shut down: whoever waits is told
                 built.texts.set_exception(refused)
             else:
@@ -526,7 +582,8 @@ class Hub:
         ``NotFound`` for an unknown passcode or token, which counts as an attempt against ``client_addr``'s limit
         of passcode attempts; ``RateLimited`` when that limit is reached, before anything is looked up (no limit
         without an address). If the state cannot be built or the bot cannot be started, that fault is raised and
-        the connection is not registered: nothing is sent to it, then or later.
+        the connection is not registered: nothing is sent to it, then or later. A move timer that stood still
+        because nobody was connected goes on, also in the state that is sent.
 
         A game found over here is finished (see ``_finish_if_over``): the players already connected are then
         sent the new state, or, when only the summary of a finished game was missing, that summary."""
@@ -546,13 +603,21 @@ class Hub:
             held = _Connection(seat, send)
             stage, had_summary = entry.lobby.stage, entry.summary is not None
             try:
-                try:
-                    self._finish_if_over(entry)  # left over by a failed save: tried again for whoever comes back
+                try:  # left over by a failed save: tried again for whoever comes back
+                    if stage is Stage.PLAYING and entry.room is not None and entry.room.over:
+                        self._game_changed(entry)  # the game too: its own save may be the one that failed
+                    else:
+                        self._finish_if_over(entry)
                 except Exception:
                     log.exception("game %s: its end could not be saved", entry.lobby.passcode)
-                messages = self._state(entry, seat, with_lobby=True, held=held)  # before registering: it may raise
-            finally:  # before registering as well: when this fails, nothing is sent to the connection later
-                self._wake_bot(entry)
+                self._update_clock(entry, arriving=True)
+                try:
+                    messages = self._state(entry, seat, with_lobby=True, held=held)  # before registering: it may raise
+                finally:  # before registering as well: when this fails, nothing is sent to the connection later
+                    self._wake_bot(entry)
+            except Exception:
+                self._update_clock(entry)  # nobody has come after all
+                raise
             room = entry.room
             if entry.lobby.stage is Stage.PLAYING and room is not None and room.bot_to_move:
                 messages.append({"type": "thinking", "player": room.waiting_on})
@@ -566,12 +631,19 @@ class Hub:
         return connection
 
     def disconnect(self, passcode: str, connection: int) -> None:
-        """Forget a connection; nothing happens when it is already gone."""
+        """Forget a connection; nothing happens when it is already gone. The move timer stops with the last one."""
         try:
             entry = self._entry(passcode)
         except NotFound:
             return
+        self._forget(entry, connection)
+
+    def _forget(self, entry: _Entry, connection: int) -> None:
+        """Drop a connection, and stop the clock when nobody is left. A bot may be thinking on another thread, so
+        this must not read the room."""
         entry.connections.pop(connection, None)
+        if not entry.connections:
+            self._stop_clock(entry)
 
     # ---- client messages ----
 
@@ -610,10 +682,11 @@ class Hub:
         except Exception:  # a fault of the server's, not the player's: they are told, and it is logged
             log.exception("game %s: a %s message failed", entry.lobby.passcode, kind)
             refusal, resend = SERVER_FAULT, True  # it may have failed half way: everyone gets the state again
+        self._update_clock(entry)
         try:
             for removed in entry.removed:
                 await self._send(entry, removed, [{"type": "ended", "message": REMOVED}])
-                entry.connections.pop(removed, None)
+                self._forget(entry, removed)
             entry.removed = []
             if refusal is not None:
                 await self._send_to(entry, seat, connection, [{"type": "error", "message": refusal}])
@@ -633,18 +706,21 @@ class Hub:
         lobbies.remove_player(entry.lobby, token, seat)
         entry.removed = [c for c, held in entry.connections.items() if held.seat == seat]
 
-    def _on_fleet(self, entry: _Entry, player: int, token: str, *, faction: str, cards: list[Any]) -> None:
-        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg)
+    def _on_fleet(self, entry: _Entry, player: int, token: str, *, faction: str, cards: list[Any],
+                  names: list[Any] | None = None) -> None:
+        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg, names=names)
 
     def _on_ready(self, entry: _Entry, player: int, token: str, *, ready: bool) -> None:
         lobbies.set_ready(entry.lobby, token, ready)
 
     def _on_place(self, entry: _Entry, player: int, token: str, *, x: Any, y: Any, heading_deg: Any,
                   speed: Any) -> None:
-        entry.setup = setup_stage.place(self._table(entry), player, x, y, heading_deg, speed)
+        entry.setup = setup_stage.place(self._table(entry), player, x, y, heading_deg, speed,
+                                        names=_fleet_names(entry.lobby))
 
     def _on_auto_place(self, entry: _Entry, player: int, token: str) -> None:
-        entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed)
+        entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed,
+                                             names=_fleet_names(entry.lobby))
 
     def _on_answer(self, entry: _Entry, player: int, token: str, *, option: Any, answered: Any) -> None:
         self._game(entry).answer(player, option, answered)
@@ -658,14 +734,15 @@ class Hub:
         return {"type": "preview", "clicks": clicks, "side": side, "result": result}
 
     def _on_rematch(self, entry: _Entry, player: int, token: str) -> None:
-        """Back to fleet building with the same settings, seats and fleets, and a new seed for the next game."""
+        """Back to fleet building with the same settings, seats, fleets and ship names, and a new seed for the
+        next game."""
         lobby = entry.lobby
         if lobby.stage not in _OVER:
             raise LobbyError(NO_REMATCH_YET)
         lobbies.clear_ready(lobby)  # people say when they are ready; a bot always is
         lobby.seed = self._rng.getrandbits(SEED_BITS)
         lobby.stage = Stage.FLEETS
-        entry.setup = entry.room = entry.summary = None
+        entry.setup = entry.room = entry.summary = entry.clock = None
         self._replays.pop(lobby.passcode, None)
 
     # ---- parts ----
@@ -732,16 +809,18 @@ class Hub:
         scenario = setup_stage.to_scenario(table)
         text = scenario_to_toml(scenario)
         compiled = load_ruleset(lobby.settings.ruleset, features=lobby.settings.switches)
-        room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats])
-        self._store.save_game(lobby.passcode, room.record(), text)
+        room = GameRoom(compiled, scenario, text, lobby.seed, [seat.bot or HUMAN for seat in lobby.seats],
+                        names=lobbies.ship_names(lobby))
+        self._store.save_game(lobby.passcode, room.record(), text, room.timeouts)
         entry.room, entry.setup, entry.summary = room, None, None
+        entry.clock = self._full_clock(entry)
         lobby.stage = Stage.PLAYING
 
     def _game_changed(self, entry: _Entry) -> None:
         """Save the game after an answer; a game that is over finishes its lobby."""
         room = entry.room
         assert room is not None
-        self._store.save_game(entry.lobby.passcode, room.record(), room.scenario_text)
+        self._store.save_game(entry.lobby.passcode, room.record(), room.scenario_text, room.timeouts)
         self._finish_if_over(entry)
 
     def _finish_if_over(self, entry: _Entry) -> None:
@@ -756,7 +835,7 @@ class Hub:
         if lobby.stage is Stage.FINISHED and entry.summary is not None:
             return
         if entry.summary is None:
-            made = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME))
+            made = summary(room.record(), scenario_from_text(room.scenario_text, SCENARIO_NAME), names=room.names)
             self._store.save_summary(lobby.passcode, made)
             entry.summary = made  # kept only once saved: a failed save is tried again
         if lobby.stage is Stage.PLAYING:
@@ -808,7 +887,7 @@ class Hub:
         if with_lobby or stage in _OPEN:
             out.append({"type": "lobby", "lobby": lobby.to_json(lobby.seats[seat].token)})
         if stage is Stage.SETUP and entry.setup is not None:
-            out.append({"type": "setup", "setup": entry.setup.to_json()})
+            out.append({"type": "setup", "setup": entry.setup.to_json(names=_fleet_names(lobby))})
         elif stage in _WITH_GAME:
             room = entry.room
             if room is not None:  # a finished game that can no longer be replayed has only its summary
@@ -816,7 +895,8 @@ class Hub:
                 view = room.view(seat, log_from=start)
                 if held is not None:
                     held.log_room, held.log_sent = room, view["log_from"] + len(view["log"])
-                out.append({"type": "game", "view": view})
+                clock = None if entry.clock is None or room.over else entry.clock.to_json(self._clock())
+                out.append({"type": "game", "view": view, "clock": clock})
             if stage is Stage.FINISHED and entry.summary is not None:
                 out.append({"type": "summary", "summary": entry.summary})
         elif stage is Stage.ENDED_BY_UPDATE:
@@ -862,7 +942,96 @@ class Hub:
                 await held.send(message)
         except Exception:
             log.info("game %s: a connection was lost while sending", entry.lobby.passcode)
-            entry.connections.pop(connection, None)
+            self._forget(entry, connection)
+
+    # ---- the move timer ----
+
+    def _full_clock(self, entry: _Entry) -> MoveClock | None:
+        """A clock for the entry's game with everybody's full time; None without a game or a timer."""
+        seconds = entry.lobby.settings.move_seconds
+        if entry.room is None or seconds is None:
+            return None
+        return MoveClock(seconds, [seat == HUMAN for seat in entry.room.seats])
+
+    def _update_clock(self, entry: _Entry, *, arriving: bool = False) -> None:
+        """Bring the clock in line with the game as it stands, and make the task that waits for it anew. Called with
+        the lobby locked, since it reads the room. ``arriving``: somebody is being connected who is not registered
+        yet."""
+        clock, room = entry.clock, entry.room
+        self._cancel_check(entry)
+        if clock is None or room is None:
+            return
+        now = self._clock()
+        runs = entry.lobby.stage is Stage.PLAYING and not self._stopping and (arriving or bool(entry.connections))
+        clock.update(room.turn, room.waiting_on, runs, now)
+        if clock.running is not None:
+            task = asyncio.get_running_loop().create_task(
+                self._check_later(entry, max(0.0, self._until_due(clock, clock.running, now))))
+            entry.clock_task = task
+            self._clock_tasks.add(task)
+            task.add_done_callback(self._clock_tasks.discard)
+
+    def _stop_clock(self, entry: _Entry) -> None:
+        """Let the clock stand still. It reads nothing of the room, so it may be called while a bot thinks."""
+        self._cancel_check(entry)
+        if entry.clock is not None:
+            entry.clock.stop(self._clock())
+
+    def _cancel_check(self, entry: _Entry) -> None:
+        if entry.clock_task is not None:
+            entry.clock_task.cancel()
+            entry.clock_task = None
+
+    def _until_due(self, clock: MoveClock, player: int, now: float) -> float:
+        """The seconds until ``player``'s move is made for them; zero or less when it is time."""
+        left = clock.left(player, now)
+        assert left is not None  # only a person's clock runs
+        return left + self._cfg.move_timer_grace_seconds
+
+    async def _check_later(self, entry: _Entry, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        entry.clock_task = None  # it no longer sleeps: what follows must not be cancelled half way
+        await self.check_clock(entry.lobby.passcode)
+
+    async def check_clock(self, passcode: str) -> None:
+        """Make the move of the person the game waits for if their time, and the grace after it, is over by the hub's
+        clock; if not, set the task anew that calls this in time. The game is then saved and sent and the bot woken,
+        as after an answer. Nothing happens for a game that is not there, has no timer or is not being played, nor
+        while nobody is connected; nothing raises (see the module docstring for a fault)."""
+        try:
+            entry = self._entry(passcode)
+        except NotFound:
+            return
+        async with entry.lock:
+            self._update_clock(entry)  # the game may have moved on while this waited
+            clock, room = entry.clock, entry.room
+            player = None if clock is None else clock.running
+            if clock is None or room is None or player is None or self._until_due(clock, player, self._clock()) > 0:
+                return
+            fault, before = False, room.answered
+            try:
+                room.time_out(player, self._cfg.timeout_dial)
+            except Exception:
+                log.exception("game %s: the move of a player out of time failed", entry.lobby.passcode)
+                fault = True
+            if room.answered > before:  # after a fault too: what was answered before it is shown, so it is saved
+                try:
+                    self._game_changed(entry)
+                except Exception:
+                    log.exception("game %s: the move of a player out of time could not be saved", entry.lobby.passcode)
+                    fault = True
+            if fault:
+                entry.clock = self._full_clock(entry)  # so that it is not tried again at once, for ever
+            try:
+                self._update_clock(entry)
+                if fault:
+                    await self._send_all(entry, {"type": "error",
+                                                 "message": TIMEOUT_END_FAULT if room.over else TIMEOUT_FAULT})
+                await self._publish(entry, stage_changed=fault or entry.lobby.stage is not Stage.PLAYING)
+            except Exception:
+                log.exception("game %s: sending the state failed", entry.lobby.passcode)
+            finally:
+                self._wake_bot(entry)
 
     # ---- bots ----
 
@@ -900,6 +1069,7 @@ class Hub:
                         log.exception("game %s: the bot's turn failed", entry.lobby.passcode)
                         await self._send_all(entry, {"type": "error", "message": BOT_FAULT})
                         return
+                    self._update_clock(entry)
                     try:
                         self._game_changed(entry)
                         await self._publish(entry, stage_changed=entry.lobby.stage is not Stage.PLAYING)
