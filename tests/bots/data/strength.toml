@@ -49,7 +49,8 @@ plan_share = [0.25, 0.5, 0.75]
 #   hard over medium     +37.4, 24.2: more than one standard error and less than two, not proven
 # So neither step through medium is proven (design 5.6, second case). This departs from 5.6's wording ("positive" for
 # medium's steps, "at twice the standard error" for hard's): a game in which a decision reaches the planner's time cap
-# depends on the speed of the machine, and a check with 4.2 points to spare would fail by chance on another one.
+# depends on the speed of the machine: a limit of 66.6 (twice the standard error) for hard over the beginner would leave
+# only 4.2 points to spare and could fail by chance on another machine.
 steps = [{ above = "hard", below = "beginner", min_margin = 4.2 },
          { above = "medium", below = "beginner", min_margin = -27.2 },
          { above = "hard", below = "medium", min_margin = -11.0 }]

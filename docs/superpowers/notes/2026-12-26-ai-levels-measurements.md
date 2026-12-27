@@ -55,13 +55,14 @@ and one inside two "not proven".
    token. With the drive as it is now, turning the rule off again changed no result in the two 40 game runs on the small
    table where we checked, and the rule makes a decision take about half as long again. We kept it as a safeguard.
 6. **Medium plans about three of every four activations** (`plan_share` 0.75), and neither step through Medium is
-   proven. The three margins are: Hard over beginner +70.8 (standard error 33.3), Medium over beginner +26.6 (26.9), Hard over
-   Medium +37.4 (24.2).
+   proven. The three margins are: Hard over beginner +70.8 (standard error 33.3), Medium over beginner +26.6 (26.9),
+   Hard over Medium +37.4 (24.2).
 7. **The ladder checks are weaker than the design's wording.** The design asked for Hard over the beginner to be held at
    twice the standard error, and for both of Medium's margins to stay above zero. Each check instead holds the measured
    margin less twice its standard error. A game in which a decision reaches the time limit depends on the speed of the
-   computer, and a check with 4.2 points to spare would fail by chance on another one. The price is that Hard could lose
-   up to 66 points of its lead over the beginner without the check noticing.
+   computer, and a limit of 66.6 (twice the standard error) would leave only 4.2 points to spare and could fail by
+   chance on another computer. The price is that Hard could lose up to 66 points of its lead over the beginner without
+   the check noticing.
 8. **The website offers only Beginner, Medium and Hard**, as designed. The habit and random bots are still accepted, and
    old games that name them still show their labels. The picker always says "Difficulty".
 9. **Smaller points.** Of Hard's other settings, only `close` and `course_cap` were measured again; `samples` and the
@@ -132,10 +133,10 @@ Parts 2 and 3.
 
 The ladder limits are each the measured margin less twice its standard error. They guard against a level getting worse.
 They do not prove the order, and two of them would still pass with the higher level slightly behind. The checks replay
-the same games each time, so they add no new evidence. The full run of the mixed set checks was made with stricter
-ladder limits (66.6, -53.8 and 0) and passed; the margins it measured also pass the limits above. It takes 57 minutes on
-four cores. The long checks of the bots on the small table take 8 minutes 43 seconds, of which the new Hard and Medium
-pairings are about 38 seconds.
+the same games each time, so they add no new evidence. The full run of the mixed set checks was made with the earlier
+ladder limits (66.6, -53.8 and 0) and passed. It was not repeated with the limits above. All three measured margins
+(+70.8, +26.6 and +37.4) clear them. It takes 57 minutes on four cores. The long checks of the bots on the small table
+take 8 minutes 43 seconds, of which the new Hard and Medium pairings are about 38 seconds.
 
 ## For you to decide
 
@@ -150,10 +151,10 @@ pairings are about 38 seconds.
 
 - **Sparing a crippled enemy can still outscore destroying it.** `material_capped` caps each attack by itself, so two
   attacks on one ship count the same hull twice, and the threat weight of 2.0 makes threatened points worth double. In
-  2304 positions placed by hand, with the enemy at one hull left and the drive off, the kill scored lower in 12% when the target had no shields and in
-  57% when it had one in each zone. The reach is small: the planner chooses only maneuvers, so in the ordinary case
-  only a ram can decide between killing and sparing inside one decision. Capping a ship's attacks on one target
-  together, or a lower threat weight, would go further.
+  2304 positions placed by hand, with the enemy at one hull left and the drive off, the kill scored lower in 12% when
+  the target had no shields and in 57% when it had one in each zone. The reach is small: the planner chooses only
+  maneuvers, so in the ordinary case only a ram can decide between killing and sparing inside one decision. Capping a
+  ship's attacks on one target together, or a lower threat weight, would go further.
 - **Replace the time limit by a fixed amount of work**, so that the same game goes the same way on every computer. In
   the two runs of Hard against the beginner and the habit bot, 6 of 2090 planned decisions went over 4 seconds. In the
   one we timed, about 45% of the time went on the check that the ship can stay on the table, repeated at each later
@@ -244,8 +245,8 @@ The best pairs then played the habit bot on the mixed set. Third place was a tie
 | 0.75, 2 | 10 | -31.4 (20.3) | 3 of 9 |
 
 The rule was: take the pair with the fewest such games that is not worse against habit than today's by more than the
-standard error. Only today's pair passes. The two pairs that fought more often both fell short of today's beginner by more than the
-standard error: their margins were +10.4 and -26.1, against +79.7 today.
+standard error. Only today's pair passes. The two pairs that fought more often both fell short of today's beginner by
+more than the standard error: their margins were +10.4 and -26.1, against +79.7 today.
 
 The best of 25 is partly luck, so 0 with 3 and today's pair also played 40 new games each (seeds 20 to 59). Both ended
 with nothing destroyed in 22 of 40. This extra run did not decide anything, but it agrees with the choice.
@@ -256,8 +257,8 @@ beginner becoming more passive still.
 ### The play styles
 
 Aggressive scored below neutral, so it was tuned in three rounds, the most the plan allowed. Before the last round we
-decided that a candidate had to land between neutral and hyperaggressive on the check's 20 games and also on 40 new ones.
-Of 15 candidates one did.
+decided that a candidate had to land between neutral and hyperaggressive on the check's 20 games and also on 40 new
+ones. Of 15 candidates one did.
 
 | Round | Aggressive with | Seeds 0 to 19 (the check) | Seeds 20 to 59 |
 | --- | --- | --- | --- |
@@ -368,8 +369,8 @@ For comparison, the beginner against the habit bot on this set is +79.7 (standar
 
 - Against the beginner, Hard did 58.7 points better with the drive than without (`never`). Compared match-up by
   match-up, the standard error of that difference is 42.5, so this is not proven.
-- Against the habit bot the drive showed no gain beyond one standard error. `never` and `always` are 12.5 and 5.8 points above `not_ahead`, and
-  neither is more than one standard error of the difference (54.3 and 5.8).
+- Against the habit bot the drive showed no gain beyond one standard error. `never` and `always` are 12.5 and 5.8 points
+  above `not_ahead`, and neither is more than one standard error of the difference (54.3 and 5.8).
 - On the small table we had found no gain from the drive either. That was measured on an earlier version of Hard, and
   the run without the drive was not repeated.
 - `never` lost one ship off the table. It is not the shipped setting, but it shows that the table rule is not a
@@ -402,11 +403,11 @@ activations.
   the beginner, Hard 37.4 ahead of Medium, and Medium 26.6 ahead of the beginner.
 - **Only the outer step passes the rule of twice the standard error, and narrowly.** That is Hard over the beginner,
   4.2 points more than the rule asks.
-- **Neither step through Medium is proven.** Medium over the beginner (+26.6, standard error 26.9) is within one standard
-  error of zero, so it is not measurable: Medium could be no stronger than the beginner. Hard over Medium (+37.4,
-  standard error 24.2) is more than one standard error and less than two.
-- **Medium plans about three of every four activations** (`plan_share` 0.75). In the others the ship moves exactly as the
-  habit bot would move it.
+- **Neither step through Medium is proven.** Medium over the beginner (+26.6, standard error 26.9) is within one
+  standard error of zero, so it is not measurable: Medium could be no stronger than the beginner. Hard over Medium
+  (+37.4, standard error 24.2) is more than one standard error and less than two.
+- **Medium plans about three of every four activations** (`plan_share` 0.75). In the others the ship moves exactly as
+  the habit bot would move it.
 - **Hard's other settings did not change.** None of the three other values tried did better.
 
 This is the second of the three cases the design allows for: Hard is clearly ahead of the beginner, but with nine
