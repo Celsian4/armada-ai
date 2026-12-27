@@ -1,8 +1,9 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``attacker_is``, ``defender_is``, ``own_is``, ``has_token``, ``hull_lost``, ``saved``,
-``attack_kind``, ``can_salvo``) or a combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
+``attacker_size``, ``attacker_is``, ``defender_is``, ``own_is``, ``own_activated_by_command``,
+``defender_engaged_elsewhere``, ``has_token``, ``hull_lost``, ``saved``, ``attack_kind``, ``can_salvo``) or a
+combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
 ``{ half = <value>, round = "up" | "down" }``. There are no formulas. Everything here registers at import;
 ``eval_condition`` / ``eval_value`` are the only entry points the compiler and blocks need.
 
@@ -186,6 +187,25 @@ def _own_is(g, ctx, bindings, arg) -> bool:
     return bindings["own"] == bindings[arg]
 
 
+@condition("own_activated_by_command", {"own_activated_by_command": ParamType.BOOL}, needs=frozenset({"own"}))
+def _own_activated_by_command(g, ctx, bindings, arg) -> bool:
+    """Whether the squadron whose entry this is (``own``) is being activated by a command (or, with false, is not)."""
+    from armada.rules.flow.squadron_activation import ACTIVE_SQUADRON  # it imports this module
+
+    return (g.bindings.get(ACTIVE_SQUADRON) == (bindings["own"], True)) == arg
+
+
+@condition("defender_engaged_elsewhere", {"defender_engaged_elsewhere": ParamType.BOOL},
+           needs=frozenset(ATTACK_ROLES))
+def _defender_engaged_elsewhere(g, ctx, bindings, arg) -> bool:
+    """Whether the defender is a squadron engaged with one other than the attacker (or, with false, is not)."""
+    from armada.rules.engagement import engaged_with  # it imports this module
+
+    attacker, defender = (bindings[role] for role in ATTACK_ROLES)
+    others = set(engaged_with(g, ctx, defender)) - {attacker} if is_squadron(g, defender) else set()
+    return bool(others) == arg
+
+
 @condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
@@ -242,7 +262,8 @@ def _not(g, ctx, bindings, arg) -> bool:
 
 # Each checks its argument; ``saved`` also gives the name it reads.
 _ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "speed_above": _check_speed,
-               "attacker_size": _check_attacker_size, "attacker_is": _check_attacker_is, "defender_is": _check_defender_is,
+               "attacker_size": _check_attacker_size, "attacker_is": _check_attacker_is,
+               "defender_is": _check_defender_is,
                "own_is": _check_own_is, "has_token": _check_has_token, "saved": _check_saved}
 
 

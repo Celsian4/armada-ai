@@ -13,7 +13,7 @@ an obstructed die; roll what is left as one chance event (none left: no attack);
 (commands such as concentrate fire), then spend accuracy icons, each locking one defender token; spend_defense_tokens,
 then the defender spends tokens (a token's entry runs its blocks); resolve_damage, after the attacker picks a critical
 effect; the damage is totaled; damage_totaled; apply_damage, then the damage is suffered (a ship's redirected shields
-first, then the damage module); end. Critical icons count only from ship to ship (``counts_criticals``).
+first, then the damage module); end. Critical icons count only against ships (``counts_criticals``).
 
 After an attack on a squadron the same hull zone may attack another squadron, one after the other
 (``MoreSquadronTargets``). Each is an attack of its own; together they are one of the ship's attacks.
@@ -40,7 +40,7 @@ from armada.rules.attack import (
     ATTACK, SALVO_ATTACK, SHIP_ATTACK, AttackState, RollPool, attack_state, remove_die_to_roll, set_attack,
 )
 from armada.rules.blocks import RunBlocks, holds, run_deferred
-from armada.rules.conditions import _ship, _unit, is_squadron
+from armada.rules.conditions import _ship, _squadron, _unit, is_squadron
 from armada.rules.flow import enter
 from armada.rules.flow.attack_targets import (  # noqa: F401  (some only re-exported)
     BLOCKED, OBSTRUCTED, SquadronTarget, Target, _battery, _dice_at, clear_attack_targets_cache, salvo_dice,
@@ -84,9 +84,12 @@ def _icons(ctx: EngineContext, a: AttackState, icon: str) -> list[int]:
 
 
 def counts_criticals(g: GameState | Observation, ctx: EngineContext, a: AttackState) -> bool:
-    """Whether critical icons are damage in attack ``a``, and a critical effect may be resolved: when a ship
-    attacks a ship."""
-    return not is_squadron(g, a.attacker) and not is_squadron(g, a.defender)
+    """Whether critical icons are damage in attack ``a``, and a critical effect may be resolved: when the defender is a
+    ship and the attacker is one too, or a squadron whose standing rules say so."""
+    if is_squadron(g, a.defender):
+        return False
+    return (not is_squadron(g, a.attacker)
+            or checks.may(g, ctx, _squadron(g, a.attacker), checks.COUNT_CRITICALS) is not None)
 
 
 def pool_damage(g: GameState | Observation, ctx: EngineContext, a: AttackState) -> int:

@@ -2,7 +2,8 @@
 
 An entry is a table such as ``[defense_token.brace]``. The compiler checks its keys, its moment,
 every block, condition and quantity it uses, parameter types, and that every name it reads is in
-its moment's context, is one its kind binds itself (``registry.entry_kind``) or was bound earlier by ``save_as``. Errors are ``RulesetError`` naming the
+its moment's context, is one its kind binds itself (``registry.entry_kind``) or was bound earlier by
+``save_as``. Errors are ``RulesetError`` naming the
 file, the entry (``"kind.name"``) and the field path (``steps[0].zone``, ``then[0].menu[2].do``).
 
 Control blocks ``choose``, ``if`` and ``at`` are compiled here rather than registered as blocks:

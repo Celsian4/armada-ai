@@ -473,7 +473,7 @@ def test_cards_that_limit_what_a_ship_may_attack_hold_for_squadrons(flow, card, 
 def test_the_checks_take_a_squadron(flow):
     g = against(NEBULON, (WAT, ahead(NEBULON, "close")))
     s, ctx, squadron = g.state, g.ctx, _unit(g.state, 2)
-    assert list(checks.standing_rules(s, ctx, squadron)) == []
+    assert not [r for r in checks.standing_rules(s, ctx, squadron) if r.get("cannot")]
     assert checks.may_spend_accuracy(s, ctx, squadron) and checks.may_attack_at(s, ctx, squadron, "close")
     assert checks.may_target(s, ctx, squadron, True) and checks.may_attack_ship(s, ctx, squadron)
     assert checks.may_resolve_critical(s, ctx, squadron) and checks.may_spend_defense_tokens(s, ctx, squadron)
@@ -489,16 +489,20 @@ def test_an_attacking_squadron_brings_no_cards_and_no_commands(flow):
     assert gather_commands(g.state, g.ctx, "attack.resolve_attack_effects", bindings) == ()
 
 
-def test_criticals_count_only_from_ship_to_ship(flow):
+def test_criticals_count_against_ships_from_ships_and_from_squadrons_with_bomber(flow):
     """Every pairing, asked directly."""
     g = against(NEBULON, (XWING, ahead(NEBULON, "close")))
     crit = ("blue", face(g, "blue", crit=1))
     base = AttackState(attacker=0, defender=1, attacking_zone="front", defending_zone="front", range="close",
                        obstructed=False, pool=(crit,), locked=(), spent_types=(), damage=None, redirects=(),
                        deferred=())
-    for attacker, defender, counted in ((0, 1, 1), (0, 2, 0), (2, 0, 0), (2, 2, 0)):
+    card = g.ctx.squadron_cards[XWING]
+    assert "bomber" in dict(card.keywords)
+    plain = replace(g.ctx, squadron_cards={**g.ctx.squadron_cards, XWING: replace(card, keywords=())})
+    for attacker, defender, counted, without in ((0, 1, 1, 1), (0, 2, 0, 0), (2, 0, 1, 0), (2, 2, 0, 0)):
         a = replace(base, attacker=attacker, defender=defender)
-        assert (counts_criticals(g.state, g.ctx, a), pool_damage(g.state, g.ctx, a)) == (bool(counted), counted)
+        for ctx, wanted in ((g.ctx, counted), (plain, without)):
+            assert (counts_criticals(g.state, ctx, a), pool_damage(g.state, ctx, a)) == (bool(wanted), wanted)
 
 
 # ---- the squadron targets' cache ----

@@ -18,6 +18,7 @@ from armada.rules.attack import ATTACK, attack_state
 from armada.rules.conditions import _ship, _squadron
 from armada.rules.engagement import engaged_with
 from armada.rules.flow import enter
+from armada.rules.flow.attack import pool_damage
 from armada.rules.flow.attack_targets import (
     AttackChoice, squadron_attack_choices, squadron_attack_dice, squadron_targets,
 )
@@ -57,6 +58,16 @@ def duel(mine=TIE, theirs=XWING, *more, by_command=True):
     return table_game([FAR_AWAY, (1, SMALL, Pose(850.0, 850.0, 0.0))],
                       [(0, mine, (300.0, 600.0)), (1, theirs, (300.0 + 2 * R, 600.0)), *more],
                       ActivateSquadron(2, by_command))
+
+
+def rearmed(g, card, **changes):
+    """``g`` with ``changes`` to squadron card ``card``."""
+    cards = g.ctx.squadron_cards
+    g.ctx = replace(g.ctx, squadron_cards={**cards, card: replace(cards[card], **changes)})
+    return g
+
+
+BOMBER, NO_BOMBER = (("bomber", 1),), ()  # keywords of a card
 
 
 def attack_ship(g, zone="left", ship=1):
@@ -100,8 +111,9 @@ def test_each_pairing_rolls_its_armament_and_counts_what_it_should():
          ship.anti_squadron, False, [*ship_attack, ("attack_target", ("squadron", 2))]),
         (duel(), 2, load_squadron_card(TIE).anti_squadron, False,
          [("squadron_action", ATTACK_IT), ("attack_target", ("squadron", 3))]),
-        (at_ship(YWING), 2, load_squadron_card(YWING).battery, False,
-         [("squadron_action", ATTACK_IT), ("attack_target", ("ship", 1)), ("defending_zone", ("zone", "left"))]),
+        *((rearmed(at_ship(YWING), YWING, battery=(0, 3, 0), keywords=words), 2, (0, 3, 0), words == BOMBER,
+           [("squadron_action", ATTACK_IT), ("attack_target", ("ship", 1)), ("defending_zone", ("zone", "left"))])
+          for words in (NO_BOMBER, BOMBER)),
     ]
     for g, attacker, counts, criticals_count, declaration in rows:
         if attacker == 0:
@@ -112,6 +124,7 @@ def test_each_pairing_rolls_its_armament_and_counts_what_it_should():
         turn = iter(["hit", "crit"] * len(dice(counts)))
         faces = roll(g, lambda c: face(g, c, **{next(turn): 1}))
         icons = [g.ctx.ruleset.dice.icons[f] for f in faces]
+        assert len(icons) == 1 or sum(i["crit"] for i in icons) > 0  # one that counts, or is seen not to
         asked = set()
         while (pending := g.current()) is not None and g.state.bindings.get(ATTACK) is not None:
             asked.add(pending.kind)
@@ -154,28 +167,62 @@ def test_a_squadron_defender_has_no_zone_to_choose():
 
 # ---- damage and tokens ----
 
-def test_a_critical_icon_of_a_squadron_does_nothing_to_a_ship_yet():
-    g = at_ship(YWING)  # one black die
+def hit_and_critical(keywords, tokens=()):
+    """A squadron with ``keywords`` attacks a ship without shields there: one die, a hit and a critical icon."""
+    g = rearmed(at_ship(YWING), YWING, battery=(0, 0, 1), keywords=keywords)
     ship = _ship(g.state, 1)
-    ship.shields["left"] = 0
+    ship.shields["left"], ship.tokens = 0, list(tokens)
     attack_ship(g)
     roll(g, lambda c: face(g, c, hit=1, crit=1))
-    to_tokens(g)
-    answer(g, "spend_defense_token", DONE)
-    assert ask(g, "squadron_action")  # no critical effect was offered
+    return g, ship
+
+
+def test_without_bomber_a_critical_icon_does_nothing_to_a_ship():
+    g, ship = hit_and_critical(NO_BOMBER)
+    ask(g, "squadron_action")  # no critical effect was offered
     assert (len(ship.facedown), len(ship.faceup)) == (1, 0)
 
 
-def test_shields_first_then_a_card_face_down():
+def test_with_bomber_it_counts_and_may_turn_the_first_card_face_up():
+    for effect, faceup in (("standard", 1), ("none", 0)):
+        g, ship = hit_and_critical(BOMBER)
+        asked = ask(g, "critical_effect")
+        assert (asked.player, payloads(asked)) == (0, ("standard", "none"))
+        assert pool_damage(g.state, g.ctx, attack_state(g.state)) == 2
+        g.apply(effect)
+        dealt = [e for e in g.state.events if e.kind == "damage_card_dealt"]
+        while not dealt:
+            g.resolve_chance() if isinstance(g.current(), Chance) else g.apply(g.current().options[0].payload)
+            dealt = [e for e in g.state.events if e.kind == "damage_card_dealt"]
+        assert (dealt[0].data[1] == "faceup") == bool(faceup)
+
+
+def test_contain_prevents_a_bombers_critical_effect_and_not_its_damage():
+    g, ship = hit_and_critical(BOMBER, [("contain", "ready")])
+    answer(g, "spend_defense_token", ("token", 0))
+    ask(g, "squadron_action")
+    assert (len(ship.facedown), len(ship.faceup)) == (2, 0)
+
+
+def test_bomber_does_nothing_against_a_squadron():
+    g = rearmed(duel(YWING), YWING, anti_squadron=(0, 0, 1), keywords=BOMBER)
+    attack_squadron(g)
+    roll(g, lambda c: face(g, c, hit=1, crit=1))
+    g.current()
+    assert _squadron(g.state, 3).hull == load_squadron_card(XWING).hull - 1
+
+
+def test_shields_first_then_cards_face_down():
     g = at_ship(YWING, ship=SMALL)
     ship = _ship(g.state, 1)
     before = ship.shields["left"]
     assert before > 0
+    rearmed(g, YWING, battery=(0, before + 2, 0))
     attack_ship(g)
     roll(g, hits(g))
     answer(g, "spend_defense_token", DONE)
     ask(g, "squadron_action")
-    assert ship.shields["left"] == before - 1 and damage_cards(ship) == 0
+    assert ship.shields["left"] == 0 and (len(ship.facedown), len(ship.faceup)) == (2, 0)
 
 
 def test_evade_against_a_squadron_rerolls_a_die_as_at_close_range():

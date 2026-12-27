@@ -131,5 +131,5 @@ works = false
 [swarm]
 title = "Swarm"
 numbered = false
-help = "Against a squadron that is also engaged with somebody else, it can roll one of its dice again."
+help = "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again."
 works = true

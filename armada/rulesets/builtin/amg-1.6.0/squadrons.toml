@@ -14,3 +14,70 @@ when     = "squadron.overlaps_obstacle"
 if       = { hull_lost = true }
 optional = true
 steps    = [ { recover_hull = { by = 1 } } ]
+
+# The keywords of the squadron cards (RRG Squadron Keywords), by the names of data/squadron_keywords.toml. An entry can
+# read "own", the squadron that has the keyword, and "x", its value: printed and granted together. A standing rule says
+# what the squadron cannot or may do, or what it grants. optional = false: the steps ask whether to use it.
+# Not here yet, for they need an attack or a move of their own: assault, cloak, counter, snipe.
+
+[keyword.adept]
+when     = "attack.resolve_attack_effects"
+if       = { own_is = "attacker" }
+optional = false
+steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
+
+# The dice added are all of one color; no card has a value above 1.
+[keyword.ai_battery]
+when     = "attack.resolve_attack_effects"
+if       = { all = [ { own_is = "attacker" }, { defender_is = "ship" }, { own_activated_by_command = true } ] }
+optional = false
+steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
+             { add_dice = { count = "x", color = "color" } } ]
+
+[keyword.ai_anti_squadron]
+when     = "attack.resolve_attack_effects"
+if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { own_activated_by_command = true } ] }
+optional = false
+steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
+             { add_dice = { count = "x", color = "color" } } ]
+
+[keyword.bomber]
+standing = { may = "count_criticals" }
+
+[keyword.dodge]
+when     = "attack.spend_defense_tokens"
+if       = { all = [ { own_is = "defender" }, { attacker_is = "squadron" } ] }
+optional = false
+steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
+
+[keyword.escort]
+standing = { may = "guard_squadrons" }
+
+[keyword.grit]
+standing = { may = "move_while_engaged", max = 1 }
+
+[keyword.heavy]
+standing = { cannot = "hold_engaged" }
+
+# The friends include the squadron itself.
+[keyword.intel]
+standing = { grant = { keyword = "grit", value = 1, to = "friends_at_distance_1" } }
+
+[keyword.relay]
+standing = { may = "relay_commands", count = "x", distance = 3 }
+
+[keyword.rogue]
+standing = { may = "move_and_attack_in_phase" }
+
+[keyword.screen]
+standing = { grant = { keyword = "dodge", value = "screening_squadrons", to = "own", max = 3 } }
+
+# It moves objective tokens, and there are none yet: no steps. The moment is only a place for the entry.
+[keyword.strategic]
+when = "squadron_phase.end"
+
+[keyword.swarm]
+when     = "attack.resolve_attack_effects"
+if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { defender_engaged_elsewhere = true } ] }
+optional = false
+steps    = [ { reroll_dice = { count = 1, who = "own" } } ]

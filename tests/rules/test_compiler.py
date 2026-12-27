@@ -444,7 +444,8 @@ def test_standing_rules_that_allow_and_grant(toy_kind, tmp_path):
 @pytest.mark.parametrize("rules, entry, field", [
     ('[obstacle.t]\nwhen = "attack.end"\nsteps = [ { toy_reads = { n = 1, who = "attacker" } } ]\n',
      "obstacle.t", "steps[0]"),
-    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\nsteps = [ { suffer_damage = { zone = "obstacle", amount = "x" } } ]\n',
+    ('[obstacle.t]\nwhen = "ship.overlaps_obstacle"\n'
+     'steps = [ { suffer_damage = { zone = "obstacle", amount = "x" } } ]\n',
      "obstacle.t", "steps[0].amount"),
     ('[toy.t]\nwhen = "squadron_phase.end"\nif = { own_is = "attacker" }\n', "toy.t", "if"),
     ('[toy.t]\nwhen = "attack.end"\nif = { own_is = "ship" }\n', "toy.t", "if"),

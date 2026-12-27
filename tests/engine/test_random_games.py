@@ -3,7 +3,8 @@
 The games of ``test_game_invariants`` use the three ships of the learning scenario. Those of
 ``test_every_card_plays_and_replays`` deal every playable card out to fleets, with every feature on and with the
 features added for them off, and replay each game's record. The last games also have squadrons, which move
-and attack, in the Squadron phase and by the Squadron command, and which ships move over.
+and attack, in the Squadron phase and by the Squadron command, and which ships move over; in some of them
+every squadron card flies once, so every keyword is there.
 """
 
 import dataclasses
@@ -16,7 +17,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from armada.data.cards import load_ship_card
 from armada.data.config import PlayArea, load_measurements, playable_ship_ids
+from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_keywords
 from armada.engine.records import INLINE_SCENARIO, GameRecord, make_record, replay
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
@@ -33,7 +36,7 @@ from armada.rules.flow.squadron_command import COMMAND_SQUADRON
 from armada.rules.flow.squadron_overlap import PLACE_SQUADRON, PlaceOverlapped, PlaceSquadron
 from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.seats.random_seat import RandomSeat
-from tests.squadrons import scatter_squadrons
+from tests.squadrons import crowd_cards, scatter_squadrons
 
 RS = "amg-1.6.0"
 RULESET = load_ruleset(RS)
@@ -339,6 +342,52 @@ def test_every_combination_of_the_switches_about_attacks_plays_with_squadrons():
         played = play_checked(i, scenario, ruleset)
         again = replay(GameRecord.from_json(make_record(played, ruleset, INLINE_SCENARIO, i).to_json()), scenario)
         assert end_state(again) == end_state(played)
+
+
+# Every squadron card once: fleets of a ship of each faction, and which of the faction's cards fly with it.
+EVERY_CARD = (("gladiator-i-class-star-destroyer", "assault-frigate-mark-ii-a", slice(0, None, 2)),
+              ("gladiator-i-class-star-destroyer", "assault-frigate-mark-ii-a", slice(1, None, 2)),
+              ("munificent-class-comms-frigate", "acclamator-i-class-assault-ship", slice(None)))
+
+
+class KindTracker(SquadronTracker):
+    """Notes the kind of every decision too."""
+
+    def __init__(self):
+        super().__init__()
+        self.kinds = set()
+
+    def note_answer(self, g, pending, payload):
+        super().note_answer(g, pending, payload)
+        self.kinds.add(pending.kind)
+
+
+@lru_cache(maxsize=None)
+def play_keyword_game(game):
+    """The scenario of game ``game`` of ``EVERY_CARD``, the finished game and the decision kinds it asked."""
+    *ships, part = EVERY_CARD[game]
+    cards = tuple([i for i in squadron_ids() if load_squadron_card(i).faction == load_ship_card(ship).faction][part]
+                  for ship in ships)
+    pick = random.Random(game)
+    scenario = crowd_cards(random_scenario(RS, tuple((ship,) * 2 for ship in ships), PA, pick, KINDS), cards, pick)
+    asked = KindTracker()
+    return scenario, play_checked(game, scenario, squadrons=asked), asked.kinds
+
+
+def test_these_fleets_hold_every_squadron_card_and_so_every_keyword():
+    cards = [s.card_id for game in range(len(EVERY_CARD)) for s in play_keyword_game(game)[1].state.squadrons]
+    assert sorted(cards) == squadron_ids()
+    assert {name for card in cards for name, _ in load_squadron_card(card).keywords} == set(squadron_keywords())
+
+
+@pytest.mark.parametrize("game", range(len(EVERY_CARD)))
+def test_games_with_every_keyword_play_and_replay(game):
+    scenario, played, asked = play_keyword_game(game)
+    assert played.is_over() and "reroll_dice" in asked
+    record = make_record(played, RULESET, INLINE_SCENARIO, game)
+    again = replay(GameRecord.from_json(record.to_json()), scenario)
+    assert again.result() == record.result
+    assert end_state(again) == end_state(played)
 
 
 def test_ships_damage_and_destroy_squadrons_in_these_games():

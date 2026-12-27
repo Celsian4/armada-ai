@@ -1,9 +1,10 @@
 """One squadron's activation, in the Squadron phase or caused by a command, and its move (squadrons design 7.3).
 
 ``ActivateSquadron`` asks what the squadron does until it is done or there is nothing left that it can do, and then
-marks it activated. In the Squadron phase it does one thing; activated by a command it may do each once, in either
-order. An engaged squadron may be held (``armada.rules.engagement.held``), and then it cannot move. It can attack when
-it has a target (``armada.rules.flow.attack_targets.squadron_attack_choices``); the ``attack`` module does the rest.
+marks it activated. In the Squadron phase it does one thing, unless its standing rules let it do more; activated by a
+command it may do each once, in either order. An engaged squadron may be held (``armada.rules.engagement.held``), and
+then it cannot move. It can attack when it has a target
+(``armada.rules.flow.attack_targets.squadron_attack_choices``); the ``attack`` module does the rest.
 A squadron destroyed by the answer to its attack does nothing more.
 
 ``MoveSquadron`` asks for a spot. It lists suggestions and takes any legal spot (``armada.rules.spots``). Staying where
@@ -20,7 +21,7 @@ from typing import TYPE_CHECKING
 
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.geometry.overlap import components_overlap, squadron_move_reach
-from armada.rules import registry, spots
+from armada.rules import checks, registry, spots
 from armada.rules.conditions import _squadron
 from armada.rules.blocks import BlockImpl, Outcome
 from armada.rules.engagement import held
@@ -56,7 +57,8 @@ class ActivateSquadron(Step):
 
     def _possible(self, g: GameState, ctx: EngineContext) -> tuple[Option, ...]:
         """What the squadron can do now, besides ending its activation."""
-        if self.done and not self.by_command:
+        me = _squadron(g, self.squadron)
+        if self.done and not self.by_command and not checks.may(g, ctx, me, checks.MOVE_AND_ATTACK_IN_PHASE):
             return ()
         out = []
         if MOVE not in self.done and not held(g, ctx, self.squadron):

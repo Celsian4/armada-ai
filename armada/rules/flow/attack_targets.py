@@ -31,7 +31,7 @@ from armada.geometry.shapes import PlacedSquadron
 from armada.geometry.sight import line_of_sight
 from armada.rules import checks
 from armada.rules.conditions import RANGE_BANDS, _ship, _squadron, is_squadron
-from armada.rules.engagement import engaged_with
+from armada.rules.engagement import engaged_with, holds_engaged
 
 if TYPE_CHECKING:
     from armada.data.config import Measurements
@@ -261,7 +261,8 @@ def squadron_attack_dice(ctx: EngineContext, squadron: SquadronState, kind: str,
 
 def squadron_attack_choices(g: GameState, ctx: EngineContext, uid: int) -> tuple[AttackChoice, ...]:
     """Each attack that squadron ``uid`` can declare now: by kind, then on ships by uid and hull zone, then on squadrons
-    by uid. None on a ship while it can attack a squadron it is engaged with."""
+    by uid. None on a ship while it can attack a squadron it is engaged with, unless none of those holds it; none on
+    a squadron that another one guards (``guard_squadrons``) while it is engaged with the guard."""
     me, m = _squadron(g, uid), ctx.measurements
     if me.destroyed:
         return ()
@@ -285,7 +286,15 @@ def squadron_attack_choices(g: GameState, ctx: EngineContext, uid: int) -> tuple
             status = line_of_sight(base, None, target, ships, g.obstacles, m.epsilon_mm).status
             if status != BLOCKED:
                 found.append(AttackChoice(name, defender, zone, status == OBSTRUCTED))
+
+    def guards(other: int) -> bool:
+        return checks.may(g, ctx, _squadron(g, other), checks.GUARD_SQUADRONS) is not None
+
+    engaged = engaged_with(g, ctx, uid) if any(c.zone is None for c in found) else ()
+    if any(guards(other) for other in engaged):
+        found = [c for c in found if c.zone is not None or guards(c.defender)]
     at_squadrons = tuple([c for c in found if c.zone is None])
-    if len(at_squadrons) < len(found) and {c.defender for c in at_squadrons} & set(engaged_with(g, ctx, uid)):
+    if (len(at_squadrons) < len(found) and {c.defender for c in at_squadrons} & set(engaged)
+            and any(holds_engaged(g, ctx, other) for other in engaged)):
         return at_squadrons
     return tuple(found)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from armada.data.cards import load_ship_card
@@ -36,21 +37,37 @@ def squadron_scenario(squadrons: tuple = SQUADRONS) -> Scenario:
 
 def scatter_squadrons(scenario: Scenario, sizes: tuple[int, int], rng: random.Random) -> Scenario:
     """``scenario`` with ``sizes`` random squadrons of each side's faction, anywhere on the table where they fit."""
+    sides = []
+    for fleet in scenario.fleets:
+        faction = load_ship_card(fleet[0].card_id).faction
+        sides.append([i for i in squadron_ids() if load_squadron_card(i).faction == faction])
+    return _scatter(scenario, sizes, rng, lambda side, placed: rng.choice(sides[side]))
+
+
+def crowd_cards(scenario: Scenario, cards: tuple[Sequence[str], Sequence[str]], rng: random.Random) -> Scenario:
+    """``scenario`` with one squadron of each of ``cards``, by side, where they fit in the middle of the table, half as
+    wide and as deep: there they soon engage each other."""
+    return _scatter(scenario, tuple(map(len, cards)), rng, lambda side, placed: cards[side][placed], margin=0.25)
+
+
+def _scatter(scenario: Scenario, sizes: tuple[int, ...], rng: random.Random,
+             card: Callable[[int, int], str], margin: float = 0.0) -> Scenario:
+    """``card`` names the next squadron of a side that has so many. None is in the outer ``margin``, a share of the
+    table's width and depth."""
     m, area = load_measurements(), scenario.play_area
     radius = m.squadron_base.radius_mm
     taken = [PlacedShip(ShipShape.build(load_ship_geometry(p.card_id), m), p.pose)
              for fleet in scenario.fleets for p in fleet]
     sides = []
-    for fleet, size in zip(scenario.fleets, sizes):
-        faction = load_ship_card(fleet[0].card_id).faction
-        cards = [i for i in squadron_ids() if load_squadron_card(i).faction == faction]
+    for player, size in enumerate(sizes):
         side = []
         while len(side) < size:
-            centre = rng.uniform(radius, area.width_mm - radius), rng.uniform(radius, area.depth_mm - radius)
+            centre = tuple(rng.uniform(margin * side_mm + radius, (1 - margin) * side_mm - radius)
+                           for side_mm in (area.width_mm, area.depth_mm))
             base = PlacedSquadron.at(centre, m)
             if not any(components_overlap(base, other, m.epsilon_mm) for other in taken):
                 taken.append(base)
-                side.append(SquadronPlacement(rng.choice(cards), *centre))
+                side.append(SquadronPlacement(card(player, len(side)), *centre))
         sides.append(tuple(side))
     return replace(scenario, squadrons=tuple(sides))
 

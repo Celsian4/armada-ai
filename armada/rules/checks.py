@@ -1,9 +1,11 @@
 """Standing checks the flow asks at fixed points (spec 5, 12.5).
 
 Each check gives the card's own answer, then folds in the standing entries on the ship's face-up damage cards
-(``armada.rules.damage_cards.faceup_entries``): ``{ cannot = <name>, <param> = ... }`` forbids what the check asks
-about; ``{ modify = ... }`` changes a card stat (``stat``) or the yaw chart (``yaw_limits``). The names a standing
-entry may use are registered here with ``registry.standing``; the compiler checks entries against them.
+(``armada.rules.damage_cards.faceup_entries``), or those of the squadron's keywords (``armada.rules.keywords``):
+``{ cannot = <name>, <param> = ... }`` forbids what the check asks about; ``{ may = <name>, <param> = ... }`` allows
+what the rules otherwise do not (``may``); ``{ modify = ... }`` changes a card stat (``stat``) or the yaw chart
+(``yaw_limits``). The names a standing entry may use are registered here with ``registry.standing`` and
+``registry.permission``; the compiler checks entries against them.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from armada.rules import registry
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
+    from armada.engine.observation import Observation, SquadronView
     from armada.engine.state import GameState, ShipState, Unit
 
 # Standing rule names, with their parameter names.
@@ -31,6 +34,15 @@ SHIELD_INTO_EMPTY_ZONE = registry.standing("shield_into_empty_zone")
 REDIRECT_FROM_EMPTY_ZONE = registry.standing("redirect_from_empty_zone")
 MORE_SHIP_ATTACKS_PER_ROUND = registry.standing("more_ship_attacks_per_round", "max")
 HAVE_COMMAND_TOKENS = registry.standing("have_command_tokens")
+HOLD_ENGAGED = registry.standing("hold_engaged")  # keep engaged squadrons from moving and from attacking ships
+
+# What ``may`` can allow, with parameter names.
+COUNT_CRITICALS = registry.permission("count_criticals")  # against ships: as damage, and for a critical effect
+MOVE_AND_ATTACK_IN_PHASE = registry.permission("move_and_attack_in_phase")  # in one activation of the Squadron phase
+MOVE_WHILE_ENGAGED = registry.permission("move_while_engaged", "max")  # with up to so many squadrons
+GUARD_SQUADRONS = registry.permission("guard_squadrons")  # those engaged with it attack no squadron without this
+# Up to ``count`` squadrons of a command may be within ``distance`` of it, instead of in the ship's command range.
+RELAY_COMMANDS = registry.permission("relay_commands", "count", "distance")
 
 # ``modify`` targets: the numeric ship card stats, and the yaw chart joints a rule may change.
 STATS = tuple(f.name for f in fields(ShipCard) if f.type in (int, "int"))
@@ -44,20 +56,30 @@ EXHAUSTED = "exhausted"  # a defense token state
 SHIP_ATTACKS = "ship_attacks"
 
 
-def standing_rules(g: GameState, ctx: EngineContext, unit: Unit) -> Iterator[Mapping[str, Any]]:
-    """Each standing rule (a frozen table) on the ship's face-up cards, in card order; a squadron has none."""
-    from armada.rules.damage_cards import faceup_entries  # damage_cards imports blocks, which imports this module
+def standing_rules(g: GameState | Observation, ctx: EngineContext,
+                   unit: Unit | SquadronView) -> Iterator[Mapping[str, Any]]:
+    """Each standing rule (a frozen table) on the ship's face-up cards, in card order, or of the squadron's keywords,
+    by name and with their values filled in."""
+    from armada.rules import keywords  # these two import blocks, which imports this module
+    from armada.rules.damage_cards import faceup_entries
 
-    if isinstance(unit, SquadronState):
+    if any(s.uid == unit.uid for s in g.squadrons):  # by uid: the unit may be an observation's
+        yield from keywords.standing_rules(g, ctx, unit.uid)
         return
     for t in faceup_entries(g, ctx, unit):
         yield from t.standing or ()
 
 
 def cannot(g: GameState, ctx: EngineContext, unit: Unit, name: str, **params: Any) -> bool:
-    """Whether a face-up standing entry on ``unit`` says ``cannot = name`` with each of ``params`` equal."""
+    """Whether a standing rule of ``unit`` says ``cannot = name`` with each of ``params`` equal."""
     return any(r.get("cannot") == name and all(r.get(k) == v for k, v in params.items())
                for r in standing_rules(g, ctx, unit))
+
+
+def may(g: GameState | Observation, ctx: EngineContext, unit: Unit | SquadronView,
+        name: str) -> Mapping[str, Any] | None:
+    """The standing rule of ``unit`` that says ``may = name``, which holds its parameters; None if there is none."""
+    return next((r for r in standing_rules(g, ctx, unit) if r.get("may") == name), None)
 
 
 def _modifies(g: GameState, ctx: EngineContext, ship: ShipState, key: str, target: str) -> Iterator[Mapping[str, Any]]:
