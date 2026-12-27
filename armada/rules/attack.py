@@ -28,7 +28,8 @@ ROLL = "roll"  # chance kind, and the key of its sampler: the whole attack pool 
 ATTACK = "attack"  # g.bindings key of the current AttackState
 DAMAGE_CARD_DEALT = "damage_card_dealt"  # event kind
 FACEUP, FACEDOWN = "faceup", "facedown"
-SHIP_ATTACK, SALVO_ATTACK = "ship", "salvo"  # attack kinds (``AttackState.kind``; the ruleset's ``attack_kinds``)
+# Attack kinds (``AttackState.kind``; the ruleset's ``attack_kinds``).
+SHIP_ATTACK, SALVO_ATTACK, COUNTER_ATTACK = "ship", "salvo", "counter"
 DEALT_FACEUP = "damage_card.dealt_faceup"  # moment: a card was just dealt face up (binds ship, owner, card)
 
 
@@ -58,6 +59,7 @@ class AttackState:
     kind: str = SHIP_ATTACK
     salvo: bool = False  # the defender performs a salvo attack once this attack has ended
     salvo_battery: str | None = None  # ... with the battery of this hull zone
+    counter: bool = False  # the defender, a squadron, attacks the attacker once this attack has ended
 
 
 def remove_die_to_roll(a: AttackState, color: str) -> AttackState:

@@ -29,6 +29,7 @@ from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
+from armada.rules.flow.damage import is_held
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP, PASS
 from armada.rules.flow.attack import NO_MORE
 from armada.rules.flow.squadron_activation import SQUADRON_MOVE
@@ -88,7 +89,9 @@ def check_state(g, ctx, tracker):
             assert not ship.dials and not ship.command_tokens, ship.uid
     for squadron in s.squadrons:
         card = ctx.squadron_cards[squadron.card_id]
-        assert (squadron.hull == 0) if squadron.destroyed else (0 < squadron.hull <= card.hull)
+        # One whose hull is gone is destroyed, unless its destruction waits for its answer to the attack.
+        assert 0 <= squadron.hull <= card.hull
+        assert not squadron.hull if squadron.destroyed else squadron.hull or is_held(s, squadron.uid)
         assert [t for t, _ in squadron.tokens] == ([] if squadron.destroyed else list(card.defense_tokens))
     tracker.check(s)
     # clone equals original, and its pending question matches

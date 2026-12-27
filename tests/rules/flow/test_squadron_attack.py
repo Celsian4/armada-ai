@@ -459,7 +459,7 @@ def test_a_kind_with_a_keyword_rolls_its_value_against_squadrons_at_its_distance
     assert not [c for c in squadron_attack_choices(g.state, ctx, 2) if c.kind == "far" and c.defender == 1]
     saber = _squadron(g.state, 2)
     value = dict(load_squadron_card(SABER).keywords)["snipe"]
-    assert squadron_attack_dice(ctx, saber, "far", at_squadron=True) == ("blue",) * value
+    assert squadron_attack_dice(g.state, ctx, saber, "far", at_squadron=True) == ("blue",) * value
     assert squadron_attack_choices(g.state, ctx, 3) == ()  # no such keyword
 
 

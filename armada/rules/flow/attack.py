@@ -24,7 +24,8 @@ remaining steps down to ``EndAttack``.
 
 A defender that spent a salvo token then performs a ``SalvoAttack``: the same steps again, from its own battery
 against the hull zone that attacked it, or with its anti-squadron dice against the squadron that did, at the first
-attack's range and obstruction. Its destruction waits for that.
+attack's range and obstruction. A squadron that another one attacked may answer too, with a ``CounterAttack``
+(``armada.rules.flow.squadron_attack``). The defender's destruction waits for that.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ from armada.rules.flow.attack_targets import (  # noqa: F401  (some only re-expo
     BLOCKED, OBSTRUCTED, SquadronTarget, Target, _battery, _dice_at, clear_attack_targets_cache, salvo_dice,
     squadron_dice, squadron_targets, targets,
 )
-from armada.rules.flow.damage import ReleaseDestruction, damage_squadron
+from armada.rules.flow.damage import ReleaseDestruction, damage_squadron, hold_destruction, is_held
 from armada.rules.windows import DONE, OpenMoment, clear_limit
 
 if TYPE_CHECKING:
@@ -112,7 +113,10 @@ def _drop_more_squadron_targets(g: GameState) -> None:
 
 def _open_attack(g: GameState, attacker: int, attacking_zone: str | None, defender: int, defending_zone: str | None,
                  band: str, obstructed: bool, dice: tuple[str, ...], kind: str = SHIP_ATTACK) -> None:
-    """Make this the current attack, with ``dice`` gathered to roll and nothing done yet."""
+    """Make this the current attack, with ``dice`` gathered to roll and nothing done yet. The destruction of a squadron
+    that a squadron attacks is held until ``EndAttack``, for it may answer the attack."""
+    if is_squadron(g, attacker) and is_squadron(g, defender):
+        hold_destruction(g, defender)
     set_attack(g, AttackState(
         attacker=attacker, defender=defender, attacking_zone=attacking_zone, defending_zone=defending_zone, range=band,
         obstructed=obstructed, pool=(), locked=(), spent_types=(), damage=None, redirects=(), deferred=(), to_roll=dice,
@@ -440,16 +444,23 @@ class DefenderCheck(Step):
 
 @dataclass(frozen=True)
 class EndAttack(Step):
-    """Forget the attack and the uses of entries limited to once per attack; then the defender's salvo, if it spent
-    the token, and after it the defender's destruction, held until now."""
+    """Forget the attack and the uses of entries limited to once per attack; then the defender's answer, a salvo or a
+    counter attack, if it gives one, and after it the defender's destruction, if that was held until now."""
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        from armada.rules.flow.squadron_attack import CounterAttack  # it imports this module
+
         a = g.bindings.pop(ATTACK, None)
         clear_limit(g, ONCE_PER_ATTACK)
-        if a is not None and a.salvo:
-            g.stack.extend([ReleaseDestruction(a.defender),
-                            SalvoAttack(a.defender, a.attacker, a.salvo_battery, a.attacking_zone, a.range,
-                                        a.obstructed)])
+        if a is None:
+            return None
+        if is_held(g, a.defender):
+            g.stack.append(ReleaseDestruction(a.defender))
+        if a.salvo:
+            g.stack.append(SalvoAttack(a.defender, a.attacker, a.salvo_battery, a.attacking_zone, a.range,
+                                       a.obstructed))
+        if a.counter:
+            g.stack.append(CounterAttack(a.defender, a.attacker, a.obstructed))
         return None
 
 

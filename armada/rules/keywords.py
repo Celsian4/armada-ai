@@ -13,13 +13,14 @@ a squadron is public.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from armada.data.squadrons import squadron_keywords
 from armada.geometry.shapes import PlacedSquadron
 from armada.rules import registry
-from armada.rules.attack import ATTACK
-from armada.rules.blocks import Bindings, value
+from armada.rules.attack import ATTACK, attack_state, set_attack
+from armada.rules.blocks import Bindings, BlockImpl, Outcome, value
 from armada.rules.compiler import STANDING_VALUES, TO_OWN, Table
 from armada.rules.conditions import _squadron, is_squadron
 from armada.rules.engagement import at_distance_1, engaged_with
@@ -140,3 +141,14 @@ def _screening_squadrons(g: GameState | Observation, ctx: EngineContext, binding
 
 
 registry.quantity("screening_squadrons", _screening_squadrons, needs=frozenset({"own"}))
+
+
+# ---- blocks ----
+
+@registry.block("counter_attack", {}, frozenset({"defender"}))
+class Counter(BlockImpl):
+    """Once this attack has ended the defending squadron attacks the attacker (``AttackState.counter``)."""
+
+    def do(self, r, g, ctx, args, env):
+        set_attack(g, replace(attack_state(g), counter=True))
+        return Outcome()

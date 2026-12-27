@@ -4,6 +4,8 @@
 attacked, and with which dice, is in ``armada.rules.flow.attack_targets``. The declared attack takes the steps of any
 other (``armada.rules.flow.attack``), at close range, where every die is usable and defense tokens work as they do at
 distance 1 and 2.
+
+``CounterAttack`` is a squadron's answer to one that attacked it. It chooses nothing: its target is that squadron.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import registry
+from armada.rules.attack import COUNTER_ATTACK
 from armada.rules.conditions import RANGE_BANDS, _squadron
 from armada.rules.flow.attack import ATTACK_TARGET, DEFENDING_ZONE, RANGES, EndAttack, _open_attack, attack_steps
 from armada.rules.flow.attack_targets import AttackChoice, squadron_attack_choices, squadron_attack_dice
@@ -26,7 +29,7 @@ RANGE = RANGE_BANDS[0]  # close: the attack range of every attack a squadron mak
 
 
 def _declare(g: GameState, ctx: EngineContext, uid: int, choice: AttackChoice) -> None:
-    dice = squadron_attack_dice(ctx, _squadron(g, uid), choice.kind, at_squadron=choice.zone is None)
+    dice = squadron_attack_dice(g, ctx, _squadron(g, uid), choice.kind, at_squadron=choice.zone is None)
     _open_attack(g, uid, None, choice.defender, choice.zone, RANGE, choice.obstructed, dice, choice.kind)
     g.stack.extend([EndAttack(), *reversed(attack_steps(choice.obstructed))])
 
@@ -55,6 +58,20 @@ class SquadronAttack(Step):
             return
         choices = squadron_attack_choices(g, ctx, self.squadron)
         _declare(g, ctx, self.squadron, next(c for c in choices if c.defender == uid))
+
+
+@dataclass(frozen=True)
+class CounterAttack(Step):
+    """The answer of squadron ``own`` to the attack of squadron ``attacker`` that has just ended, obstructed if that was.
+    ``own`` has not been destroyed yet, whatever hull it has left."""
+
+    own: int
+    attacker: int
+    obstructed: bool
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        _declare(g, ctx, self.own, AttackChoice(COUNTER_ATTACK, self.attacker, None, self.obstructed))
+        return None
 
 
 @dataclass(frozen=True)

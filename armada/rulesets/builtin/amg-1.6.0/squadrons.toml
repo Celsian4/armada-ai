@@ -19,7 +19,7 @@ steps    = [ { recover_hull = { by = 1 } } ]
 # read "own", the squadron that has the keyword, and "x", its value: printed and granted together. A standing rule says
 # what the squadron cannot or may do, or what it grants. optional = false: the steps ask whether to use it.
 # "order" says which comes first of those that apply at one moment: dice are added before any is rerolled.
-# Not here yet, for they need an attack or a move of their own: assault, cloak, counter, snipe.
+# Not here yet, for they need a move or tokens of their own: assault, cloak.
 
 [keyword.adept]
 when     = "attack.resolve_attack_effects"
@@ -48,6 +48,13 @@ steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optiona
 [keyword.bomber]
 standing = { may = "count_criticals" }
 
+# After an attack of the kind "squadron", which only squadrons make: not after a snipe, a counter or a ship's attack.
+[keyword.counter]
+when     = "attack.end"
+if       = { all = [ { own_is = "defender" }, { attack_kind = "squadron" } ] }
+optional = true
+steps    = [ { counter_attack = {} } ]
+
 [keyword.dodge]
 when     = "attack.spend_defense_tokens"
 if       = { all = [ { own_is = "defender" }, { attacker_is = "squadron" } ] }
@@ -75,6 +82,10 @@ standing = { may = "move_and_attack_in_phase" }
 
 [keyword.screen]
 standing = { grant = { keyword = "dodge", value = "screening_squadrons", to = "own", max = 3 } }
+
+# It is a kind of attack, in squadron_attacks.toml: no steps. The moment is only a place for the entry.
+[keyword.snipe]
+when = "attack.declared"
 
 # It moves objective tokens, and there are none yet: no steps. The moment is only a place for the entry.
 [keyword.strategic]

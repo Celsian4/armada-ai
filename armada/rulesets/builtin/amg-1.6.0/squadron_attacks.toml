@@ -6,3 +6,16 @@ per_turn = 2  # squadrons a player activates in one turn of the Squadron phase
 [attack_kinds.squadron]
 add_dice = true
 distance = 1
+
+# These two roll the squadron's value of a keyword in dice of one color, and only at a squadron.
+[attack_kinds.snipe]
+add_dice = true
+distance = 2
+color = "blue"
+keyword = "snipe"
+
+# The answer to an attack: no distance, for no squadron declares it when it activates.
+[attack_kinds.counter]
+add_dice = true
+color = "blue"
+keyword = "counter"

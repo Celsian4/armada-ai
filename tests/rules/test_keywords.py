@@ -15,12 +15,13 @@ from armada.engine.steps import Chance, Step
 from armada.geometry.primitives import Pose
 from armada.rules import checks
 from armada.rules.attack import ATTACK, attack_state
-from armada.rules.compiler import load_ruleset
+from armada.rules.compiler import compile_entry, load_ruleset
 from armada.rules.conditions import _squadron
 from armada.rules.engagement import engaged_with, held
 from armada.rules.flow import enter
 from armada.rules.flow.attack import NO_MORE
-from armada.rules.flow.attack_targets import squadron_attack_choices
+from armada.rules.flow.attack_targets import squadron_attack_choices, squadron_attack_dice
+from armada.rules.flow.damage import HOLD
 from armada.rules.flow.squadron_activation import ActivateSquadron
 from armada.rules.flow.squadron_command import SquadronCommand
 from armada.rules.keywords import friends_at_distance_1, gather_keywords, keyword_value, keywords_of
@@ -29,7 +30,7 @@ from tests.rules.test_spots import BANDS, M, R, SMALL
 from tests.squadrons import table_game
 
 # These come with the attacks and moves of their own that Task 11 builds, which empties this list.
-NOT_YET = {"assault", "cloak", "counter", "snipe"}
+NOT_YET = {"assault", "cloak"}
 MOVE, ATTACK_IT = ("move",), ("attack",)
 C = (300.0, 500.0)  # where the squadron a test is about is
 FAR = (700.0, 700.0)
@@ -446,6 +447,214 @@ def test_dice_are_added_before_any_is_rerolled_as_the_entries_say():
     assert asked_after_the_roll(g) == [SWARM, AI, ADEPT]
 
 
+# ---- Snipe ----
+
+NEAR, AT_2 = 2 * R + 5.0, 2 * R + (BANDS[0] + BANDS[1]) / 2  # between the centres, at distance 1 and at distance 2
+
+
+def right_of(distance, centre=C):
+    return centre[0] + distance, centre[1]
+
+
+@pytest.mark.parametrize("apart, kind, dice, countered", [(NEAR, "squadron", 3, True), (AT_2, "snipe", 2, False)])
+def test_snipe_shoots_at_distance_2_with_its_own_dice_and_is_not_countered(apart, kind, dice, countered):
+    g = arena([(0, {"snipe": 2}, C), (1, {"counter": 1}, right_of(apart))])
+    answer(g, "squadron_action", ATTACK_IT)
+    answer(g, "attack_target", ("squadron", 3))
+    a = attack_state(g.state)
+    assert (a.kind, a.range, a.to_roll) == (kind, "close", ("blue",) * dice)
+    roll(g, hit(g))
+    asked = g.current()
+    assert (asked is not None and asked.kind == "use_effect") == countered
+    assert _squadron(g.state, 3).hull == 9 - dice
+
+
+def test_snipe_is_for_squadrons_only_and_reaches_no_farther_than_distance_2():
+    below_2 = (SHIPS[0], (1, SMALL, Pose(C[0], C[1] - 21.5 - AT_2 + R, 0.0)))
+    g = arena([(0, {"snipe": 2}, C), (1, {}, right_of(2 * R + BANDS[1] - 0.5))], ships=below_2)
+    assert attacked(g) == {3}
+    _squadron(g.state, 3).centre = right_of(2 * R + BANDS[1] + 0.5)
+    assert attacked(g) == set()
+
+
+@pytest.mark.parametrize("engaged, other, wanted", [
+    ({}, {}, {3, 4}),  # engaged, it may still shoot at distance 2
+    ({"escort": 1}, {}, {3}),  # but not past an Escort it is engaged with
+    ({"escort": 1}, {"escort": 1}, {3, 4}),
+    ({}, {"escort": 1}, {3, 4}),  # one at distance 2 guards nobody
+])
+def test_an_engaged_sniper(engaged, other, wanted):
+    g = arena([(0, {"snipe": 3}, C), (1, engaged, right_of(-NEAR)), (1, other, right_of(AT_2))])
+    assert engaged_with(g.state, g.ctx, 2) == (3,)
+    assert attacked(g) == wanted
+
+
+def test_snipe_may_use_swarm():
+    g = arena([(0, {"snipe": 3, "swarm": 1}, C), (0, {}, right_of(AT_2 - NEAR)), (1, {}, right_of(AT_2))])
+    assert attack(g, ("squadron", 4)).kind == "reroll_dice"
+
+
+# ---- Counter ----
+
+def countering(uid):
+    """The answer that uses Counter for squadron ``uid``."""
+    return ("keyword.counter", ("counter", uid))
+
+
+def exchange(mine, theirs, *more, hulls=(9, 9), by_command=True, **options):
+    """Uid 2 attacks uid 3, which has the keywords ``theirs``, and hits with all three dice."""
+    steps = options.pop("steps", None) or (ActivateSquadron(2, by_command),)
+    g = arena([(0, mine, C), (1, theirs, right_of(NEAR)), *more], *steps, **options)
+    for uid, hull in zip((2, 3), hulls):
+        _squadron(g.state, uid).hull = hull
+    if g.current().kind == "activate_squadron":
+        g.apply(("squadron", 2))
+    return g, attack(g, ("squadron", 3))
+
+
+def points(g, uid):
+    return g.ctx.squadron_cards[_squadron(g.state, uid).card_id].points
+
+
+def told(g, *kinds):
+    return [(e.kind, e.data[0]) for e in g.state.events if e.kind in kinds]
+
+
+def test_counter_attacks_the_attacker_with_its_own_dice():
+    g, asked = exchange({}, {"counter": 2})
+    assert (asked.kind, asked.player, payloads(asked)) == ("use_effect", 1, (countering(3), DONE))
+    g.apply(countering(3))
+    g.current()
+    a = attack_state(g.state)
+    assert (a.attacker, a.defender, a.kind, a.range, a.to_roll) == (3, 2, "counter", "close", ("blue",) * 2)
+    roll(g, hit(g))
+    assert g.current() is None  # engaged, it cannot move
+    assert [_squadron(g.state, uid).hull for uid in (2, 3)] == [9 - 2, 9 - 3]
+    assert not [k for k in g.state.bindings if k[0] == HOLD]
+
+
+def test_counter_may_be_declined():
+    g, _ = exchange({}, {"counter": 2}, hulls=(9, 3))
+    assert g.state.players[0].score == 0
+    g.apply(DONE)
+    g.current()
+    assert _squadron(g.state, 3).destroyed and _squadron(g.state, 2).hull == 9
+    assert g.state.players[0].score == points(g, 3)
+
+
+def test_a_destroyed_squadron_counters_and_is_then_destroyed():
+    g, asked = exchange({}, {"counter": 2}, hulls=(9, 2))
+    assert _squadron(g.state, 3).hull == 0 and not _squadron(g.state, 3).destroyed
+    g.apply(countering(3))
+    roll(g, hit(g))
+    g.current()
+    assert _squadron(g.state, 2).hull == 9 - 2 and _squadron(g.state, 3).destroyed
+    assert told(g, "squadron_damaged", "squadron_destroyed") == [
+        ("squadron_damaged", 3), ("squadron_damaged", 2), ("squadron_destroyed", 3)]
+    assert not [k for k in g.state.bindings if k[0] == HOLD]
+
+
+@pytest.mark.parametrize("by_command", [True, False])
+def test_counter_that_destroys_the_attacker_ends_its_activation(by_command):
+    """It has a move left: by command, or as a Rogue in the Squadron phase."""
+    g, _ = exchange({} if by_command else {"rogue": 1}, {"counter": 1, "heavy": 1}, hulls=(1, 9), by_command=by_command)
+    g.apply(countering(3))
+    roll(g, hit(g))
+    assert g.current() is None
+    assert _squadron(g.state, 2).destroyed and not _squadron(g.state, 3).destroyed
+    assert "active_squadron" not in g.state.bindings
+    assert [p.score for p in g.state.players] == [0, points(g, 2)]
+
+
+def test_two_squadrons_that_destroy_each_other_both_score():
+    g, _ = exchange({}, {"counter": 1}, hulls=(1, 1))
+    g.apply(countering(3))
+    roll(g, hit(g))
+    assert g.current() is None
+    assert [p.score for p in g.state.players] == [points(g, 3), points(g, 2)] and min(points(g, 2), points(g, 3)) > 0
+    assert told(g, "squadron_destroyed") == [("squadron_destroyed", 2), ("squadron_destroyed", 3)]
+
+
+def test_the_squadron_phase_goes_on_when_counter_destroys_a_players_last_squadron():
+    g, _ = exchange({}, {"counter": 1}, (1, {}, FAR), hulls=(1, 9), steps=(PHASE,))
+    g.apply(countering(3))
+    roll(g, hit(g))
+    asked = ask(g, "activate_squadron")
+    assert (asked.player, payloads(asked)) == (1, (("squadron", 3), ("squadron", 4)))
+
+
+def test_counter_may_use_swarm_and_the_attackers_command_adds_no_die_to_it():
+    """The first attacker is engaged with another squadron too, so Swarm works; it alone was activated."""
+    g, _ = exchange({}, {"counter": 2, "swarm": 1, "ai_anti_squadron": 1}, (1, {}, around(2)))
+    g.apply(countering(3))
+    roll(g, hit(g))
+    asked = ask(g, "reroll_dice")
+    assert (asked.player, payloads(asked)) == (1, (0, 1, DONE))
+    g.apply(0)
+    g.resolve_chance(face(g, "blue", accuracy=1))
+    g.current()
+    assert _squadron(g.state, 2).hull == 9 - 1
+
+
+def test_no_counter_to_a_counter():
+    g, asked = exchange({"counter": 1}, {"counter": 1})
+    assert payloads(asked) == (countering(3), DONE)
+    g.apply(countering(3))
+    roll(g, hit(g))
+    assert g.current() is None and _squadron(g.state, 2).hull == 9 - 1
+
+
+def test_a_counter_does_not_mind_an_escort():
+    g = arena([(0, {}, C), (0, {"escort": 1}, around(1)), (1, {"counter": 1}, around(0))])
+    assert engaged_with(g.state, g.ctx, 4) == (2, 3)
+    attack(g, ("squadron", 4))
+    g.apply(countering(4))
+    roll(g, hit(g))
+    g.current()
+    assert _squadron(g.state, 2).hull == 9 - 1
+
+
+def test_no_counter_to_a_ship():
+    ships = ((0, "nebulon-b-escort-frigate", Pose(C[0], C[1], 0.0)), SHIPS[1])
+    g = arena([(1, {"counter": 2}, (C[0] + 120.0, C[1]))], SHIP_ATTACKS, ships=ships)
+    answer(g, "attack_zone", ("zone", "front"))
+    answer(g, "attack_target", ("squadron", 2))
+    roll(g, hit(g))
+    asked = g.current()
+    assert _squadron(g.state, 2).hull < 9 and (asked is None or asked.kind != "use_effect")
+
+
+def obstructed_exchange(dice, counter):
+    """Player 0's ship lies between uid 2, which has ``dice`` blue dice, and uid 3."""
+    g = arena([(0, {}, (400.0, 340.0)), (1, {"counter": counter}, (400.0, 450.0))],
+              ships=((0, SMALL, Pose(400.0, 400.0, 0.0)), SHIPS[1]))
+    card = g.state.squadrons[0].card_id
+    g.ctx = replace(g.ctx, squadron_cards={
+        **g.ctx.squadron_cards, card: replace(g.ctx.squadron_cards[card], anti_squadron=(0, dice, 0))})
+    answer(g, "squadron_action", ATTACK_IT)
+    answer(g, "attack_target", ("squadron", 3))
+    answer(g, "remove_obstructed_die", ("die", "blue"))
+    return g
+
+
+def test_an_attack_that_rolls_nothing_is_not_countered():
+    g = obstructed_exchange(1, 2)
+    assert g.current() is None and not [k for k in g.state.bindings if k[0] == HOLD]
+
+
+@pytest.mark.parametrize("counter", [2, 1])
+def test_counter_to_an_obstructed_attack_is_obstructed(counter):
+    g = obstructed_exchange(2, counter)
+    roll(g, hit(g))
+    answer(g, "use_effect", countering(3))
+    asked = ask(g, "remove_obstructed_die")
+    assert asked.player == 1
+    g.apply(("die", "blue"))
+    if counter > 1:
+        roll(g, hit(g))
+    assert g.current() is None and _squadron(g.state, 2).hull == 9 - (counter - 1)
+
+
 # ---- Rogue ----
 
 @pytest.mark.parametrize("first, second", [(MOVE, ATTACK_IT), (ATTACK_IT, MOVE)])
@@ -619,6 +828,19 @@ def test_strategic_asks_and_does_nothing():
         kinds.append(asked.kind)
         g.apply(DONE if asked.kind == "squadron_action" else asked.options[0].payload)
     assert set(kinds) == {"activate_squadron", "squadron_action"}
+
+
+def with_entry(g, name, **body):
+    """Give the game another ``[keyword.<name>]`` than the ruleset's."""
+    entries = {**g.ctx.ruleset.entries, f"keyword.{name}": compile_entry("keyword", name, body, None)}
+    g.ctx = replace(g.ctx, ruleset=replace(g.ctx.ruleset, entries=entries))
+
+
+def test_a_kind_that_rolls_a_keywords_value_counts_what_is_granted():
+    g = arena([(0, {"snipe": 1}, C), (0, {"intel": 1}, around(3))])
+    with_entry(g, "intel", standing={"grant": {"keyword": "snipe", "value": 2, "to": "friends_at_distance_1"}})
+    assert squadron_attack_dice(g.state, g.ctx, _squadron(g.state, 2), "snipe", at_squadron=True) == ("blue",) * 3
+    assert squadron_attack_dice(g.state, g.ctx, _squadron(g.state, 2), "snipe", at_squadron=False) == ()
 
 
 BELBULLAB = "belbullab-22-starfighter-squadron"  # it has Screen

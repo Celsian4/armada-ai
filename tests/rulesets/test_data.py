@@ -116,7 +116,9 @@ def test_attack_kinds():
     raw = load_raw_ruleset("amg-1.6.0")
     assert game_rules(raw).attack_kinds == {
         "ship": AttackKind(add_dice=True), "salvo": AttackKind(add_dice=False),
-        "squadron": AttackKind(add_dice=True, distance=1)}
+        "squadron": AttackKind(add_dice=True, distance=1),
+        "snipe": AttackKind(add_dice=True, distance=2, color="blue", keyword="snipe"),
+        "counter": AttackKind(add_dice=True, color="blue", keyword="counter")}
     off = load_raw_ruleset("amg-1.6.0", features={"salvo_token": False, "squadrons": False})
     assert set(game_rules(off).attack_kinds) == {"ship"}
 

@@ -11,7 +11,8 @@ A squadron has neither shields nor damage cards: damage lowers its hull, and at 
 scores its fleet points. Only ships keep a fleet alive, so no fleet is checked then.
 
 The destruction of a ship or squadron can be held (``hold_destruction``) until ``ReleaseDestruction`` runs: a ship that
-will answer an attack with a salvo fires before it is destroyed. While any is held, no fleet is checked either.
+will answer an attack with a salvo fires before it is destroyed, and a squadron that another one attacked may attack
+back first. While any is held, no fleet is checked either.
 
 The helpers return the steps still to run (a deal can wait for a reshuffle), like the card helpers in
 ``armada.rules.attack``; the caller pushes them. Attack and blocks reach this module through the ``damage`` slot.
@@ -126,6 +127,11 @@ def hold_destruction(g: GameState, uid: int) -> None:
     g.bindings[(HOLD, uid)] = True
 
 
+def is_held(g: GameState, uid: int) -> bool:
+    """Whether the destruction of ship or squadron ``uid`` is held."""
+    return (HOLD, uid) in g.bindings
+
+
 def _holding(g: GameState) -> bool:
     """Whether any destruction is held."""
     return any(isinstance(k, tuple) and k[0] == HOLD for k in g.bindings)
@@ -148,7 +154,7 @@ class CheckDestroyed(Step):
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         unit = _unit(g, self.uid)
-        if unit.destroyed or (HOLD, self.uid) in g.bindings or not _hull_gone(ctx, unit):
+        if unit.destroyed or is_held(g, self.uid) or not _hull_gone(ctx, unit):
             return None
         if isinstance(unit, SquadronState):
             _destroy_squadron(g, ctx, self.uid)

@@ -32,6 +32,7 @@ from armada.geometry.sight import line_of_sight
 from armada.rules import checks
 from armada.rules.conditions import RANGE_BANDS, _ship, _squadron, is_squadron
 from armada.rules.engagement import engaged_with, holds_engaged
+from armada.rules.keywords import keyword_value
 
 if TYPE_CHECKING:
     from armada.data.config import Measurements
@@ -251,11 +252,12 @@ def squadron_dice(ctx: EngineContext, ship: ShipState, band: str) -> tuple[str, 
 
 # ---- a squadron's own attacks ----
 
-def squadron_attack_dice(ctx: EngineContext, squadron: SquadronState, kind: str, at_squadron: bool) -> tuple[str, ...]:
+def squadron_attack_dice(g: GameState, ctx: EngineContext, squadron: SquadronState, kind: str,
+                         at_squadron: bool) -> tuple[str, ...]:
     """The dice ``squadron`` gathers for an attack of ``kind`` on a squadron or a ship, one color per die."""
     spec, card = ctx.ruleset.rules.attack_kinds[kind], ctx.squadron_cards[squadron.card_id]
     if spec.keyword is not None:
-        return (spec.color,) * dict(card.keywords).get(spec.keyword, 0) if at_squadron else ()
+        return (spec.color,) * keyword_value(g, ctx, squadron.uid, spec.keyword) if at_squadron else ()
     return _colors(card.anti_squadron if at_squadron else card.battery)
 
 
@@ -276,9 +278,9 @@ def squadron_attack_choices(g: GameState, ctx: EngineContext, uid: int) -> tuple
         if kind.distance is None:
             continue
         near: list[tuple[int, str | None, ArcTarget]] = []
-        if squadron_attack_dice(ctx, me, name, at_squadron=False):
+        if squadron_attack_dice(g, ctx, me, name, at_squadron=False):
             near += [(s, zone, (placed[s], zone)) for s in enemy_ships for zone in ctx.ruleset.rules.hull_zones]
-        if squadron_attack_dice(ctx, me, name, at_squadron=True):
+        if squadron_attack_dice(g, ctx, me, name, at_squadron=True):
             near += [(s.uid, None, s.placed(m)) for s in enemy_squadrons]
         for defender, zone, target in near:
             if distance_band_of(squadron_attack_distance(base, target), m) != kind.distance:
