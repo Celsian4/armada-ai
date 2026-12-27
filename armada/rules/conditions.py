@@ -170,7 +170,7 @@ def _attack_kind(g, ctx, bindings, arg) -> bool:
 def _can_salvo(g, ctx, bindings, arg) -> bool:
     """Whether the defender could answer the current attack with a salvo from hull zone ``arg``'s battery."""
     from armada.rules.attack import attack_state  # both import this module
-    from armada.rules.flow.attack import salvo_dice
+    from armada.rules.flow.attack_targets import salvo_dice
 
     a = attack_state(g)
     return bool(salvo_dice(g, ctx, _ship(g, a.defender), arg, a.range, a.obstructed))
