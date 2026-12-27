@@ -3,6 +3,7 @@ cases, on squadrons made for the test. Bomber's critical icons are in flow/test_
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, replace
 
@@ -502,17 +503,75 @@ def test_a_relay_out_of_command_range_or_of_the_enemy_brings_nobody():
     assert offered(g) == []
 
 
-def test_the_relay_with_the_most_left_is_used():
-    """Only uid 2 reaches uid 4, and both relays reach uid 5: it comes through uid 3, which has more left."""
-    g = relaying(({"relay": 1}, 370.0, -20.0), ({"relay": 2}, 530.0, -20.0), ({}, 300.0, OUT), ({}, 450.0, OUT))
+def two_relays(first, second, *xs):
+    """Relays of these values, uids 2 and 3, and from uid 4 on squadrons beyond command range at ``xs``: at 450 both
+    relays reach one, at 300 or 260 only the first."""
+    g = relaying(({"relay": first}, 370.0, -20.0), ({"relay": second}, 530.0, -20.0), *(({}, x, OUT) for x in xs))
     reach = 2 * R + BANDS[2]
-    (one, two), others = ([s.centre for s in part] for part in (g.state.squadrons[:2], g.state.squadrons[2:4]))
-    assert [[math.dist(relay, c) < reach for c in others] for relay in (one, two)] == [[True, True], [False, True]]
+    for relay, wanted in zip(g.state.squadrons, ({450.0, 300.0, 260.0}, {450.0})):
+        near = {s.centre[0] for s in g.state.squadrons[2:] if math.dist(relay.centre, s.centre) < reach}
+        assert near == wanted & set(xs)
+    return g
+
+
+@pytest.mark.parametrize("order", [(5, 4), (4, 5)])
+def test_two_relays_of_1_bring_two_in_either_order(order):
+    """Both reach uid 5, only the first reaches uid 4."""
+    g = two_relays(1, 1, 300.0, 450.0)
+    assert offered(g) == [2, 3, 4, 5]
+    activate(g, order[0])
+    assert offered(g) == [2, 3, order[1]]
+    activate(g, order[1])
+    assert offered(g) == [2, 3]
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations((4, 5, 6))))
+def test_relays_of_2_and_1_bring_three_in_any_order(order):
+    """The first reaches all three, the second only uid 4."""
+    g = two_relays(2, 1, 450.0, 300.0, 260.0)
+    for i, uid in enumerate(order):
+        assert offered(g) == [2, 3, *sorted(order[i:])]
+        activate(g, uid)
+    assert offered(g) == [2, 3]
+
+
+def test_no_more_are_relayed_than_fit_the_relays_that_reach_them():
+    g = two_relays(1, 1, 300.0, 260.0, 450.0)
+    activate(g, 4)
+    assert offered(g) == [2, 3, 6]  # uid 5 could come only through the first, as uid 4 did
+    g = two_relays(1, 1, 300.0, 260.0, 450.0)
+    activate(g, 6)
     assert offered(g) == [2, 3, 4, 5]
     activate(g, 5)
-    assert offered(g) == [2, 3, 4]
-    activate(g, 4)
     assert offered(g) == [2, 3]
+
+
+@pytest.mark.parametrize("change", ["moved", "destroyed"])
+def test_a_relay_that_is_gone_later_still_counts_for_those_it_reached(change):
+    def gone(g, uid):
+        relay = _squadron(g.state, uid)
+        relay.destroyed, relay.centre = change == "destroyed", (850.0, 700.0)
+
+    g = two_relays(1, 1, 300.0, 450.0, 260.0)
+    activate(g, 5)  # both reach it
+    gone(g, 3)
+    assert 4 in offered(g) and 6 in offered(g)  # the second may have brought uid 5
+    activate(g, 4)
+    assert 6 not in offered(g)
+    g = two_relays(1, 1, 300.0, 450.0, 260.0)
+    activate(g, 4)
+    gone(g, 2)
+    assert 5 in offered(g) and 6 not in offered(g)  # it brings nobody any more, and the other has its place left
+
+
+def test_a_relay_that_comes_near_later_does_not_count_for_those_activated_before():
+    g = two_relays(1, 1, 300.0, 260.0)
+    activate(g, 4)
+    relay = _squadron(g.state, 3)
+    relay.centre = (490.0, relay.centre[1])
+    reach = 2 * R + BANDS[2]
+    assert [math.dist(relay.centre, s.centre) < reach for s in g.state.squadrons[2:]] == [True, False]
+    assert offered(g) == [2, 3]  # uid 4 came through the first
 
 
 def test_a_new_command_has_all_relays_again():

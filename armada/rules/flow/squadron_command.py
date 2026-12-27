@@ -8,7 +8,9 @@ squadron to choose nothing is asked.
 
 A squadron can be chosen if it is the ship's player's, has not been activated this round and is in command range
 (``in_command_range``), or is near enough to a friendly squadron in command range that may relay the command
-(``checks.RELAY_COMMANDS``). One relays only so many squadrons of a command; those in command range take up none.
+(``checks.RELAY_COMMANDS``). One relays only so many squadrons of a command; those in command range take up none. Which
+relay a squadron came through is left open: another can be chosen as long as all of them fit, each through a relay that
+reached it when it was activated. Where the relays go afterwards changes nothing for it.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 COMMAND_SQUADRON = registry.decision_kind("command_squadron")
 POINTS = ("points", "squadron")  # g.bindings key: the squadrons the command can still activate
 COMMAND_RANGE = ("close", "medium")  # the range bands a command reaches
+Relays = tuple[tuple[int, int], ...]  # squadrons that can relay a command to one: uid, and how many it can relay to
 
 
 def in_command_range(g: GameState, ctx: EngineContext, ship_uid: int, uid: int) -> bool:
@@ -44,32 +47,38 @@ def in_command_range(g: GameState, ctx: EngineContext, ship_uid: int, uid: int) 
     return range_band(mm, m) in COMMAND_RANGE
 
 
-def relay_for(g: GameState, ctx: EngineContext, ship_uid: int, uid: int, relayed: tuple[int, ...]) -> int | None:
-    """The squadron through which ship ``ship_uid`` can command squadron ``uid``: of those in command range and near
-    enough, the one that can relay the most more. ``relayed`` names the relay of each squadron this command activated
-    through one. None if there is no such squadron."""
+def relays_reaching(g: GameState, ctx: EngineContext, ship_uid: int, uid: int) -> Relays:
+    """The squadrons that can relay a command of ship ``ship_uid`` to squadron ``uid`` now: friendly ones in command
+    range that may relay and are near enough to it."""
     m, me = ctx.measurements, _squadron(g, uid)
-    best, most = None, 0
+    found = []
     for relay in g.squadrons:
         if relay.owner != me.owner or relay.destroyed or relay.uid == uid:
             continue
         rule = checks.may(g, ctx, relay, checks.RELAY_COMMANDS)
-        left = 0 if rule is None else rule.get("count") - relayed.count(relay.uid)
-        if left <= most or not in_command_range(g, ctx, ship_uid, relay.uid):
+        if rule is None or not in_command_range(g, ctx, ship_uid, relay.uid):
             continue
         band = distance_band_of(squadron_attack_distance(relay.placed(m), me.placed(m)), m)
         if band is not None and band <= rule.get("distance"):
-            best, most = relay.uid, left
-    return best
+            found.append((relay.uid, rule.get("count")))
+    return tuple(found)
 
 
-def commandable(g: GameState, ctx: EngineContext, ship_uid: int, relayed: tuple[int, ...] = ()) -> tuple[int, ...]:
-    """The uids of the squadrons that ship ``ship_uid`` can activate now, in command range or through a relay
-    (``relay_for``)."""
+def _fit(relayed: tuple[Relays, ...], used: tuple[int, ...] = ()) -> bool:
+    """Whether each of ``relayed`` can have come through one of its relays, none of which brings more than its count.
+    ``used`` names the relays of those before."""
+    if not relayed:
+        return True
+    return any(used.count(uid) < count and _fit(relayed[1:], (*used, uid)) for uid, count in relayed[0])
+
+
+def commandable(g: GameState, ctx: EngineContext, ship_uid: int, relayed: tuple[Relays, ...] = ()) -> tuple[int, ...]:
+    """The uids of the squadrons that ship ``ship_uid`` can activate now, in command range or through a relay.
+    ``relayed`` holds, for each squadron this command activated through a relay, those that reached it then."""
     owner = _ship(g, ship_uid).owner
     return tuple(s.uid for s in g.squadrons if s.owner == owner and not s.activated and not s.destroyed
                  and (in_command_range(g, ctx, ship_uid, s.uid)
-                      or relay_for(g, ctx, ship_uid, s.uid, relayed) is not None))
+                      or _fit((*relayed, relays_reaching(g, ctx, ship_uid, s.uid)))))
 
 
 @dataclass(frozen=True)
@@ -77,7 +86,7 @@ class SquadronCommand(Step):
     """Activate squadrons for ship ``ship``, one point each, as long as there are points and squadrons to choose."""
 
     ship: int
-    relayed: tuple[int, ...] = ()  # the relay of each squadron activated through one so far
+    relayed: tuple[Relays, ...] = ()  # for each squadron activated through a relay so far, those that reached it then
 
     def run(self, g: GameState, ctx: EngineContext) -> RunResult:
         left = g.bindings.get(POINTS, 0)
@@ -95,8 +104,9 @@ class SquadronCommand(Step):
             return
         _, uid = payload  # type: ignore[misc]
         g.bindings[POINTS] -= 1
-        relay = None if in_command_range(g, ctx, self.ship, uid) else relay_for(g, ctx, self.ship, uid, self.relayed)
-        after = self if relay is None else replace(self, relayed=(*self.relayed, relay))
+        after = self
+        if not in_command_range(g, ctx, self.ship, uid):
+            after = replace(self, relayed=(*self.relayed, relays_reaching(g, ctx, self.ship, uid)))
         g.stack.extend([after, ActivateSquadron(uid, by_command=True)])
 
 
