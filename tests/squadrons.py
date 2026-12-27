@@ -17,6 +17,7 @@ from armada.geometry.maneuver import final_pose
 from armada.geometry.overlap import components_overlap
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import PlacedShip, PlacedSquadron, ShipShape
+from armada.rules.attack import ATTACK, AttackState
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow import enter
 from armada.scenarios.scenario import Scenario, ShipPlacement, SquadronPlacement, load_scenario
@@ -119,3 +120,28 @@ def flying(squadrons, card=SMALL, end=END, *, more=(FAR,), speed=1, obstacles=()
     game.state.ships[0].pose = pose or before(card, end, speed)
     game.state.ships[0].speed = speed
     return game
+
+
+# ---- an attack at some point of its steps ----
+
+def in_attack(game, attacker, defender, *dice, zone=None, kind="squadron", obstructed=False, **changes) -> Game:
+    """``game`` in the middle of an attack of ``attacker`` on ``defender`` (uids; ``zone`` of a ship), with ``dice``,
+    (color, face) pairs, rolled. ``changes`` are other fields of the attack state."""
+    game.state.bindings[ATTACK] = replace(AttackState(
+        attacker=attacker, defender=defender, attacking_zone=None, defending_zone=zone, range="close",
+        obstructed=obstructed, pool=tuple(dice), locked=(), spent_types=(), damage=None, redirects=(), deferred=(),
+        kind=kind), **changes)
+    return game
+
+
+def die(game, color, *, hit=0, crit=0, accuracy=0) -> tuple[str, str]:
+    """A (color, face) of the ruleset's dice that shows exactly these icons."""
+    dice, wanted = game.ctx.ruleset.dice, {"hit": hit, "crit": crit, "accuracy": accuracy}
+    return color, next(f for f in dice.dice[color].faces if all(dice.icons[f].get(i, 0) == n for i, n in wanted.items()))
+
+
+def every_card_scenario(half: int) -> Scenario:
+    """The learning game's table with squadrons of all four factions crowding its middle: between them the scenarios of
+    ``half`` 0 and 1 hold every squadron card once. (A side has cards of two factions, which no real fleet may.)"""
+    cards = squadron_ids()[half::2]
+    return crowd_cards(load_scenario("core_learn"), (cards[::2], cards[1::2]), random.Random(half))
