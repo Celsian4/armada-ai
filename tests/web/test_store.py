@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import random
@@ -14,16 +15,19 @@ from armada.data.config import load_measurements
 from armada.engine.records import record_switches
 from armada.rules.compiler import load_ruleset
 from armada.rulesets.loader import list_features
-from armada.scenarios.scenario import scenario_to_toml
+from armada.scenarios.scenario import scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
 from armada.web.fleets import auto_fleet, fleet_rules
-from armada.web.lobby import (GUEST_SEAT, Lobby, Settings, Stage, join, new_lobby, play_area, set_bot, set_fleet,
-                              set_ready, ship_names)
+from armada.web.lobby import (GUEST_SEAT, SQUADRONS, Lobby, Settings, Stage, join, new_lobby, play_area, set_bot,
+                              set_fleet, set_ready, ship_names)
+from armada.web.replay import replays
 from armada.web.room import GameRoom
 from armada.web.setup_stage import SetupState, auto_place, place_squadron, start_setup, to_scenario
+from armada.web.stats import summary as summary_of
 from armada.web.store import (FILE_MODE, FOLDER_MODE, LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE,
                               SUMMARY_FILE, TEMP_SUFFIX, TIMEOUTS_FILE, Loaded, Store)
+from tests.engine.ship_only_games import DATA_DIR as SHIP_ONLY_GAMES
 
 SEED = 3
 BOT = "random"
@@ -952,7 +956,7 @@ def test_a_table_in_the_middle_of_a_pair_of_squadrons_is_read_back(cfg, store):
 OLD_LOBBY_FILE = """{"passcode": "HVUEN8",
  "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core",
               "features": {"contain_token": true, "damage_effects": true, "flotillas": true, "salvo_token": true,
-                           "scatter_token": true, "squadrons": true}, "move_seconds": null},
+                           "scatter_token": true}, "move_seconds": null},
  "seats": [{"name": "Carter", "token": "a-host-token", "bot": null, "faction": "Galactic Empire",
             "fleet": ["arquitens-class-command-cruiser", "arquitens-class-command-cruiser"], "names": ["Hand", ""],
             "ready": true},
@@ -978,8 +982,86 @@ def test_a_lobby_and_a_table_saved_before_there_were_squadrons_load(cfg, store):
     assert loaded.problem is None and loaded.lobby.stage is Stage.SETUP
     assert [(seat.fleet, seat.names, seat.squadrons) for seat in loaded.lobby.seats] == [
         (("arquitens-class-command-cruiser",) * 2, ("Hand", ""), ()), (("cr90-corvette-a",), ("",), ())]
+    saved = json.loads(OLD_LOBBY_FILE)["settings"]["features"]
+    assert SQUADRONS not in saved  # a switch the file does not name is at the rules' default
+    assert loaded.lobby.settings.switches == {f.name: f.default for f in list_features("amg-1.6.0")} | saved
     setup = loaded.setup
     assert (setup.to_place, setup.may_place, setup.squadrons) == (1, ("ship",), ((), ()))
     assert [len(fleet) for fleet in setup.placed] == [1, 0]
-    _save(store, loaded.lobby, setup)  # and written as such files are now, it is the same
+    _save(store, loaded.lobby, setup)  # and written as such files are now, it is the same, with every switch named
+    loaded.lobby.settings = replace(loaded.lobby.settings, features=loaded.lobby.settings.switches)
     assert (_only(store).lobby, _only(store).setup) == (loaded.lobby, setup)
+
+
+# A game that main played before there were squadrons (``tests/engine/ship_only_games.py``: its record and scenario are
+# only read here), and its summary as main's ``stats.summary`` made it at 493ce60 with player 0's ship named "Hand".
+# Never made anew.
+MAIN_GAME = SHIP_ONLY_GAMES / "medium-core_learn.json.gz"
+MAIN_SUMMARY = """{"finished": true, "scores": [44, 85], "winner": 1, "margin": 41, "rounds": 4,
+ "points_by_round": [[0, 0, 44, 44], [0, 0, 0, 85]],
+ "damage_by_unit": [{"player": 0, "uid": 0, "name": "Hand", "damage": 8},
+                    {"player": 1, "uid": 1, "name": "CR90 Corvette A", "damage": 2},
+                    {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "damage": 14}],
+ "other_damage": [0, 1],
+ "ships_lost": [{"player": 1, "uid": 1, "name": "CR90 Corvette A", "round": 3},
+                {"player": 0, "uid": 0, "name": "Hand", "round": 4}],
+ "damage_stopped": [1, 3],
+ "dice": [{"player": 0, "actual": 11, "expected": 14.25}, {"player": 1, "actual": 11, "expected": 10.5}]}"""
+MAIN_CUT = 54  # so many answers into it, in an attack, player 0 is asked which defense token to spend
+
+
+def _main_wrote(store: Store, stage: Stage, answers: int | None = None) -> dict:
+    """The folder of ``MAIN_GAME`` as main's store wrote it with its lobby at ``stage``; the record as written.
+
+    With ``answers`` the record ends after so many of them and has no result, as main saved it at that point. On the
+    website people play, so the record's seats, which name the bots that played, are people here."""
+    game = json.loads(gzip.decompress(MAIN_GAME.read_bytes()))
+    record = {**game["record"], "seats": [HUMAN, HUMAN]}
+    if answers is not None:
+        record |= {"answers": record["answers"][:answers], "result": None}
+    lobby = json.loads(OLD_LOBBY_FILE)
+    lobby["stage"] = stage.value
+    lobby["seats"][0] |= {"fleet": ["victory-ii-class-star-destroyer"], "names": ["Hand"]}
+    lobby["seats"][1] |= {"fleet": ["cr90-corvette-a", "nebulon-b-escort-frigate"], "names": ["", ""]}
+    folder = store.root / lobby["passcode"]
+    folder.mkdir(parents=True)
+    (folder / LOBBY_FILE).write_text(json.dumps(lobby))
+    (folder / SCENARIO_FILE).write_text(game["scenario"])
+    (folder / RECORD_FILE).write_text(json.dumps(record))
+    if stage is Stage.FINISHED:
+        (folder / SUMMARY_FILE).write_text(json.dumps(json.loads(MAIN_SUMMARY)))
+    return record
+
+
+def test_a_game_in_progress_that_main_wrote_loads_and_plays_on(store):
+    _main_wrote(store, Stage.PLAYING, MAIN_CUT)
+    loaded = _only(store)
+    room = loaded.room
+    assert loaded.problem is None and loaded.lobby.stage is Stage.PLAYING
+    assert (room.answered, room.waiting_on, room.over) == (MAIN_CUT, 0, False)
+    assert record_switches(room.record(), "amg-1.6.0")[SQUADRONS] is False  # the rules it was started under
+
+    told = json.loads(gzip.decompress(MAIN_GAME.read_bytes()))["record"]["answers"]
+    options = [json.loads(json.dumps(option.payload)) for option in room.game.current().options]
+    room.answer(0, options.index(told[MAIN_CUT]), MAIN_CUT)  # what was answered on main is still offered
+    assert json.loads(room.record().to_json())["answers"][:MAIN_CUT + 1] == told[:MAIN_CUT + 1]
+    _play(room)
+    assert room.over and summary_of(room.record(), scenario_from_text(room.scenario_text, "the test"))["finished"]
+
+
+def test_a_finished_game_that_main_wrote_loads_with_its_summary_and_replay(store):
+    wrote = _main_wrote(store, Stage.FINISHED)
+    loaded = _only(store)
+    room, kept = loaded.room, json.loads(MAIN_SUMMARY)
+    assert loaded.problem is None and loaded.lobby.stage is Stage.FINISHED and room.over
+    assert loaded.summary == kept and not {"squadrons_lost", "points_from_squadrons"} & kept.keys()
+    again = json.loads(room.record().to_json())
+    assert {key: again[key] for key in ("answers", "result", "ruleset_hash", "data_hash")} == {
+        key: wrote[key] for key in ("answers", "result", "ruleset_hash", "data_hash")}
+
+    made = summary_of(room.record(), scenario_from_text(room.scenario_text, "the test"), names=room.names)
+    assert made == kept | {"squadrons_lost": [0, 0], "points_from_squadrons": [0, 0]}
+    for replay in replays(room.record(), room.scenario_text, names=room.names, timeouts=room.timeouts):
+        assert len(replay["steps"]) == len(wrote["answers"]) + 1
+        for step in replay["steps"]:
+            assert step["spot"] is None and step["scene"]["squadrons"] == step["open"]["squadrons"] == []
