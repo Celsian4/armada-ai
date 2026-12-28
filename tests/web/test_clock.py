@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
+from armada.rules.flow.squadron_activation import SQUADRON_ACTION
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.web.clock import MoveClock
 from armada.web.config import load_web_config
 from armada.web.hub import SERVER_FAULT, TIMEOUT_END_FAULT, TIMEOUT_FAULT, Hub
@@ -27,7 +29,8 @@ from armada.web.room import ALREADY_ANSWERED, GameRoom
 from armada.web.store import LOBBY_FILE, TIMEOUTS_FILE, Store
 from tests.web.sentences import is_sentence
 from tests.web.test_hub import every_refusal_is_a_whole_sentence  # noqa: F401  (a fixture: it holds here too)
-from tests.web.test_hub import SEED, Client, Clock, connected, new_hub, person_and_bot, settings, two_people_playing
+from tests.web.test_hub import (SEED, Client, Clock, asked_for_a_spot, connected, new_hub, person_and_bot, settings,
+                                two_people_playing, two_people_with_squadrons)
 
 PLAYERS = (HOST_SEAT, GUEST_SEAT)
 SECONDS = 60
@@ -278,6 +281,57 @@ def test_a_person_out_of_time_is_answered_for_at_once_for_the_rest_of_the_turn(c
                     assert told(clients[me]) == lines
                     return
         raise AssertionError("no player was asked twice in the other's activation")
+
+    asyncio.run(go())
+
+
+def test_the_clocks_are_full_again_at_every_turn_of_the_squadron_phase(cfg, tmp_path, pool):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg, timed(cfg))
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while room.game.current().kind != ACTIVATE_SQUADRON:
+            clock.now += due(cfg)
+            await hub.check_clock(passcode)
+        turns, left, now = [], [SECONDS] * 2, room.game.state.round
+        while room.game.state.round == now:
+            asked = room.game.current()
+            if turns[-1:] != [asked.player]:
+                turns.append(asked.player)
+                left = [SECONDS] * 2
+            assert all(client.last("game")["clock"] == {"seconds": SECONDS, "left": left, "running": asked.player}
+                       for client in clients)
+            clock.now += 1.5
+            left = [value - 1.5 * (player == asked.player) for player, value in enumerate(left)]
+            nothing = asked.kind == SQUADRON_ACTION
+            await answer(hub, passcode, tokens, len(asked.options) - 1 if nothing else 0)
+        # three squadrons against two: two and two, and the third is a new turn although nobody had to choose it
+        assert turns == [0, 1, 0]
+        assert all(client.last("game")["clock"]["left"] == [SECONDS] * 2 for client in clients)  # the next round
+
+    asyncio.run(go())
+
+
+def test_a_spot_that_comes_after_the_time_ran_out_is_refused(cfg, tmp_path, pool):
+    async def go():
+        clock = Clock()
+        hub = new_hub(cfg, tmp_path, pool, clock=clock)
+        passcode, tokens, clients = await asked_for_a_spot(hub, cfg, timed(cfg))
+        room = hub.room(passcode)
+        me, n, spot = room.waiting_on, room.answered, room.view(room.waiting_on)["scene"]["pending"]["spot"]
+        squadron = next(s for s in room.game.state.squadrons if s.uid == spot["squadron"])
+        x, y = squadron.centre
+        clock.now += due(cfg)
+        await hub.check_clock(passcode)
+        assert room.game.state.history[n] == ("spot", x, y) and told(clients[me]) == [me]  # it stayed
+        after = room.answered
+        for client in clients:
+            client.clear()
+        await hub.handle(passcode, tokens[me], {"type": "spot", "x": x + 1, "y": y, "answered": n})
+        assert clients[me].messages == [{"type": "error", "message": ALREADY_ANSWERED}]
+        assert not clients[1 - me].messages and room.answered == after and squadron.centre == (x, y)
 
     asyncio.run(go())
 

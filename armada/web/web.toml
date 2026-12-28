@@ -65,7 +65,9 @@ move_timer_max_s = 1800
 default_move_timer_s = 0            # what a new game starts from: 0 is off, else a time within the bounds
 move_timer_grace_seconds = 1        # past zero, before the server answers: an answer sent in time may be on its way
 move_timer_warn_seconds = 15        # the page draws attention to a clock with less than this left
-timeout_dial = "squadron"           # the command dial set for a person out of time: a command of every ruleset
+# The command dial set for a person out of time: a command of every ruleset. No dial does anything until its owner uses
+# the command, and a person whose time is up again is answered "not now" there: so Squadron is as good as any.
+timeout_dial = "squadron"
 
 # What the home screen and the lobby start from, and the names they show. A default must be one of the things
 # offered above (for the bot, one of bots_offered and one of its play styles).

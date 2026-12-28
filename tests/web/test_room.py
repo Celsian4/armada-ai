@@ -16,7 +16,8 @@ from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.command_phase import SET_DIAL
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
-from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
+from armada.scenarios.scenario import Scenario, load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
 from armada.view import moves
 from armada.view.moves import NOT_OFFERED, WRONG_JOINTS, course_limits, course_payload
@@ -446,15 +447,18 @@ def time_lines(r: GameRoom, player: int = 0) -> list[dict]:
     return [line for line in r.view(player)["log"] if line["kind"] == "time_ran_out"]
 
 
-def turns_started(record: GameRecord) -> list[int]:
+def turns_started(record: GameRecord, scenario: Scenario = SCENARIO) -> list[int]:
     """For each number of answers, how many turns had started: one with every round (its command phase comes first)
-    and one with every question which ship to activate, also when there is only one to answer with."""
-    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    and one with every question which ship, or which first squadron of a turn, to activate, also when there is only
+    one to answer with."""
+    game = new_game(COMPILED, scenario, record.seed, auto_single=False)
     started, rounds, out = 0, 0, []
     steps = apply_answers(game, record.answers, partial=True)
     while True:
         asked = game.current()
-        started += (game.state.round != rounds) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        started += (game.state.round != rounds) + (isinstance(asked, Decision) and (
+            asked.kind == ACTIVATE_SHIP
+            or asked.kind == ACTIVATE_SQUADRON and dict(asked.context)["activation"] == 1))
         rounds = game.state.round
         out.append(started)
         if next(steps, None) is None:

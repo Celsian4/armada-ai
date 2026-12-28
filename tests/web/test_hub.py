@@ -1848,9 +1848,10 @@ SQUADRON_FLEETS = (("victory-ii-class-star-destroyer", ["tie-fighter-squadron"] 
                    ("cr90-corvette-a", ["x-wing-squadron", "y-wing-squadron"]))
 
 
-async def two_people_with_squadrons(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
+async def two_people_with_squadrons(hub: Hub, cfg,
+                                    settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
     """Two people whose fleets are ``SQUADRON_FLEETS``, both ships placed: only squadrons are left."""
-    passcode, tokens, clients = await two_people(hub, cfg)
+    passcode, tokens, clients = await two_people(hub, cfg, settings_)
     for seat, (ship, squadrons) in enumerate(SQUADRON_FLEETS):
         await hub.handle(passcode, tokens[seat], {"type": "fleet", "faction": factions(cfg)[seat], "cards": [ship],
                                                   "squadrons": squadrons})
@@ -1952,10 +1953,10 @@ def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
-async def _asked_for_a_spot(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
+async def asked_for_a_spot(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
     """Two people whose game with squadrons, in which they did as little as they could (random courses could leave the
     table and end it), now asks one of them where a squadron goes."""
-    passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+    passcode, tokens, clients = await two_people_with_squadrons(hub, cfg, settings_)
     while (room := hub.room(passcode)) is None:
         await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
     while (asked := room.game.current()).kind != SQUADRON_MOVE:
@@ -1977,7 +1978,7 @@ def test_a_free_spot_survives_a_restart_and_is_in_both_players_replays(cfg, tmp_
     async def go():
         pick = random.Random(SEED)
         hub = new_hub(cfg, tmp_path, pool)
-        passcode, tokens, clients = await _asked_for_a_spot(hub, cfg)
+        passcode, tokens, clients = await asked_for_a_spot(hub, cfg)
         room = hub.room(passcode)
         me, now, other = room.waiting_on, room.answered, clients[1 - room.waiting_on]
         asked = clients[me].last("game")["view"]["scene"]["pending"]

@@ -2,15 +2,19 @@
 
 ``inaction(game, decision, timeout_dial)`` picks one of the options the decision offers:
 
-- a decision that can be declined (an attack, a defense token, an accuracy, an effect, points to spend, added yaw,
-  an optional card choice, a command, a critical effect, a pass instead of a ship) is declined;
+- a decision that can be declined (an attack, a further target, a defense token, an accuracy, an effect, a reroll,
+  points to spend, added yaw, an optional card choice, a command, a squadron to command, what a squadron does, a way
+  to be rid of raid tokens, a critical effect, a pass instead of a ship) is declined;
 - a revealed dial is kept, the speed stays what it is, no damage is redirected, and Crew Panic costs the dial
   rather than damage;
-- a command dial is set to ``timeout_dial``;
+- a command dial is set to ``timeout_dial``. Whichever it is, it does nothing by itself: its owner has to use the
+  command, and a timeout answers that "not now";
+- a decision that takes answers it does not list (where a squadron goes) gets its first suggestion: for a move, the
+  spot where the squadron is;
 - the course is the straightest one that keeps the ship on the table, by the engine's own account of where the ship
   would end; the straightest of all when none does;
 - anything else, a kind of decision this module does not know included, is the first option (the ships to activate
-  come in fleet order, so that is the first ship).
+  and the squadrons to activate or to place come in fleet order, so that is the first of them).
 
 It reads the true game and changes nothing. What it reads beyond the decision (the ship's speed and position, the
 other ships) lies open on the table.
@@ -40,6 +44,8 @@ CREW_PANIC = "crew_panic"  # the prompt of that card's ``block_choice``: the nam
 def inaction(game: Game, decision: Decision, timeout_dial: str) -> Hashable:
     """The payload to answer ``decision``, ``game``'s pending one, with when its player's time is up (see the module
     docstring); always one of those offered."""
+    if not decision.options:  # only an open decision may have none, and the rules always have a spot to suggest
+        raise ValueError(f"the decision {decision.kind} suggests no answer to give for a player whose time is up")
     if decision.kind == COURSE:
         return _course(game, decision)
     offered = [option.payload for option in decision.options]

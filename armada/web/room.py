@@ -57,6 +57,7 @@ from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.rules.spots import (LEAVES_NO_ROOM, NOT_A_SPOT, NOT_TOUCHING, OFF_TABLE, OVERLAPS_SHIP, OVERLAPS_SQUADRON,
                                 TOO_FAR, Spot, spot_payload)
 from armada.scenarios.scenario import Scenario, scenario_from_text
@@ -210,7 +211,8 @@ class GameRoom:
     @property
     def turn(self) -> int:
         """How many turns have started. One starts with every round, at its command phase, and one whenever a player
-        is asked which ship to activate, also when the room answers that itself because there is only one."""
+        is asked which ship to activate, or in the Squadron phase which squadron is the first of their turn, also when
+        the room answers that itself because there is only one."""
         return self._turn
 
     @property
@@ -340,7 +342,7 @@ class GameRoom:
     def _note_turn(self) -> None:
         """Count the turns that the step just taken, or the start of the game, has started."""
         asked, now = self._game.current(), self._game.state.round
-        started = (now != self._turn_round) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        started = (now != self._turn_round) + (isinstance(asked, Decision) and _starts_a_turn(asked))
         if started:
             self._turn += started
             self._turn_round = now
@@ -411,6 +413,12 @@ class GameRoom:
                 self._apply(p.options[0].payload)
             else:
                 return
+
+
+def _starts_a_turn(asked: Decision) -> bool:
+    """Whether it asks for the ship of a turn, or for the first squadron of a turn of the Squadron phase (its context
+    counts them from 1)."""
+    return asked.kind == ACTIVATE_SHIP or (asked.kind == ACTIVATE_SQUADRON and dict(asked.context)["activation"] == 1)
 
 
 def _is_int(value: Any) -> bool:

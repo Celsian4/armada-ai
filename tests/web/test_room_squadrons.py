@@ -7,24 +7,30 @@ import json
 import math
 import random
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
-from armada.engine.records import GameRecord
+from armada.engine.records import GameRecord, apply_answers
+from armada.engine.setup import new_game
 from armada.engine.steps import Decision
+from armada.geometry.overlap import components_overlap
 from armada.geometry.primitives import Pose
 from armada.rules import spots
 from armada.rules.compiler import load_ruleset
-from armada.rules.flow.squadron_activation import SQUADRON_MOVE
-from armada.rules.flow.squadron_overlap import PLACE_SQUADRON
+from armada.rules.flow.activation import USE_COMMAND
+from armada.rules.flow.squadron_activation import SQUADRON_ACTION, SQUADRON_ACTIVATED, SQUADRON_MOVE
+from armada.rules.flow.squadron_overlap import OVERLAPPED_SQUADRON, PLACE_SQUADRON
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.scenarios.scenario import Scenario, scenario_to_toml
 from armada.seats.registry import HUMAN
 from armada.web.replay import replays
 from armada.web.room import (ALREADY_ANSWERED, BOT_SEAT, NO_SPOT_ASKED, NOT_YOUR_DECISION, SPOT_REFUSALS, GameRoom,
                              RoomError)
 from tests.engine.test_random_games import snapshot
-from tests.squadrons import SMALL, crowded_corner_scenario, table_scenario
+from tests.squadrons import END, FAR, SMALL, before, crowded_corner_scenario, table_scenario
 from tests.web.sentences import is_sentence
+from tests.web.test_room import turns_started
 
 RS = "amg-1.6.0"
 COMPILED = load_ruleset(RS)
@@ -104,6 +110,93 @@ def refused(r: GameRoom, message: str, act: Callable[[], object]) -> None:
         act()
     assert str(error.value) == message and is_sentence(message)
     assert snapshot(r.game) == before and r.answered == answered and [r.view(p)["log"] for p in (0, 1)] == logs
+
+
+# ---- time ----
+
+# Three of player 0's squadrons and two of player 1's, each fighting another; the ships are far off.
+A_FIGHT = table_scenario([(0, SMALL, Pose(150.0, 150.0, 0.0)), (1, SMALL, Pose(750.0, 750.0, math.pi))],
+                         [(0, "tie-fighter-squadron", (420.0 + 40.0 * i, 420.0)) for i in range(3)]
+                         + [(1, "x-wing-squadron", (420.0 + 40.0 * i, 460.0)) for i in range(2)])
+
+
+def lines_after(r: GameRoom, act: Callable[[], object]) -> list[dict]:
+    """What ``act`` adds to player 0's log."""
+    told = len(r.view(0)["log"])
+    act()
+    return r.view(0)["log"][told:]
+
+
+def test_a_turn_starts_with_every_round_ship_and_turn_of_the_squadron_phase():
+    r, pick = room(A_FIGHT), random.Random(SEED)
+    seen, phase_turns, seconds = {r.answered: r.turn}, 0, 0
+    while not r.over:
+        turn = r.turn
+        r.answer(r.waiting_on, pick.randrange(len(pending(r).options)), r.answered)
+        seen[r.answered] = r.turn
+        if not r.over and pending(r).kind == ACTIVATE_SQUADRON:
+            first = dict(pending(r).context)["activation"] == 1
+            assert first == (r.turn > turn)  # the second squadron belongs to the turn of the first
+            phase_turns += first
+            seconds += not first
+    started = turns_started(r.record(), A_FIGHT)
+    assert phase_turns > 2 and seconds and seen == {answers: started[answers] for answers in seen}
+    assert GameRoom.from_record(r.record(), r.scenario_text).turn == r.turn
+
+
+def test_time_out_in_the_squadron_phase_activates_two_that_do_nothing_and_stops_at_the_next_turn():
+    r = quietly(room(A_FIGHT), lambda r: pending(r).kind == ACTIVATE_SQUADRON)
+    me, turn, squadrons = r.waiting_on, r.turn, [replace(s) for s in r.game.state.squadrons]
+    mine = [s.uid for s in squadrons if s.owner == me]
+    told = lines_after(r, lambda: r.time_out(me, DIAL_AT_TIMEOUT))
+    assert [(line["kind"], line.get("squadron")) for line in told] == [
+        ("time_ran_out", None), ("squadron_activated", mine[0]), ("squadron_activated", mine[1])]
+    assert [replace(s, activated=False) for s in r.game.state.squadrons] == squadrons
+    assert r.turn == turn + 1 and r.waiting_on == 1 - me and pending(r).kind == ACTIVATE_SQUADRON
+
+
+def test_time_out_in_the_middle_of_a_squadrons_activation_ends_that_and_the_turn():
+    r = quietly(room(A_FIGHT), lambda r: pending(r).kind == ACTIVATE_SQUADRON)
+    me, turn = r.waiting_on, r.turn
+    r.answer(me, 1, r.answered)
+    assert pending(r).kind == SQUADRON_ACTION
+    told = lines_after(r, lambda: r.time_out(me, DIAL_AT_TIMEOUT))
+    assert [line["kind"] for line in told] == ["time_ran_out", "squadron_activated"]
+    assert r.turn == turn + 1 and r.waiting_on == 1 - me
+
+
+def test_time_out_in_the_others_maneuver_places_the_squadrons_and_stops():
+    start = before(SMALL, END, 2)
+    r = quietly(room(table_scenario([(0, SMALL, start), FAR], [(0, "tie-fighter-squadron", (390.0, 400.0)),
+                                                               (1, "x-wing-squadron", (END.x, END.y + 34.5))])),
+                lambda r: pending(r).kind == OVERLAPPED_SQUADRON)
+    turn = r.turn
+    assert r.waiting_on == 1 and r.game.state.turn_player == 0  # the ship is player 0's
+    told = lines_after(r, lambda: r.time_out(1, DIAL_AT_TIMEOUT))
+    placed = [line for line in told if line["kind"] == "squadron_placed"]
+    assert told[0]["kind"] == "time_ran_out" and [line["squadron"] for line in placed] == [2, 3]
+    ship = r.game.state.ships[0].placed(r.game.ctx.shapes)
+    for line in placed:
+        assert squadron(r, line["squadron"]).centre == tuple(line["to"])
+        assert not components_overlap(squadron(r, line["squadron"]).placed(r.game.ctx.measurements), ship,
+                                      r.game.ctx.measurements.epsilon_mm)
+    assert r.waiting_on == 0 or r.turn > turn
+
+
+def test_a_player_without_time_never_activates_a_squadron_by_command():
+    """Their dials were set by a timeout, to Squadron, and using the command is offered; time and again they decline."""
+    near = table_scenario([(0, SMALL, Pose(300.0, 300.0, 0.0)), (1, SMALL, Pose(600.0, 600.0, math.pi))],
+                          [(0, "tie-fighter-squadron", (300.0, 380.0)), (1, "x-wing-squadron", (600.0, 520.0))])
+    r = room(near)
+    while not r.over:
+        r.time_out(r.waiting_on, DIAL_AT_TIMEOUT)
+    game, offered = new_game(COMPILED, near, SEED, auto_single=False), 0
+    for _ in apply_answers(game, r.record().answers):
+        asked = game.current()
+        offered += isinstance(asked, Decision) and (asked.kind, asked.prompt) == (USE_COMMAND, DIAL_AT_TIMEOUT)
+    assert offered
+    by_command = [e.data[1] for e in r.game.state.events if e.kind == SQUADRON_ACTIVATED]
+    assert by_command and not any(by_command)
 
 
 # ---- free spots ----
