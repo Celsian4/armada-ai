@@ -87,7 +87,7 @@ def _wanted_dial(game: Game, ship: ShipState, cfg: HabitConfig) -> str:
 
 def _is_useful(game: Game, ship: ShipState, command: str, cfg: HabitConfig) -> bool:
     """Whether ``command`` is worth resolving for ``ship`` now: the one for its position, repair if shields are low, and
-    squadron if one near it has something to attack. (That is slow to find out, so only when squadron is asked about.)"""
+    squadron if one near it has something to attack. (That is slow to find out: only when it is asked about.)"""
     if command == (cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far):
         return True
     return ((command == cfg.dial_repair and _shields_low(game, ship, cfg))

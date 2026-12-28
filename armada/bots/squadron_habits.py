@@ -327,8 +327,8 @@ def squadron_action(game: Game, decision: Decision, cfg: HabitConfig, rng: rando
 # ---- the Squadron command ----
 
 def ready_squadrons(game: Game, ship: ShipState) -> Iterator[int]:
-    """The squadrons that ``ship`` could activate by a command now (``commandable``) and that have an enemy in reach. One
-    at a time, and what is slow to find out last: a dial asks for two of them at most, and mostly there are none."""
+    """The squadrons that ``ship`` could activate by a command now (``commandable``) and that have an enemy in reach.
+    One at a time, and what is slow to find out last: few callers need them all, and mostly there are none."""
     g, ctx = game.state, game.ctx
     for s in g.squadrons:
         if (s.owner == ship.owner and not s.activated and not s.destroyed and attack_in_reach(game, s.uid) > 0
