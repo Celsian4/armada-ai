@@ -1167,4 +1167,9 @@ describe('the screens\' styles', () => {
     const widths = Object.entries(files).filter(([, text]) => /@media[^{]*\d/.test(String(text)))
     expect(widths.map(([name]) => name)).toEqual([])
   })
+  it("let a click go through setup's ghost, which covers a placed ship when the pointer is on one", () => {
+    const files = import.meta.glob('./Setup.svelte', { query: '?raw', import: 'default', eager: true })
+    const css = String(files['./Setup.svelte']).split('<style>')[1]
+    expect(css).toMatch(/\[data-ghost\] \{\s*pointer-events: none;\s*\}/)
+  })
 })

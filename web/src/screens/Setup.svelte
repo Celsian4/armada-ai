@@ -833,6 +833,11 @@
     position: absolute;
   }
 
+  /* It lies under the pointer nearly always: a click goes through it, to a placed ship it covers or to the table. */
+  [data-ghost] {
+    pointer-events: none;
+  }
+
   /* Where a squadron's base must reach into: around each of the player's ships. */
   .reach path {
     fill: var(--color-accent);
