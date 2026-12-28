@@ -79,6 +79,25 @@ export function sideColour(faction: string): string {
   return `var(${TONE_COLOURS[SIDE_TONES[faction] ?? 'plain']})`
 }
 
+/** How many initials stand for a type of squadron that has no drawing: more would not fit on its base. */
+export const TYPE_INITIALS_MAX = 3
+
+/**
+ * A squadron on the table (components/SquadronToken.svelte), as parts of its base's radius: the size of its two badges
+ * (hull left, activated) and how far down and to the side of the middle they sit; then the height of the initials of
+ * a type with no drawing, and of the number in a badge as a part of that badge's radius.
+ */
+export const SQUADRON_TOKEN = { badgeRadius: 0.4, badgeAside: 0.74, initials: 0.8, badgeText: 1.5 } as const
+
+/**
+ * The least a finger needs to hit, in CSS pixels: what is drawn smaller on the table (a squadron) takes a tap from
+ * this wide around its middle. The theme's `--control-height` is the same length for buttons.
+ */
+export const TOUCH_TARGET_PX = 44
+
+/** The rules' switch for squadrons (a game's `settings.features`): without it a fleet holds ships alone. */
+export const SQUADRONS_FEATURE = 'squadrons'
+
 /** The dice colours the theme has a look for (`DiePip`); any other is drawn striped, beside its name. */
 export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
 
@@ -99,10 +118,31 @@ export const MM_PER_INCH = 25.4
 export const TABLE_GRID = { linesPerFoot: 4 } as const
 
 /**
- * Placing a ship during setup: how far one press moves or turns its ghost. The fine steps go with
- * Shift held. (Millimetres of the table and degrees; the server takes any pose and decides.)
+ * Placing a ship or a squadron during setup: how far one press moves or turns its ghost. The fine steps go with
+ * Shift held. `squadronGapMm` is how far beside a ship (or the squadron there before it) a squadron's ghost
+ * starts. (Millimetres of the table and degrees; the server takes any pose and decides.)
  */
-export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1 } as const
+export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1, squadronGapMm: 5 } as const
+
+/**
+ * Setting a squadron's spot at the game table (lib/spotTool.svelte.ts): how far an arrow key or button moves the
+ * ghost, in millimetres (`fine` with Shift), and how near a mouse's click must be to a suggested spot to choose it,
+ * in pixels of the screen (a finger's: half of `TOUCH_TARGET_PX`).
+ */
+export const SPOT_STEPS = { nudgeMm: 10, nudgeFineMm: 1, snapPx: 8 } as const
+
+/** How often one spot is asked about (every `PREVIEW_DEBOUNCE_MS`) when the server answers with an error instead. */
+export const SPOT_CHECK_TRIES = 3
+
+/** The keys of the table and of the control while a squadron's spot is set; `confirm` on the table only. */
+export const SPOT_KEYS = {
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  back: 'Escape',
+  confirm: 'Enter',
+} as const
 
 /**
  * The keys that steer the ghost while the table has focus (`KeyboardEvent.key`, letters in lower
@@ -255,6 +295,9 @@ export const REPLAY = {
   keys: { previous: ['ArrowLeft', ','], next: ['ArrowRight', '.'], toggle: [' ', 'k'], first: ['Home'], last: ['End'] },
 } as const
 
+/** The media query that says the player points with a finger, so that a keyboard is unlikely. */
+export const COARSE_POINTER_QUERY = '(pointer: coarse)'
+
 /** The media query that says the player asked their device for less motion. */
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
@@ -321,6 +364,37 @@ export const TEXT = {
   /** Said while the reader's own clock is at zero and the game waits for them: the server then answers for them. */
   outOfTime: 'Your time ran out.',
   pickOnTable: 'You can also choose by clicking that ship or hull zone on the table.',
+  pickPieceOnTable: 'You can also choose by clicking that ship, hull zone or squadron on the table.',
+  pickSquadronOnTable: 'You can also choose by clicking that squadron on the table.',
+  pickToMove: 'Clicking the squadron on the table chooses Move.',
+  checkingSpot: 'Checking that spot…',
+  spotNotChecked: 'This spot has not been checked yet.',
+  /** The server did not check the spot, however often it was asked. What it suggested itself needs no check. */
+  spotUncheckedMove:
+    'This spot could not be checked, so the squadron cannot be sent there. Choose one of the suggested spots, or Stay.',
+  spotUncheckedPlacement:
+    'This spot could not be checked, so the squadron cannot be put there. Choose one of the suggested spots.',
+  spotSuggested: 'The server suggested this spot, so it needs no check.',
+  spotRefused: 'The squadron cannot be put there.',
+  setMove:
+    'Drag the squadron\'s ghost, click a spot on the table, or use the arrow keys (with Shift for a small step).',
+  setPlacement:
+    'The ship moved onto it. Drag its ghost around the ship, click a spot, or use the arrow keys (with Shift for a ' +
+    'small step).',
+  /** The same for a finger, where no keyboard is likely. */
+  setMoveTouch:
+    'Drag the squadron\'s ghost with a finger, tap a spot on the table, or press the arrow buttons. Then press ' +
+    '“Confirm move”, or “Stay” to leave it where it is.',
+  setPlacementTouch:
+    'The ship moved onto it. Drag its ghost around the ship with a finger, tap a spot, or press the arrow buttons. ' +
+    'Then press “Confirm placement”.',
+  spotTable:
+    'Play area. The arrow keys move the ghost, with Shift by a small step; Enter confirms, Escape puts it back.',
+  spotTableTouch: 'Play area. Drag the ghost or tap a spot; the buttons of your decision do the same.',
+  actsInPhase: 'In the Squadron phase it moves or attacks, not both, unless a keyword lets it.',
+  actsByCommand: 'By a Squadron command it may move once and attack once, in either order.',
+  setSpotKeys: 'On the table, Enter confirms and Escape puts the ghost back.',
+  squadronsOff: 'This game is played without squadrons, so you cannot be ready while your fleet has some.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",
@@ -331,9 +405,23 @@ export const TEXT = {
   switchOff: 'Off',
   /** What a game without a move timer has, beside the words "Move timer". */
   moveTimerOff: 'Off',
-  /** Why a face-up damage card does nothing, said with its text. */
-  damageEffectsOff: 'Damage card effects are switched off in this game.',
-  cardNotYet: 'This card is about squadrons, which are not in the game yet.',
+  /** Setup: why the tray's squadrons cannot be taken now, whatever the reason (no ship yet, no room, only one left). */
+  squadronsWait: 'Your squadrons wait for now: place this ship first.',
+  /**
+   * Setup, in a game with squadrons, which take up a ship's room: a ship is only ever refused by hand; it is the
+   * server's own search that finds the last place, or that there is none.
+   */
+  noPlaceForShip:
+    'If you find no place for a ship, let the server search your whole zone. ' +
+    'When there is none, both players go back to their fleets.',
+  /** Why a face-up damage card does nothing, said with its text: the rules give it no effect... */
+  cardNotYet: 'This card has no effect in the game yet.',
+  /** ...or switches it needs are off in this game, by the names the rules' switches have. */
+  cardSwitchedOff: (switches: string[]) =>
+    `This card does nothing in this game: ${switches.map((name) => `“${name}”`).join(' and ')} ` +
+    `${switches.length === 1 ? 'is' : 'are'} switched off.`,
+  /** Said with the help of a squadron's keyword that the rules do not play yet. */
+  keywordNotYet: 'It has no effect in the game yet.',
   replayFaceup: 'Face-up damage cards',
   replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {

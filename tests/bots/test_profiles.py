@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import tomllib
 from dataclasses import replace
 
 import pytest
@@ -14,7 +15,7 @@ from armada.bots.profiles import (
     load_profile,
     read_profile_raw,
 )
-from armada.bots.styles import styled_profile
+from armada.bots.styles import style_names, styled_profile
 from armada.rules.compiler import load_ruleset
 
 
@@ -203,7 +204,8 @@ def test_planner_profiles_load(name):
     profile, beginner = load_planner_profile(name), load_profile("beginner")
     assert profile.habits == load_habits()
     assert (profile.planner.evaluator, beginner.search.evaluator) == ("material_capped", "material")
-    assert profile.planner.weights == beginner.search.weights
+    for about_ships in ("damage", "shields", "threat"):  # those about squadrons are each level's own
+        assert profile.planner.weights[about_ships] == beginner.search.weights[about_ships]
     assert profile.planner.drive_when == "not_ahead"
     assert profile.planner.rely_on_navigate_token is False
 
@@ -267,3 +269,69 @@ def test_bad_planner_settings_rejected(tmp_path, old, new, key):
 def test_planner_time_cap_may_be_zero_or_left_out(tmp_path):
     assert load_planner_profile(_copy_planner(tmp_path, r"^time_cap_s = \S+", "time_cap_s = 0")).planner.time_cap_s == 0
     assert load_planner_profile(_copy_planner(tmp_path, r"^time_cap_s = .*$", "")).planner.time_cap_s is None
+
+
+# ---- squadrons ----
+
+SQUADRON_KEYS = {"dial_min_ready", "return_fire_weight", "hold_bomber_bonus", "shield_friend_bonus", "finish_bonus",
+                 "playout_spots"}
+
+
+def test_squadron_settings_are_read_and_each_has_a_comment():
+    text = (BOTS_DIR / "habits.toml").read_text()
+    table = tomllib.loads(text)["squadrons"]
+    assert set(table) == SQUADRON_KEYS
+    habits = load_habits()
+    assert {k: getattr(habits, f"squadrons_{k}") for k in table} == table
+    lines = re.split(r"^\[squadrons\]", text, flags=re.M)[1].splitlines()
+    for key in table:
+        at = next(i for i, line in enumerate(lines) if line.startswith(f"{key} ="))
+        assert "#" in lines[at] or lines[at - 1].startswith("#"), key
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("dial_min_ready", "0"), ("dial_min_ready", "1.5"), ("return_fire_weight", "-0.1"), ("hold_bomber_bonus", "-1.0"),
+    ("shield_friend_bonus", '"much"'), ("finish_bonus", "-0.5"), ("playout_spots", "-1"), ("playout_spots", "true"),
+])
+def test_bad_squadron_settings_rejected(tmp_path, key, value):
+    text = (BOTS_DIR / "habits.toml").read_text()
+    changed = re.sub(rf"^{key} = [^ \n]+", f"{key} = {value}", text, flags=re.M)
+    assert changed != text
+    bad = tmp_path / "habits.toml"
+    bad.write_text(changed)
+    with pytest.raises(ValueError, match=key):
+        load_habits(bad)
+
+
+def test_unknown_and_missing_squadron_settings_rejected(tmp_path):
+    text = (BOTS_DIR / "habits.toml").read_text()
+    bad = tmp_path / "habits.toml"
+    bad.write_text(text.replace("dial_min_ready", "swarm = 1\ndial_min_ready"))
+    with pytest.raises(ValueError, match="swarm"):
+        load_habits(bad)
+    bad.write_text(re.sub(r"^finish_bonus.*\n", "", text, flags=re.M))
+    with pytest.raises(ValueError, match="finish_bonus"):
+        load_habits(bad)
+
+
+def test_habit_for_squadrons_is_required_and_a_bool(tmp_path):
+    assert load_profile("beginner").search.habit_for_squadrons is True
+    line = r"^habit_for_squadrons = true"
+    for new in ("", "habit_for_squadrons = 1"):
+        bad = _copy_profile(tmp_path, lambda t: re.sub(line, new, t, flags=re.M))
+        with pytest.raises(ValueError, match="habit_for_squadrons"):
+            load_profile(bad)
+
+
+@pytest.mark.parametrize("style", style_names())
+def test_no_style_searches_what_the_beginner_leaves_to_the_habits_about_squadrons(style):
+    beginner, styled = load_profile("beginner").search, styled_profile("beginner", style).search
+    kinds = {k for k in beginner.habit_only if "squadron" in k} | {"reroll_dice", "clear_raid_tokens", "raid_command"}
+    assert kinds <= set(beginner.habit_only) and kinds <= set(styled.habit_only)
+    assert styled.habit_for_squadrons
+
+
+@pytest.mark.parametrize("name", ("hard", "medium"))
+def test_every_planner_weighs_squadrons(name):
+    weights = load_planner_profile(name).planner.weights
+    assert weights["squadron_damage"] > 0 and weights["squadron_threat"] > 0

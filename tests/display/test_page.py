@@ -16,8 +16,11 @@ from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 from armada.display.config import load_display_config  # noqa: E402
 from armada.display.server import make_server  # noqa: E402
+from armada.display.session import Session  # noqa: E402
 from armada.rules.blocks import CHANGE_SPEED  # noqa: E402
 from armada.seats.registry import HUMAN  # noqa: E402
+from armada.view.spots import SPOT_REFUSALS  # noqa: E402
+from tests.display.test_squadrons import free_spot, to_a_move  # noqa: E402
 
 pytestmark = pytest.mark.slow
 
@@ -295,7 +298,6 @@ def test_layout_holds_after_help_is_dismissed(page):
     bar = page.locator("#bar").bounding_box()
     assert table["height"] > viewport_h / 2
     assert bar["y"] + bar["height"] >= viewport_h - 1
-    page.screenshot(path="/tmp/claude-0/-home-user/e999d9cc-c366-52cd-9b23-3e95abbd0e7f/scratchpad/start3.png")
 
 
 def _styled(server, base):
@@ -346,3 +348,72 @@ def test_page_load_record_splits_styles_and_warns_on_unknown(page, server, tmp_p
     expect(page.locator("#seat-0")).to_have_value("beginner")
     expect(page.locator("#style-0")).to_have_value("neutral")
     expect(page.locator("#status")).to_contain_text("unknown")
+
+
+# ---------- squadrons ----------
+
+def _at_a_squadron_move(page, server):
+    """The page at a human's squadron move, in a game of the scenario with squadrons."""
+    s = server.session = Session.new("amg-1.6.0", "core_squadrons", 1, (HUMAN, HUMAN), load_display_config())
+    decision = to_a_move(s)
+    page.goto(page.url)
+    expect(page.locator("#spot-form")).to_be_visible()
+    return s, decision
+
+
+def test_page_draws_and_lists_squadrons(page, server):
+    s, decision = _at_a_squadron_move(page, server)
+    squadrons = s.game.state.squadrons
+    expect(page.locator("#layer-squadrons g.squadron")).to_have_count(len(squadrons))
+    drawn = page.locator("#layer-squadrons circle.base").evaluate_all(
+        "all => all.map(c => ['cx', 'cy'].map(a => Number(c.getAttribute(a))))")
+    assert drawn == [list(q.centre) for q in squadrons]
+    listed = page.locator("#squadrons .ship-card")
+    expect(listed).to_have_count(len(squadrons))
+    uid = dict(decision.context)["squadron"]
+    row = [q.uid for q in squadrons].index(uid)
+    expect(listed.nth(row)).to_contain_text(f"Squadron {row + 1} #{uid} · P{decision.player}")
+    expect(listed.first).to_contain_text("hull 3 of 3")
+    page.locator("#decision button[data-option]").first.hover()
+    expect(page.locator(f"#layer-squadrons g.squadron[data-uid='{uid}']")).to_have_class("squadron highlight")
+
+
+def test_page_offers_the_suggested_spots(page, server):
+    s, decision = _at_a_squadron_move(page, server)
+    spots = page.locator("#layer-ghosts [data-testid=spot]")
+    expect(spots).to_have_count(len(decision.options))
+    expect(page.locator("#decision button[data-option]")).to_have_count(len(decision.options))
+    at, last = s.cursor, len(decision.options) - 1
+    page.locator(f"#layer-ghosts [data-testid=spot][data-option='{last}']").click()
+    expect(page.locator("#cursor")).to_have_text(f"{at + 1} / {at + 1}")
+    assert s.record().answers[at] == decision.options[last].payload
+
+
+def test_page_takes_a_typed_spot_or_says_why_not(page, server):
+    s, _ = _at_a_squadron_move(page, server)
+    at, (x, y) = s.cursor, free_spot(s)
+
+    def put(x, y):
+        page.fill("#spot-x", str(x))
+        page.fill("#spot-y", str(y))
+        page.click("#spot-go")
+
+    put(-100, y)
+    expect(page.locator("#status")).to_have_text(SPOT_REFUSALS["off_table"])
+    assert s.length == at
+    put(x, y)
+    expect(page.locator("#cursor")).to_have_text(f"{at + 1} / {at + 1}")
+    assert s.record().answers[at][1:] == (x, y)
+    # Back at the same decision another spot asks first, as another option does.
+    page.click("#btn-back")
+    put(x, y)
+    expect(page.locator("#branch-confirm")).to_contain_text("another spot than the recorded one")
+    page.click("#branch-ok")
+    expect(page.locator("#cursor")).to_have_text(f"{at + 1} / {at + 1}")
+
+
+def test_page_without_squadrons_shows_none_of_it(page, server):
+    _new_game(page, [HUMAN, BOT])
+    expect(page.locator("#squadrons")).to_be_hidden()
+    expect(page.locator("#layer-squadrons > *")).to_have_count(0)
+    expect(page.locator("#spot-form")).to_have_count(0)

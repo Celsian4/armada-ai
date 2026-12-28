@@ -6,7 +6,7 @@ import pytest
 from armada.display.config import DisplayConfig, load_display_config
 from armada.display.session import CourseEntry, Session
 from armada.engine.records import GameRecord, replay
-from armada.engine.steps import Chance, Decision
+from armada.engine.steps import Chance, Decision, Option, Step
 from armada.rules.flow import maneuver
 from armada.rulesets.loader import list_features
 from armada.seats.random_seat import factory as random_factory
@@ -87,6 +87,26 @@ def test_human_seat_waits(tiny):
     assert s.waiting_for_human()
     before = s.cursor
     assert not s.advance() and s.cursor == before
+
+
+@dataclasses.dataclass(frozen=True)
+class AskOpen(Step):
+    """An open decision of player 0 that lists one answer."""
+
+    def run(self, g, ctx):
+        return Decision(0, "toy", "pick", (Option("listed", "listed"),), open=True)
+
+    def answer(self, g, ctx, payload):
+        pass
+
+
+def test_an_open_decision_with_one_option_waits_for_its_human(tiny):
+    s = Session.new(RS, SCEN, SEED, (HUMAN, "random"), tiny)
+    s.game.state.stack.append(AskOpen())
+    s.game._pending = None
+    assert s.waiting_for_human() and not s.advance() and s.cursor == 0
+    s.answer("listed")
+    assert s.cursor == 1
 
 
 def test_answer_rejects_unoffered_payload(tiny):

@@ -9,9 +9,13 @@ order = 4
 
 [search]
 aggression = 1.0                  # fixed at 1 for this style
-habit_only = ["set_dial", "change_speed", "course"]  # speed and course by habit: the search sees no gain from closing
-                                  # in before its round-end cutoff, so it stopped (speed 0, the first of equal options)
-                                  # or circled off the table (searched course: lost every ship in all 20 games)
+# Speed and course by habit: the search sees no gain from closing in
+# before its round-end cutoff, so it stopped (speed 0, the first of equal options) or circled off the table (searched
+# course: lost every ship in all 20 games).
+# The kinds about squadrons are those of beginner.toml, whose list this one replaces.
+habit_only = ["set_dial", "change_speed", "course", "activate_squadron", "command_squadron", "squadron_action",
+              "squadron_move", "overlapped_squadron", "place_squadron", "reroll_dice", "clear_raid_tokens",
+              "raid_command"]
 
 [habits]
 engage_distance_band = 2          # keep speeding up until an enemy is within distance 2 (1 and 2 measured the same)

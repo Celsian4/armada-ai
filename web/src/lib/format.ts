@@ -1,6 +1,8 @@
 /** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
-import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT } from '../config'
-import type { Options, PlayAreaChoice, PlayAreaPreset } from './types'
+import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT, TYPE_INITIALS_MAX } from '../config'
+import type {
+  CardInfo, DamageCardInfo, FeatureOption, FleetRules, Options, PlayAreaChoice, PlayAreaPreset, SquadronCardInfo,
+} from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
 export function tableSize(widthIn: number, lengthIn: number): string {
@@ -25,6 +27,48 @@ export function playAreaLabel(area: PlayAreaChoice, options: Options | null): st
 /** An identifier of the server's as a name: first letter upper case. Only for what the server gives no label. */
 export function titled(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/**
+ * The switches a damage card's effect needs that are off in a game, by the titles the server's options give them
+ * (`switches`; the switch's own words until those have come). A switch the game says nothing of counts as on.
+ */
+export function switchedOff(
+  card: Pick<DamageCardInfo, 'switches'> | null,
+  features: Record<string, boolean>,
+  switches: Pick<FeatureOption, 'name' | 'title'>[],
+): string[] {
+  return (card?.switches ?? [])
+    .filter((name) => features[name] === false)
+    .map((name) => switches.find((one) => one.name === name)?.title ?? titled(name.replaceAll('_', ' ')))
+}
+
+const plainWords = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
+
+/**
+ * The type of a squadron in words, where its own name does not say it: "E-wing" for Corran Horn, null for an "E-wing
+ * Squadron". The words are the server's: the name of the type's ordinary card in the catalog (`cards`), less its
+ * "Squadron"; the type's identifier while the catalog has not come, or has no such card.
+ */
+export function squadronTypeName(
+  { type, name }: Pick<SquadronCardInfo, 'type' | 'name'>, cards: readonly CardInfo[] | null | undefined,
+): string | null {
+  const said = plainWords(name)
+  if (plainWords(type).every((word) => said.includes(word))) return null
+  const ordinary = cards?.find((card) => card.kind === 'squadron' && card.type === type && !card.unique)
+  return ordinary ? ordinary.name.replace(/ Squadron$/, '') : titled(type)
+}
+
+/** What stands for a type of squadron nobody has drawn: the first letters of its words (`tie-fighter` is "TF"). */
+export function typeInitials(type: string): string {
+  const words = type.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
+  return words.slice(0, TYPE_INITIALS_MAX).map((word) => word.charAt(0).toUpperCase()).join('')
+}
+
+/** The most points squadrons may cost in a fleet of `limit` points (`squadron_points` in armada/web/fleets.py). */
+export function squadronPoints(limit: number, rules: Pick<FleetRules, 'squadron_share'>): number {
+  const [part, whole] = rules.squadron_share
+  return Math.ceil((limit * part) / whole)
 }
 
 /** A bot seat's two parts as the server labels them: the bot and, when it has one, its style of play. */

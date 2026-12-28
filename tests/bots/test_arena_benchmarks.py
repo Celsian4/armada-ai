@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tomllib
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from statistics import mean, stdev
@@ -10,15 +11,22 @@ from statistics import mean, stdev
 import pytest
 
 from armada.bots import benchmarks
-from armada.bots.arena import arena, arena_games, benchmark_games, main, off_table
+from armada.bots.arena import arena, arena_games, benchmark_games, main, misplaced_squadrons, off_table
 from armada.bots.benchmarks import load_benchmark
 from armada.data.cards import load_ship_card
+from armada.data.config import load_measurements, load_obstacles
+from armada.data.squadrons import load_squadron_card, squadron_ids, squadron_spots
 from armada.engine.records import INLINE_SCENARIO, replay
 from armada.engine.setup import new_game
+from armada.geometry.overlap import components_overlap, in_setup_area
+from armada.geometry.ranges import component_distance
+from armada.geometry.shapes import Obstacle
+from armada.rules.compiler import load_ruleset
 from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.random_seat import RandomSeat
 from armada.web.config import load_web_config
 from armada.web.fleets import catalog, check_fleet, fleet_rules
+from tests.squadrons import every_card_scenario, flying, squadron_scenario
 
 GENERATED = """
 [[sets.{name}]]
@@ -29,6 +37,7 @@ obstacles = ["station"]
 placement_seed = 3
 fleets = [["{card}"], ["nebulon-b-escort-frigate"]]
 """
+SQUADRONS = 'squadrons = [["x-wing-squadron", "corran-horn"], ["tie-fighter-squadron"]]\n'
 NAMED = """
 [[sets.{name}]]
 label = "core"
@@ -151,6 +160,59 @@ def test_plan_times_come_back_from_the_worker_processes():
     assert 0 < many.plan_mean_seconds[0] <= many.plan_max_seconds[0]
 
 
+# ---- squadrons ----
+
+def test_misplaced_squadrons(ruleset):
+    """Off the table, on another squadron or on a ship; one that is destroyed is nowhere."""
+    game = new_game(ruleset, squadron_scenario(), 0)
+    assert misplaced_squadrons(game) == frozenset()
+    a, b, c, d, e = game.state.squadrons
+    a.centre = (5.0, 5.0)  # partly over the edge
+    b.centre = c.centre[0] + 10.0, c.centre[1]
+    d.centre = game.state.ships[0].pose.x, game.state.ships[0].pose.y
+    assert misplaced_squadrons(game) == {a.uid, b.uid, c.uid, d.uid}
+    c.destroyed = d.destroyed = True
+    assert misplaced_squadrons(game) == {a.uid}
+
+
+def test_a_squadron_still_to_be_placed_is_not_misplaced():
+    game = flying([(0, "y-wing-squadron", (400.0, 380.0)), (1, "tie-interceptor-squadron", (400.0, 420.0))], speed=2)
+    onto = next(o.payload for o in game.current().options if _asks_after(game, o.payload) == "overlapped_squadron")
+    game.apply(onto)
+    assert game.current().kind == "overlapped_squadron"
+    assert misplaced_squadrons(game) == frozenset()
+
+
+def _asks_after(game, payload):
+    game = game.clone()
+    game.apply(payload)
+    return game.current().kind
+
+
+def test_arena_counts_squadrons(monkeypatch):
+    from armada.bots import arena as arena_module
+
+    crowd = (benchmarks.Matchup("crowd", every_card_scenario(0)),)
+    monkeypatch.setattr(arena_module, "load_benchmark", lambda name: crowd)
+    result = arena("random", "random", 0, 0, benchmark="crowd")
+    lost = [0, 0]
+    for g in benchmark_games("random", "random", "crowd", 0):
+        for s in replay(g.record, g.scenario).state.squadrons:
+            lost[s.owner != g.a] += s.destroyed
+    assert sum(lost) > 0
+    assert result.squadrons_lost == (lost[0] / 2, lost[1] / 2)
+    assert result.misplaced == (0, 0) and result.misplaced_games == ()
+    monkeypatch.setattr(arena_module, "misplaced_squadrons", lambda game: frozenset({game.state.squadrons[0].uid}))
+    result = arena("random", "random", 0, 0, benchmark="crowd")  # the first squadron is player 0's
+    assert result.misplaced == (1, 1)
+    assert result.misplaced_games == ((0, 0, (1, 0)), (0, 1, (0, 1)))
+
+
+def test_arena_without_squadrons_counts_none():
+    result = arena("random", "random", games=1, seed=0)
+    assert (result.squadrons_lost, result.misplaced, result.misplaced_games) == (None, (0, 0), ())
+
+
 # ---- paired play ----
 
 def test_paired_games_swap_sides_on_one_seed(tiny):
@@ -250,14 +312,64 @@ def test_mixed_set_loads_and_covers():
     for placed, cards in zip([fleet for s in generated for fleet in s.fleets], fleets, strict=True):
         assert check_fleet([p.card_id for p in placed], cards[0].faction, limits["max_fleet_points"], rules) == []
     cards = [c for fleet in fleets for c in fleet]
-    assert {c.size for c in cards} == {"small", "medium", "large"} == {c.size for c in catalog()}
+    assert {c.size for c in cards} == {"small", "medium", "large"} == {c.size for c in catalog() if c.kind == "ship"}
     assert {c.faction for c in cards} == set(rules.factions)
     assert sum(c.flotilla for c in cards) >= 2
     assert all(s.play_area.name == "standard" and not s.features for s in generated)
 
 
-def test_sets_load_the_same_every_time():
-    assert load_benchmark("mixed") == load_benchmark("mixed")
+def test_squadrons_set_is_well_formed():
+    """Eight match-ups of legal fleets with about a third of their points in squadrons, that use every card."""
+    matchups = load_benchmark("squadrons")
+    with benchmarks.BENCHMARKS_FILE.open("rb") as f:
+        limits = tomllib.load(f)["limits"]
+    assert len(matchups) == len({m.label for m in matchups}) == 8
+    rules, factions, flown = fleet_rules("amg-1.6.0"), [], []
+    for s in (m.scenario for m in matchups):
+        assert s.play_area.name == "standard" and not s.features
+        for ships, squadrons in zip(s.fleets, s.squadrons, strict=True):
+            ship_cards = [load_ship_card(p.card_id) for p in ships]
+            cards = [load_squadron_card(p.card_id) for p in squadrons]
+            points = sum(c.points for c in cards)
+            assert limits["min_squadron_points"] <= points <= limits["max_squadron_points"]
+            total = points + sum(c.points for c in ship_cards)
+            assert limits["min_fleet_points"] <= total <= limits["max_fleet_points"]
+            [faction] = {c.faction for c in (*ship_cards, *cards)}
+            factions.append(faction)
+            assert check_fleet([c.card_id for c in ships], faction, limits["max_fleet_points"], rules) == []
+            unique = [c.name for c in cards if c.unique]
+            assert len(set(unique)) == len(unique)
+            flown += [c.squadron_id for c in cards]
+    assert Counter(factions) == dict.fromkeys(rules.factions, 4)
+    assert sorted(set(flown)) == squadron_ids()
+
+
+def test_squadrons_set_places_everything_legally():
+    m = load_measurements()
+    near = m.distance.band_end_mm[squadron_spots().deployment_distance - 1]
+    for matchup in load_benchmark("squadrons"):
+        s = matchup.scenario
+        game = new_game(load_ruleset(s.ruleset), s, 0)  # refuses a base off the table or on another
+        obstacles = [Obstacle.place(load_obstacles()[name], pose) for name, pose in s.obstacles]
+        ships = {p: [x.placed(game.ctx.shapes) for x in game.state.ships if x.owner == p] for p in (0, 1)}
+        for squadron in game.state.squadrons:
+            base = squadron.placed(m)
+            assert in_setup_area(base, s.play_area, m.epsilon_mm)
+            assert min(component_distance(base, x) for x in ships[squadron.owner]) <= near + m.epsilon_mm
+            assert not any(components_overlap(base, o, m.epsilon_mm) for o in obstacles)
+
+
+@pytest.mark.parametrize("name", ("mixed", "squadrons"))
+def test_sets_load_the_same_every_time(name):
+    assert load_benchmark(name) == load_benchmark(name)
+
+
+def test_squadrons_leave_the_rest_of_a_recipe_where_it_was(write_sets):
+    write_sets(GENERATED.format(name="tiny", card=CARD) + SQUADRONS + GENERATED.format(name="tiny", card=CARD))
+    with_, without = (m.scenario for m in load_benchmark("tiny"))
+    assert [[s.card_id for s in fleet] for fleet in with_.squadrons] == [["x-wing-squadron", "corran-horn"],
+                                                                         ["tie-fighter-squadron"]]
+    assert replace(with_, squadrons=((), ())) == without
 
 
 def test_unknown_set_is_value_error(tiny):
@@ -281,6 +393,17 @@ def test_unknown_card_is_value_error(write_sets):
 def test_unplaceable_fleet_is_value_error(write_sets):
     crowd = '", "'.join(["victory-ii-class-star-destroyer"] * 60)  # more bases than a deployment zone has room for
     refused(write_sets, GENERATED.format(name="bad", card=crowd), "victory-ii-class-star-destroyer")
+
+
+@pytest.mark.parametrize(("squadrons", "word"), [
+    ('[["death-star"], []]', "death-star"),
+    (f'[["{CARD}"], []]', CARD),  # a ship
+    ('[["x-wing-squadron"]]', "one list per player"),
+    ('[["x-wing-squadron"], 5]', "int"),
+    ("7", "int"),
+])
+def test_bad_squadrons_of_a_recipe_are_value_error(write_sets, squadrons, word):
+    refused(write_sets, GENERATED.format(name="bad", card=CARD) + f"squadrons = {squadrons}\n", word)
 
 
 @pytest.mark.parametrize(("old", "new", "word"), [
@@ -322,6 +445,14 @@ def test_cli_one_matchup_prints_no_standard_error(tiny, capsys):
     assert main(["random", "random", "--benchmark", "one"]) == 0
     out = capsys.readouterr().out
     assert "paired margin" in out and "standard error" not in out
+
+
+def test_cli_prints_squadrons_only_when_there_are_some(write_sets, capsys):
+    write_sets(GENERATED.format(name="tiny", card=CARD) + SQUADRONS + GENERATED.format(name="one", card=CARD))
+    assert main(["random", "random", "--benchmark", "tiny"]) == 0
+    assert "squadrons lost" in capsys.readouterr().out
+    assert main(["random", "random", "--benchmark", "one"]) == 0
+    assert "squadron" not in capsys.readouterr().out
 
 
 def test_cli_plain_run_prints_the_counts(capsys):

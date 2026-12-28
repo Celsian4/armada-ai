@@ -1,0 +1,15 @@
+{
+  "name": "YT-2400",
+  "faction": "Rebel Alliance",
+  "type": "yt-2400",
+  "unique": false,
+  "irregular": true,
+  "speed": 4,
+  "hull": 6,
+  "anti_squadron": [0, 4, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"rogue": 1},
+  "points": 16,
+  "text": ""
+}

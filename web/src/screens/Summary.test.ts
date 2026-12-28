@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CHART_COLOURS, SEND_PENDING_MS, TEXT } from '../config'
 import { figure } from '../lib/chart'
-import { gameOver, lobbyFinished, options as OPTIONS, summary as SUMMARY } from '../lib/fixtures'
+import {
+  gameOver, gameSquadronAttack, lobbyFinished, options as OPTIONS, summary as SUMMARY, summarySquadrons,
+} from '../lib/fixtures'
 import { connection, enter, leave } from '../lib/session'
 import type { Lobby as LobbyState, Summary as Stats } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
@@ -437,5 +439,46 @@ describe('ships with names', () => {
       installFakeSocket()
       document.body.innerHTML = ''
     }
+  })
+})
+
+describe('squadrons in the figures', () => {
+  const WITH = summarySquadrons.summary
+  const labels = () => [...document.querySelectorAll('[data-tile]')].map((one) => one.getAttribute('data-tile'))
+  /** The words of the page for this summary; the game itself is there when `view` is. */
+  async function read(stats: Stats, view: typeof gameOver.view | null = null) {
+    await summary({ stats, game: false })
+    if (view) FakeSocket.last.receive({ type: 'game', view: { ...view, you: 0 }, clock: null })
+    await settle()
+    return words(document.querySelector('.after'))
+  }
+
+  it('shows how many each side lost and the points for them', async () => {
+    await read(WITH, gameSquadronAttack.view)
+    const values = (label: string) => [...tile(label).querySelectorAll('dd')].map((one) => one.textContent)
+    expect(values('Squadrons lost')).toEqual(WITH.squadrons_lost!.map(String))
+    expect(values('Points from squadrons')).toEqual(WITH.points_from_squadrons!.map(String))
+    expect(labels()).toContain('Damage dealt in attacks')
+    expect(words(chart('score'))).toContain('Points for destroyed enemy ships and squadrons, added up over the rounds.')
+    expect(words(chart('damage'))).toContain('In all, your fleet took')
+  })
+
+  it('shows them where the game itself can no longer be shown', async () => {
+    await read(WITH)
+    expect(labels()).toContain('Squadrons lost')
+  })
+
+  it('is word for word as before in a game without squadrons, and for a summary older than they are', async () => {
+    const now = await read(STATS, gameOver.view)
+    expect(now).not.toMatch(/squadron/i)
+    expect(labels()).toEqual(['Damage dealt by ships', 'Dice luck', 'Ships lost', 'Damage stopped by defense tokens'])
+    expect(now).toContain('Points for destroyed enemy ships, added up over the rounds.')
+    expect(now).toContain("Shields removed and damage cards dealt by each ship's attacks.")
+    leave()
+    document.body.innerHTML = ''
+    const older = structuredClone(STATS)
+    delete older.squadrons_lost
+    delete older.points_from_squadrons
+    expect(await read(older, gameOver.view)).toBe(now)
   })
 })

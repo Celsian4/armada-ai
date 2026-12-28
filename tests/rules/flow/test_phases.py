@@ -60,7 +60,7 @@ class DestroyingActivation(StubActivation):
 
 
 # The modules this task provides; every other flow module of the base ruleset is replaced by a stub.
-UNDER_TEST = frozenset({"round.standard", "command_phase.standard", "ship_phase.standard", "squadron_phase.none",
+UNDER_TEST = frozenset({"round.standard", "command_phase.standard", "ship_phase.standard", "squadron_phase.standard",
                         "status_phase.standard", "end.standard"})
 
 
@@ -215,8 +215,9 @@ def test_phase_moments_open_in_order(flow):
     play_ship_phase(g)
     set_all_dials(g)  # runs on to round 2's first activate_ship decision
     r1, r2 = (("round", 1),), (("round", 2),)
-    assert opened == [("command_phase.start", r1), ("ship_phase.start", r1), ("status_phase.start", r1),
-                      ("round.end", r1), ("command_phase.start", r2), ("ship_phase.start", r2)]
+    assert opened == [("command_phase.start", r1), ("ship_phase.start", r1), ("squadron_phase.end", ()),
+                      ("status_phase.start", r1), ("round.end", r1), ("command_phase.start", r2),
+                      ("ship_phase.start", r2)]
 
 
 # ---- ship phase ----

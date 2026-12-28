@@ -30,7 +30,7 @@ from armada.rules.attack import (  # noqa: F401  (AttackState, DealCards, dice_s
     remove_die_to_roll, set_attack,
 )
 from armada.rules.compiler import STEP_KEYS, BlockCall, EntryTemplate, Table, thaw
-from armada.rules.conditions import _ship, _subject, eval_condition, eval_value
+from armada.rules.conditions import _ship, _subject, _unit, eval_condition, eval_value
 from armada.rules.registry import ParamType, block
 from armada.rules.windows import DONE, OpenMoment
 
@@ -42,6 +42,7 @@ BLOCK_CHOICE = registry.decision_kind("block_choice")
 REDIRECT_AMOUNT = registry.decision_kind("redirect_amount")
 SPEND_POINTS = registry.decision_kind("spend_points")
 CHANGE_SPEED = registry.decision_kind("change_speed")
+REROLL_DICE = registry.decision_kind("reroll_dice")
 
 DISCARDED = "discarded"  # a defense token state
 SPEED_CHANGED = "ship.speed_changed"  # moment: the ship's speed dial changed value
@@ -190,8 +191,8 @@ def run_deferred(g: GameState, ctx: EngineContext, moment: str, bindings: Bindin
 # ---- shared lookups ----
 
 def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
-    """A ``who`` role: a ship-valued name means that ship's owner; ``owner`` is the owner binding; ``opponent`` is
-    the other player."""
+    """A ``who`` role: ``owner`` is the owner binding; ``opponent`` is the other player; the others name a ship or
+    squadron (``own``: the squadron whose keyword it is) and mean its owner."""
     if who == "owner":
         return env["owner"]
     if who == registry.OPPONENT:
@@ -199,8 +200,8 @@ def _player(g: GameState, who: str, env: Mapping[str, Any]) -> int:
         if len(others) != 1:
             raise ValueError(f"'opponent' needs exactly one other player, not {len(others)}")
         return others[0]
-    if who in ("attacker", "defender", "ship"):
-        return _ship(g, env[who]).owner
+    if who in ("attacker", "defender", "ship", "own"):
+        return _unit(g, env[who]).owner
     raise ValueError(f"unknown role {who!r}")
 
 
@@ -463,7 +464,7 @@ def _color(ctx: EngineContext, name: str, env: Mapping[str, Any]) -> str:
     return color
 
 
-@block("add_dice", {"count": ParamType.INT, "color": ParamType.STR}, frozenset({"pool"}))
+@block("add_dice", {"count": ParamType.VALUE, "color": ParamType.STR}, frozenset({"pool"}))
 class AddDice(BlockImpl):
     """Roll dice into the pool; nothing in an attack of a kind that dice cannot be added to."""
 
@@ -471,7 +472,7 @@ class AddDice(BlockImpl):
         if not ctx.ruleset.rules.attack_kinds[attack_state(g).kind].add_dice:
             return Outcome()
         color = _color(ctx, args.get("color"), env)
-        return Outcome(steps=tuple(RollDie(color) for _ in range(args.get("count"))))
+        return Outcome(steps=tuple(RollDie(color) for _ in range(value(args.get("count"), g, ctx, env))))
 
 
 @block(REMOVE_DIE_TO_ROLL, {}, frozenset({"pool"}))
@@ -483,7 +484,7 @@ class RemoveDieToRoll(BlockImpl):
         if not a.to_roll:
             return None
         options = tuple(Option(c, c) for c in ctx.ruleset.dice.dice if c in a.to_roll)
-        return Decision(_ship(g, a.attacker).owner, BLOCK_CHOICE, REMOVE_DIE_TO_ROLL, options, context=r.bindings)
+        return Decision(_unit(g, a.attacker).owner, BLOCK_CHOICE, REMOVE_DIE_TO_ROLL, options, context=r.bindings)
 
     def answer(self, r, g, ctx, args, env, payload):
         set_attack(g, remove_die_to_roll(attack_state(g), payload))
@@ -502,6 +503,44 @@ class RerollDie(BlockImpl):
     def do(self, r, g, ctx, args, env):
         i = env[args.get("die")]
         return Outcome(steps=(RollDie(_unlocked(g, i).pool[i][0], i),))
+
+
+@dataclass(frozen=True)
+class ChooseRerolls(Step):
+    """``player`` chooses up to ``left`` more dice of the pool to reroll, one at a time and none twice, or is done. Then
+    all of ``chosen`` (pool indexes) are rolled, with nothing asked in between."""
+
+    player: int
+    left: int
+    bindings: Bindings
+    chosen: tuple[int, ...] = ()
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        options = tuple(o for o in _attack_dice(g, ctx, dict(self.bindings)) if o.payload not in self.chosen)
+        if self.left <= 0 or not options:
+            self._roll(g)
+            return None
+        return Decision(self.player, REROLL_DICE, "choose a die to reroll", (*options, Option(DONE, "done")),
+                        context=(*self.bindings, ("chosen", self.chosen), ("left", self.left)))
+
+    def _roll(self, g: GameState) -> None:
+        pool = attack_state(g).pool
+        g.stack.extend(RollDie(pool[i][0], i) for i in reversed(self.chosen))
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        if payload == DONE:
+            self._roll(g)
+        else:
+            g.stack.append(replace(self, left=self.left - 1, chosen=(*self.chosen, payload)))
+
+
+@block("reroll_dice", {"count": ParamType.VALUE, "who": ParamType.NAME}, frozenset({"pool"}))
+class RerollDice(BlockImpl):
+    """``who`` may choose up to ``count`` dice, neither locked nor spent, which are then rerolled."""
+
+    def do(self, r, g, ctx, args, env):
+        return Outcome(steps=(ChooseRerolls(_player(g, args.get("who"), env), value(args.get("count"), g, ctx, env),
+                                            r.bindings),))
 
 
 @block("cancel_die", {"die": ParamType.NAME}, frozenset({"pool"}))
@@ -609,7 +648,7 @@ class DiscardSpentToken(BlockImpl):
     """Discard the defender's token of ``type`` spent in this attack (such as evade against a larger attacker)."""
 
     def do(self, r, g, ctx, args, env):
-        d = _ship(g, attack_state(g).defender)
+        d = _unit(g, attack_state(g).defender)
         for i in attack_state(g).spent_tokens:
             if d.tokens[i][0] == args.get("type"):
                 d.tokens[i] = (d.tokens[i][0], DISCARDED)

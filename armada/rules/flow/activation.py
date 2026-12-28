@@ -1,14 +1,15 @@
 """activation.ship: reveal a dial, attack, maneuver, then end the activation; and how commands resolve (spec 8.2).
 
 A ship's activation opens activation.start, then activation.before_reveal if it has a dial left, reveals its top
-dial (kept, or spent for the matching token; none if an entry discarded it), opens activation.after_reveal, then
-enters the attack and maneuver slots, and ends. The attack module owns how many attacks there are and the hull zone
-rule; the maneuver module owns movement.
+dial (kept, or spent for the matching token; none if an entry discarded it; a ship with raid tokens may first clear
+some), opens activation.after_reveal, then enters the attack and maneuver slots, and ends. The attack module owns how
+many attacks there are and the hull zone rule; the maneuver module owns movement.
 
 Commands resolve through moment windows. The ``command`` gatherer names the commands the activating ship can
 resolve at a moment (its revealed, unspent dial or a held token, not yet resolved this round); each command
 entry's step is ``ResolveCommand``, which asks which halves to spend and runs the entry's ``dial``, ``token``
-and ``then`` blocks. The status phase empties ``resolved_commands`` each round.
+and ``then`` blocks. The status phase empties ``resolved_commands`` each round. A command that the ship has a raid
+token of cannot resolve; a command cleared of it can, later in the same activation too.
 """
 
 from __future__ import annotations
@@ -21,9 +22,9 @@ from armada.engine.events import Event
 from armada.engine.steps import Decision, Option, RunResult, Step
 from armada.rules import checks, registry
 from armada.rules.blocks import Bindings, RunBlocks, no_reveal, speed_changed
-from armada.rules.conditions import _ship, eval_value
+from armada.rules.conditions import _ship, eval_value, is_squadron
 from armada.rules.flow import enter
-from armada.rules.windows import OpenMoment
+from armada.rules.windows import DONE, OpenMoment
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
@@ -33,8 +34,10 @@ if TYPE_CHECKING:
 COMMAND = registry.entry_kind("command")  # the entry kind of commands
 DIAL_OR_TOKEN = registry.decision_kind("dial_or_token")
 DISCARD_COMMAND_TOKEN = registry.decision_kind("discard_command_token")
+CLEAR_RAID_TOKENS = registry.decision_kind("clear_raid_tokens")
 USE_COMMAND = registry.decision_kind("use_command")
 DIAL_REVEALED = "dial_revealed"  # event kind
+RAID_TOKENS_CLEARED = "raid_tokens_cleared"  # event kind: (ship, the commands of the tokens)
 DIAL, TOKEN, BOTH, NOT_NOW = "dial", "token", "both", "not_now"
 # Bindings that hold the activating ship at a moment: ``ship`` at activation and maneuver moments,
 # ``attacker`` at attack moments.
@@ -51,16 +54,20 @@ def _token_cap(g: GameState, ctx: EngineContext, ship: ShipState) -> int:
 # ---- commands ----
 
 def _halves(ship: ShipState, command: str) -> tuple[str, ...]:
-    """The halves of ``command`` the ship can spend now: its revealed dial and/or its token."""
+    """The halves of ``command`` the ship can spend now: its revealed dial and/or its token; none while it has a raid
+    token of the command."""
+    if command in ship.raid_tokens:
+        return ()
     return ((DIAL,) if ship.revealed_dial == command else ()) + ((TOKEN,) if command in ship.command_tokens else ())
 
 
 @registry.entry_gatherer(COMMAND)
 def gather_commands(g: GameState, ctx: EngineContext, moment: str, bindings: Bindings) -> tuple:
-    """The activating ship's commands that can resolve now, in the ruleset's command order."""
+    """The activating ship's commands that can resolve now, in the ruleset's command order. An attacking
+    squadron has none."""
     bound = dict(bindings)
     role = next((r for r in SHIP_ROLES if r in bound), None)
-    if role is None:
+    if role is None or is_squadron(g, bound[role]):
         return ()
     ship = _ship(g, bound[role])
     return tuple((ship.owner, (c, ship.uid)) for c in ctx.ruleset.rules.commands
@@ -151,6 +158,38 @@ class CapTokens(Step):
 
 
 @dataclass(frozen=True)
+class ClearRaidTokens(Step):
+    """A ship with raid tokens that has just revealed its dial may discard the dial to be rid of all of them, or command
+    tokens, each for the raid token of its command. Asked until it has none left or wants no more."""
+
+    ship: int
+
+    def run(self, g: GameState, ctx: EngineContext) -> RunResult:
+        ship = _ship(g, self.ship)
+        if not ship.raid_tokens:
+            return None
+        tokens = [c for c in ctx.ruleset.rules.commands if c in ship.raid_tokens and c in ship.command_tokens]
+        options = (Option((DIAL,), "discard the dial: clear all"),
+                   *(Option((TOKEN, c), f"discard the {c} token: clear {c}") for c in tokens), Option(DONE, "done"))
+        return Decision(ship.owner, CLEAR_RAID_TOKENS, "clear raid tokens", options, context=(("ship", ship.uid),))
+
+    def answer(self, g: GameState, ctx: EngineContext, payload: Hashable) -> None:
+        if payload == DONE:
+            return
+        ship = _ship(g, self.ship)
+        half, *command = payload  # type: ignore[misc]
+        if half == DIAL:
+            ship.revealed_dial = None
+            command = [c for c in ctx.ruleset.rules.commands if c in ship.raid_tokens]
+        else:
+            ship.command_tokens.remove(command[0])
+            g.stack.append(self)
+        for c in command:
+            ship.raid_tokens.remove(c)
+        g.events.append(Event(RAID_TOKENS_CLEARED, tuple(range(len(g.players))), (ship.uid, tuple(command))))
+
+
+@dataclass(frozen=True)
 class DialOrToken(Step):
     """Keep the revealed dial, or spend it for its command token (offered only if the ship lacks that token and
     may gain one)."""
@@ -200,7 +239,7 @@ class RevealDial(Step):
             return None
         ship.revealed_dial = ship.dials.pop(0)
         g.events.append(Event(DIAL_REVEALED, tuple(range(len(g.players))), (ship.uid, ship.revealed_dial)))
-        g.stack.append(DialOrToken(self.ship))
+        g.stack.extend([DialOrToken(self.ship), ClearRaidTokens(self.ship)])
         return None
 
 

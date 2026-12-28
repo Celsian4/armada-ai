@@ -1,0 +1,15 @@
+{
+  "name": "VCX-100 Freighter",
+  "faction": "Rebel Alliance",
+  "type": "vcx-100",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 8,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"heavy": 1, "relay": 1, "strategic": 1},
+  "points": 15,
+  "text": ""
+}

@@ -37,7 +37,8 @@
   itself scrolls, pass `wheel="modifier"`: the wheel then zooms only with Ctrl or Cmd held. The table is drawn on a "sheet" laid out `scale` times the
   size of the play area and shifted (lib/zoom.ts); the SVG and the HTML over it are both the
   sheet, so `toPercent` and the browser's own pointer conversion hold at every zoom. A parent can
-  call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle.
+  call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle, and `clickReach(event)` to
+  know how much of the table a click may miss by.
 
   `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
   controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
@@ -46,33 +47,45 @@
   A ship is labelled with the name its player gave it, or else its card's name and, in the game, the
   number that tells it from its fleet's others of the same card (lib/wording.ts `shipLabel`; a long name
   is cut short; the number never is).
+
+  `squadrons` are the game scene's, or setup's through `placedSquadrons` (lib/table.ts), drawn over the ships and the
+  obstacles and under the overlays. The mark of its owner is by each one always, its name while the pointer is on it
+  or while it is `selected` (a squadron's `uid` is no ship's), whatever `names` says: there are too many of them to
+  name all. For a screen reader the name comes with the hull left and whether it has activated. `onsquadron(uid)`
+  makes them clickable, as `onship` does the ships. A base is small on a phone, so around each one a tap counts for
+  the nearest squadron (`TOUCH_TARGET_PX` across), except on a ship, and except while the table itself takes clicks
+  (`pointer` with `onpoint`): then the ground beside a base is a spot like any other, where a squadron may be put.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte'
 
-  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_LABEL_ROOM, TABLE_ZOOM } from '../config'
-  import { titled } from '../lib/format'
+  import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_LABEL_ROOM, TABLE_ZOOM, TOUCH_TARGET_PX } from '../config'
+  import { squadronTypeName, titled } from '../lib/format'
   import {
     type AreaSize,
     type TablePlayer,
+    type TableSquadron,
     type TableView,
     type Tone,
     centreOf,
     clientToTable,
     gridLines,
+    mmPerPixel,
     pointsOf,
     poseOf,
     svgTransform,
     tableView,
     toPercent,
     toSvg,
+    uprightTransform,
   } from '../lib/table'
-  import type { ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
+  import type { CardInfo, ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
   import { type GestureState, tableGestures, viewKey } from '../lib/tableGestures'
   import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, sheetBox } from '../lib/zoom'
   import { shipLabel } from '../lib/wording'
   import ShipToken from './ShipToken.svelte'
   import SideMark from './SideMark.svelte'
+  import SquadronToken from './SquadronToken.svelte'
   import ZoomButtons from './ZoomButtons.svelte'
 
   interface Props {
@@ -83,11 +96,17 @@
     obstacles?: ObstacleShape[]
     /** Ships of the setup message or of the game scene, as sent. */
     ships?: (SetupShip | SceneShip)[]
+    /** Squadrons of the game scene, or of the setup message through `placedSquadrons`. */
+    squadrons?: TableSquadron[]
     /** Each player's deployment zone (setup message), drawn as a dashed line. */
     zones?: Polygon[]
     /** The player whose zone is lit: where a ship may be placed now. */
     highlightZone?: PlayerIndex | null
     players?: TablePlayer[]
+    /** The catalog's cards, for the type of a squadron whose name does not say it. */
+    cards?: readonly CardInfo[] | null
+    /** Ships and squadrons (by key) whose name does not come in sight by their being the chosen one. */
+    quiet?: readonly number[]
     /** The table's name for a screen reader. */
     label?: string
     /** The id of an element that explains how to use the table. */
@@ -124,14 +143,16 @@
     zoomButtons?: boolean
     /** `modifier`: the wheel zooms only with Ctrl or Cmd held (a page that itself scrolls); `plain`: the wheel alone. */
     wheel?: 'plain' | 'modifier'
-    /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`): outlined and named. */
+    /** The chosen ship (its `uid`; a setup ship's place in `ships`) or squadron (its `uid`): outlined and named. */
     selected?: number | null
     /**
      * A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). `point` is where
      * on the table it was (null where the page cannot tell: no layout), so a screen can tell which
      * hull zone was clicked.
      */
-    onship?: (ship: SetupShip | SceneShip, key: number, point: Point | null) => void
+    onship?: (ship: SetupShip | SceneShip, key: number, point: Point | null, event: MouseEvent) => void
+    /** A click or tap on a squadron, or near it: the squadron's alone, not also the table's. `point` as for a ship. */
+    onsquadron?: (uid: number, point: Point | null, event: MouseEvent) => void
   }
 
   let {
@@ -139,9 +160,12 @@
     viewer = null,
     obstacles = [],
     ships = [],
+    squadrons = [],
     zones = [],
     highlightZone = null,
     players = [],
+    cards = null,
+    quiet = [],
     label = 'Play area',
     describedby,
     interactive = false,
@@ -161,6 +185,7 @@
     wheel = 'plain',
     selected = null,
     onship,
+    onsquadron,
   }: Props = $props()
 
   const view = $derived(tableView(area, viewer))
@@ -185,22 +210,21 @@
   }
 
   /**
-   * Where a ship's label goes: on the side of its base that is away from the nearest edge of the
-   * table as the viewer sees it. A ship in the lower half of the screen has its label over its
-   * base, one in the upper half under it; a ship within `TABLE_LABEL_ROOM` of the left or right
-   * edge has its label run from the ship's middle away from that edge. (No more than that: two
-   * ships side by side may still write over each other's names.)
+   * Where the label of a ship (or a squadron) goes, by its middle and the outline of its base: on the
+   * side of its base that is away from the nearest edge of the table as the viewer sees it. A ship in the
+   * lower half of the screen has its label over its base, one in the upper half under it; a ship within
+   * `TABLE_LABEL_ROOM` of the left or right edge has its label run from the ship's middle away from
+   * that edge. (No more than that: two ships side by side may still write over each other's names.)
    */
-  function labelPlace(ship: SetupShip | SceneShip): LabelPlace {
-    const pose = poseOf(ship)
-    const [x, y] = toSvg(view, [pose.x, pose.y])
-    const lowest = ship.base.reduce((low, point) => (toSvg(view, point)[1] > toSvg(view, low)[1] ? point : low))
-    const highest = ship.base.reduce((high, point) => (toSvg(view, point)[1] < toSvg(view, high)[1] ? point : high))
+  function labelPlace(middle: Point, base: Point[]): LabelPlace {
+    const [x, y] = toSvg(view, middle)
+    const lowest = base.reduce((low, point) => (toSvg(view, point)[1] > toSvg(view, low)[1] ? point : low))
+    const highest = base.reduce((high, point) => (toSvg(view, point)[1] < toSvg(view, high)[1] ? point : high))
     const side = y > view.depth / 2 ? 'above' : 'below'
     const across = x / view.width
     const align = across < TABLE_LABEL_ROOM ? 'start' : across > 1 - TABLE_LABEL_ROOM ? 'end' : 'centre'
     return {
-      left: toPercent(view, [pose.x, pose.y]).left,
+      left: toPercent(view, middle).left,
       top: toPercent(view, side === 'above' ? highest : lowest).top,
       side,
       align,
@@ -212,15 +236,27 @@
   const keyOf = (ship: SetupShip | SceneShip, index: number): number => ('uid' in ship ? ship.uid : index)
 
   const obstacleNames = $derived(obstacles.map((obstacle) => ({ obstacle, at: toPercent(view, middleOf(obstacle)) })))
-  /** The ship under the pointer (its key): named in sight in the `hover` mode. */
+  /** The ship or squadron under the pointer (its key): a ship is then named in sight in the `hover` mode. */
   let pointed = $state<number | null>(null)
 
   const shipNames = $derived(
     ships.map((ship, index) => {
       const key = keyOf(ship, index)
       const named =
-        names === 'always' || key === selected || (names === 'hover' && key === pointed) || (nameAlways?.(ship) ?? false)
-      return { ship, key, at: labelPlace(ship), named, ...shipLabel(ship) }
+        names === 'always' || (key === selected && !quiet.includes(key)) || (names === 'hover' && key === pointed) ||
+        (nameAlways?.(ship) ?? false)
+      const pose = poseOf(ship)
+      return { ship, key, at: labelPlace([pose.x, pose.y], ship.base), named, ...shipLabel(ship) }
+    }),
+  )
+
+  const squadronNames = $derived(
+    squadrons.map((squadron) => {
+      const { uid, centre: [x, y], radius } = squadron
+      const at = labelPlace([x, y], [[x, y - radius], [x, y + radius]])
+      const words = shipLabel({ name: squadron.name, given_name: null, class_title: squadron.title })
+      const named = uid === pointed || (uid === selected && !quiet.includes(uid))
+      return { squadron, at, named, type: squadronTypeName(squadron, cards), ...words }
     }),
   )
 
@@ -270,7 +306,24 @@
   function shipClicked(event: MouseEvent, ship: SetupShip | SceneShip, key: number): void {
     if (!onship) return
     event.stopPropagation()
-    onship(ship, key, pointOf(event))
+    onship(ship, key, pointOf(event), event)
+  }
+
+  function squadronClicked(event: MouseEvent, uid: number): void {
+    if (!onsquadron) return
+    event.stopPropagation()
+    onsquadron(uid, pointOf(event), event)
+  }
+
+  /** Whether the ground around a squadron's base is its own to tap: not while a click there sets a spot. */
+  const touchAreas = $derived(onsquadron !== undefined && !(reportsPointer && onpoint))
+
+  /** A tap on the area around a squadron: where several lie over each other, it is for the nearest squadron. */
+  function areaClicked(event: MouseEvent, uid: number): void {
+    const point = pointOf(event)
+    const away = ({ centre: [x, y] }: TableSquadron) => (point ? Math.hypot(x - point[0], y - point[1]) : 0)
+    const nearest = point ? squadrons.reduce((near, other) => (away(other) < away(near) ? other : near)).uid : uid
+    squadronClicked(event, nearest)
   }
 
   // ---- looking closer (only when `zoomable`) ----
@@ -303,6 +356,15 @@
     zoom = centredOn(Math.max(zoom.scale, TABLE_ZOOM.find), x / view.width, y / view.depth, TABLE_ZOOM)
   }
 
+  /**
+   * How near a click must be to a spot of the table to mean it, in millimetres: `mousePx` pixels for a mouse, and half
+   * the least touch area for a finger (or where the browser does not tell what clicked).
+   */
+  export function clickReach(event: MouseEvent, mousePx: number): number {
+    const mouse = 'pointerType' in event && event.pointerType === 'mouse'
+    return (mouse ? mousePx : TOUCH_TARGET_PX / 2) * (mmPerPixel(svg?.getScreenCTM?.()) ?? 0)
+  }
+
   // A table of another size (another game) starts from the whole table again; news of the same
   // table (every message brings a new `area` of the same size) leaves the view where it is.
   const tableSize = $derived(`${view.width} × ${view.depth}`)
@@ -328,7 +390,10 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own when `application`: in the tab order when `focusable`, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
 <div
   {@attach gesturesOn}
-  class={['play-area', { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship }]}
+  class={[
+    'play-area',
+    { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship, 'can-pick-squadron': onsquadron },
+  ]}
   role={isApplication ? 'application' : 'group'}
   aria-label={label}
   aria-describedby={describedby}
@@ -341,7 +406,7 @@
 >
  <div class="sheet" data-sheet style:width={sheet.width} style:height={sheet.height} style:left={sheet.left} style:top={sheet.top}>
   <svg bind:this={svg} class="table" viewBox="0 0 {view.width} {view.depth}" aria-hidden="true" focusable="false">
-    <g data-table transform={svgTransform(view)}>
+    <g data-table transform={svgTransform(view)} style:--table-upright={uprightTransform(view)}>
       <g class="grid">
         {#each columns as line (line.index)}
           <line class={{ foot: line.foot }} x1={line.at} y1="0" x2={line.at} y2={view.depth} />
@@ -367,6 +432,17 @@
         </g>
       {/each}
 
+      {#if touchAreas}
+        {#each squadrons as { uid, centre } (uid)}
+          <!-- A line without length: its round ends make a disc as wide as a finger needs, a length of the screen at
+               every zoom. (The line of a dot-sized circle takes taps only along its outer edge.) Under the ships, which
+               so keep their own taps. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events (a pointer's shortcut, as for the ships) -->
+          <path class="touch" data-touch={uid} role="presentation" d="M{centre[0]} {centre[1]}h0"
+            stroke-width={TOUCH_TARGET_PX} stroke-linecap="round" onclick={(event) => areaClicked(event, uid)} />
+        {/each}
+      {/if}
+
       {#each ships as ship, i (keyOf(ship, i))}
         <!-- svelte-ignore a11y_click_events_have_key_events (a pointer's shortcut: the SVG is hidden from assistive technology, and the screen that passes `onship` offers the same choice as real controls) -->
         <g
@@ -389,6 +465,23 @@
         </g>
       {/each}
 
+      {#each squadrons as { uid, owner, type, centre, radius, hull, max_hull, activated } (uid)}
+        <!-- A pointer's shortcut: the screen that passes `onsquadron` offers the same choice as real controls. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <g
+          data-squadron={uid}
+          role="presentation"
+          onpointerenter={() => (pointed = uid)}
+          onpointerleave={() => (pointed = null)}
+          onclick={(event) => squadronClicked(event, uid)}
+        >
+          <SquadronToken {type} {centre} {radius} tone={toneOf(owner)} {hull} maxHull={max_hull} {activated} />
+          {#if uid === selected}
+            <circle class="selected" data-selected cx={centre[0]} cy={centre[1]} r={radius} />
+          {/if}
+        </g>
+      {/each}
+
       {@render overlays?.(view)}
     </g>
   </svg>
@@ -402,7 +495,7 @@
 
     {#each shipNames as { ship, key, at, named, name, number } (key)}
       <span
-        class={['chip', 'ship-name', at.side, `align-${at.align}`, { named }]}
+        class={['chip', 'ship-name', at.side, `align-${at.align}`, { named, 'on-rim': !named && squadrons.length > 0 }]}
         data-ship-label={ship.card_id}
         data-label-side={at.side}
         data-label-align={at.align}
@@ -414,6 +507,26 @@
         <!-- Out of sight is not out of the page: a screen reader still reads every ship's name. -->
         <span class={['name', { 'visually-hidden': !named }]}>{name}</span>
         {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
+      </span>
+    {/each}
+
+    {#each squadronNames as { squadron, at, named, name, number, type } (squadron.uid)}
+      <span
+        class={['chip', 'ship-name', 'squadron-name', at.side, `align-${at.align}`, { named, 'on-rim': !named }]}
+        data-squadron-label={squadron.uid}
+        style:left={at.left}
+        style:top={at.top}
+      >
+        <SideMark player={squadron.owner} tone={toneOf(squadron.owner)} />
+        {#if players[squadron.owner]}<span class="visually-hidden">{players[squadron.owner].name}:</span>{/if}
+        <span class={['name', { 'visually-hidden': !named }]}>{name}</span>
+        {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
+        {#if type}<span class={['type', { 'visually-hidden': !named }]} data-type>{' '}({type})</span>{/if}
+        {#if squadron.hull !== undefined}
+          <span class="visually-hidden"
+            >, hull {squadron.hull} of {squadron.max_hull}{squadron.activated ? ', activated' : ''}</span
+          >
+        {/if}
       </span>
     {/each}
 
@@ -511,8 +624,18 @@
     touch-action: none;
   }
 
-  .can-pick [data-ship] {
+  .can-pick [data-ship],
+  .can-pick-squadron [data-squadron],
+  .touch {
     cursor: pointer;
+  }
+
+  /* The area alone: a ship or squadron under these rules would be hit on its lines only, not on its body. */
+  .touch {
+    fill: none;
+    stroke: transparent;
+    pointer-events: stroke;
+    vector-effect: non-scaling-stroke;
   }
 
   .selected {
@@ -638,13 +761,28 @@
     --shift-x: -100%;
   }
 
+  /* An owner's mark alone, among squadrons, lies on the edge of its base: beside it, it would cover the next one. */
+  .ship-name.on-rim {
+    --shift-x: -50%;
+    --shift-y: -50%;
+    margin-top: 0;
+    padding: 0;
+    background: none;
+  }
+
+  /* On a phone a squadron's base is hardly wider than a ship's mark: its own is smaller, so the drawing shows. */
+  .squadron-name.on-rim {
+    --side-mark-size: var(--squadron-mark-size);
+  }
+
   .name:not(:global(.visually-hidden)) {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  /* The number is never cut short: it is what tells two ships of one card apart. */
-  [data-ship-number] {
+  /* The number is never cut short: it is what tells two ships of one card apart; nor is a squadron's type. */
+  [data-ship-number],
+  .type:not(:global(.visually-hidden)) {
     flex: none;
   }
 

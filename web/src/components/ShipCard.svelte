@@ -9,14 +9,14 @@
 <script lang="ts">
   import { SIDE_TONES } from '../config'
   import { titled } from '../lib/format'
-  import type { CardInfo } from '../lib/types'
+  import type { ShipCardInfo } from '../lib/types'
   import { Panel } from '../lib/ui'
   import Dice from './Dice.svelte'
   import DiePip from './DiePip.svelte'
   import ShipSilhouette from './ShipSilhouette.svelte'
 
   interface Props {
-    card: CardInfo
+    card: ShipCardInfo
     /** What the page calls the card's side (the server's name for it); the card's own word when not given. */
     side?: string
   }

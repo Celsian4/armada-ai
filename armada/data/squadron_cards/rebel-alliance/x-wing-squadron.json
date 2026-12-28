@@ -1,0 +1,15 @@
+{
+  "name": "X-wing Squadron",
+  "faction": "Rebel Alliance",
+  "type": "x-wing",
+  "unique": false,
+  "irregular": false,
+  "speed": 3,
+  "hull": 5,
+  "anti_squadron": [0, 4, 0],
+  "battery": [1, 0, 0],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "escort": 1},
+  "points": 13,
+  "text": ""
+}

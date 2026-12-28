@@ -1,0 +1,15 @@
+{
+  "name": "Firespray-31",
+  "faction": "Galactic Empire",
+  "type": "firespray-31",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 6,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 2, 0],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "rogue": 1},
+  "points": 18,
+  "text": ""
+}

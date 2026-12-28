@@ -1,0 +1,15 @@
+{
+  "name": "V-19 Torrent Squadron",
+  "faction": "Galactic Republic",
+  "type": "v-19-torrent",
+  "unique": false,
+  "irregular": false,
+  "speed": 3,
+  "hull": 5,
+  "anti_squadron": [1, 2, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"escort": 1, "swarm": 1},
+  "points": 12,
+  "text": ""
+}

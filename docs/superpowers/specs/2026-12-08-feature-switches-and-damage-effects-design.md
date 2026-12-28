@@ -75,6 +75,7 @@ description = "Face-up damage cards apply their printed effects. Off: they only 
 default = true
 rules = ["damage_cards.toml"]
 # also allowed: data = [...], flow_replace = {...}, flow_add = [...], requires = ["other_feature"]
+# and: rules_with = { other_feature = [...] }, rules files loaded only when that feature is on too
 ```
 
 Squadrons later will be a feature like `flow_replace = { "squadron_phase.none" = "squadron_phase.standard" }` plus
@@ -87,8 +88,9 @@ Rules:
   the same name; the `features` table merges like any other table (tables key by key, lists replace). A feature's
   file paths are relative to the folder of the layer that names them, and its files are merged at that layer's
   place in the chain, right after that layer's own files.
-- An overlay's `remove` of an entry that only exists in a feature that is off is skipped, not an error. An overlay
-  that wants to change a feature's entries puts its file in that feature (`[features.damage_effects] rules = [...]`
+- An overlay's `remove` of an entry that only exists in a feature that is off is skipped, not an error; so is one of
+  an entry that only exists in a `rules_with` file that is not loaded, because one of its two features is off. An
+  overlay that wants to change a feature's entries puts its file in that feature (`[features.damage_effects] rules = [...]`
   in its own manifest), so the file is only loaded with the feature on. (Builder's call, from the builder check.)
 - `requires` lists other features that must be on. Turning on a feature whose requirement is off is a
   `RulesetError` naming both.

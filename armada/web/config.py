@@ -34,7 +34,8 @@ class WebConfig:
     passcode_alphabet: str
     name_max_chars: int
     ship_name_max_chars: int  # a longer ship name is cut to this
-    fleet_max_cards: int  # a longer fleet list is refused outright
+    fleet_max_cards: int  # a longer list of a fleet's ships is refused outright
+    fleet_max_squadrons: int  # a longer list of a fleet's squadrons is refused outright
     join_attempts_per_minute: int  # passcode attempts per visitor's address: joins, replays, refused sockets
     create_attempts_per_minute: int  # lobbies one address may make
     replay_cache_games: int  # finished games whose replay is kept built
@@ -65,7 +66,7 @@ class WebConfig:
 
 
 _WHOLE_NUMBERS = ("port", "finished_games_kept", "unfinished_games_idle_days", "passcode_length", "name_max_chars",
-                  "ship_name_max_chars", "fleet_max_cards",
+                  "ship_name_max_chars", "fleet_max_cards", "fleet_max_squadrons",
                   "join_attempts_per_minute", "create_attempts_per_minute", "replay_cache_games",
                   "replay_cache_seconds", "bot_workers", "points_min", "points_max",
                   "custom_area_min_in", "custom_area_max_in",

@@ -25,9 +25,11 @@ from armada.display.session import Session
 from armada.engine.records import GameRecord
 from armada.engine.steps import Decision
 from armada.geometry import compiled
+from armada.rules.spots import spot_payload
 from armada.rulesets.loader import RulesetError, list_features
 from armada.scenarios import scenario as _scenario_module
 from armada.seats.registry import HUMAN, seat_names, seat_styles, validate_seat_name
+from armada.view.spots import SPOT_REFUSALS, as_spot
 
 HOST = "127.0.0.1"
 LOCAL_HOSTS = (HOST, "localhost")
@@ -195,6 +197,21 @@ def _course(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     return _scene_reply(srv, view)
 
 
+def _spot(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
+    """Put the squadron that is asked about at ``x``, ``y``: a suggested spot or any other legal one."""
+    view = _view(body.get("view"))
+    scene(srv.session, view)
+    p = srv.session.game.current()
+    if not isinstance(p, Decision) or not p.open:
+        raise BadRequest("no spot is being asked for")
+    try:
+        spot = as_spot(body.get("x"), body.get("y"))
+    except ValueError as e:
+        raise BadRequest(SPOT_REFUSALS[str(e)]) from e
+    srv.session.answer(spot_payload(spot))
+    return _scene_reply(srv, view)
+
+
 def _seek(srv: DisplayServer, body: dict[str, Any]) -> dict[str, Any]:
     view = _view(body.get("view"))
     scene(srv.session, view)
@@ -239,6 +256,7 @@ Route = Callable[[DisplayServer, dict[str, Any]], dict[str, Any]]
 GET_ROUTES: dict[str, Route] = {"/api/options": _options, "/api/state": _state, "/api/record": _record}
 POST_ROUTES: dict[str, Route] = {
     "/api/new": _new, "/api/advance": _advance, "/api/answer": _answer, "/api/course": _course,
+    "/api/spot": _spot,
     "/api/seek": _seek, "/api/redecide": _redecide, "/api/preview": _preview, "/api/load": _load}
 
 

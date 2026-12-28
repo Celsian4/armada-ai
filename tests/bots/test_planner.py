@@ -15,11 +15,13 @@ from armada.bots.planner import PlannerSeat, closing_distance, drive_applies, lo
 from armada.bots.profiles import DRIVE_WHEN, load_planner_profile, load_profile
 from armada.bots.seats import HabitSeat, hard_seat, medium_seat
 from armada.bots.table_safety import Grade, grade_ship, options_without_token, safe_options
+from armada.engine.game import Game
 from armada.engine.observation import determinize, observe
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
 from armada.geometry.primitives import Pose
 from armada.rules.flow.activation import DIAL, NOT_NOW, ActivateShip
+from armada.rules.flow.squadron_phase import SquadronPhase
 from armada.scenarios.scenario import load_scenario
 from armada.seats.registry import make_seat, seat_styles
 from armada.seats.runner import play
@@ -39,6 +41,7 @@ from tests.bots.placed_ships import (
     ship_of,
     travel,
 )
+from tests.squadrons import flying, squadron_scenario
 
 HARD = load_planner_profile("hard")
 MANEUVER = ("change_speed", "add_yaw", "course")
@@ -193,6 +196,90 @@ def test_every_option_of_a_decision_gets_the_same_dice(ruleset):
     assert len(streams) == 2 * options
     assert streams[0] != streams[1]
     assert streams == streams[:2] * options
+
+
+# ---- squadrons in a playout ----
+
+def over_squadrons(seat):
+    """A ship about to choose a course at speed 2: some courses end over squadrons of both players, some do not."""
+    g = flying([(0, "y-wing-squadron", (400.0, 380.0)), (1, "tie-interceptor-squadron", (400.0, 420.0)),
+                (1, "x-wing-squadron", (430.0, 400.0))], speed=2)
+    seat.begin_game(g.ctx, 0)
+    return g, g.current()
+
+
+def moves_over(g, payload):
+    after_ = g.clone()
+    after_.apply(payload)
+    return after_.current().kind == "overlapped_squadron"
+
+
+def test_placing_squadrons_draws_no_dice_so_every_course_sees_the_same(ruleset, monkeypatch):
+    """With nothing in range to attack, no course leads to a draw, whether squadrons have to be placed or not."""
+    seat, scored, placed = PlannerSeat(0, PLAIN), [], []
+    habits = habit_choice
+
+    def spy(game, decision, cfg, rng):
+        before = rng.getstate()
+        answer = habits(game, decision, cfg, rng)
+        assert rng.getstate() == before
+        placed.append(decision.kind)
+        return answer
+
+    monkeypatch.setattr(planner_module, "habit_choice", spy)
+    spy_on_scores(seat, scored)
+    g, d = over_squadrons(seat)
+    assert len({moves_over(g, o.payload) for o in d.options}) == 2
+    plan = planner_module._Plan(0, False, None)
+    for option in d.options:
+        seat._value(g, option.payload, 0, plan, 5)
+    assert {"overlapped_squadron", "place_squadron"} <= set(placed)
+    streams = [s.state.rng.getstate() for s in scored]
+    assert len(streams) == len(d.options) and streams == [random.Random(5).getstate()] * len(streams)
+
+
+def test_the_value_of_a_course_does_not_depend_on_the_ones_tried_before(ruleset):
+    seat = PlannerSeat(0, PLAIN)
+    g, d = over_squadrons(seat)
+    plan, courses = planner_module._Plan(0, False, None), [o.payload for o in d.options]
+
+    def values(order):
+        return {c: seat._value(g, c, 0, plan, 5) for c in order}
+
+    assert values(courses) == values(courses[::-1])
+
+
+@pytest.mark.parametrize("auto_single", (False, True))
+def test_a_playout_stops_at_the_next_squadron_to_activate(ruleset, monkeypatch, auto_single):
+    """Player 0 has one squadron, which is no choice: the engine activates it by itself if it answers such questions, as
+    in a game, and the playout goes on through that activation to player 1's choice of two. Else it stops at once."""
+    seat, scored, asked = PlannerSeat(0, PLAIN), [], []
+    habits = habit_choice
+
+    def spy(game, decision, cfg, rng):
+        asked.append(decision.kind)
+        return habits(game, decision, cfg, rng)
+
+    monkeypatch.setattr(planner_module, "habit_choice", spy)
+    spy_on_scores(seat, scored)
+    g, d = over_squadrons(seat)
+    g.state.stack.insert(0, SquadronPhase())
+    g = Game.from_state(g.state, g.ctx, auto_single=auto_single)
+    seat._value(g, d.options[0].payload, 0, planner_module._Plan(0, False, None), 5)
+    end = scored[0]
+    assert end.current().kind == "activate_squadron" and "activate_squadron" not in asked
+    assert [s.activated for s in end.state.squadrons] == [auto_single, False, False]
+    assert ("squadron_action" in asked) == auto_single
+    assert len(end.current().options) == (2 if auto_single else 1)
+
+
+def test_same_seed_same_game_with_squadrons():
+    def answers():
+        few = replace(PLAIN, planner=replace(PLAIN.planner, course_cap=4))
+        few = replace(few, habits=replace(few.habits, table_safety_node_budget=200))
+        return play(RULESET, squadron_scenario(), [PlannerSeat(4, few), HabitSeat(5)], 4).answers
+
+    assert answers() == answers()
 
 
 # ---- the drive ----

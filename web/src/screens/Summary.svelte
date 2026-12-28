@@ -1,6 +1,7 @@
 <!--
   After the battle: who won and by how much, four figures (damage dealt, dice luck, ships lost,
-  damage stopped by defense tokens), the score round by round and the damage each ship dealt, then
+  damage stopped by defense tokens; in a game with squadrons also those lost and the points for them), the
+  score round by round and the damage each ship dealt, then
   what to do next: watch the replay, play again, or leave.
 
   Every number is the server's `summary` message (armada/web/stats.py says what each one means);
@@ -39,6 +40,8 @@
   let options = $state<Options | null>(null)
   void api.options().then((answer) => (options = answer), () => undefined) // a bot is then called by its id
 
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
+
   // ---- who is who ----
   const seats = $derived($lobby?.seats ?? [])
   const stats = $derived($summary)
@@ -56,8 +59,17 @@
   const players = $derived(
     who.names.map((name, index): TablePlayer => ({ name, tone: tones[index], edge: index === you ? 'Your edge' : `${name}'s edge` })),
   )
-  /** "Your ships", "Grace's ships". */
-  const shipsOf = (player: number) => `${possessive(who, player)} ships`
+  /**
+   * Whether anyone had squadrons in this game, for the words and figures about them. Where the game can no longer be
+   * shown, by what it says of them: a summary from before there were any says nothing.
+   */
+  const withSquadrons = $derived(
+    $game
+      ? $game.scene.squadrons.length > 0
+      : sum([...(stats?.squadrons_lost ?? []), ...(stats?.points_from_squadrons ?? [])]) > 0,
+  )
+  /** "Your ships", "Grace's ships"; with squadrons, "your fleet". */
+  const shipsOf = (player: number) => `${possessive(who, player)} ${withSquadrons ? 'fleet' : 'ships'}`
 
   // ---- the result ----
   const result = $derived.by(() => {
@@ -89,7 +101,6 @@
   )
 
   // ---- the figures ----
-  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
   const each = <T,>(of: (player: number) => T) => names.map((_, player) => of(player))
   const dealt = $derived(each((player) => sum((stats?.damage_by_unit ?? []).filter((unit) => unit.player === player).map((unit) => unit.damage))))
   const other = $derived(each((player) => stats?.other_damage[player] ?? 0))
@@ -151,6 +162,7 @@
   const outbox = sender(() => connection)
   const connected = $derived($status === 'open')
   let watching = $state(false)
+  const switches = $derived(options?.features[$lobby?.settings.ruleset ?? ''])
   /** The replay once fetched, kept for as long as this screen is shown: watching again does not ask again. */
   let replay = $state.raw<ReplayAnswer | null>(null)
   let root = $state<HTMLElement>()
@@ -166,7 +178,7 @@
 
 <div class={['after', { watching }]} bind:this={root}>
   {#if watching && scene}
-    <Replay {players} {who} settings={$lobby?.settings} bind:replay onclose={() => watch(false)} />
+    <Replay {players} {who} settings={$lobby?.settings} {switches} bind:replay onclose={() => watch(false)} />
   {:else}
     <header class="top">
       <div class="result">
@@ -197,22 +209,34 @@
 
     {#if stats}
       <section class="tiles" aria-label="The battle in figures">
-        {@render tile('Damage dealt by ships', each((player) => String(dealt[player])),
+        {@render tile(withSquadrons ? 'Damage dealt in attacks' : 'Damage dealt by ships',
+          each((player) => String(dealt[player])),
           sum(other) > 0 ? ['Damage from obstacles and collisions is counted in the chart below.'] : [])}
         {@render tile('Dice luck', each((player) => luck[player].short), [...each((player) => luck[player].detail), TEXT.diceLuck])}
         {@render tile('Ships lost', each((player) => String(lostCount[player])),
           lost.map((ship) => `Round ${ship.round}: ${possessive(who, ship.player)} ${ship.title}.`))}
+        {#if withSquadrons}
+          {@render tile('Squadrons lost', each((player) => String(stats.squadrons_lost?.[player] ?? 0)), [])}
+          {@render tile('Points from squadrons', each((player) => String(stats.points_from_squadrons?.[player] ?? 0)),
+            ['Part of the score: what each side scored for the enemy squadrons it destroyed.'])}
+        {/if}
         {@render tile('Damage stopped by defense tokens', each((player) => String(stats.damage_stopped[player] ?? 0)), [])}
       </section>
 
       <div class="charts">
         <div class="panel wide">
-          <ScoreChart title="Score, round by round" note="Points for destroyed enemy ships, added up over the rounds." {series} />
+          <ScoreChart
+            title="Score, round by round"
+            note="Points for destroyed enemy ships{withSquadrons ? ' and squadrons' : ''}, added up over the rounds."
+            {series}
+          />
         </div>
         <div class="panel">
           <DamageBars
-            title="Damage dealt by each ship"
-            note="Shields removed and damage cards dealt by each ship's attacks."
+            title="Damage dealt by each ship{withSquadrons ? ' and squadron' : ''}"
+            note={withSquadrons
+              ? "Shields and squadrons' hull points removed, and damage cards dealt, by each one's attacks."
+              : "Shields removed and damage cards dealt by each ship's attacks."}
             {groups}
             {closing}
           />

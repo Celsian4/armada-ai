@@ -9,13 +9,20 @@ import pytest
 
 from armada.bots.profiles import load_habits
 from armada.bots.seats import HabitSeat, habit_seat
+from armada.bots.squadron_habits import about_squadrons
 from armada.data.config import PlayArea, load_measurements
 from armada.engine.observation import observe
+from armada.engine.setup import new_game
+from armada.engine.steps import Chance
+from armada.rules.compiler import load_ruleset
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import load_scenario
 from armada.seats.random_seat import RandomSeat
+from armada.seats.registry import make_seat
 from armada.seats.runner import main, play
+from armada.web.config import load_web_config
 from tests.bots.placed_ships import ONE_COURSE, leaves_the_table, near_the_edge, no_way_out
+from tests.squadrons import squadron_scenario
 
 RS = "amg-1.6.0"
 BASE = load_scenario("core_learn")
@@ -86,3 +93,45 @@ def test_habit_seat_counts_forced_losses_per_game(ruleset):
         assert seat.forced_losses == count
     seat.begin_game(g.ctx, d.player)
     assert seat.forced_losses == 0
+
+
+# ---- the yardstick for squadrons: the habits with squadron decisions at random ----
+
+RANDOM_SQUADRONS = "habit_random_squadrons"
+
+
+def test_the_yardstick_seat_is_registered_and_labelled_but_not_offered():
+    seat = make_seat(RANDOM_SQUADRONS, 3, 1)
+    assert isinstance(seat, HabitSeat) and seat.cfg == load_habits()
+    web = load_web_config()
+    assert web.bot_labels[RANDOM_SQUADRONS]
+    assert RANDOM_SQUADRONS not in web.bots_offered
+
+
+def test_only_its_squadron_decisions_are_random():
+    """Asked the same as the habit bot in every decision of a game: about squadrons it answers now this now that,
+    everything else as the habits do."""
+    game = new_game(load_ruleset(RS), squadron_scenario(), 0)
+    habit, seat = HabitSeat(0), make_seat(RANDOM_SQUADRONS, 0, 0)
+    habit.begin_game(game.ctx, 0), seat.begin_game(game.ctx, 0)
+    differ, same = set(), set()
+    while (d := game.current()) is not None:
+        if isinstance(d, Chance):
+            game.resolve_chance()
+            continue
+        obs = game.observe(d.player)
+        answer, other = habit.choose(obs, d), seat.choose(obs, d)
+        assert other in [o.payload for o in d.options]
+        if about_squadrons(obs, d):
+            (same if other == answer else differ).add(d.kind)
+        else:
+            assert other == answer, d
+        game.apply(answer)
+    assert "squadron_move" in differ and "activate_squadron" in differ | same
+
+
+def test_without_squadrons_it_plays_as_the_habit_bot():
+    def answers(seat):
+        return play(RS, "core_learn", [seat, RandomSeat(100)], 0).answers
+
+    assert answers(make_seat(RANDOM_SQUADRONS, 0, 0)) == answers(make_seat("habit", 0, 0))

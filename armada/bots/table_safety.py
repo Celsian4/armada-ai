@@ -28,9 +28,11 @@ discarding another, but the model does not count on it); the attacks change whic
 the opponent the next move; and the hull zone chosen for Crew Panic's damage can destroy the ship. A ship's navigate and
 speed are weighed for itself only, not for the fleet mates its course may then box in.
 
+A raid token on navigate blocks the command for every round left, dial and token alike.
+
 Left out so that the model sees fewer ways out than there are: keeping a navigate dial as a token when another token
-would have to go, and yaw already added this round (``grade_ship`` only; ``safe_options`` counts it). Left out although
-it can take away a way out the model counts on:
+would have to go, yaw already added this round (``grade_ship`` only; ``safe_options`` counts it), and clearing a raid
+token to navigate in a later round. Left out although it can take away a way out the model counts on:
 
 - other ships and obstacles in rounds to come (design 8);
 - in the ship's own activation, changes before it moves: the coming move is the engine's own (``move_end``), ships in
@@ -54,7 +56,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_final
 from armada.geometry.overlap import components_overlap, inside_play_area
-from armada.geometry.primitives import Pose
+from armada.geometry.primitives import Pose, point_segment_distance
 from armada.geometry.shapes import PlacedShip
 from armada.rules.blocks import (
     BLOCK_CHOICE,
@@ -148,6 +150,14 @@ def _courses(shape: ShipShape, chart: tuple[int, ...], tool: ManeuverTool, eps: 
     return tuple(c for c in every if not tool_overlaps_final(origin, speed, c.clicks, c.side, tool, eps)) or every
 
 
+@lru_cache(maxsize=None)  # one entry per ship shape met
+def _extent(shape: ShipShape) -> tuple[float, float]:
+    """How far (mm) the base reaches from the ship's middle: at least, over all directions, and at most."""
+    base, middle = shape.base, (0.0, 0.0)
+    sides = zip(base, (*base[1:], base[0]), strict=True)
+    return min(point_segment_distance(middle, a, b) for a, b in sides), max(math.dist(middle, c) for c in base)
+
+
 def _on_stack(game: Game, uid: int, *steps: type) -> bool:
     return any(isinstance(s, steps) and s.ship == uid for s in game.state.stack)
 
@@ -196,10 +206,12 @@ class _Planner:
         self.nodes = 0  # positions looked at so far
         self.shape = self.ctx.shapes[ship.card_id]
         self.eps = self.ctx.measurements.epsilon_mm
+        self.inner, self.outer = _extent(self.shape)
         self.top = max(self.ctx.cards[ship.card_id].speed_chart)
         entry = self.ctx.ruleset.entries.get(NAVIGATE_ENTRY)
         # (speed change, added yaw) of each half of navigate
         self.halves = {h: self._effect(getattr(entry, h) if entry else ()) for h in (DIAL, TOKEN)}
+        self.blocked = NAVIGATE in ship.raid_tokens  # navigate cannot be resolved
         self.tokens = _others(ship.command_tokens)
         self.cap = _token_cap(self.g, self.ctx, ship)
         self.dead: set[tuple] = set()
@@ -233,7 +245,9 @@ class _Planner:
 
     def ways(self, speed: int, token: bool, dial: bool) -> tuple[Turn, ...]:
         """Every turn open to a ship that may resolve navigate now with its revealed dial and/or its held token,
-        slowest first, less each one another turn covers."""
+        slowest first, less each one another turn covers. None resolves navigate while a raid token blocks it."""
+        if self.blocked:
+            return tuple(self.spend(speed, token, ()))
         halves = [()] + [(TOKEN,)] * token + [(DIAL,)] * dial + [(DIAL, TOKEN)] * (token and dial)
         return self._best(t for h in halves for t in self.spend(speed, token, h))
 
@@ -261,6 +275,14 @@ class _Planner:
     # ---- moves ----
 
     def on_table(self, pose: Pose) -> bool:
+        """``inside_play_area``, which is only asked when the distance from the ship's middle to the nearest edge does
+        not settle it: a base reaches at least ``inner`` every way and at most ``outer``."""
+        area = self.ctx.play_area
+        margin = min(pose.x, pose.y, area.width_mm - pose.x, area.depth_mm - pose.y)
+        if margin >= self.outer:
+            return True
+        if margin < self.inner - 2 * self.eps:  # past the tolerance of the engine, rounding included
+            return False
         return inside_play_area(PlacedShip(self.shape, pose), self.ctx.play_area, self.eps)
 
     def courses(self, turn: Turn) -> tuple[Course, ...]:

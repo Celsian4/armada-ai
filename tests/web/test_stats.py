@@ -1,5 +1,5 @@
 """Summary statistics of a game record: scores, points by round, damage by ship, ships lost, damage stopped by
-defense tokens and dice luck.
+defense tokens and dice luck; for ships alone, and for ships and squadrons.
 
 The records come from rooms played to the end by the ``random`` bot. The checks walk the same records with their
 own small loop (``walk``) and compare the summary with what the engine's state and events say.
@@ -23,12 +23,14 @@ from armada.engine.steps import Chance, Decision
 from armada.geometry.overlap import inside_play_area
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, ROLL
 from armada.rules.compiler import load_ruleset
-from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
+from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN, SpendDefenseToken
 from armada.rules.flow.damage import SHIP_DESTROYED
 from armada.rules.windows import DONE
 from armada.scenarios.scenario import load_scenario, scenario_to_toml
+from armada.web import stats
 from armada.web.room import GameRoom
 from armada.web.stats import summary
+from tests.squadrons import END, FAR, SMALL, die, every_card_scenario, in_attack, squadron_scenario, table_game
 
 RS = "amg-1.6.0"
 BOT = "random"
@@ -531,3 +533,155 @@ def test_dice_count_every_attack_roll(seed):
     assert [d["player"] for d in s["dice"]] == [0, 1]
     assert [d["actual"] for d in s["dice"]] == actual
     assert [d["expected"] for d in s["dice"]] == pytest.approx(expected)
+
+
+# ---- games with squadrons ----
+
+SQUADRON_SEEDS = range(3)
+SQUADRON_GAMES = [(half, seed) for half in (0, 1) for seed in SQUADRON_SEEDS]
+
+
+@lru_cache(maxsize=None)
+def with_squadrons(half: int, seed: int):
+    """The scenario and the record of a whole game between two random bots with half of all squadron cards."""
+    scenario = every_card_scenario(half)
+    room = GameRoom(COMPILED, scenario, scenario_to_toml(scenario), seed, (BOT, BOT))
+    while not room.over:
+        room.bot_move()
+    return scenario, GameRecord.from_json(room.record().to_json())
+
+
+def units_of(game: Game) -> dict:
+    return {u.uid: u for u in (*game.state.ships, *game.state.squadrons)}
+
+
+def crits_count(game: Game, attack) -> bool:
+    """In words of our own: critical icons are damage to a ship, from a ship or from a squadron with Bomber."""
+    units, ships = units_of(game), {s.uid for s in game.state.ships}
+    if attack.defender not in ships:
+        return False
+    return attack.attacker in ships or any(
+        name == "bomber" for name, _ in game.ctx.squadron_cards[units[attack.attacker].card_id].keywords)
+
+
+def shown(faces, crits: bool) -> int:
+    icons = COMPILED.dice.icons
+    return sum(icons[f]["hit"] + (icons[f]["crit"] if crits else 0) for f in faces)
+
+
+@dataclasses.dataclass
+class Told:
+    """What a walk of a game with squadrons counts for itself, by player."""
+
+    lost: list  # shields, damage cards and hull points lost
+    actual: list
+    expected: list
+    stopped: list
+    kinds: Counter  # (attacker is a squadron, defender is one, critical icons count) of every roll
+    overkill: int = 0  # attacks on a squadron that spent a token and lost all its hull, with more damage showing
+
+
+def told(scenario, record: GameRecord) -> tuple[Told, Game]:
+    game = new_game(COMPILED, scenario, record.seed, auto_single=False)
+    out = Told([0, 0], [0, 0], [0.0, 0.0], [0, 0], Counter())
+    ships = {s.uid for s in game.state.ships}
+
+    def health() -> dict:
+        cards = Counter(e.data[0] for e in game.state.events if e.kind == DAMAGE_CARD_DEALT)
+        return {**{s.uid: (sum(s.shields.values()), cards[s.uid]) for s in game.state.ships},
+                **{s.uid: (s.hull, 0) for s in game.state.squadrons}}
+
+    current = None  # [attack, damage showing at the defender's first question, spent a token, damage taken]
+    for answer in record.answers:
+        asked, attack, was = game.current(), game.state.bindings.get(ATTACK), health()
+        units = units_of(game)
+        if attack is not None:
+            if current is None:
+                current = [attack, None, False, 0]
+            crits = crits_count(game, attack)
+            if isinstance(asked, Chance) and asked.kind == ROLL:
+                player = units[attack.attacker].owner
+                out.actual[player] += shown(answer, crits)
+                for color in game.state.stack[-1].colors:
+                    faces = COMPILED.dice.dice[color].faces
+                    out.expected[player] += shown(faces, crits) / len(faces)
+                out.kinds[attack.attacker not in ships, attack.defender not in ships, crits] += 1
+            if isinstance(asked, Decision) and asked.kind == SPEND_DEFENSE_TOKEN:
+                if current[1] is None:
+                    current[1] = shown((f for i, (_, f) in enumerate(attack.pool) if i not in attack.spent_dice),
+                                       crits)
+                    current.append(None if attack.defender in ships else units[attack.defender].hull)
+                current[2] |= answer != DONE
+        game.resolve_chance(answer) if isinstance(asked, Chance) else game.apply(answer)
+        game.current()
+        for uid, (up, cards) in health().items():
+            loss = max(0, was[uid][0] - up) + cards - was[uid][1]
+            out.lost[units[uid].owner] += loss
+            if current is not None and uid == current[0].defender:
+                current[3] += loss
+        now = game.state.bindings.get(ATTACK)
+        if current is not None and (now is None or (now.kind, now.attacker) != (current[0].kind, current[0].attacker)):
+            if current[2]:
+                _, showing, _, taken, hull = current
+                could = showing if hull is None else min(showing, hull)
+                out.overkill += hull is not None and showing > hull == taken
+                out.stopped[units[current[0].defender].owner] += max(0, could - taken)
+            current = None
+    return out, game
+
+
+@pytest.mark.parametrize("half, seed", SQUADRON_GAMES)
+def test_the_summary_of_a_game_with_squadrons_adds_up(half, seed):
+    scenario, record = with_squadrons(half, seed)
+    s = summary(record, scenario)
+    own, game = told(scenario, record)
+    assert s["finished"] and s["scores"] == list(record.result.scores)
+    squadrons = game.state.squadrons
+    assert [(u["player"], u["uid"]) for u in s["damage_by_unit"]] == [
+        (u.owner, u.uid) for u in (*game.state.ships, *squadrons)]
+    for player in (0, 1):
+        by_attacks = sum(u["damage"] for u in s["damage_by_unit"] if u["player"] != player)
+        assert by_attacks + s["other_damage"][player] == own.lost[player] > 0
+        gone = [x for x in squadrons if x.destroyed and x.owner == player]
+        assert s["squadrons_lost"][player] == len(gone)
+        assert s["points_from_squadrons"][1 - player] == sum(
+            game.ctx.squadron_cards[x.card_id].points for x in gone)
+        ships = sum(game.ctx.cards[x.card_id].points for x in game.state.ships if x.destroyed and x.owner != player)
+        assert (ships + s["points_from_squadrons"][player] == s["points_by_round"][player][-1]
+                == game.state.players[player].score)
+    assert sum(s["squadrons_lost"]) and sum(u["damage"] for u in s["damage_by_unit"] if u["uid"] >= squadrons[0].uid)
+    assert [d["actual"] for d in s["dice"]] == own.actual
+    assert [d["expected"] for d in s["dice"]] == pytest.approx(own.expected)
+    assert s["damage_stopped"] == own.stopped
+    assert json.loads(json.dumps(s)) == s
+
+
+def test_those_games_have_every_kind_of_attack_the_dice_rule_tells_apart():
+    kinds = sum((told(*with_squadrons(*game))[0].kinds for game in SQUADRON_GAMES), Counter())
+    assert {(True, True, False), (True, False, False), (True, False, True), (False, True, False)} <= set(kinds)
+
+
+def test_damage_beyond_a_squadrons_hull_is_not_stopped_by_its_token():
+    """It could not have lost more than its hull."""
+    game = table_game([(0, SMALL, END), FAR], [(0, "tie-fighter-squadron", (600.0, 600.0)),
+                                               (1, "corran-horn", (650.0, 600.0))])
+    horn = next(s for s in game.state.squadrons if s.owner == 1)
+    horn.hull = 1
+    in_attack(game, 2, horn.uid, *[die(game, "blue", hit=1)] * 3)
+    game.state.stack = [SpendDefenseToken()]
+    asked = game.current()
+    assert asked.kind == SPEND_DEFENSE_TOKEN
+    assert stats._snapshot(game).showing == 1
+    horn.hull = 3
+    assert stats._snapshot(game).showing == 3
+
+
+def test_a_summary_names_squadrons_by_their_cards():
+    scenario = squadron_scenario()
+    room = GameRoom(COMPILED, scenario, scenario_to_toml(scenario), 0, (BOT, BOT))
+    s = summary(room.record(), scenario)
+    assert [u["name"] for u in s["damage_by_unit"]][3:] == [
+        "TIE Fighter Squadron", "TIE Fighter Squadron (2)", "Black Squadron", "X-wing Squadron", "Corran Horn"]
+    assert s["squadrons_lost"] == [0, 0] and s["points_from_squadrons"] == [0, 0]
+    ships_only = summary(cut(finished(0), 0), SCENARIO)
+    assert ships_only["squadrons_lost"] == [0, 0] and ships_only["points_from_squadrons"] == [0, 0]

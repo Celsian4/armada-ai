@@ -12,8 +12,9 @@
  * `lines` (thin panel lines) and `glow` (engine exhausts).
  *
  * Several cards share a hull (a CR90 A and a CR90 B are the same ship), so art is keyed by hull
- * and the server says which drawing a ship card uses (`art`). Squadron drawings are found by the
- * start of the squadron's id. A card with no art is drawn as its base outline and name.
+ * and the server says which drawing a ship card uses (`art`). Squadrons share a drawing by their `type`:
+ * a squadron with a name of its own looks like the others of its type. A card with no art is drawn as its
+ * base outline, a ship with its name and a squadron with its type's initials.
  *
  * The drawings are in art/, one file per faction (a hull that several factions fly is in the file
  * of one of them), and art/draw.ts has the helpers they are made with.
@@ -51,8 +52,7 @@ export function artFor(card: { art: string }): ShipArt | null {
   return drawing(ART, card.art)
 }
 
-/** The drawing for a squadron card, or null when nobody has drawn it yet. */
-export function squadronArtFor(card: { id: string }): ShipArt | null {
-  const name = Object.keys(SQUADRON_ART).find((squadron) => card.id.startsWith(squadron))
-  return name ? drawing(SQUADRON_ART, name) : null
+/** The drawing for a squadron, or null when nobody has drawn its type yet. */
+export function squadronArtFor(card: { type: string }): ShipArt | null {
+  return drawing(SQUADRON_ART, card.type)
 }

@@ -36,6 +36,7 @@ from armada.scenarios.scenario import Scenario, load_scenario
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
 from armada.view.scene import CourseEntry
+from armada.view.spots import SPOT_REFUSALS, why_refused
 
 SeatFactory = Callable[[str, int, int], "Seat | None"]
 
@@ -91,7 +92,7 @@ class Session:
             if record.scenario == INLINE_SCENARIO:
                 raise ValueError("the record is of an inline scenario: pass it to from_record")
             scenario = load_scenario(record.scenario)
-        check_record_data(record, scenario.card_ids())
+        check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
         names = seats if seats is not None else record.seats if record.seats is not None else (HUMAN, HUMAN)
         s = cls(compiled, scenario, record.scenario, record.seed, names, config, seat_factory)
         for answer in record.answers:
@@ -154,7 +155,7 @@ class Session:
 
     def waiting_for_human(self) -> bool:
         p = self._game.current()
-        return (isinstance(p, Decision) and len(p.options) > 1 and self._seat_names[p.player] == HUMAN
+        return (isinstance(p, Decision) and not p.forced and self._seat_names[p.player] == HUMAN
                 and self.cursor == self.length)
 
     def advance(self) -> bool:
@@ -172,20 +173,21 @@ class Session:
             return False
         if isinstance(p, Chance):
             self._live(None)
-        elif len(p.options) == 1:
+        elif p.forced:
             self._live(p.options[0].payload)
         else:
             seat = self._bots[p.player]
-            assert seat is not None  # a human's multi-option decision waits above
+            assert seat is not None  # a human's real choice waits above
             self._live(seat.choose(self._game.observe(p.player), p))
         return True
 
     def answer(self, payload: Hashable) -> None:
-        """Answer the pending decision; inside the timeline a different answer discards the later ones."""
+        """Answer the pending decision with an option or, when it is open, any other answer its step takes; inside the
+        timeline a different answer discards the later ones."""
         p = self._game.current()
         if not isinstance(p, Decision):
             raise ValueError("no decision is pending")
-        _check_offered(p, payload)
+        self._check_offered(p, payload)
         c = self.cursor
         if c < self.length:
             if payload == self._answers[c]:
@@ -232,7 +234,7 @@ class Session:
         """A new answer at the timeline's end (``None`` samples a pending chance with the game's rng)."""
         p = self._game.current()
         if isinstance(p, Decision):
-            _check_offered(p, payload)
+            self._check_offered(p, payload)
         reseed = not self._live_end
         if reseed:
             self._branch += 1
@@ -278,7 +280,12 @@ class Session:
         self._end_result = None
         self._live_end = False
 
-
-def _check_offered(decision: Decision, payload: Hashable) -> None:
-    if not any(o.payload == payload for o in decision.options):
-        raise ValueError(f"{payload!r} is not an option of {decision.kind}")
+    def _check_offered(self, decision: Decision, payload: Hashable) -> None:
+        """ValueError unless ``payload`` is one of the options or, for an open decision, the step that asks takes it."""
+        if any(o.payload == payload for o in decision.options):
+            return
+        if not decision.open:
+            raise ValueError(f"{payload!r} is not an option of {decision.kind}")
+        reason = why_refused(self._game.state, self.ctx, payload)
+        if reason is not None:
+            raise ValueError(SPOT_REFUSALS.get(reason, reason))

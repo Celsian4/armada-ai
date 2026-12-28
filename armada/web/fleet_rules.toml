@@ -10,5 +10,29 @@ one_faction = true                  # every card in a fleet belongs to the side 
 factions = ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"]
 max_flotillas = 0                   # the most flotillas a fleet may hold; 0: no limit
 
+# Squadrons, in games whose rules have their switch on.
+squadron_share = [1, 3]             # the most of the point limit they may cost: a third, rounded up (134 of 400)
+points_per_ace = 100                # one unique squadron with defense tokens for every so many points of the limit
+unique_squadrons = true             # each unique squadron once, and one unique squadron of an irregular type
+squadrons_per_setup_turn = 2        # a turn of setup places so many squadrons, or one ship
+# Whether a squadron in setup has a legal place, and where the nearest free one is, is looked for on a grid over the
+# setup area whose places are so many mm apart (a squadron's base is 34.6 mm wide). Smaller finds tighter gaps, but
+# takes longer: half the step, four times as long.
+setup_scan_step_mm = 2
+# When random tries find no place for a ship that is placed automatically, its deployment zone is searched in rows
+# setup_scan_step_mm apart, at headings so many degrees apart. Smaller finds tighter places, but takes longer in
+# proportion.
+setup_scan_heading_deg = 5
+bot_squadron_share = 0.25           # the part of the point limit that a bot's ships leave for its squadrons
+
+# The squadrons of a bot, by side: it goes round the list, taking each card that still fits in the points left. Each
+# list opens with a fighter and a bomber, so that a small fleet has both.
+[default.bot_squadrons]
+"Galactic Empire" = ["tie-fighter-squadron", "tie-bomber-squadron", "tie-interceptor-squadron", "tie-bomber-squadron"]
+"Rebel Alliance" = ["x-wing-squadron", "y-wing-squadron", "a-wing-squadron", "b-wing-squadron"]
+"Galactic Republic" = ["v-19-torrent-squadron", "btl-b-y-wing-squadron", "arc-170-starfighter-squadron"]
+"Separatist Alliance" = ["vulture-class-droid-fighter-squadron", "hyena-class-droid-bomber-squadron",
+                         "droid-tri-fighter-squadron"]
+
 [tournament-2025]
 max_flotillas = 2                   # Tournament Regulations v4.0, Fleet Building

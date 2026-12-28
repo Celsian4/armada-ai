@@ -17,7 +17,6 @@ from .primitives import (
     clip_polygon_halfplanes,
     ensure_ccw,
     polygon_centroid,
-    regular_polygon,
     transform_polygon,
 )
 
@@ -235,16 +234,10 @@ class PlacedShip:
 class PlacedSquadron:
     centre: Point
     radius: float
-    clip_sides: int
 
     @classmethod
     def at(cls, centre: Point, m: Measurements) -> PlacedSquadron:
-        return cls(centre, m.squadron_base.radius_mm, m.squadron_base.clip_polygon_sides)
-
-    @cached_property
-    def clip_polygon(self) -> Polygon:
-        """Inscribed polygon, used only to clip the base to a firing arc."""
-        return regular_polygon(self.centre, self.radius, self.clip_sides)
+        return cls(centre, m.squadron_base.radius_mm)
 
 
 @dataclass(frozen=True, eq=False)

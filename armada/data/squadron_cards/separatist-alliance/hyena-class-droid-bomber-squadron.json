@@ -1,0 +1,15 @@
+{
+  "name": "Hyena-class Droid Bomber Squadron",
+  "faction": "Separatist Alliance",
+  "type": "hyena-bomber",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 4,
+  "anti_squadron": [0, 2, 0],
+  "battery": [1, 0, 0],
+  "defense_tokens": [],
+  "keywords": {"ai_battery": 1, "bomber": 1, "heavy": 1},
+  "points": 11,
+  "text": ""
+}

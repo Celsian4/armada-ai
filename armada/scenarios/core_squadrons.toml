@@ -1,0 +1,50 @@
+# The learning game (core_learn.toml) with the core set's squadrons: a hand-made scenario, not a published mission.
+# The squadrons stand within distance 2 of a ship of their own and overlap nothing.
+title = "Core set: learning game with squadrons"
+hand_made = true
+ruleset = "amg-1.6.0"
+first_player = 0
+play_area = "core"
+
+[[fleet]]  # player 0, at the y = 0 edge, facing the opponent
+ships = [
+  { card = "victory-ii-class-star-destroyer", x = 457.2, y = 90.0, heading_deg = 90.0, speed = 1 },
+]
+squadrons = [
+  { card = "tie-fighter-squadron", x = 340.0, y = 140.0 },
+  { card = "tie-fighter-squadron", x = 340.0, y = 180.0 },
+  { card = "tie-fighter-squadron", x = 420.0, y = 200.0 },
+  { card = "tie-fighter-squadron", x = 495.0, y = 200.0 },
+  { card = "tie-fighter-squadron", x = 575.0, y = 140.0 },
+  { card = "tie-fighter-squadron", x = 575.0, y = 180.0 },
+]
+
+[[fleet]]  # player 1, at the far edge
+ships = [
+  { card = "cr90-corvette-a", x = 330.0, y = 830.0, heading_deg = -90.0, speed = 2 },
+  { card = "nebulon-b-escort-frigate", x = 580.0, y = 830.0, heading_deg = -90.0, speed = 2 },
+]
+squadrons = [
+  { card = "x-wing-squadron", x = 280.0, y = 740.0 },
+  { card = "x-wing-squadron", x = 380.0, y = 740.0 },
+  { card = "x-wing-squadron", x = 530.0, y = 740.0 },
+  { card = "x-wing-squadron", x = 630.0, y = 740.0 },
+]
+
+[[obstacle]]
+name = "station"
+x = 457.2
+y = 457.2
+heading_deg = 0.0
+
+[[obstacle]]
+name = "asteroid_field_1"
+x = 230.0
+y = 420.0
+heading_deg = 30.0
+
+[[obstacle]]
+name = "debris_field_1"
+x = 690.0
+y = 500.0
+heading_deg = -20.0

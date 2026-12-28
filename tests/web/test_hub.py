@@ -7,15 +7,18 @@ import dataclasses
 import gzip
 import json
 import logging
+import math
 import os
 import random
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 
 import pytest
 
 from armada.engine.records import record_ruleset
+from armada.rules.flow.squadron_activation import SQUADRON_ACTION, SQUADRON_MOVE
 from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
@@ -24,10 +27,12 @@ from armada.web.fleets import auto_fleet, catalog, fleet_rules
 from armada.web import hub as hub_module
 from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub,
                             HubError, NotFound, RateLimited)
-from armada.web.lobby import GUEST_SEAT, HOST_SEAT, LobbyError, Stage
+from armada.web.inaction import inaction
+from armada.web.lobby import GUEST_SEAT, HOST_SEAT, SQUADRONS_OFF, LobbyError, Stage
 from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
 from armada.web.store import LOBBY_FILE, RECORD_FILE, SUMMARY_FILE, Store
 from tests.web.sentences import is_sentence
+from tests.web.test_setup_stage import _full_zone
 
 BOT = "random"
 SEED = 11
@@ -44,6 +49,20 @@ NOT_MESSAGES = [
     {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": "Tantive IV"},
     {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": [["Tantive IV"]]},
     {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "names": []},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": None},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": "x-wing-squadron"},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": {"x-wing-squadron": 1}},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": [["x-wing-squadron"]]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": [float("nan")]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": [True]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": ["no-such-squadron"]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["x-wing-squadron"]},
+    {"type": "fleet", "faction": "Rebel Alliance", "cards": ["cr90-corvette-a"], "squadrons": ["cr90-corvette-a"]},
+    {"type": "place_squadron"}, {"type": "place_squadron", "card": "x-wing-squadron", "x": 1},
+    {"type": "place_squadron", "card": 3, "x": 1, "y": 2},
+    {"type": "place_squadron", "card": "x-wing-squadron", "x": "1", "y": 2},
+    {"type": "place_squadron", "card": "x-wing-squadron", "x": 1, "y": True},
+    {"type": "place_squadron", "card": "x-wing-squadron", "x": 1, "y": 2},  # well formed, but there is no setup yet
     {"type": "set_bot", "seat": "1", "bot": BOT, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": {"name": BOT}, "faction": "Rebel Alliance"},
     {"type": "set_bot", "seat": GUEST_SEAT, "bot": BOT},
@@ -62,6 +81,11 @@ NOT_MESSAGES = [
     {"type": "course", "clicks": [[0]], "side": None, "answered": 0},
     {"type": "preview"}, {"type": "preview", "clicks": 3, "side": None},
     {"type": "preview", "clicks": [0], "side": None},
+    {"type": "spot"}, {"type": "spot", "x": 1, "y": 2}, {"type": "spot", "x": 1, "answered": 0},
+    {"type": "spot", "x": [1], "y": 2, "answered": 0}, {"type": "spot", "x": 1, "y": 2, "answered": True},
+    {"type": "spot", "x": 1, "y": 2, "answered": 0},  # well formed, but there is no game yet
+    {"type": "preview_spot"}, {"type": "preview_spot", "x": 1}, {"type": "preview_spot", "x": "1", "y": 2},
+    {"type": "preview_spot", "x": 1, "y": 2},
     {"type": "rematch"},  # well formed, but no game is over
 ]
 
@@ -140,6 +164,7 @@ def new_hub(cfg, tmp_path, executor, **kw) -> Hub:
 
 
 def settings(cfg) -> dict:
+    """A game with every switch as it comes, squadrons too: a bot brings some."""
     return {"ruleset": cfg.default_ruleset, "points_limit": cfg.points_presets[0],
             "play_area": cfg.play_area_presets[0]}
 
@@ -408,7 +433,7 @@ def test_full_flow_to_round_one(cfg, tmp_path, pool):
         assert not setup["done"] and setup["ships"] == []
         waiting = 1 - setup["to_place"]
         await hub.handle(passcode, tokens[waiting], {"type": "auto_place"})
-        assert clients[waiting].last("error")["message"] == setup_stage.NOT_YOUR_TURN
+        assert clients[waiting].last("error")["message"] == setup_stage.NOT_YOUR_TURN.format(piece="ship")
 
         ships = sum(len(fleet) for fleet in setup["unplaced"])
         turns = []
@@ -443,9 +468,8 @@ def test_setup_that_cannot_begin_goes_back_to_fleets(cfg, tmp_path, pool, monkey
         for seat in PLAYERS:
             await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
             await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
-        assert clients[GUEST_SEAT].last("error")["message"] == setup_stage.OBSTACLES_DO_NOT_FIT
-        assert not clients[HOST_SEAT].of("error")
-        for client in clients:  # both see the lobby back at fleet building, nobody ready
+        for client in clients:  # both are told why and see the lobby back at fleet building, nobody ready
+            assert [m["message"] for m in client.of("error")] == [setup_stage.OBSTACLES_DO_NOT_FIT]
             lobby = client.messages[-1]["lobby"]
             assert lobby["stage"] == Stage.FLEETS and not any(seat["ready"] for seat in lobby["seats"])
         saved = Store(tmp_path / "data").load_all()[0][0].lobby
@@ -1816,3 +1840,390 @@ def test_rematch_from_a_game_ended_by_an_update(cfg, tmp_path, pool):
     saved = Store(tmp_path / "data").load_all()[0][0]
     assert saved.lobby.stage is Stage.FLEETS and saved.room is None
     assert not (tmp_path / "data" / passcode / RECORD_FILE).exists()
+
+
+# ---- squadrons ----
+
+SQUADRON_FLEETS = (("victory-ii-class-star-destroyer", ["tie-fighter-squadron"] * 3),
+                   ("cr90-corvette-a", ["x-wing-squadron", "y-wing-squadron"]))
+
+
+async def two_people_with_squadrons(hub: Hub, cfg,
+                                    settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    """Two people whose fleets are ``SQUADRON_FLEETS``, both ships placed: only squadrons are left."""
+    passcode, tokens, clients = await two_people(hub, cfg, settings_)
+    for seat, (ship, squadrons) in enumerate(SQUADRON_FLEETS):
+        await hub.handle(passcode, tokens[seat], {"type": "fleet", "faction": factions(cfg)[seat], "cards": [ship],
+                                                  "squadrons": squadrons})
+        await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+    for _ in PLAYERS:
+        await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    return passcode, tokens, clients
+
+
+def _squadron_spots(table: dict) -> Iterator[tuple[float, float]]:
+    """Places in front of the first ship of the player to place, clear of the squadrons already down."""
+    player = table["to_place"]
+    ship = next(ship for ship in table["ships"] if ship["owner"] == player)
+    step = 2 * table["squadron_radius_mm"]
+    for across in range(-6, 7):
+        for along in (2, 3, 4, 5, 6):
+            x, y = ship["x"] + across * step, ship["y"] + along * step * (1 if player == 0 else -1)
+            if all(math.hypot(x - q["x"], y - q["y"]) > step for q in table["squadrons"]):
+                yield x, y
+
+
+async def _place_squadron(hub: Hub, passcode: str, tokens: list[str], clients: list[Client]) -> dict:
+    """A squadron of the player to place goes down at the first place the server takes; the message that was taken."""
+    table = clients[0].last("setup")["setup"]
+    player = table["to_place"]
+    for x, y in _squadron_spots(table):
+        message = {"type": "place_squadron", "card": table["unplaced_squadrons"][player][0], "x": x, "y": y}
+        clients[player].clear()
+        await hub.handle(passcode, tokens[player], message)
+        if clients[player].messages[-1]["type"] != "error":
+            return message
+    raise AssertionError("no place was taken")
+
+
+def test_squadrons_are_placed_in_pairs_and_the_table_reloads_in_the_middle_of_one(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+        for client, seat in zip(clients, PLAYERS):  # each fleet is shown to both from setup on
+            shown = client.last("lobby")["lobby"]["seats"]
+            assert [s["squadrons"] for s in shown] == [squadrons for _, squadrons in SQUADRON_FLEETS]
+        first = clients[0].last("setup")["setup"]["to_place"]
+        placed = await _place_squadron(hub, passcode, tokens, clients)
+        table = clients[1 - first].last("setup")["setup"]
+        assert (table["to_place"], table["may_place"], len(table["squadrons"])) == (first, ["squadron"], 1)
+
+        # the same message again (a double tap) is refused, to its sender alone, and changes nothing
+        await refused_quietly(hub, passcode, tokens[first], clients[first], clients[1 - first], placed)
+        await hub.shutdown()
+
+        again = new_hub(cfg, tmp_path, pool)  # the server restarts in the middle of the pair
+        await again.start()
+        clients = [await connected(again, passcode, token) for token in tokens]
+        assert clients[0].last("setup")["setup"] == table
+        await _place_squadron(again, passcode, tokens, clients)
+        assert clients[0].last("setup")["setup"]["to_place"] == 1 - first
+        while again.room(passcode) is None:
+            await again.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        flown = [s.card_id for s in again.room(passcode).game.state.squadrons]
+        assert sorted(flown) == sorted(card for _, squadrons in SQUADRON_FLEETS for card in squadrons)
+
+    asyncio.run(go())
+
+
+def test_malformed_squadron_places_during_setup(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+        table = clients[0].last("setup")["setup"]
+        placer = table["to_place"]
+        card, other = table["unplaced_squadrons"][placer][0], table["unplaced_squadrons"][1 - placer][0]
+        x, y = next(_squadron_spots(table))
+        bad = [{"type": "place_squadron", "card": card, "x": value, "y": y}
+               for value in (float("nan"), float("inf"), float("-inf"), 10**400, 1e308, -1e308, "1", True, None, [1],
+                             {})]
+        bad += [{"type": "place_squadron", "card": value, "x": x, "y": y}
+                for value in (other, "no-such-squadron", "", 3, None, True, [card], {card: 1},
+                              SQUADRON_FLEETS[placer][0])]
+        bad.append({"type": "place", "x": x, "y": y, "heading_deg": 0, "speed": 1})  # the ships are all placed
+        for message in bad:
+            await refused_quietly(hub, passcode, tokens[placer], clients[placer], clients[1 - placer], message)
+            await refused_quietly(hub, passcode, tokens[1 - placer], clients[1 - placer], clients[placer], message)
+        loaded = Store(tmp_path / "data").load_all()[0][0]
+        assert loaded.lobby.stage is Stage.SETUP and loaded.setup.to_json() == table  # nothing changed
+
+    asyncio.run(go())
+
+
+def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg)
+        await hub.idle()
+        lobby = client.last("lobby")["lobby"]
+        assert lobby["seats"][GUEST_SEAT]["squadrons"] and not lobby["seats"][HOST_SEAT]["squadrons"]
+        state = hub.room(passcode).game.state
+        assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == lobby["seats"][GUEST_SEAT]["squadrons"]
+
+    asyncio.run(go())
+
+
+async def asked_for_a_spot(hub: Hub, cfg, settings_: dict | None = None) -> tuple[str, list[str], list[Client]]:
+    """Two people whose game with squadrons, in which they did as little as they could (random courses could leave the
+    table and end it), now asks one of them where a squadron goes."""
+    passcode, tokens, clients = await two_people_with_squadrons(hub, cfg, settings_)
+    while (room := hub.room(passcode)) is None:
+        await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    while (asked := room.game.current()).kind != SQUADRON_MOVE:
+        payloads = [option.payload for option in asked.options]
+        little = ("move",) if asked.kind == SQUADRON_ACTION else inaction(room.game, asked, cfg.timeout_dial)
+        await hub.handle(passcode, tokens[asked.player],
+                         {"type": "answer", "option": payloads.index(little), "answered": room.answered})
+    return passcode, tokens, clients
+
+
+async def _answer_at_random(hub: Hub, passcode: str, tokens: list[str], pick: random.Random) -> None:
+    room = hub.room(passcode)
+    await hub.handle(passcode, tokens[room.waiting_on],
+                     {"type": "answer", "option": pick.randrange(len(options(room.view(room.waiting_on)))),
+                      "answered": room.answered})
+
+
+def test_a_free_spot_survives_a_restart_and_is_in_both_players_replays(cfg, tmp_path, pool):
+    async def go():
+        pick = random.Random(SEED)
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await asked_for_a_spot(hub, cfg)
+        room = hub.room(passcode)
+        me, now, other = room.waiting_on, room.answered, clients[1 - room.waiting_on]
+        asked = clients[me].last("game")["view"]["scene"]["pending"]
+        squadron = next(s for s in room.view(me)["scene"]["squadrons"] if s["uid"] == asked["spot"]["squadron"])
+        point = {"x": squadron["centre"][0] + 0.1, "y": squadron["centre"][1] + 0.2}
+
+        # what a spot would do is told to the one who asks, with the point it is about; the other player may not ask
+        for client in clients:
+            client.clear()
+        for x, legal in ((point["x"], True), (0, False)):
+            await hub.handle(passcode, tokens[me], {"type": "preview_spot", "x": x, "y": point["y"]})
+            told = clients[me].last("preview_spot")
+            assert (told["x"], told["y"], told["result"]["legal"]) == (x, point["y"], legal)
+        assert is_sentence(told["result"]["reason"])
+        assert [m["type"] for m in clients[me].messages] == ["preview_spot"] * 2 and not other.messages
+        await refused_quietly(hub, passcode, tokens[1 - me], other, clients[me], {"type": "preview_spot", **point})
+
+        async def refused(seat: int, message: dict) -> None:
+            await refused_quietly(hub, passcode, tokens[seat], clients[seat], clients[1 - seat], message)
+
+        no_numbers = (float("nan"), float("inf"), float("-inf"), 10**400, "1", True, None, [1], {})
+        for axis in ("x", "y"):
+            for value in (*no_numbers, 1e308, -1e308):
+                await refused(me, {"type": "spot", **point, axis: value, "answered": now})
+            for value in no_numbers:
+                await refused(me, {"type": "preview_spot", **point, axis: value})
+        for answered in (now - 1, now + 1, -1):
+            await refused(me, {"type": "spot", **point, "answered": answered})
+        await refused(1 - me, {"type": "spot", **point, "answered": now})
+        assert room.answered == now
+        assert Store(tmp_path / "data").load_all()[0][0].room.answered == now
+
+        await hub.handle(passcode, tokens[me], {"type": "spot", **point, "answered": now})
+        assert room.game.state.history[now] == ("spot", point["x"], point["y"])
+        after = room.answered
+        await refused(me, {"type": "spot", **point, "answered": now})
+        assert room.answered == after
+        await hub.shutdown()
+
+        again = new_hub(cfg, tmp_path, pool)  # the server starts again over the same files
+        await again.start()
+        room = again.room(passcode)
+        assert room.answered == after
+        assert next(s for s in room.view(me)["scene"]["squadrons"]
+                    if s["uid"] == squadron["uid"])["centre"] == list(point.values())
+        while not room.over:
+            await _answer_at_random(again, passcode, tokens, pick)
+        for seat in PLAYERS:
+            replay = json.loads(gzip.decompress(await again.replay(passcode, tokens[seat])))
+            step = replay["steps"][now + 1]
+            assert replay["you"] == seat and step["answer"] is None and step["spot"] == list(point.values())
+            assert [line["to"] for line in step["log"] if line["kind"] == "squadron_moved"] == [list(point.values())]
+
+    asyncio.run(go())
+
+
+def _lost_points(room: GameRoom, by: int) -> tuple[int, int]:
+    """What the opponent of player ``by`` scored for ``by``'s ships and for its squadrons, from the final position."""
+    ctx, state = room.game.ctx, room.game.state
+    return (sum(ctx.cards[s.card_id].points for s in state.ships if s.destroyed and s.owner == by),
+            sum(ctx.squadron_cards[s.card_id].points for s in state.squadrons if s.destroyed and s.owner == by))
+
+
+def test_a_whole_game_with_squadrons_against_a_bot(cfg, tmp_path, pool, caplog):
+    """From the first message to the summary, the replay and a rematch, with squadrons on both sides."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        ship, squadrons = SQUADRON_FLEETS[HOST_SEAT]
+        await hub.handle(passcode, token, {"type": "fleet", "faction": factions(cfg)[HOST_SEAT], "cards": [ship],
+                                           "squadrons": squadrons})
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        room = hub.room(passcode)
+        owners = {s.uid: s.owner for s in room.game.state.squadrons}
+        assert set(owners.values()) == set(PLAYERS)
+        await person_plays(hub, passcode, token)
+        assert not client.of("error") and not caplog.records, caplog.text
+        assert client.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+
+        # every kind of thing a squadron does was done, by squadrons of both sides
+        entries = room.view(HOST_SEAT)["log"]
+        for kind in ("squadron_activated", "squadron_moved"):
+            assert {owners[e["squadron"]] for e in entries if e["kind"] == kind} == set(PLAYERS)
+        assert any(e["from"] != e["to"] for e in entries if e["kind"] == "squadron_moved")
+        attacks = [e for e in entries if e["kind"] == "attack_declared" and e["attacker"] in owners]
+        assert attacks
+
+        shown = client.last("summary")["summary"]
+        assert shown == Store(tmp_path / "data").load_all()[0][0].summary
+        result = room.record().result
+        assert shown["scores"] == list(result.scores) and shown["finished"]
+        for player in PLAYERS:
+            ships, flown = _lost_points(room, 1 - player)
+            assert shown["points_from_squadrons"][player] == flown
+            assert shown["points_by_round"][player][-1] == ships + flown == room.game.state.players[player].score
+        assert {u["uid"] for u in shown["damage_by_unit"]} >= set(owners)
+
+        told = json.loads(gzip.decompress(await hub.replay(passcode, token)))
+        assert len(told["steps"]) == room.answered + 1
+        assert not caplog.records, caplog.text
+
+        await hub.handle(passcode, token, {"type": "rematch"})
+        lobby = client.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS
+        assert lobby["seats"][HOST_SEAT]["squadrons"] == squadrons
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await hub.idle()
+        assert {s.owner for s in hub.room(passcode).game.state.squadrons} == set(PLAYERS)
+        assert not client.of("error")
+
+    asyncio.run(go())
+
+
+def test_a_bot_with_more_squadrons_than_its_ship_has_room_for_finishes_setup(cfg, tmp_path, pool):
+    """It gets the rule a person gets, and the lobby does not go back to fleet building."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        largest = {**settings(cfg), "points_limit": cfg.points_max}
+        passcode, token, client = await person_and_bot(hub, cfg, start=False, settings_=largest)
+        seat = hub._entries[passcode].lobby.seats[GUEST_SEAT]
+        seat.fleet, seat.names = ("hammerhead-torpedo-corvette",), ("",)
+        seat.squadrons = ("z-95-headhunter-squadron",) * 47  # more than random places leave room for round one ship
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            assert not client.of("error"), client.last("error")
+            assert client.last("setup")["setup"]["to_place"] == HOST_SEAT
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        state = hub.room(passcode).game.state
+        assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == list(seat.squadrons)
+        await hub.shutdown()
+
+    asyncio.run(go())
+
+
+def _lay(entry, table: setup_stage.SetupState) -> None:
+    """Put ``table`` in the place of a lobby's setup, with fleets to match."""
+    entry.setup = table
+    for seat, fleet, squadrons in zip(entry.lobby.seats, table.fleets, table.squadrons):
+        seat.fleet, seat.names, seat.squadrons = fleet, ("",) * len(fleet), squadrons
+
+
+def _no_luck(*args):
+    raise ValueError("no legal place in so many attempts")
+
+
+def test_a_ship_without_room_takes_both_players_back_to_fleets(cfg, tmp_path, pool):
+    """A person's zone is full before their last ship: Auto-place ends the setup, and the next one can be finished."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+        entry = hub._entries[passcode]
+        seed = entry.lobby.seed
+        _lay(entry, _full_zone(cfg, entry.setup.play_area))
+        fleets = [(seat.fleet, seat.squadrons) for seat in entry.lobby.seats]
+        x, y = entry.setup.placed_squadrons[0][1].x, entry.setup.placed_squadrons[0][1].y
+        await hub.handle(passcode, tokens[0], {"type": "place", "x": x + 60, "y": y, "heading_deg": 90, "speed": 1})
+        assert clients[0].last("error")["message"].startswith("That overlaps") and not clients[1].of("error")
+        assert entry.lobby.stage is Stage.SETUP  # by hand they are only refused
+        await hub.handle(passcode, tokens[0], {"type": "auto_place"})
+        for client in clients:
+            assert client.last("error")["message"] == (
+                "There is no room left in Carter's deployment zone for MC75 Armored Cruiser, so this setup cannot be "
+                "finished: it starts again from the fleets.")
+            assert is_sentence(client.last("error")["message"])
+            lobby = client.messages[-1]["lobby"]
+            assert lobby["stage"] == Stage.FLEETS and not any(seat["ready"] for seat in lobby["seats"])
+        assert [(seat.fleet, seat.squadrons) for seat in entry.lobby.seats] == fleets and entry.lobby.seed != seed
+        saved = Store(tmp_path / "data").load_all()[0][0]
+        assert saved.lobby.stage is Stage.FLEETS and saved.setup is None and saved.problem is None
+
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            assert entry.lobby.stage is Stage.SETUP
+            await hub.handle(passcode, tokens[entry.setup.to_place], {"type": "auto_place"})
+        assert entry.lobby.stage is Stage.PLAYING
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("hole", [True, False])
+def test_a_bot_looks_everywhere_before_it_gives_up_on_a_ship(cfg, tmp_path, pool, monkeypatch, hole):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        entry = hub._entries[passcode]
+        full = _full_zone(cfg, entry.setup.play_area, GUEST_SEAT, hole=hole)
+        ship = full.placed[HOST_SEAT][0]
+        _lay(entry, dataclasses.replace(full, placed=((), full.placed[GUEST_SEAT]), turn=HOST_SEAT))
+        monkeypatch.setattr(setup_stage, "random_ship_placement", _no_luck)
+        await hub.handle(passcode, token, {"type": "place", "x": ship.pose.x, "y": ship.pose.y,
+                                           "heading_deg": 90, "speed": ship.speed})
+        if hole:
+            assert not client.of("error") and hub.room(passcode) is not None
+        else:
+            name = entry.lobby.seats[GUEST_SEAT].name
+            assert client.last("error")["message"].startswith(
+                f"There is no room left in {name}'s deployment zone for MC75 Armored Cruiser, so ")
+            assert entry.lobby.stage is Stage.FLEETS and entry.setup is None
+        await hub.shutdown()
+
+    asyncio.run(go())
+
+
+def test_a_game_without_squadrons_takes_none(cfg, tmp_path, pool):
+    """A fleet with squadrons is kept, but its player cannot be ready; one from before there were any can."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people(hub, cfg, {**settings(cfg), "features": {"squadrons": False}})
+        ship, squadrons = SQUADRON_FLEETS[HOST_SEAT]
+        fleet = {"type": "fleet", "faction": factions(cfg)[HOST_SEAT], "cards": [ship]}
+        await hub.handle(passcode, tokens[HOST_SEAT], {**fleet, "squadrons": squadrons})
+        assert clients[HOST_SEAT].last("lobby")["lobby"]["problems"] == [SQUADRONS_OFF]
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "ready", "ready": True})
+        assert clients[HOST_SEAT].last("error")["message"] == f"Your fleet is not ready: {SQUADRONS_OFF}"
+        await hub.handle(passcode, tokens[HOST_SEAT], fleet)  # without ``squadrons``: none
+        await hub.handle(passcode, tokens[HOST_SEAT], {"type": "ready", "ready": True})
+        shown = clients[HOST_SEAT].last("lobby")["lobby"]["seats"][HOST_SEAT]
+        assert shown["ready"] and shown["squadrons"] == []
+
+    asyncio.run(go())
+
+
+def test_a_rematch_keeps_the_squadrons(cfg, tmp_path, pool):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        await hub.shutdown()
+        (tmp_path / "data" / passcode / RECORD_FILE).write_text("not a record")  # the quickest way for a game to end
+        again = new_hub(cfg, tmp_path, pool)
+        await again.start()
+        host = await connected(again, passcode, tokens[HOST_SEAT])
+        await again.handle(passcode, tokens[HOST_SEAT], {"type": "rematch"})
+        lobby = host.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS
+        assert lobby["seats"][HOST_SEAT]["squadrons"] == SQUADRON_FLEETS[HOST_SEAT][1]
+        saved = Store(tmp_path / "data").load_all()[0][0].lobby
+        assert [list(seat.squadrons) for seat in saved.seats] == [squadrons for _, squadrons in SQUADRON_FLEETS]
+
+    asyncio.run(go())

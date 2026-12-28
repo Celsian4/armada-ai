@@ -5,18 +5,21 @@ A room holds the true game and never hands it out to a browser. ``view(player)``
 identity of face-down damage cards and the deck order are not in it. Its ``log`` is the player's own too
 (``armada.view.log``): every line is read off two successive observations of that player, so a reloaded room,
 which applies the record's answers again, tells the same log. Legality is the engine's: an answer is the
-index of an offered option, a course is looked up among the offered courses, and everything else is refused with
-a ``RoomError`` whose message is a whole sentence for the player, capital and full stop included (the page
-shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
-of any type is either accepted or refused with a ``RoomError``.
+index of an offered option, a course is looked up among the offered courses, a spot for a squadron is judged by the
+step that asks for one, and everything else is refused with a ``RoomError`` whose message is a whole sentence for the
+player, capital and full stop included (the page shows it as it is). The values of ``answer``, ``answer_course``,
+``answer_spot`` and the previews come from a browser, so any value of any type is either accepted or refused with a
+``RoomError``. A browser writes 400.0 as 400, so a spot's whole numbers are made floats here: the rules and the record
+know only floats.
 
 The names players gave their ships are the lobby's, by uid: the game and its record know nothing of them, so whoever
 makes a room gives it the names (``names``), also when it is made again from a record.
 
 The game runs with ``auto_single=False``, so its history is the record's answer list. After every answer the room
 takes the steps nobody chooses, as the display's ``Session`` does in live play: chance is sampled with the game's
-own rng, and a decision with a single option is answered with it. So a room is always either over or waiting on a
-decision with more than one option, a person's (``waiting_on``) or a bot's (``bot_to_move``).
+own rng, and a decision with a single option is answered with it, unless it is open (it takes answers it does not
+list). So a room is always either over or waiting on a real choice, a decision with more than one option or an open
+one, a person's (``waiting_on``) or a bot's (``bot_to_move``).
 
 Time: a room has no clock. It says when a turn starts (``turn``), and whoever keeps the time calls ``time_out`` for a
 person whose time is up: everything the game has for them in that turn is then answered with as little as the rules
@@ -53,12 +56,15 @@ from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
+from armada.rules.spots import Spot, spot_payload
 from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
-from armada.view import moves
+from armada.view import moves, spots
 from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import CourseEntry, game_scene
+from armada.view.spots import SPOT_REFUSALS
 from armada.web.inaction import inaction
 
 # Every refusal is a whole sentence: the page shows it as it is.
@@ -79,6 +85,7 @@ COURSE_REFUSALS = {
     moves.TOOL_OVERLAPS: "The maneuver tool would overlap the ship's final position on this side.",
     moves.NOT_OFFERED: "That is not a course this ship can take.",
 }
+NO_SPOT_ASKED = "You are not being asked where to put a squadron."
 
 SCENARIO_NAME = "the room's scenario"  # names the scenario text in errors about it
 
@@ -136,7 +143,7 @@ class GameRoom:
         if record.seats is None:
             raise ValueError("the record does not say who played")
         scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
-        check_record_data(record, scenario.card_ids())
+        check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
         return cls(compiled, scenario, scenario_text, record.seed, record.seats, names=names,
                    timeouts=timeouts, _recorded=record.answers)
 
@@ -192,7 +199,8 @@ class GameRoom:
     @property
     def turn(self) -> int:
         """How many turns have started. One starts with every round, at its command phase, and one whenever a player
-        is asked which ship to activate, also when the room answers that itself because there is only one."""
+        is asked which ship to activate, or in the Squadron phase which squadron is the first of their turn, also when
+        the room answers that itself because there is only one."""
         return self._turn
 
     @property
@@ -261,6 +269,30 @@ class GameRoom:
             result["reason"] = COURSE_REFUSALS.get(result["reason"], COURSE_REFUSALS[moves.NOT_OFFERED])
         return result
 
+    def answer_spot(self, player: int, x: float, y: float, expected_answers: int) -> None:
+        """``player`` puts the squadron they are asked about at (x, y), a suggested spot or any other legal one;
+        refused with the reason when it is not legal."""
+        decision = self._decision_of(player, expected_answers)
+        if not decision.open:
+            raise RoomError(NO_SPOT_ASKED)
+        spot = _spot(x, y)
+        reason = spots.preview_spot(self._game, *spot)["reason"]
+        if reason is not None:
+            raise RoomError(SPOT_REFUSALS[reason])
+        self._answer(spot_payload(spot))
+
+    def preview_spot(self, player: int, x: float, y: float) -> dict[str, Any]:
+        """``spots.preview_spot`` of a spot, for the player who is being asked for one; changes nothing. Its
+        ``reason``, when the spot is not legal, is the whole sentence a refused answer of that spot gets."""
+        self._check_player(player)
+        asked = self._game.current()
+        if not isinstance(asked, Decision) or not asked.open or asked.player != player:
+            raise RoomError(NO_SPOT_ASKED)
+        result = spots.preview_spot(self._game, *_spot(x, y))
+        if result["reason"] is not None:
+            result["reason"] = SPOT_REFUSALS[result["reason"]]
+        return result
+
     def bot_move(self) -> None:
         """Ask the bot whose decision is pending and apply its answer.
 
@@ -298,7 +330,7 @@ class GameRoom:
     def _note_turn(self) -> None:
         """Count the turns that the step just taken, or the start of the game, has started."""
         asked, now = self._game.current(), self._game.state.round
-        started = (now != self._turn_round) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        started = (now != self._turn_round) + (isinstance(asked, Decision) and _starts_a_turn(asked))
         if started:
             self._turn += started
             self._turn_round = now
@@ -311,8 +343,8 @@ class GameRoom:
             raise RoomError(NO_SUCH_PLAYER)
 
     def _is_persons_choice(self, asked: Decision | Chance) -> bool:
-        """Whether it is a decision the room waits for a person to make: not a bot's, nor one with a single option."""
-        return isinstance(asked, Decision) and self._seats[asked.player] == HUMAN and len(asked.options) > 1
+        """Whether it is a decision the room waits for a person to make: not a bot's, nor a forced one."""
+        return isinstance(asked, Decision) and self._seats[asked.player] == HUMAN and not asked.forced
 
     def _course_pending_for(self, player: int) -> bool:
         p = self._game.current()
@@ -349,7 +381,7 @@ class GameRoom:
             uid = dict(p.context)["ship"]
             moved = uid, next(s for s in g.state.ships if s.uid == uid).pose
         step = len(g.state.history)
-        g.apply(payload)  # refuses a payload that is not offered with ValueError, before anything changes
+        g.apply(payload)  # refuses an illegal payload with ValueError, before anything changes
         if moved is not None:
             _, clicks, side = g.state.history[step]  # the offered course the engine took: its shape is known
             self._last_course = CourseEntry(step, *moved, clicks, side)
@@ -361,18 +393,32 @@ class GameRoom:
         self._note_turn()
 
     def _settle(self) -> None:
-        """Take every step nobody chooses: chance, and decisions with a single option."""
+        """Take every step nobody chooses: chance, and forced decisions (never an open one)."""
         while (p := self._game.current()) is not None:
             if isinstance(p, Chance):
                 self._apply(None)
-            elif len(p.options) == 1:
+            elif p.forced:
                 self._apply(p.options[0].payload)
             else:
                 return
 
 
+def _starts_a_turn(asked: Decision) -> bool:
+    """Whether it asks for the ship of a turn, or for the first squadron of a turn of the Squadron phase (its context
+    counts them from 1)."""
+    return asked.kind == ACTIVATE_SHIP or (asked.kind == ACTIVATE_SQUADRON and dict(asked.context)["activation"] == 1)
+
+
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _spot(x: Any, y: Any) -> Spot:
+    """``spots.as_spot`` of (x, y), refused as the room refuses."""
+    try:
+        return spots.as_spot(x, y)
+    except ValueError as e:
+        raise RoomError(SPOT_REFUSALS[str(e)]) from None
 
 
 def _course(clicks: Any, side: Any) -> list[int]:

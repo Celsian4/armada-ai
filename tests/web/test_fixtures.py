@@ -39,6 +39,7 @@ import json
 import os
 import random
 import re
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -48,7 +49,11 @@ import pytest
 from starlette.testclient import TestClient
 
 from armada.rules.blocks import BLOCK_CHOICE, LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL
+from armada.rules.flow.activation import CLEAR_RAID_TOKENS
 from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDARD
+from armada.rules.flow.squadron_activation import ATTACK, SQUADRON_ACTION, SQUADRON_MOVE
+from armada.rules.flow.squadron_overlap import PLACE_SQUADRON
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.rules.windows import DONE, USE_EFFECT
 from armada.view.log import TIME_RAN_OUT
 from armada.web.app import make_app
@@ -69,6 +74,9 @@ FLEETS = (("victory-ii-class-star-destroyer",) * 2, ("nebulon-b-escort-frigate",
 # The names of those ships by seat, in the games of the examples with named ships (``_game_that_cannot_start`` and
 # ``_face_up_card``); in every other game no ship has one: the front end's tests call the ships by their classes.
 SHIP_NAMES = (("", "Relentless"), ("", "", "Redemption"))
+# By seat, the ships and the squadrons of the example with squadrons (``setup-squadrons``).
+SQUADRON_FLEETS = ((["victory-ii-class-star-destroyer"], ["tie-fighter-squadron", "tie-bomber-squadron"] * 2),
+                   (["nebulon-b-escort-frigate"] * 2, ["x-wing-squadron", "y-wing-squadron", "a-wing-squadron"]))
 PLAYERS = (HOST_SEAT, GUEST_SEAT)
 NAMES = ("Ada", "Grace")
 LINE_CHARS = 110  # a list or object that fits in this many characters is written on one line
@@ -88,6 +96,7 @@ TYPES = {
     "lobby-ended-by-update": "ServerMessageOf<'lobby'>",
     "setup": "ServerMessageOf<'setup'>",
     "setup-named": "ServerMessageOf<'setup'>",  # ships with names, among them the one to place next
+    "setup-squadrons": "ServerMessageOf<'setup'>",  # some squadrons are on the table and some still to come
     "setup-done": "ServerMessageOf<'setup'>",  # every ship placed, but the game could not be started
     "game-decision": "ServerMessageOf<'game'>",  # your own, about one ship
     "game-fleet-decision": "ServerMessageOf<'game'>",  # your own, about no ship in particular
@@ -107,25 +116,36 @@ TYPES = {
     "game-damage-choice": "ServerMessageOf<'game'>",  # your own: a choice a face-up damage card asks of you
     "game-timed": "ServerMessageOf<'game'>",  # with a move timer, against a bot: your clock runs
     "game-timed-out": "ServerMessageOf<'game'>",  # your time ran out (the log says so); the bot is to move
+    "game-squadron-choice": "ServerMessageOf<'game'>",  # your own: which squadron to activate in the squadron phase
+    "game-squadron-action": "ServerMessageOf<'game'>",  # your own: what the activated squadron does
+    "game-squadron-move": "ServerMessageOf<'game'>",  # your own: where a squadron goes, a free spot
+    "game-squadron-place": "ServerMessageOf<'game'>",  # your own: where to put a squadron the other's ship moved over
+    "game-squadron-attack": "ServerMessageOf<'game'>",  # mid-attack, squadron on squadron: you defend with a token
+    "game-raid-tokens": "ServerMessageOf<'game'>",  # your own: whether to be rid of a raid token, and how
     "game-over": "ServerMessageOf<'game'>",
     "game-over-whole": "ServerMessageOf<'game'>",  # the same seat connecting again: the whole log, from line 0
     "preview-legal": "ServerMessageOf<'preview'>",
     "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
     "preview-undrawable": "ServerMessageOf<'preview'>",  # not legal, and nothing to draw
+    "preview-spot-legal": "ServerMessageOf<'preview_spot'>",  # it engages an enemy there, and could attack one
+    "preview-spot-illegal": "ServerMessageOf<'preview_spot'>",
     "thinking": "ServerMessageOf<'thinking'>",
     "error": "ServerMessageOf<'error'>",
     "ended": "ServerMessageOf<'ended'>",  # removed by the host
     "ended-by-update": "ServerMessageOf<'ended'>",
     "summary": "ServerMessageOf<'summary'>",
+    "summary-squadrons": "ServerMessageOf<'summary'>",  # of a game with squadrons, some of which were lost
     # Everything a connection is sent for a finished game that can no longer be replayed: no ``game`` message.
     "finished-unreplayable": "ServerMessage[]",
 }
 HTTP_EXAMPLES = {"options": "options", "options-plain-bot": "options", "catalog": "catalog"}  # name -> what it answers
-MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "error"}  # the hub's list
+MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "preview_spot",
+                 "error"}  # the hub's list
 
 # Every field types.ts types as ``| null``, by where it is in a message of a kind (or in an HTTP answer): each
 # must be seen both null and with a value somewhere in the examples. "[]" is any item of a list.
 NULLABLE = {
+    "catalog: cards[].keywords[].value",
     "options: defaults.bot_style",
     "lobby: lobby.settings.move_seconds",
     "lobby: lobby.seats[].bot",
@@ -145,8 +165,15 @@ NULLABLE = {
     "game: view.scene.pending",
     "game: view.scene.pending.options",
     "game: view.scene.pending.ship",
+    "game: view.scene.pending.spot",
+    "game: view.scene.pending.spot.reach_mm",
+    "game: view.scene.pending.spot.ship",
     "game: view.scene.trace",
     "game: view.scene.attack",
+    "game: view.scene.attack.attacking_zone",
+    "game: view.scene.attack.defending_zone",
+    "game: view.log[].attacking_zone",
+    "game: view.log[].defending_zone",
     "game: view.scene.attack.damage",
     "game: view.scene.attack.critical",
     "preview: side",
@@ -154,7 +181,7 @@ NULLABLE = {
     "preview: result.option_index",
     "preview: result.planned",
     "preview: result.actual",
-    "catalog: damage_cards[][].switch",
+    "preview_spot: result.reason",
 }
 # Objects whose keys are names (rulesets, cards): their values are one place, like the items of a list.
 BY_NAME = (("catalog", "damage_cards"), ("catalog", "damage_cards", "[]"))
@@ -166,6 +193,8 @@ ALWAYS_EMPTY: dict[str, str] = {
                                          "and the attack is over before a browser is sent another view",
     "game: view.scene.attack.prevented_criticals": "only a contain token fills it, and no ship of the examples' "
                                                    "fleets has one",
+    "setup: setup.left_out_squadrons[]": "a squadron is left out only when the whole setup area is full, which no "
+                                         "fleet the rules allow fills",
 }
 HEADER = ("// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:\n"
           f"//   {WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_fixtures.py\n")
@@ -480,9 +509,11 @@ async def _removed(play: Play) -> None:
     play.made["ended"] = guest.last("ended")
 
 
-async def _two_people_ready(play: Play, *, named: bool = False) -> tuple[str, list[str], list[Browser]]:
+async def _two_people_ready(play: Play, *, named: bool = False,
+                            fleets: Sequence[tuple[list[str], list[str]]] | None = None,
+                            ) -> tuple[str, list[str], list[Browser]]:
     """Two people with legal fleets, both ready: the table is laid and no ship is placed. With ``named`` the ships
-    have their ``SHIP_NAMES``."""
+    have their ``SHIP_NAMES``; ``fleets`` are the ships and squadrons by seat, in place of ``FLEETS``."""
     hub, cfg = play.hub, play.cfg
     seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
     passcode = seat["passcode"]
@@ -490,8 +521,10 @@ async def _two_people_ready(play: Play, *, named: bool = False) -> tuple[str, li
     play.tokens.update(held)
     browsers = [await play.connected(passcode, token) for token in held]
     for player in PLAYERS:
-        names = {"names": list(SHIP_NAMES[player])} if named else {}
-        await hub.handle(passcode, held[player], {**_fleet(cfg, player), **names})
+        more: dict[str, Any] = {"names": list(SHIP_NAMES[player])} if named else {}
+        if fleets is not None:
+            more = {"cards": fleets[player][0], "squadrons": fleets[player][1]}
+        await hub.handle(passcode, held[player], {**_fleet(cfg, player), **more})
         await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
     return passcode, held, browsers
 
@@ -602,6 +635,80 @@ async def _damage_choice(play: Play) -> None:
     raise AssertionError(f"no game had a damage card that asks for one of {DAMAGE_CHOICES}")
 
 
+# The ships and squadrons, by seat, of the games with squadrons that are played: between them a squadron with defense
+# tokens and one that gives raid tokens.
+FLYING_FLEETS = ((["victory-ii-class-star-destroyer"],
+                  ["mandalorian-gauntlet-fighter"] * 2 + ["tie-interceptor-squadron", "tie-fighter-squadron"]),
+                 (["nebulon-b-escort-frigate"] * 2, ["corran-horn", "x-wing-squadron", "y-wing-squadron"]))
+FLYING_SEED = SEED + 2  # of the hub of those games and of the answers in them
+FLYING_GAMES = 8  # games played, at most, until every example of ``FLYING_DECISIONS`` has come up
+FLYING_DECISIONS = {ACTIVATE_SQUADRON: "game-squadron-choice", SQUADRON_ACTION: "game-squadron-action",
+                    SQUADRON_MOVE: "game-squadron-move", PLACE_SQUADRON: "game-squadron-place",
+                    CLEAR_RAID_TOKENS: "game-raid-tokens"}
+
+
+def _eager(decision: Any, pick: random.Random) -> int:
+    """The option of someone who fights with squadrons: they attack when they can, ships first, use every keyword and
+    fly somewhere when they move; any other decision is answered at random."""
+    payloads = [option.payload for option in decision.options]
+    if decision.kind == SQUADRON_ACTION:
+        return payloads.index((ATTACK,)) if (ATTACK,) in payloads else 0
+    if decision.kind == USE_EFFECT:
+        return 0
+    if decision.kind == SQUADRON_MOVE:
+        return pick.randrange(min(1, len(payloads) - 1), len(payloads))  # the first is to stay
+    return pick.randrange(len(payloads))
+
+
+async def _spot_previews(hub: Hub, passcode: str, token: str, browser: Browser) -> dict[str, dict[str, Any]]:
+    """The previews of the move ``browser`` is looking at: of a suggested spot from which the squadron engages an
+    enemy and could attack one, when there is such a spot, and of the spot of another squadron, which is not free."""
+    scene = browser.last("game")["view"]["scene"]
+
+    async def preview(x: float, y: float) -> dict[str, Any]:
+        await hub.handle(passcode, token, {"type": "preview_spot", "x": x, "y": y})
+        return browser.last("preview_spot")
+
+    for option in scene["pending"]["options"]:
+        legal = await preview(option["x"], option["y"])
+        if legal["result"]["engages"] and legal["result"]["attacks"]:
+            taken = next(s for s in scene["squadrons"] if s["uid"] in legal["result"]["engages"])
+            return {"preview-spot-legal": legal, "preview-spot-illegal": await preview(*taken["centre"])}
+    return {}
+
+
+async def _flying(play: Play) -> None:
+    """Whole games with squadrons, played until each decision of ``FLYING_DECISIONS`` has come up, a squadron has been
+    attacked by another with a defense token to spend, a squadron could move to where it engages an enemy, and a game
+    in which squadrons were lost has ended: the view of the player deciding each time, the previews of that move, and
+    the summary. ``play.hub`` is a hub of its own, seeded with ``FLYING_SEED``."""
+    hub, made = play.hub, play.made
+    pick = random.Random(FLYING_SEED)
+    wanted = {*FLYING_DECISIONS.values(), "game-squadron-attack", "summary-squadrons", "preview-spot-legal"}
+    for _ in range(FLYING_GAMES):
+        passcode, held, browsers = await _two_people_ready(play, fleets=FLYING_FLEETS)
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while not room.over:
+            decision, player = room.game.current(), room.waiting_on
+            mine = browsers[player].last("game")
+            if decision.kind in FLYING_DECISIONS:
+                made.setdefault(FLYING_DECISIONS[decision.kind], mine)
+            attack = mine["view"]["scene"]["attack"]
+            if decision.kind == SPEND_DEFENSE_TOKEN and attack["attacking_zone"] is attack["defending_zone"] is None:
+                made.setdefault("game-squadron-attack", mine)
+            if decision.kind == SQUADRON_MOVE and "preview-spot-legal" not in made:
+                made.update(await _spot_previews(hub, passcode, held[player], browsers[player]))
+            await hub.handle(passcode, held[player], {"type": "answer", "option": _eager(decision, pick),
+                                                      "answered": room.answered})
+        summary = browsers[HOST_SEAT].last("summary")
+        if any(summary["summary"]["squadrons_lost"]):
+            made.setdefault("summary-squadrons", summary)
+        if wanted <= set(made):
+            return
+    raise AssertionError(f"no game showed {sorted(wanted - set(made))}")
+
+
 TIMER_SEED = SEED + 1  # of the hub of the game with a move timer
 MOVE_SECONDS = 60
 TIME_USED = 12.34  # seconds, of the person's clock in ``game-timed``
@@ -666,6 +773,23 @@ async def _game_that_cannot_start(play: Play) -> None:
     assert shown["done"] and shown["next"] is None and shown["to_place"] is None and hub.room(passcode) is None
 
 
+async def _squadrons(play: Play) -> None:
+    """Fleets with squadrons, put down automatically until the first squadrons are on the table."""
+    hub, cfg = play.hub, play.cfg
+    seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
+    passcode = seat["passcode"]
+    held = [seat["token"], (await hub.join(passcode, NAMES[GUEST_SEAT], "a visitor"))["token"]]
+    play.tokens.update(held)
+    browser = await play.connected(passcode, held[HOST_SEAT])
+    for player, (ships, squadrons) in enumerate(SQUADRON_FLEETS):
+        await hub.handle(passcode, held[player], {**_fleet(cfg, player), "cards": ships, "squadrons": squadrons})
+        await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
+    while not browser.last("setup")["setup"]["squadrons"]:
+        await hub.handle(passcode, held[browser.last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    play.made["setup-squadrons"] = browser.last("setup")
+    assert all(browser.last("setup")["setup"]["unplaced_squadrons"])
+
+
 def _rules_changed(folder: Path, passcode: str) -> None:
     """The saved game of ``passcode`` as an update of the rules leaves it: made under rules that are no more."""
     path = folder / passcode / RECORD_FILE
@@ -707,12 +831,18 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             await _removed(play)
             await _face_up_card(play)
             await _game_that_cannot_start(play)
-            await _attacks(play)  # the last games played, so the examples made before keep their values
+            await _attacks(play)
+            await _squadrons(play)  # the last game made, so the examples made before keep their values
             await play.hub.shutdown()
 
             play.hub = Hub(cfg, Store(folder / "hub-damage"), executor, rng=random.Random(DAMAGE_CHOICE_SEED))
             await play.hub.start()
             await _damage_choice(play)
+            await play.hub.shutdown()
+
+            play.hub = Hub(cfg, Store(folder / "hub-flying"), executor, rng=random.Random(FLYING_SEED))
+            await play.hub.start()
+            await _flying(play)
             await play.hub.shutdown()
 
             now = [0.0]
@@ -921,7 +1051,7 @@ def test_what_types_ts_rules_out_is_never_sent(served):
 
 def test_everything_a_player_is_told_is_a_whole_sentence(served):
     told = [message["message"] for message in served.messages if message["type"] in ("error", "ended")]
-    reasons = [message["result"]["reason"] for message in served.messages if message["type"] == "preview"]
+    reasons = [message["result"]["reason"] for message in served.messages if message["type"].startswith("preview")]
     assert len({reason for reason in reasons if reason is not None}) > 1  # why a course will not do, more than one way
     told += [reason for reason in reasons if reason is not None]
     assert told and all(is_sentence(text) for text in told), [text for text in told if not is_sentence(text)]

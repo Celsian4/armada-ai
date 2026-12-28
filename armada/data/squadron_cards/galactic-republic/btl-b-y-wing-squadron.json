@@ -1,0 +1,15 @@
+{
+  "name": "BTL-B Y-wing Squadron",
+  "faction": "Galactic Republic",
+  "type": "btl-b-y-wing",
+  "unique": false,
+  "irregular": false,
+  "speed": 3,
+  "hull": 6,
+  "anti_squadron": [0, 1, 1],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "heavy": 1},
+  "points": 10,
+  "text": ""
+}

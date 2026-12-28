@@ -1,0 +1,15 @@
+{
+  "name": "Lancer-class Pursuit Craft",
+  "faction": "Rebel Alliance",
+  "type": "lancer",
+  "unique": false,
+  "irregular": true,
+  "speed": 4,
+  "hull": 4,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "grit": 1, "rogue": 1},
+  "points": 14,
+  "text": ""
+}

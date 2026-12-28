@@ -1,9 +1,11 @@
 """Standing checks the flow asks at fixed points (spec 5, 12.5).
 
 Each check gives the card's own answer, then folds in the standing entries on the ship's face-up damage cards
-(``armada.rules.damage_cards.faceup_entries``): ``{ cannot = <name>, <param> = ... }`` forbids what the check asks
-about; ``{ modify = ... }`` changes a card stat (``stat``) or the yaw chart (``yaw_limits``). The names a standing
-entry may use are registered here with ``registry.standing``; the compiler checks entries against them.
+(``armada.rules.damage_cards.faceup_entries``), or those of the squadron's keywords (``armada.rules.keywords``):
+``{ cannot = <name>, <param> = ... }`` forbids what the check asks about; ``{ may = <name>, <param> = ... }`` allows
+what the rules otherwise do not (``may``); ``{ modify = ... }`` changes a card stat (``stat``) or the yaw chart
+(``yaw_limits``). The names a standing entry may use are registered here with ``registry.standing`` and
+``registry.permission``; the compiler checks entries against them.
 """
 
 from __future__ import annotations
@@ -13,11 +15,13 @@ from dataclasses import fields
 from typing import TYPE_CHECKING, Any
 
 from armada.data.cards import ShipCard
+from armada.engine.state import SquadronState
 from armada.rules import registry
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
-    from armada.engine.state import GameState, ShipState
+    from armada.engine.observation import Observation, SquadronView
+    from armada.engine.state import GameState, ShipState, Unit
 
 # Standing rule names, with their parameter names.
 SPEND_ICON = registry.standing("spend_icon", "icon")
@@ -30,6 +34,15 @@ SHIELD_INTO_EMPTY_ZONE = registry.standing("shield_into_empty_zone")
 REDIRECT_FROM_EMPTY_ZONE = registry.standing("redirect_from_empty_zone")
 MORE_SHIP_ATTACKS_PER_ROUND = registry.standing("more_ship_attacks_per_round", "max")
 HAVE_COMMAND_TOKENS = registry.standing("have_command_tokens")
+HOLD_ENGAGED = registry.standing("hold_engaged")  # keep engaged squadrons from moving and from attacking ships
+
+# What ``may`` can allow, with parameter names.
+COUNT_CRITICALS = registry.permission("count_criticals")  # against ships: as damage, and for a critical effect
+MOVE_AND_ATTACK_IN_PHASE = registry.permission("move_and_attack_in_phase")  # in one activation of the Squadron phase
+MOVE_WHILE_ENGAGED = registry.permission("move_while_engaged", "max")  # with up to so many squadrons
+GUARD_SQUADRONS = registry.permission("guard_squadrons")  # those engaged with it attack no squadron without this
+# Up to ``count`` squadrons of a command may be within ``distance`` of it, instead of in the ship's command range.
+RELAY_COMMANDS = registry.permission("relay_commands", "count", "distance")
 
 # ``modify`` targets: the numeric ship card stats, and the yaw chart joints a rule may change.
 STATS = tuple(f.name for f in fields(ShipCard) if f.type in (int, "int"))
@@ -43,18 +56,30 @@ EXHAUSTED = "exhausted"  # a defense token state
 SHIP_ATTACKS = "ship_attacks"
 
 
-def standing_rules(g: GameState, ctx: EngineContext, ship: ShipState) -> Iterator[Mapping[str, Any]]:
-    """Each standing rule (a frozen table) on the ship's face-up cards, in card order."""
-    from armada.rules.damage_cards import faceup_entries  # damage_cards imports blocks, which imports this module
+def standing_rules(g: GameState | Observation, ctx: EngineContext,
+                   unit: Unit | SquadronView) -> Iterator[Mapping[str, Any]]:
+    """Each standing rule (a frozen table) on the ship's face-up cards, in card order, or of the squadron's keywords,
+    by name and with their values filled in."""
+    from armada.rules import keywords  # these two import blocks, which imports this module
+    from armada.rules.damage_cards import faceup_entries
 
-    for t in faceup_entries(g, ctx, ship):
+    if any(s.uid == unit.uid for s in g.squadrons):  # by uid: the unit may be an observation's
+        yield from keywords.standing_rules(g, ctx, unit.uid)
+        return
+    for t in faceup_entries(g, ctx, unit):
         yield from t.standing or ()
 
 
-def cannot(g: GameState, ctx: EngineContext, ship: ShipState, name: str, **params: Any) -> bool:
-    """Whether a face-up standing entry on ``ship`` says ``cannot = name`` with each of ``params`` equal."""
+def cannot(g: GameState, ctx: EngineContext, unit: Unit, name: str, **params: Any) -> bool:
+    """Whether a standing rule of ``unit`` says ``cannot = name`` with each of ``params`` equal."""
     return any(r.get("cannot") == name and all(r.get(k) == v for k, v in params.items())
-               for r in standing_rules(g, ctx, ship))
+               for r in standing_rules(g, ctx, unit))
+
+
+def may(g: GameState | Observation, ctx: EngineContext, unit: Unit | SquadronView,
+        name: str) -> Mapping[str, Any] | None:
+    """The standing rule of ``unit`` that says ``may = name``, which holds its parameters; None if there is none."""
+    return next((r for r in standing_rules(g, ctx, unit) if r.get("may") == name), None)
 
 
 def _modifies(g: GameState, ctx: EngineContext, ship: ShipState, key: str, target: str) -> Iterator[Mapping[str, Any]]:
@@ -66,46 +91,47 @@ def _modifies(g: GameState, ctx: EngineContext, ship: ShipState, key: str, targe
 
 # ---- attacks ----
 
-def may_spend_accuracy(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    return not cannot(g, ctx, ship, SPEND_ICON, icon=ACCURACY)
+def may_spend_accuracy(g: GameState, ctx: EngineContext, unit: Unit) -> bool:
+    return not cannot(g, ctx, unit, SPEND_ICON, icon=ACCURACY)
 
 
-def may_attack_at(g: GameState, ctx: EngineContext, ship: ShipState, band: str) -> bool:
-    return not cannot(g, ctx, ship, ATTACK_AT_RANGE, range=band)
+def may_attack_at(g: GameState, ctx: EngineContext, unit: Unit, band: str) -> bool:
+    return not cannot(g, ctx, unit, ATTACK_AT_RANGE, range=band)
 
 
-def may_target(g: GameState, ctx: EngineContext, ship: ShipState, obstructed: bool) -> bool:
-    return not (obstructed and cannot(g, ctx, ship, TARGET_OBSTRUCTED))
+def may_target(g: GameState, ctx: EngineContext, unit: Unit, obstructed: bool) -> bool:
+    return not (obstructed and cannot(g, ctx, unit, TARGET_OBSTRUCTED))
 
 
-def may_attack_ship(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    """Whether the ship may declare another attack against a ship this round (Coolant Discharge's count)."""
-    done = g.bindings.get((SHIP_ATTACKS, ship.uid), 0)
-    return all(done < r.get("max") for r in standing_rules(g, ctx, ship)
+def may_attack_ship(g: GameState, ctx: EngineContext, unit: Unit) -> bool:
+    """Whether the ship or squadron may declare another attack against a ship this round (Coolant Discharge's count)."""
+    done = g.bindings.get((SHIP_ATTACKS, unit.uid), 0)
+    return all(done < r.get("max") for r in standing_rules(g, ctx, unit)
                if r.get("cannot") == MORE_SHIP_ATTACKS_PER_ROUND)
 
 
-def may_resolve_critical(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    return not cannot(g, ctx, ship, RESOLVE_CRITICAL)
+def may_resolve_critical(g: GameState, ctx: EngineContext, unit: Unit) -> bool:
+    return not cannot(g, ctx, unit, RESOLVE_CRITICAL)
 
 
 # ---- defense tokens ----
 
-def may_spend_defense_tokens(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    """RRG Defense Tokens: a ship at speed 0 cannot spend defense tokens."""
-    return ship.speed != 0
+def may_spend_defense_tokens(g: GameState, ctx: EngineContext, unit: Unit) -> bool:
+    """RRG Defense Tokens: a ship at speed 0 cannot spend defense tokens. A squadron has no speed dial."""
+    return isinstance(unit, SquadronState) or unit.speed != 0
 
 
-def may_spend_token(g: GameState, ctx: EngineContext, ship: ShipState, token_type: str, state: str,
-                    zone: str) -> bool:
-    """Whether the defender may spend a token of ``token_type`` in ``state``, defending with hull zone ``zone``."""
-    if state == EXHAUSTED and cannot(g, ctx, ship, SPEND_EXHAUSTED_TOKENS):
+def may_spend_token(g: GameState, ctx: EngineContext, unit: Unit, token_type: str, state: str,
+                    zone: str | None) -> bool:
+    """Whether the defender may spend a token of ``token_type`` in ``state``, defending with hull zone ``zone`` (None
+    for a squadron)."""
+    if state == EXHAUSTED and cannot(g, ctx, unit, SPEND_EXHAUSTED_TOKENS):
         return False
-    return not (token_type == REDIRECT and ship.shields[zone] == 0 and cannot(g, ctx, ship, REDIRECT_FROM_EMPTY_ZONE))
+    return not (token_type == REDIRECT and unit.shields[zone] == 0 and cannot(g, ctx, unit, REDIRECT_FROM_EMPTY_ZONE))
 
 
-def may_ready_tokens(g: GameState, ctx: EngineContext, ship: ShipState) -> bool:
-    return not cannot(g, ctx, ship, READY_DEFENSE_TOKENS)
+def may_ready_tokens(g: GameState, ctx: EngineContext, unit: Unit) -> bool:
+    return not cannot(g, ctx, unit, READY_DEFENSE_TOKENS)
 
 
 # ---- shields and command tokens ----

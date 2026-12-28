@@ -5,7 +5,8 @@ Routes::
     GET  /api/options    what a new game can be: rules, their feature switches, sides, fleet points, tables, bots,
                          move timers, what each is called and what the screens start from (from config and the
                          game's data)
-    GET  /api/catalog    the cards a fleet can hold, and each ruleset's fleet rules and damage cards
+    GET  /api/catalog    the ships and squadrons a fleet can hold (a game may be without squadrons: see its settings),
+                         and each ruleset's fleet rules and damage cards
     POST /api/lobbies    {name, settings: {ruleset?, points_limit, play_area, features?, move_seconds?}}
                          -> 201 {passcode, token}
     POST /api/join       {passcode, name} -> {passcode, token}

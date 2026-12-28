@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH, waitWords } from '../config'
 import { connect } from './connection'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
-import { gameDecision, gameOver, gameOverWhole, gameTimed, lobbyOpen, previewIllegal, previewLegal, summary } from './fixtures'
+import {
+  gameDecision, gameOver, gameOverWhole, gameTimed, lobbyOpen, previewIllegal, previewLegal, previewSpotIllegal,
+  previewSpotLegal, setup as fixtureSetup, summary,
+} from './fixtures'
 import type { GameView, Lobby, PendingDecision } from './types'
 
 // What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
@@ -143,6 +146,25 @@ describe('connect', () => {
     socket.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // a rematch
     expect(get(connection.game)).toBeNull()
     expect(get(connection.summary)).toBeNull()
+    expect(get(connection.lastError)).toBeNull()
+  })
+
+  it('keeps the sentence that says why setup went back to the fleets, and no older refusal', () => {
+    const connection = connect('ABC234', 't')
+    const socket = FakeSocket.last
+    socket.open()
+    socket.receive({ type: 'lobby', lobby: lobbyAt('setup') })
+    socket.receive({ type: 'error', message: 'There is no room left, so it starts again from the fleets.' })
+    socket.receive({ type: 'lobby', lobby: lobbyAt('fleets') })
+    expect(get(connection.lastError)).toBe('There is no room left, so it starts again from the fleets.')
+    socket.receive({ type: 'lobby', lobby: lobbyAt('fleets') }) // news of the other player
+    expect(get(connection.lastError)).not.toBeNull()
+
+    socket.receive({ type: 'lobby', lobby: lobbyAt('setup') }) // both ready again
+    expect(get(connection.lastError)).toBeNull()
+    socket.receive({ type: 'error', message: 'That overlaps the station.' })
+    socket.receive({ type: 'setup', setup: fixtureSetup.setup }) // the setup went on: the refusal is no reason
+    socket.receive({ type: 'lobby', lobby: lobbyAt('fleets') })
     expect(get(connection.lastError)).toBeNull()
   })
 
@@ -335,6 +357,46 @@ describe('the maneuver tool\'s previews', () => {
     ask(connection, asked)
     FakeSocket.last.drop()
     expect(get(connection.preview)).toBeNull()
+  })
+})
+
+describe('the previews of a squadron\'s spot', () => {
+  const asked = { x: previewSpotLegal.x, y: previewSpotLegal.y }
+  const other = { x: previewSpotIllegal.x, y: previewSpotIllegal.y }
+  const opened = () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    return connection
+  }
+  const waiting = { ...asked, result: null, refused: false }
+
+  it('waits for the answer about the last spot asked: a late one about an older spot is dropped', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...other })
+    connection.send({ type: 'preview_spot', ...asked })
+    expect(get(connection.spotPreview)).toEqual(waiting)
+    FakeSocket.last.receive(previewSpotIllegal)
+    expect(get(connection.spotPreview)).toEqual(waiting)
+    FakeSocket.last.receive(previewSpotLegal)
+    expect(get(connection.spotPreview)).toEqual({ ...asked, result: previewSpotLegal.result, refused: false })
+  })
+
+  it('is marked when an error comes in its place, and leaves the maneuver tool\'s alone', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.receive({ type: 'error', message: 'No spot is being asked for.' })
+    expect(get(connection.spotPreview)).toEqual({ ...waiting, refused: true })
+    expect(get(connection.preview)).toBeNull()
+  })
+
+  it('is forgotten with a new view and with a closed socket', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
+    expect(get(connection.spotPreview)).toBeNull()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.drop()
+    expect(get(connection.spotPreview)).toBeNull()
   })
 })
 

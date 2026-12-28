@@ -6,7 +6,8 @@ gives N + 1 steps (the answers are the record's own: decisions with a single opt
 included). The names players gave their ships and the times a player's time ran out are not in the record; they are
 given beside it. The result is plain JSON::
 
-    {"you": seat, "seats": [...], "steps": [{"scene": {...}, "open": {...}, "answer": 3, "log": [...]}, ...]}
+    {"you": seat, "seats": [...], "steps": [{"scene": {...}, "open": {...}, "answer": 3, "spot": null, "log": [...]},
+     ...]}
 
 - ``scene`` is ``game_scene(game, seat, table=True)``: the position as the player who asked saw it at the time,
   the other side's dials and face-down damage cards hidden, as their live table showed it. The page shows this
@@ -20,8 +21,10 @@ given beside it. The result is plain JSON::
   "what happened in this step", and the log is not sent again with every step.
 - ``answer`` says what was answered to reach the step, in terms of the step before it: the index of the chosen
   option among its ``open.pending.options`` (and its ``scene.pending.options``, when the decision was the
-  reader's own or one they could see). It is None for the first step and for a chance outcome (dice, a card
-  drawn), whose pending has no options.
+  reader's own or one they could see). It is None for the first step, for a chance outcome (dice, a card
+  drawn), whose pending has no options, and for a spot that was not among the options.
+- ``spot`` is that spot, ``[x, y]`` in mm: where the squadron the step before asks about was put, when that is not a
+  suggested place. It is None for every other step.
 - ``log`` holds the lines of the battle log (``armada.view.log``) that step added, for the seat who asked: the
   very lines the live table gave that player for the same step (the first step's are the game's opening lines),
   so the replay tells the battle in the table's words. That a player's time ran out is told in the step of the
@@ -41,6 +44,7 @@ from typing import Any
 from armada.engine.records import GameRecord, apply_answers, check_record_data, record_ruleset
 from armada.engine.setup import new_game
 from armada.engine.steps import Decision
+from armada.rules.spots import spot_of
 from armada.scenarios.scenario import scenario_from_text
 from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import ALL, View, game_scene
@@ -62,7 +66,7 @@ def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | N
         raise ValueError("only a finished game has a replay")
     compiled = record_ruleset(record)
     scenario = scenario_from_text(scenario_text, SCENARIO_NAME)
-    check_record_data(record, scenario.card_ids())
+    check_record_data(record, scenario.card_ids(), scenario.squadron_ids())
     game = new_game(compiled, scenario, record.seed, auto_single=False)
     game.current()  # runs the game on to its first question, where the live room makes its log
     log = PublicLog(game)
@@ -76,21 +80,24 @@ def replays(record: GameRecord, scenario_text: str, names: Mapping[int, str] | N
         scene["events"], logged[view] = scene["events"][logged[view]:], len(scene["events"])
         return scene
 
-    def take(answer: int | None, lines: list[list[dict[str, Any]]]) -> None:
+    def take(answer: int | None, spot: list[float] | None, lines: list[list[dict[str, Any]]]) -> None:
         game.current()  # runs the game on to its next question, so the scene is the one a player would be shown
         everything = scene_of(ALL)
         for seat in seats:
-            steps[seat].append({"scene": scene_of(seat), "open": everything, "answer": answer, "log": lines[seat]})
+            steps[seat].append({"scene": scene_of(seat), "open": everything, "answer": answer, "spot": spot,
+                                "log": lines[seat]})
 
-    take(None, [log.entries(seat) for seat in seats])
+    take(None, None, [log.entries(seat) for seat in seats])
     for index, (asked, answer) in enumerate(apply_answers(game, record.answers)):
-        chosen = None
+        chosen = spot = None
         noted: list[list[dict[str, Any]]] = [[] for _ in seats]
         if isinstance(asked, Decision):
-            chosen = next(n for n, option in enumerate(asked.options) if option.payload == answer)
+            chosen = next((n for n, option in enumerate(asked.options) if option.payload == answer), None)
+            if chosen is None:  # the engine took it, so the decision was open and this is a spot
+                spot = list(spot_of(answer))
             if index in timeouts:  # told before the answer, whose own lines the log has not been asked for yet
                 noted = log.note({"kind": TIME_RAN_OUT, "player": asked.player})
-        take(chosen, [first + rest for first, rest in zip(noted, log.advance(game))])
+        take(chosen, spot, [first + rest for first, rest in zip(noted, log.advance(game))])
     return [{"you": seat, "seats": list(record.seats or ()), "steps": steps[seat]} for seat in seats]
 
 

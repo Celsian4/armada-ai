@@ -53,6 +53,12 @@ const fixture: Options = {
         "title": "Scatter defense token",
         "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
         "default": true
+      },
+      {
+        "name": "squadrons",
+        "title": "Squadrons",
+        "description": "Fleets may hold squadrons, with the Squadron phase and command. Off: ships only.",
+        "default": true
       }
     ],
     "tournament-2025": [
@@ -85,6 +91,12 @@ const fixture: Options = {
         "title": "Scatter defense token",
         "description": "A defender may spend scatter to cancel all attack dice. Off: the token cannot be spent.",
         "default": true
+      },
+      {
+        "name": "squadrons",
+        "title": "Squadrons",
+        "description": "Fleets may hold squadrons, with the Squadron phase and command. Off: ships only.",
+        "default": true
       }
     ]
   },
@@ -112,7 +124,14 @@ const fixture: Options = {
     {"name": "medium", "label": "Medium", "styles": []},
     {"name": "hard", "label": "Hard", "styles": []}
   ],
-  "bot_labels": {"random": "Random", "habit": "Habit", "beginner": "Beginner", "medium": "Medium", "hard": "Hard"},
+  "bot_labels": {
+    "random": "Random",
+    "habit": "Habit",
+    "beginner": "Beginner",
+    "medium": "Medium",
+    "hard": "Hard",
+    "habit_random_squadrons": "Habit (random squadrons)"
+  },
   "move_timer": {"presets": [60, 120, 180, 300], "min": 30, "max": 1800, "default": 0, "warn": 15},
   "name_max_chars": 24,
   "ship_name_max_chars": 24,

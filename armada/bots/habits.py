@@ -15,7 +15,8 @@ from collections.abc import Callable, Hashable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from armada.data.cards import BATTERY_COLORS
+from armada.bots import squadron_habits
+from armada.bots.dice_value import die_expected_damage, expected_damage
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.geometry.shapes import PlacedShip
 from armada.rules import checks
@@ -27,20 +28,23 @@ from armada.rules.blocks import (
     CREW_PANIC_DAMAGE,
     CREW_PANIC_DISCARD,
 )
-from armada.rules.flow.activation import BOTH, NOT_NOW, TOKEN
-from armada.rules.flow.attack import NO_MORE, STANDARD
+from armada.rules.conditions import _unit, is_squadron
+from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
+from armada.rules.flow.attack import NO_MORE, STANDARD, counts_criticals, pool_damage
 from armada.rules.flow.maneuver import NO_YAW, move_end
 from armada.rules.flow.ship_phase import PASS
+from armada.rules.keywords import KEYWORD, SPEND_DIE_FOR_RAID
 from armada.rules.windows import DONE
 
 if TYPE_CHECKING:
     from armada.bots.profiles import HabitConfig
-    from armada.engine.game import EngineContext, Game
+    from armada.engine.game import Game
     from armada.engine.state import ShipState
     from armada.engine.steps import Decision
 
 Rule = Callable[["Game", "Decision", "HabitConfig", random.Random], Hashable]
 
+ASSAULT = f"{KEYWORD}.assault"  # the entry of the keyword that gives raid tokens
 CONTAIN = "contain"  # the defense token type ``contain_only_against_critical`` is about
 
 
@@ -60,26 +64,6 @@ def nearest_enemy_distance(game: Game, uid: int, at: PlacedShip | None = None) -
                 if s.owner != me.owner and not s.destroyed), default=math.inf)
 
 
-# id of a ruleset's dice data -> (that data, color -> mean)
-_DIE_DAMAGE: dict[int, tuple[object, dict[str, float]]] = {}
-
-
-def die_expected_damage(ctx: EngineContext, color: str) -> float:
-    """Mean hit and critical icons on one face of a ``color`` die, from the ruleset's dice data (cached per ruleset)."""
-    dice = ctx.ruleset.dice
-    held = _DIE_DAMAGE.get(id(dice))
-    if held is None or held[0] is not dice:  # the entry keeps its data alive, so an id is never reused under it
-        table = {color_: sum(dice.icons[f].get("hit", 0) + dice.icons[f].get("crit", 0) for f in spec.faces)
-                 / len(spec.faces) for color_, spec in dice.dice.items()}
-        held = _DIE_DAMAGE[id(dice)] = (dice, table)
-    return held[1][color]
-
-
-def expected_damage(ctx: EngineContext, dice: tuple[int, int, int]) -> float:
-    """Expected damage of a pool of ``dice`` counts in ``BATTERY_COLORS`` order (red, blue, black)."""
-    return sum(n * die_expected_damage(ctx, c) for c, n in zip(BATTERY_COLORS, dice) if n)
-
-
 # ---- reading the position ----
 
 def _enemy_in_range(game: Game, uid: int, cfg: HabitConfig) -> bool:
@@ -93,15 +77,21 @@ def _shields_low(game: Game, ship: ShipState, cfg: HabitConfig) -> bool:
 
 
 def _wanted_dial(game: Game, ship: ShipState, cfg: HabitConfig) -> str:
+    """The command the ship's position most needs."""
     if _shields_low(game, ship, cfg):
         return cfg.dial_repair
+    if squadron_habits.wants_squadron_dial(game, ship, cfg):
+        return squadron_habits.SQUADRON
     return cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
 
 
-def _useful_commands(game: Game, ship: ShipState, cfg: HabitConfig) -> tuple[str, ...]:
-    """The commands worth resolving for ``ship`` now: the one for its position, and repair if shields are low."""
-    near_or_far = cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
-    return (near_or_far, cfg.dial_repair) if _shields_low(game, ship, cfg) else (near_or_far,)
+def _is_useful(game: Game, ship: ShipState, command: str, cfg: HabitConfig) -> bool:
+    """Whether ``command`` is worth resolving for ``ship`` now: the one for its position, repair if shields are low, and
+    squadron if one near it has something to attack. (That is slow to find out: only when it is asked about.)"""
+    if command == (cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far):
+        return True
+    return ((command == cfg.dial_repair and _shields_low(game, ship, cfg))
+            or (command == squadron_habits.SQUADRON and squadron_habits.any_ready(game, ship)))
 
 
 def _context(decision: Decision) -> dict:
@@ -112,23 +102,30 @@ def _attack(game: Game) -> AttackState:
     return game.state.bindings[ATTACK]
 
 
+def _criticals_count(game: Game) -> bool:
+    """Whether critical icons are damage in the attack at hand (yes without one)."""
+    a = game.state.bindings.get(ATTACK)
+    return a is None or counts_criticals(game.state, game.ctx, a)
+
+
 def _die_damage(game: Game, face: str) -> int:
+    """The damage a die showing ``face`` does in the attack at hand."""
     icons = game.ctx.ruleset.dice.icons[face]
-    return icons.get("hit", 0) + icons.get("crit", 0)
+    return icons.get("hit", 0) + (icons.get("crit", 0) if _criticals_count(game) else 0)
 
 
 def _attack_damage(game: Game, a: AttackState) -> int:
-    """The attack's damage: the total once made, else the hit and critical icons on its unspent dice."""
-    if a.damage is not None:
-        return a.damage
-    return sum(_die_damage(game, face) for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice)
+    """The attack's damage: the total once made, else what its unspent dice show."""
+    return pool_damage(game.state, game.ctx, a) if a.damage is None else a.damage
 
 
 def _critical_coming(game: Game, a: AttackState) -> bool:
-    """An unspent die shows a critical icon and the attacker's standing rules let it resolve a critical effect."""
+    """An unspent die shows a critical icon that counts, and the attacker's standing rules let it resolve a critical
+    effect."""
     icons = game.ctx.ruleset.dice.icons
     shown = any(icons[face].get("crit", 0) for i, (_, face) in enumerate(a.pool) if i not in a.spent_dice)
-    return shown and checks.may_resolve_critical(game.state, game.ctx, ship_by_uid(game, a.attacker))
+    return (shown and counts_criticals(game.state, game.ctx, a)
+            and checks.may_resolve_critical(game.state, game.ctx, _unit(game.state, a.attacker)))
 
 
 def _first(decision: Decision) -> Hashable:
@@ -177,12 +174,14 @@ def activate_ship(game: Game, decision: Decision, cfg: HabitConfig, rng: random.
 
 def dial_or_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     ship = ship_by_uid(game, _context(decision)["ship"])
-    keep = decision.prompt in _useful_commands(game, ship, cfg)
+    keep = _is_useful(game, ship, decision.prompt, cfg)
     payloads = [o.payload for o in decision.options]
     return TOKEN if not keep and TOKEN in payloads else _first(decision)
 
 
 def use_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    if decision.prompt == squadron_habits.SQUADRON and game.state.squadrons:
+        return squadron_habits.use_squadron_command(game, decision, cfg, rng)
     payloads = [o.payload for o in decision.options]
     if BOTH in payloads:
         return BOTH
@@ -191,10 +190,13 @@ def use_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Ra
 
 def spend_defense_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """The first token of ``token_order`` worth spending: any once the damage reaches the threshold, an eager one for
-    any damage, and none when no damage is coming (scatter has cancelled the dice)."""
+    any damage, and none when no damage is coming (scatter has cancelled the dice). A squadron with fewer hull points
+    left than the threshold also spends one on damage that would destroy it."""
     a = _attack(game)
     damage = _attack_damage(game, a)
-    defender = ship_by_uid(game, a.defender)
+    defender, threshold = _unit(game.state, a.defender), cfg.brace_damage_threshold
+    if is_squadron(game.state, a.defender):
+        threshold = min(threshold, defender.hull)
     by_name: dict[str, Hashable] = {}
     for o in decision.options:  # a token option's payload is ("token", index into the defender's tokens)
         if o.payload != DONE:
@@ -202,13 +204,13 @@ def spend_defense_token(game: Game, decision: Decision, cfg: HabitConfig, rng: r
     if cfg.contain_only_against_critical and CONTAIN in by_name and not _critical_coming(game, a):
         del by_name[CONTAIN]
     for name in cfg.token_order:
-        if name in by_name and damage > 0 and (damage >= cfg.brace_damage_threshold or name in cfg.eager_tokens):
+        if name in by_name and damage > 0 and (damage >= threshold or name in cfg.eager_tokens):
             return by_name[name]
     return DONE if any(o.payload == DONE for o in decision.options) else _first(decision)
 
 
 def spend_accuracy(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    defender = ship_by_uid(game, _attack(game).defender)
+    defender = _unit(game.state, _attack(game).defender)
     lockable = {defender.tokens[o.payload[1]][0]: o.payload for o in decision.options if o.payload != DONE}
     return next((lockable[n] for n in cfg.accuracy_order if n in lockable), _first(decision))
 
@@ -219,7 +221,8 @@ def critical_effect(game: Game, decision: Decision, cfg: HabitConfig, rng: rando
 
 def remove_obstructed_die(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """Remove the die that would have added the least damage."""
-    return min(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload[1])).payload
+    crits = _criticals_count(game)
+    return min(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload[1], crits)).payload
 
 
 def redirect_amount(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
@@ -235,13 +238,37 @@ def spend_points(game: Game, decision: Decision, cfg: HabitConfig, rng: random.R
 def discard_command_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """Discard a token the ship has no use for now, else the first."""
     ship = ship_by_uid(game, _context(decision)["ship"])
-    useful = _useful_commands(game, ship, cfg)
-    return next((o.payload for o in decision.options if o.payload not in useful), _first(decision))
+    return next((o.payload for o in decision.options if not _is_useful(game, ship, o.payload, cfg)), _first(decision))
 
 
 def use_effect(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Use an optional effect when one is offered."""
-    return next((o.payload for o in decision.options if o.payload != DONE), _first(decision))
+    """Use an optional effect when one is offered. Assault costs a die, so only for the raid token that hurts."""
+    return next((o.payload for o in decision.options
+                 if o.payload != DONE and (o.payload[0] != ASSAULT or _raid_pays(game, cfg))), DONE)
+
+
+def _raid_pays(game: Game, cfg: HabitConfig) -> bool:
+    """Whether the ship under attack can still use the command that its position most needs."""
+    ship = ship_by_uid(game, _attack(game).defender)
+    return _wanted_dial(game, ship, cfg) not in ship.raid_tokens
+
+
+def raid_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """Block the command that the ship's position most needs, by the habit for its dial."""
+    ship = ship_by_uid(game, _context(decision)["defender"])
+    return _offered(decision, _wanted_dial(game, ship, cfg))
+
+
+def clear_raid_tokens(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
+    """When the revealed dial's command is blocked, clear it: with the command token of that command, which leaves the
+    dial, else with the dial, which is of no use. A token of the command that the position most needs is spent on it
+    too, for while it is blocked the token is of no use either. Anything else stays as it is."""
+    ship = ship_by_uid(game, _context(decision)["ship"])
+    payloads = [o.payload for o in decision.options]
+    for command in (ship.revealed_dial, _wanted_dial(game, ship, cfg)):
+        if (TOKEN, command) in payloads:
+            return TOKEN, command
+    return (DIAL,) if ship.revealed_dial in ship.raid_tokens else DONE
 
 
 # ---- block_choice: the rule depends on what is being chosen (decision.prompt) ----
@@ -260,7 +287,10 @@ def _zone_by_shields(game: Game, decision: Decision, ship: ShipState, most: bool
 
 
 def _choose_color(game: Game, decision: Decision) -> Hashable:
-    return max(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload)).payload
+    """The color that adds the most damage. An added die never hurts, so an offer is not declined."""
+    crits = _criticals_count(game)
+    colors = [o.payload for o in decision.options if o.payload != CHOOSE_NONE]
+    return max(colors, key=lambda color: die_expected_damage(game.ctx, color, crits))
 
 
 def _choose_die(game: Game, decision: Decision) -> Hashable:
@@ -268,12 +298,18 @@ def _choose_die(game: Game, decision: Decision) -> Hashable:
     would change nothing)."""
     a = _attack(game)
     value = {o.payload: _die_damage(game, a.pool[o.payload][1]) for o in decision.options if o.payload != CHOOSE_NONE}
-    mine = decision.player == ship_by_uid(game, a.attacker).owner
+    mine = decision.player == _unit(game.state, a.attacker).owner
     pick = min if mine else max
     best = pick(value, key=value.get)  # first of equals
     if not mine and len(value) < len(decision.options) and not value[best]:
         return CHOOSE_NONE
     return best
+
+
+def _choose_die_to_spend(game: Game, decision: Decision) -> Hashable:
+    """The die that does the least damage."""
+    pool = _attack(game).pool
+    return min((o.payload for o in decision.options), key=lambda i: _die_damage(game, pool[i][1]))
 
 
 def _choose_redirect_zone(game: Game, decision: Decision) -> Hashable:
@@ -305,8 +341,8 @@ def _choose_comm_noise(game: Game, decision: Decision, cfg: HabitConfig) -> Hash
 
 def _choose_command(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
     """The new top dial: a command the ship has no use for now (the first such in canonical order)."""
-    useful = _useful_commands(game, _card_ship(game, decision), cfg)
-    return next((o.payload for o in decision.options if o.payload not in useful), _first(decision))
+    ship = _card_ship(game, decision)
+    return next((o.payload for o in decision.options if not _is_useful(game, ship, o.payload, cfg)), _first(decision))
 
 
 def _choose_shielded_zone(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
@@ -345,7 +381,8 @@ def _choose_tied_zone(game: Game, decision: Decision, cfg: HabitConfig) -> Hasha
 
 def _choose_die_to_roll(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
     """Damaged Munitions: remove the die color that would have added the least damage."""
-    return min(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload)).payload
+    crits = _criticals_count(game)
+    return min(decision.options, key=lambda o: die_expected_damage(game.ctx, o.payload, crits)).payload
 
 
 # Rules that read the habit thresholds too (block rules that do not are in BLOCK_RULES).
@@ -362,6 +399,7 @@ CONFIGURED_BLOCK_RULES: dict[str, Callable[[Game, Decision, HabitConfig], Hashab
 BLOCK_RULES: dict[str, Callable[[Game, Decision], Hashable]] = {
     "color_in_pool": _choose_color,
     "attack_die": _choose_die,
+    SPEND_DIE_FOR_RAID: _choose_die_to_spend,
     "adjacent_hull_zone": _choose_redirect_zone,
     "hull_zone": lambda g, d: _zone_by_shields(g, d, _ship_choosing(g, d), most=True),  # damage lands on shields
     "damage_card": _choose_damage_card,
@@ -412,17 +450,27 @@ def _ship_hull_left(game: Game, uid: int) -> int:
 
 
 def attack_zone(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Attack from the hull zone whose battery has the most expected damage; stop attacking only when none can."""
+    """Attack from the hull zone whose battery has the most expected damage; stop attacking only when none can. A zone
+    that has only squadrons to attack counts for its anti-squadron dice."""
     ship = ship_by_uid(game, _context(decision)["ship"])
-    battery = game.ctx.cards[ship.card_id].battery
+    card = game.ctx.cards[ship.card_id]
+
+    def rating(zone: str) -> float:
+        if squadron_habits.only_squadrons(game, ship, zone):
+            return expected_damage(game.ctx, card.anti_squadron, criticals=False)
+        return expected_damage(game.ctx, card.battery[zone])
+
     zones = [o for o in decision.options if o.payload != NO_MORE]
     if not zones:
         return _first(decision)
-    return max(zones, key=lambda o: expected_damage(game.ctx, battery[o.payload[1]])).payload  # first of equals
+    return max(zones, key=lambda o: rating(o.payload[1])).payload  # first of equals
 
 
 def attack_target(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
-    """Finish the weakest target: the fewest hull points left, ties the lowest uid."""
+    """Finish the weakest target: the fewest hull points left, ties the lowest uid. With a squadron on a side or among
+    the targets, the one worth most (``squadron_habits.attack_target``)."""
+    if squadron_habits.among_squadrons(game, decision):
+        return squadron_habits.attack_target(game, decision, cfg, rng)
     ships = [o for o in decision.options if o.payload[0] == "ship"]
     if not ships:
         return _first(decision)
@@ -457,6 +505,9 @@ RULES: dict[str, Rule] = {
     "attack_zone": attack_zone,
     "attack_target": attack_target,
     "defending_zone": defending_zone,
+    "raid_command": raid_command,
+    "clear_raid_tokens": clear_raid_tokens,
+    **squadron_habits.RULES,
 }
 
 

@@ -81,9 +81,11 @@ class ChoiceSpec:
 
 # The tags of the tagged option payloads ``(tag, *values)`` the flow modules offer, by what the values are: a
 # ship's uid; a hull zone; an index into the defender's defense tokens; a die color; a joint of the maneuver tool
-# (from 0); a course (the clicks of each joint, and the tool's side).
+# (from 0); a course (the clicks of each joint, and the tool's side); a squadron's uid; a spot (the x and y of the
+# centre of a squadron's base, in mm).
 SHIP_OPTION, ZONE_OPTION, TOKEN_OPTION, DIE_OPTION = "ship", "zone", "token", "die"
 JOINT_OPTION, COURSE_OPTION = "joint", "course"
+SQUADRON_OPTION, SPOT_OPTION = "squadron", "spot"
 
 # A need met by a ``ship`` or a ``defender`` binding: the ship that blocks, conditions and quantities about
 # "the ship" read (the ``ship`` binding if bound, else ``defender``).
@@ -112,7 +114,10 @@ QUANTITY_NEEDS: dict[str, frozenset[str]] = {}  # quantity name -> the context n
 DECISION_KINDS: dict[str, str] = {}
 CHOICES: dict[str, ChoiceSpec] = {}
 # Entry kinds the engine looks up (``[defense_token.brace]`` is of kind defense_token); the compiler rejects others.
-ENTRY_KINDS: dict[str, str] = {}
+# The value is the names the kind binds for its own entries, besides those of the moment (``entry_kind``).
+ENTRY_KINDS: dict[str, tuple[str, ...]] = {}
+# Entry kind with such names -> (g, ctx, object_key) -> their values for a gathered object, in the kind's order.
+ENTRY_BINDINGS: dict[str, Callable[..., tuple]] = {}
 # Entry limits a flow clears (such as once_per_attack); the compiler rejects others.
 LIMITS: dict[str, str] = {}
 # Entry kind -> gatherer (g, ctx, moment, bindings) -> ((owner, object_key), ...): the objects of that kind
@@ -123,6 +128,8 @@ GATHERERS: dict[str, Callable[..., tuple]] = {}
 ENTRY_STEPS: dict[str, Callable[..., tuple]] = {}
 # Standing rule name -> its parameter names: what ``standing = { cannot = <name>, <param> = ... }`` may say.
 STANDING: dict[str, tuple[str, ...]] = {}
+# The same for ``standing = { may = <name>, <param> = ... }``, which allows what the rules otherwise do not.
+PERMISSIONS: dict[str, tuple[str, ...]] = {}
 
 ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "moment": MOMENTS,
@@ -135,9 +142,11 @@ ALL: Mapping[str, dict[str, Any]] = MappingProxyType({
     "choice": CHOICES,
     "entry kind": ENTRY_KINDS,
     "limit": LIMITS,
+    "entry bindings": ENTRY_BINDINGS,
     "entry gatherer": GATHERERS,
     "entry step builder": ENTRY_STEPS,
     "standing rule": STANDING,
+    "standing permission": PERMISSIONS,
 })
 
 
@@ -190,9 +199,22 @@ def choice(name: str, needs: frozenset[str] = frozenset()) -> Callable[[Callable
     return register
 
 
-def entry_kind(name: str) -> str:
-    _add("entry kind", name, name)
+def entry_kind(name: str, extra: tuple[str, ...] = ()) -> str:
+    """Register an entry kind. ``extra`` are names that every entry of the kind can read besides those its moment binds;
+    ``entry_bindings`` gives their values. No moment may bind them."""
+    clash = sorted({n for n in extra for m in MOMENTS.values() if n in m.context})
+    if clash:
+        raise ValueError(f"entry kind {name!r}: a moment binds {clash} already")
+    _add("entry kind", name, tuple(extra))
     return name
+
+
+def entry_bindings(kind: str) -> Callable[[Callable[..., tuple]], Callable[..., tuple]]:
+    """Register the function that gives the values of ``kind``'s own names for a gathered object."""
+    def register(fn: Callable[..., tuple]) -> Callable[..., tuple]:
+        _add("entry bindings", kind, fn)
+        return fn
+    return register
 
 
 def limit(name: str) -> str:
@@ -202,6 +224,11 @@ def limit(name: str) -> str:
 
 def standing(name: str, *params: str) -> str:
     _add("standing rule", name, tuple(params))
+    return name
+
+
+def permission(name: str, *params: str) -> str:
+    _add("standing permission", name, tuple(params))
     return name
 
 
@@ -284,7 +311,7 @@ def check_bindings(name: str, bindings: tuple[tuple[str, Hashable], ...]) -> Non
         )
 
 
-# Slice-1 moments (spec 12.7) and the names each binds.
+# The moments (spec 12.7; squadrons design 7.3) and the names each binds.
 _ACTIVATION = ("ship", "owner")
 _ATTACK = ("attacker", "defender", "attacking_zone", "defending_zone", "pool", "range")
 _MANEUVER = ("ship", "owner")
@@ -310,5 +337,7 @@ moment("ship.overlaps_obstacle", "ship", "owner", "obstacle")
 moment("ship.overlaps_ship", "ship", "owner", "other_ship")
 moment("ship.speed_changed", "ship", "owner")  # the speed dial's value changed (not an overlap's slower move)
 moment("damage_card.dealt_faceup", "ship", "owner", "card")  # card: the index of the card in ship.faceup
+moment("squadron.overlaps_obstacle", "squadron", "owner", "obstacle")  # after the squadron moved, or stayed
+moment("squadron_phase.end")
 moment("status_phase.start", *_ROUND)
 moment("round.end", *_ROUND)

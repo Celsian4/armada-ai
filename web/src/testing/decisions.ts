@@ -25,7 +25,7 @@ export function option(index: number, label: string, fields: OptionFields = { ki
 export function withDecision(view: GameView, decision: Partial<PendingDecision> & { kind: string }): GameView {
   const pending: PendingDecision = {
     type: 'decision', player: view.you, prompt: decision.kind, context: [], options: [], hidden: false,
-    is_course: false, ship: null, ...decision,
+    is_course: false, ship: null, open: false, spot: null, ...decision,
   }
   return { ...view, you: pending.player, scene: { ...view.scene, pending } }
 }
@@ -41,6 +41,7 @@ export function propsFor(view: GameView, over: Partial<DecisionProps> = {}): Dec
   if (decision?.type !== 'decision') throw new Error('the view has no pending decision')
   return {
     view, decision, who: speakerOf(view.you), busy: false, selected: null,
-    select: vi.fn(), highlight: vi.fn(), answer: vi.fn(), course: vi.fn(), preview: vi.fn(), previewed: null, ...over,
+    select: vi.fn(), highlight: vi.fn(), answer: vi.fn(), course: vi.fn(), preview: vi.fn(), previewed: null,
+    spot: null, ...over,
   }
 }

@@ -18,7 +18,7 @@
  * on the screen for both players. Only the view differs by seat: everything sent to the server and
  * everything drawn inside the table's `<g transform>` is in the server's coordinates, unchanged.
  */
-import type { PlayerIndex, Point, Polygon, SceneShip, SetupShip } from './types'
+import type { PlayerIndex, Point, Polygon, SceneShip, SceneSquadron, SetupShip, SetupView } from './types'
 
 /** The colour that goes with a player's side (a `Panel` tone); `plain` for a side this page does not know. */
 export type Tone = 'plain' | 'empire' | 'rebels' | 'republic' | 'separatists'
@@ -99,6 +99,15 @@ export function svgTransform(view: TableView): string {
   return `matrix(${a} ${b} ${c} ${d} ${e} ${f})`
 }
 
+/**
+ * The CSS `transform` that stands upright, for this viewer, what is drawn inside the table's `<g>` about a middle of
+ * its own: the turning part of the view undone, so that y runs down again and text reads from left to right.
+ */
+export function uprightTransform(view: TableView): string {
+  const { a, b, c, d } = inverse(view.matrix) ?? view.matrix
+  return `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)`
+}
+
 /** A point of the table in the SVG's user units. */
 export function toSvg(view: TableView, point: Point): Point {
   return apply(view.matrix, point)
@@ -135,6 +144,12 @@ export function clientToTable(
   return back ? fromSvg(view, apply(back, [clientX, clientY])) : null
 }
 
+/** How many millimetres of the table one pixel of the screen covers; null when the SVG is not laid out. */
+export function mmPerPixel(screenMatrix: Matrix | null | undefined): number | null {
+  const pixels = screenMatrix ? Math.hypot(screenMatrix.a, screenMatrix.b) : 0
+  return pixels > 0 ? 1 / pixels : null
+}
+
 /** A step on the screen (`right`, `up`, in millimetres) as a step on the table, for this viewer. */
 export function screenStepToTable(view: TableView, right: number, up: number): Point {
   const back = inverse(view.matrix)
@@ -161,6 +176,24 @@ export function poseOf(ship: SetupShip | SceneShip): TablePose {
     return { x, y, headingDeg: heading * DEGREES_PER_RADIAN }
   }
   return { x: ship.x, y: ship.y, headingDeg: ship.heading_deg }
+}
+
+/** What the table draws of a squadron: a squadron of the game scene is one as it was sent. */
+export type TableSquadron = Pick<SceneSquadron, 'uid' | 'owner' | 'type' | 'name' | 'title' | 'centre' | 'radius'> &
+  Partial<Pick<SceneSquadron, 'hull' | 'max_hull' | 'activated'>>
+
+/**
+ * The squadrons of the setup message for the table. They have no `uid` yet: each gets a key below zero, unlike any
+ * ship's (its place in the list), by its place among its owner's squadrons, so that it keeps it as others are placed.
+ */
+export function placedSquadrons(
+  setup: Pick<SetupView, 'squadrons' | 'squadron_radius_mm' | 'unplaced_squadrons'>,
+): (TableSquadron & Pick<SetupView['squadrons'][number], 'card_id' | 'nearest_free'>)[] {
+  const counts = setup.unplaced_squadrons.map(() => 0) // one for each player
+  return setup.squadrons.map(({ card_id, name, type, owner, x, y, nearest_free }) => ({
+    uid: -1 - owner - counts.length * counts[owner]++,
+    owner, card_id, type, name, title: name, centre: [x, y], radius: setup.squadron_radius_mm, nearest_free,
+  }))
 }
 
 /**
@@ -222,6 +255,73 @@ export function inside([x, y]: Point, polygon: Polygon): boolean {
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within
   }
   return within
+}
+
+/** How far a point is from a polygon's outline; 0 inside it. */
+export function distanceToPolygon(point: Point, polygon: Polygon): number {
+  if (inside(point, polygon)) return 0
+  return apart(point, nearestEdge(polygon, point))
+}
+
+/** The point of a line from `from` to `to` that is nearest to a point. */
+function nearestOn([ax, ay]: Point, [bx, by]: Point, [x, y]: Point): Point {
+  const [dx, dy] = [bx - ax, by - ay]
+  const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+  return [ax + along * dx, ay + along * dy]
+}
+
+const nearestTo = (point: Point, spots: Point[]): Point =>
+  spots.reduce((one, other) => (apart(other, point) < apart(one, point) ? other : one))
+
+/** The point of a polygon's outline that is nearest to a point. */
+const nearestEdge = (polygon: Polygon, point: Point): Point =>
+  nearestTo(point, polygon.map((corner, index) => nearestOn(corner, polygon[(index + 1) % polygon.length], point)))
+
+/** How far apart two points are. */
+export function apart(one: Point, other: Point): number {
+  return Math.hypot(one[0] - other[0], one[1] - other[1])
+}
+
+/** The spot `distance` from a convex polygon's outline that is nearest to a point, which may lie inside it. */
+export function besideBase(polygon: Polygon, distance: number, point: Point): Point {
+  if (!inside(point, polygon)) {
+    const edge = nearestEdge(polygon, point)
+    const away = apart(point, edge)
+    const out = (axis: 0 | 1) => edge[axis] + ((point[axis] - edge[axis]) / away) * distance
+    if (away > 0) return [out(0), out(1)]
+  }
+  // Inside (or on the line): straight out through the nearest side.
+  return nearestTo(point, sidesAt(polygon, distance).map(([start, end]) => nearestOn(start, end, point)))
+}
+
+/** The sides of a convex polygon, each moved `distance` straight out from it. */
+export function sidesAt(polygon: Polygon, distance: number): [Point, Point][] {
+  const [middleX, middleY] = centreOf(polygon)
+  return polygon.map((start, index) => {
+    const end = polygon[(index + 1) % polygon.length]
+    const [dx, dy] = [end[0] - start[0], end[1] - start[1]]
+    const length = Math.hypot(dx, dy) || 1
+    // Of the two directions across a side, the one that leads away from the middle.
+    const out = dy * (start[0] - middleX) - dx * (start[1] - middleY) < 0 ? -distance : distance
+    const [ox, oy] = [(dy / length) * out, (-dx / length) * out]
+    return [[start[0] + ox, start[1] + oy], [end[0] + ox, end[1] + oy]]
+  })
+}
+
+/** The line `distance` from a convex polygon, all around it, as an SVG path: sides moved out, arcs at the corners. */
+export function outlineAround(polygon: Polygon, distance: number): string {
+  const sides = sidesAt(polygon, distance)
+  const area = polygon.reduce((sum, [x, y], index) => {
+    const [nextX, nextY] = polygon[(index + 1) % polygon.length]
+    return sum + x * nextY - nextX * y
+  }, 0)
+  const sweep = area > 0 ? 1 : 0
+  const at = ([x, y]: Point) => `${x} ${y}`
+  const parts = sides.map(([, end], index) => {
+    const [next] = sides[(index + 1) % sides.length]
+    return `L${at(end)} A${distance} ${distance} 0 0 ${sweep} ${at(next)}`
+  })
+  return `M${at(sides[0][0])} ${parts.join(' ')} Z`
 }
 
 /** A polygon as the `points` of an SVG `<polygon>`. */

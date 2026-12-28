@@ -1,12 +1,12 @@
 """The public log: what happened in a game, as one player may know it, each line with its round and phase.
 
 The engine's own event log (``GameState.events``) holds only what the rules need remembered (dials, damage
-cards, destroyed ships, reshuffles). A page that tells the battle wants more: attacks, dice, tokens, shields,
-moves. Those are not added to the engine's log (that would change the engine's state for the sake of a page):
-they are read off here, from two successive observations of one player. ``changes(ctx, before, after)`` compares
-what that player could see before a step and after it, and tells the difference as log lines. So a log holds
-nothing its reader could not have seen on the table, and it is the same whenever the same answers are applied
-again (a room loaded from its record tells the same log).
+cards, destroyed ships, reshuffles, raid tokens, and what squadrons do and suffer). A page that tells the battle wants
+more: attacks, dice, tokens, shields, moves. Those are not added to the engine's log (that would change the engine's
+state for the sake of a page): they are read off here, from two successive observations of one player.
+``changes(ctx, before, after)`` compares what that player could see before a step and after it, and tells the
+difference as log lines. So a log holds nothing its reader could not have seen on the table, and it is the same
+whenever the same answers are applied again (a room loaded from its record tells the same log).
 
 One kind of line is not read off the game, because the game does not know of it: that a player's time ran out
 (``time_ran_out``). Whoever keeps the time tells it with ``PublicLog.note``, just before the first answer given for
@@ -16,8 +16,8 @@ One step is one answer or one chance outcome. What several rules change within a
 this order: the attack (declared, dice, accuracy, defense tokens, the damage total); defense tokens that changed
 otherwise (readied, or spent in the step that ended an attack); ships (activated, commands and command tokens,
 speed, moves, shields, damage cards discarded); the damage dealt and the engine's own events of the step; the end
-of an attack with what it did, and the salvo that answers it if there is one (declared); pass tokens and scores;
-then the round and the phase that began.
+of an attack with what it did, and the salvo or counter that answers it if there is one (declared); pass tokens and
+scores; then the round and the phase that began.
 
 The step that ends an attack (the engine drops the attack once its damage is suffered) is told from what is on
 the table after it: a token of the defender that went from ready to exhausted or exhausted to discarded in that
@@ -26,11 +26,15 @@ defender suffered from it, shields and damage cards together. That damage may be
 step (a deal can wait for a reshuffle of the deck), so ``changes`` is given the damage told so far for the attack
 in progress, and ``attack_damage`` works out the new figure from a step's lines. Lines carry the round and phase
 the step began in, except ``round_started`` and ``phase_started``, which carry the new ones. Phases a step
-passes through without a decision (the squadron and status phases of a round) get no line; the phase the game
-ends in (``over``) gets none either.
+passes through without a decision (the status phase of a round, and its squadron phase when no squadron is left to
+activate) get no line; the phase the game ends in (``over``) gets none either.
 
-A line is ``{"kind", "round", "phase", ...}`` with the fields ``ENTRY_FIELDS`` lists for its kind: ships by uid
-(``ship``, ``attacker``, ``defender``), hull zones by name, ``token_index`` an index into the ship's defense tokens.
+A squadron that a squadron attacked with its last hull point gone is not destroyed before the counter it may answer
+with is over: its attack ends with ``destroyed`` false and it has 0 ``hull``, and ``squadron_destroyed`` comes later.
+
+A line is ``{"kind", "round", "phase", ...}`` with the fields ``ENTRY_FIELDS`` lists for its kind: ships and squadrons
+by uid (``ship``, ``squadron``, and ``attacker`` and ``defender``, which can be either), hull zones by name (None for a
+squadron, which has none), ``token_index`` an index into the defense tokens of the ship or squadron.
 """
 
 from __future__ import annotations
@@ -43,15 +47,18 @@ from typing import Any
 from armada.engine.deck import DECK_RESHUFFLED
 from armada.engine.events import Event
 from armada.engine.game import EngineContext, Game
-from armada.engine.observation import Observation, ShipView, observe
+from armada.engine.observation import Observation, ShipView, SquadronView, observe
 from armada.engine.records import _encode
 from armada.engine.steps import Decision
 from armada.rules.attack import ATTACK, DAMAGE_CARD_DEALT, FACEDOWN, FACEUP, AttackState
 from armada.rules.flow.attack import SPENT
-from armada.rules.flow.activation import DIAL_REVEALED, DISCARD_COMMAND_TOKEN, EndActivation
+from armada.rules.flow.activation import DIAL_REVEALED, DISCARD_COMMAND_TOKEN, RAID_TOKENS_CLEARED, EndActivation
 from armada.rules.flow.command_phase import DIAL_SET
-from armada.rules.flow.damage import SHIP_DESTROYED
+from armada.rules.flow.damage import SHIP_DESTROYED, SQUADRON_DAMAGED, SQUADRON_DESTROYED
 from armada.rules.flow.end import OVER
+from armada.rules.flow.squadron_activation import SQUADRON_ACTIVATED, SQUADRON_MOVED, SQUADRON_RECOVERED
+from armada.rules.flow.squadron_overlap import SQUADRON_PLACED
+from armada.rules.keywords import RAID_TOKEN_GAINED
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +70,14 @@ ENGINE_EVENTS: dict[str, tuple[str, ...]] = {
     DAMAGE_CARD_DEALT: ("ship", "face", "card"),  # face: "faceup" or "facedown"
     SHIP_DESTROYED: ("ship",),
     DECK_RESHUFFLED: ("deck",),
+    SQUADRON_ACTIVATED: ("squadron", "by_command"),  # by_command: by a ship's Squadron command
+    SQUADRON_MOVED: ("squadron", "from", "to"),  # centres: [x mm, y mm]
+    SQUADRON_PLACED: ("squadron", "ship", "to"),  # beside the ship that moved over it
+    SQUADRON_DAMAGED: ("squadron", "amount", "hull"),  # hull: left
+    SQUADRON_RECOVERED: ("squadron", "amount", "hull"),
+    SQUADRON_DESTROYED: ("squadron", "owner", "points"),  # points: what its opponent scores
+    RAID_TOKEN_GAINED: ("ship", "command"),
+    RAID_TOKENS_CLEARED: ("ship", "commands"),
 }
 TIME_RAN_OUT = "time_ran_out"  # a line ``PublicLog.note`` is given: a player's time is up
 OTHER_EVENT = "event"  # an engine event this module has no names for: its kind as ``event`` and its ``data``
@@ -78,22 +93,25 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "command_token_discarded": (("ship", "command"), ()),  # over the ship's limit of tokens
     "speed_changed": (("ship", "speed", "was"), ()),
     "ship_moved": (("ship", "speed", "from", "to"), ()),  # poses: [x mm, y mm, heading radians]
-    # attack_kind: "ship", or "salvo" for the attack a defender answers with
+    # attack_kind: "ship" (by a ship, on a ship or a squadron), "squadron" (by one), "snipe" (by one from farther
+    # away), and the attacks a defender answers with: "salvo" of a ship, "counter" of a squadron
     "attack_declared": (("attacker", "attacking_zone", "defender", "defending_zone", "range", "obstructed",
                          "attack_kind"), ()),
     "dice_rolled": (("attacker", "pool"), ()),  # pool: [{color, face}], the attack's pool as rolled
     "dice_changed": (("attacker", "pool"), ()),  # a die added, rerolled or removed: the whole pool after it
     "accuracy_spent": (("attacker", "defender", "token_index", "token_type"), ()),  # the defender's token it locks
-    "defense_token_spent": (("ship", "token_index", "token_type", "state"), ()),  # state: what the token is now
+    # of a ship or a squadron: exactly one of the two fields; state: what the token is now
+    "defense_token_spent": (("token_index", "token_type", "state"), ("ship", "squadron")),
     "damage_totaled": (("attacker", "defender", "damage"), ("was",)),  # was: the total before a token changed it
     "shields_lost": (("ship", "zone", "amount", "shields", "attack", "redirected"), ()),  # shields: left there
     "shields_gained": (("ship", "zone", "amount", "shields"), ()),
     "shields_moved": (("ship", "from_zone", "to_zone", "amount"), ()),
     "hull_damaged": (("ship", "amount", "attack"), ("zone",)),  # amount: damage cards; zone: of an attack
     "damage_card_discarded": (("ship", "face"), ("card",)),  # repaired; card: the name of a face-up one
-    "defense_token_changed": (("ship", "token_index", "token_type", "state", "was"), ()),  # not spent: readied, ...
-    # every attack ends with one: damage is what its defender suffered from it (shields and damage cards);
-    # destroyed: the defender is destroyed
+    # not spent: readied, ...; of a ship or a squadron, as above
+    "defense_token_changed": (("token_index", "token_type", "state", "was"), ("ship", "squadron")),
+    # every attack ends with one: damage is what its defender suffered from it (shields and damage cards, or a
+    # squadron's hull points); destroyed: the defender is destroyed
     "attack_ended": (("attacker", "attacking_zone", "defender", "defending_zone", "damage", "destroyed"), ()),
     "pass_token_spent": (("player",), ()),
     "score_changed": (("player", "score", "was"), ()),
@@ -103,6 +121,9 @@ ENTRY_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     DAMAGE_CARD_DEALT: (("ship", "face"), ("card",)),
     SHIP_DESTROYED: (("ship",), ()),
     DECK_RESHUFFLED: (("deck",), ()),
+    **{kind: (ENGINE_EVENTS[kind], ()) for kind in (
+        SQUADRON_ACTIVATED, SQUADRON_MOVED, SQUADRON_PLACED, SQUADRON_DAMAGED, SQUADRON_RECOVERED, SQUADRON_DESTROYED,
+        RAID_TOKEN_GAINED, RAID_TOKENS_CLEARED)},
     OTHER_EVENT: (("event", "data"), ()),
 }
 
@@ -170,14 +191,15 @@ def changes(ctx: EngineContext, before: Observation | None, after: Observation,
     ended = _ended_attack(before, after)
     now = _attack_of(after)
     begins = _attack_lines(before, after)
-    answered = ended is not None and now is not None and not _same_attack(ended, now)  # by a salvo, declared after it
+    # by a salvo or a counter, declared after it
+    answered = ended is not None and now is not None and not _same_attack(ended, now)
     lines = [*([] if answered else begins), *_defense_token_lines(before, after, ended),
              *_ship_lines(before, after, ended or now)]
     new_events = after.events[len(before.events):]
     lines += _hull_lines(new_events, ended or now)
     lines += [_event_line(e) for e in new_events]
     if ended is not None:
-        defender = next(v for v in after.ships if v.uid == ended.defender)
+        defender = _unit(after, ended.defender)
         lines.append({"kind": "attack_ended", "attacker": ended.attacker, "attacking_zone": ended.attacking_zone,
                       "defender": ended.defender, "defending_zone": ended.defending_zone,
                       "damage": attack_damage(lines, suffered), "destroyed": defender.destroyed})
@@ -189,13 +211,15 @@ def changes(ctx: EngineContext, before: Observation | None, after: Observation,
 
 def attack_damage(lines: Iterable[dict[str, Any]], suffered: int = 0) -> int:
     """The damage told for the attack in progress after ``lines`` (one step's), when ``suffered`` had been told
-    before them: an attack's shields lost and damage cards add to it, a new attack and the end of one start it
-    again from 0."""
+    before them: an attack's shields lost and damage cards and a squadron's hull points (only attacks take those) add to
+    it, a new attack and the end of one start it again from 0."""
     for line in lines:
         kind = line["kind"]
         if kind in ("attack_declared", "attack_ended"):
             suffered = 0
         elif kind in ("shields_lost", "hull_damaged") and line["attack"]:
+            suffered += line["amount"]
+        elif kind == SQUADRON_DAMAGED:
             suffered += line["amount"]
     return suffered
 
@@ -213,6 +237,15 @@ def _begun(before: Observation | None, after: Observation) -> list[dict[str, Any
     new_round = before is None or after.round != before.round
     new_phase = new_round or after.phase != before.phase  # type: ignore[union-attr]
     return [{"kind": kind} for kind, new in (("round_started", new_round), ("phase_started", new_phase)) if new]
+
+
+def _unit(obs: Observation, uid: int) -> ShipView | SquadronView:
+    return next(v for v in (*obs.ships, *obs.squadrons) if v.uid == uid)
+
+
+def _whose(unit: ShipView | SquadronView) -> dict[str, int]:
+    """The field of a line that says whose defense token it is about."""
+    return {"squadron" if isinstance(unit, SquadronView) else "ship": unit.uid}
 
 
 def _attack_of(obs: Observation) -> AttackState | None:
@@ -253,7 +286,7 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
     old_pool = was.pool if was is not None else ()
     if a.pool != old_pool:
         out.append({"kind": "dice_changed" if old_pool else "dice_rolled", "attacker": a.attacker, "pool": _pool(a)})
-    defender = next(v for v in after.ships if v.uid == a.defender)
+    defender = _unit(after, a.defender)
 
     def token(i: int) -> tuple[str, str]:
         return defender.tokens[i] if i < len(defender.tokens) else ("", "")
@@ -264,9 +297,9 @@ def _attack_lines(before: Observation, after: Observation) -> list[dict[str, Any
     for i in a.spent_tokens[len(was.spent_tokens) if was is not None else 0:]:
         kind, state = token(i)
         if not kind:  # the step ended the game, and the destroyed defender's tokens are gone
-            kind, old = next(v for v in before.ships if v.uid == a.defender).tokens[i]
+            kind, old = _unit(before, a.defender).tokens[i]
             state = SPENT[old]
-        out.append({"kind": "defense_token_spent", "ship": a.defender, "token_index": i, "token_type": kind,
+        out.append({"kind": "defense_token_spent", **_whose(defender), "token_index": i, "token_type": kind,
                     "state": state})
     old_damage = was.damage if was is not None else None
     if a.damage is not None and a.damage != old_damage:
@@ -286,17 +319,17 @@ def _defense_token_lines(before: Observation, after: Observation,
         start = len(was.spent_tokens) if was is not None and _same_attack(was, now) else 0
         told = {(now.defender, i) for i in now.spent_tokens[start:]}
     out: list[dict[str, Any]] = []
-    for old_ship, ship in zip(before.ships, after.ships):
-        if ship.destroyed:
+    for was_unit, unit in zip((*before.ships, *before.squadrons), (*after.ships, *after.squadrons)):
+        if unit.destroyed:
             continue
-        for i, ((kind, old), (_, state)) in enumerate(zip(old_ship.tokens, ship.tokens)):
-            if old == state or (ship.uid, i) in told:
+        for i, ((kind, old), (_, state)) in enumerate(zip(was_unit.tokens, unit.tokens)):
+            if old == state or (unit.uid, i) in told:
                 continue
-            if ended is not None and ended.defender == ship.uid and SPENT.get(old) == state:
-                out.append({"kind": "defense_token_spent", "ship": ship.uid, "token_index": i, "token_type": kind,
+            if ended is not None and ended.defender == unit.uid and SPENT.get(old) == state:
+                out.append({"kind": "defense_token_spent", **_whose(unit), "token_index": i, "token_type": kind,
                             "state": state})
             else:
-                out.append({"kind": "defense_token_changed", "ship": ship.uid, "token_index": i,
+                out.append({"kind": "defense_token_changed", **_whose(unit), "token_index": i,
                             "token_type": kind, "state": state, "was": old})
     return out
 

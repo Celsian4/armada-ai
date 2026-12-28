@@ -1,14 +1,18 @@
 <!--
-  The fleet's points against the game's limit: the numbers, a bar, and in words how many points
+  Points against a limit, the fleet's or its squadrons': the numbers, a bar, and in words how many points
   are left or how far over the limit the fleet is (the bar's colour only supports the words).
 -->
 <script lang="ts">
   interface Props {
     points: number
     limit: number
+    /** What is counted. */
+    label?: string
+    /** Written after the limit, when the label does not say that these are points. */
+    unit?: string
   }
 
-  let { points, limit }: Props = $props()
+  let { points, limit, label = 'Fleet points', unit = '' }: Props = $props()
 
   const over = $derived(points > limit)
   const verdict = $derived(over ? `${points - limit} points over the limit` : `${limit - points} points left`)
@@ -17,13 +21,13 @@
 
 <div class={['points', { over }]}>
   <p class="line">
-    <span class="muted">Fleet points</span>
-    <strong class="number total">{points} <span class="muted">of</span> {limit}</strong>
+    <span class="muted">{label}</span>
+    <strong class="number total">{points} <span class="muted">of</span> {limit}{#if unit}{' '}<span class="muted">{unit}</span>{/if}</strong>
   </p>
   <div
     class="track"
     role="meter"
-    aria-label="Fleet points"
+    aria-label={label}
     aria-valuemin="0"
     aria-valuemax={limit}
     aria-valuenow={points}

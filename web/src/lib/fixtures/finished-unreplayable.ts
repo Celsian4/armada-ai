@@ -17,7 +17,8 @@ const fixture: ServerMessage[] = [
           "damage_effects": true,
           "flotillas": true,
           "salvo_token": true,
-          "scatter_token": true
+          "scatter_token": true,
+          "squadrons": true
         },
         "move_seconds": null
       },
@@ -32,8 +33,10 @@ const fixture: ServerMessage[] = [
           "faction": "Galactic Empire",
           "ready": true,
           "ships": 2,
+          "squadron_count": 0,
           "points": 170,
           "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
+          "squadrons": [],
           "names": ["", ""]
         },
         {
@@ -46,8 +49,10 @@ const fixture: ServerMessage[] = [
           "faction": "Rebel Alliance",
           "ready": true,
           "ships": 3,
+          "squadron_count": 0,
           "points": 171,
           "fleet": ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate", "nebulon-b-escort-frigate"],
+          "squadrons": [],
           "names": ["", "", ""]
         }
       ],
@@ -77,6 +82,8 @@ const fixture: ServerMessage[] = [
         {"player": 1, "uid": 4, "name": "Nebulon-B Escort Frigate (3)", "round": 4},
         {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "round": 4}
       ],
+      "squadrons_lost": [0, 0],
+      "points_from_squadrons": [0, 0],
       "damage_stopped": [0, 4],
       "dice": [{"player": 0, "actual": 8, "expected": 11.25}, {"player": 1, "actual": 1, "expected": 1.5}]
     }

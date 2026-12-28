@@ -62,6 +62,38 @@ max_mean_s = 0.25
 max_decision_s = 5.0
 pairs = [["hard", "beginner"], ["hard", "medium"], ["hard", "habit"]]   # hard first: its times are the ones checked
 
+[squadrons]   # the checks marked mixed on fleets with squadrons
+benchmark = "squadrons"   # a test set of armada/data/bots/benchmarks.toml, every match-up from both sides
+seed = 0
+jobs = 4
+# The habit bot against itself with random squadron decisions: its margin is more than min_standard_errors times its
+# standard error (squadrons design 10). Measured 2026-12-28: +37.6, standard error 17.1, ahead in 7 of 8 match-ups: past
+# the line of 34.2 by 3.4 points. On four other seeds (100, 200, 300, 400): +72.2, +36.6, +31.9, +61.1. Neither bot
+# looks at a clock, so the check plays the same games on every machine.
+yardstick = ["habit", "habit_random_squadrons"]
+min_standard_errors = 2.0
+# No squadron is ever off the table or on another base in these games, and no ship leaves the table but the known one
+# below: every level is also in a pair held to none at all. Beginner against habit takes 15 minutes on 4 cores, the
+# others about 3 together.
+pairs = [["habit", "habit_random_squadrons"], ["beginner", "habit"], ["hard", "medium"], ["hard", "habit"],
+         ["medium", "habit"]]
+# Hard first, held to the bounds of [hard_speed]: the slowest of hard's pairs. Measured 2026-12-28, four at once: mean
+# 0.235 s, longest 4.03 s. This is time on the clock, with about 6% to spare under the mean of 0.25 s: a slower machine,
+# or one that is busy, can fail it.
+hard_speed_pair = ["hard", "medium"]
+
+[[squadrons.known_off_table]]   # ships known to leave the table; any other, in any game of any pair, fails the check
+# Measured 2026-12-28: hard's Assault Frigate was safe until a damage card, Thrust Control Malfunction, took a click of
+# its turn, after it had flown towards the edge and set its dial. armada/bots/table_safety.py says that it does not look
+# at cards not yet dealt; to do so would change how the bots fly with ships only. The check does not ask for this loss:
+# two of hard's decisions in this game, both in round 1, reach its time cap, so on a slower machine the game can go
+# another way. (Without the cap it went the same way.)
+pair = ["hard", "medium"]   # seats A and B
+matchup = "rebels-republic"
+seed = 3
+a_plays = 0                 # the player seat A is in that game
+ships = [1, 0]              # the most ships of seats A and B that leave the table in it
+
 [beginner_vs_habit]   # on the test set of [mixed]. Carter's rule: the beginner need only match the habit bot
 # Measured 2026-12-26: paired margin +79.7, standard error 28.6, ahead in 6 of 9 match-ups, 13 of 18 games won. The
 # deficit allowed is twice the standard error. Measured again the same day after [beginner_grid]: the same.

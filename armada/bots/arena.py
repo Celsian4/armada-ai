@@ -3,7 +3,9 @@
 Seat A takes player 0 in even games and player 1 in odd games, so neither kind keeps the first-player side.
 Besides wins and margin, the arena reports per seat the mean points destroyed and lost (the final scores), the
 mean damage dealt and the mean number of ships that left the table, read from each game's final state, and the share
-of games in which nobody scored (stand-offs). Of seats that plan their moves it also reports how long planning took.
+of games in which nobody scored (stand-offs). In games with squadrons it also reports the mean number of them lost, and
+any whose base was ever off the table or on another base. Of seats that plan their moves it also reports how long
+planning took.
 
 ``--benchmark NAME`` plays a test set of ``armada/data/bots/benchmarks.toml`` instead of one scenario: each match-up
 twice on the same seed with the seats swapped, so that neither the better fleet nor the better side counts for a seat.
@@ -25,9 +27,11 @@ from typing import Any
 
 from armada.bots.benchmarks import load_benchmark
 from armada.engine.game import Game
-from armada.engine.records import GameRecord, replay
+from armada.engine.records import GameRecord, apply_answers, record_ruleset, replay
+from armada.engine.setup import new_game
 from armada.geometry import compiled
-from armada.geometry.overlap import inside_play_area
+from armada.geometry.overlap import inside_play_area, overlapping
+from armada.rules.flow.squadron_overlap import PlaceOverlapped, PlaceSquadron
 from armada.rulesets.loader import RulesetError
 from armada.rulesets.switches import resolve_switches
 from armada.scenarios.scenario import PLAYERS, Scenario, load_scenario
@@ -49,6 +53,12 @@ class ArenaResult:
     # Every game in which a ship left the table: its seed, seat A's player index, and seat A's and B's ships lost so.
     off_table_games: tuple[tuple[int, int, tuple[int, int]], ...] = ()
     standoffs: float = 0.0  # share of games in which neither side scored
+    squadrons_lost: tuple[float, float] | None = None  # per seat, mean number destroyed; None when no game had any
+    # Per seat, how many of its squadrons were off the table or overlapping something at some moment of a game
+    # (``misplaced_squadrons``), summed over the games; then every such game: its seed, seat A's player index, and seat
+    # A's and B's squadrons in it. The rules allow none, so any is an error of the engine.
+    misplaced: tuple[int, int] = (0, 0)
+    misplaced_games: tuple[tuple[int, int, tuple[int, int]], ...] = ()
     # Per seat, its planned decisions in all, and the mean and longest seconds one took; zeros for a seat that does not
     # plan. The times depend on the machine, so they do not count when results are compared.
     planned: tuple[int, int] = field(default=(0, 0), compare=False)
@@ -87,6 +97,35 @@ def off_table(game: Game, player: int) -> int:
     ctx = game.ctx
     return sum(s.destroyed and not inside_play_area(s.placed(ctx.shapes), ctx.play_area, ctx.measurements.epsilon_mm)
                for s in game.state.ships if s.owner == player)
+
+
+def misplaced_squadrons(game: Game) -> frozenset[int]:
+    """The uids of the squadrons in play that are not wholly on the table, or overlap a ship or another squadron. One
+    under a ship that moved over it is off the table until it is placed, so it does not count."""
+    g, ctx, m = game.state, game.ctx, game.ctx.measurements
+    waiting = {uid for step in g.stack if isinstance(step, (PlaceOverlapped, PlaceSquadron)) for uid in step.waiting}
+    bases = {s.uid: s.placed(m) for s in g.squadrons if not s.destroyed and s.uid not in waiting}
+    ships = [s.placed(ctx.shapes) for s in g.ships if not s.destroyed]
+    return frozenset(uid for uid, base in bases.items()
+                     if not inside_play_area(base, ctx.play_area, m.epsilon_mm)
+                     or overlapping(base, [*ships, *bases.values()], m.epsilon_mm))
+
+
+def _replayed(played: PlayedGame) -> tuple[Game, frozenset[int]]:
+    """The finished game, and the squadrons that were ``misplaced_squadrons`` after any of its answers."""
+    record = played.record
+    if not any(played.scenario.squadrons):
+        return replay(record, played.scenario), frozenset()
+    game = new_game(record_ruleset(record), played.scenario, record.seed, auto_single=False)
+    misplaced, seen = misplaced_squadrons(game), None
+    for _ in apply_answers(game, record.answers):
+        game.current()  # runs on to the next question
+        g = game.state
+        places = [s.pose for s in g.ships], [s.centre for s in g.squadrons], g.stack
+        if places != seen:
+            misplaced |= misplaced_squadrons(game)
+            seen = places[0], places[1], list(g.stack)
+    return game, misplaced
 
 
 def _check(name: str) -> str:
@@ -174,13 +213,18 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
     margins: list[int] = []  # seat A's margin in each game
     left_in: list[tuple[int, int, tuple[int, int]]] = []
     destroyed, damage, left, forced = [0, 0], [0, 0], [0, 0], [0, 0]  # sums per seat (A, B)
+    flown = False  # whether any game had squadrons
+    squadrons, misplaced = [0, 0], [0, 0]  # sums per seat too: destroyed ones, misplaced ones
+    misplaced_in: list[tuple[int, int, tuple[int, int]]] = []
     planned, plan_seconds, plan_longest = [0, 0], [0.0, 0.0], [0.0, 0.0]
     for game in played:
         for seat, (count, seconds, longest) in enumerate(game.plan):
             planned[seat] += count
             plan_seconds[seat] += seconds
             plan_longest[seat] = max(plan_longest[seat], longest)
-        a, result, final = game.a, game.record.result, replay(game.record, game.scenario)
+        a, result = game.a, game.record.result
+        final, wrong = _replayed(game)
+        flown = flown or bool(final.state.squadrons)
         # result.winner is never None: ties go to the ruleset's tie_winner rule, so wins include tie-breaks.
         # Sides alternate between games, so the tie-break favours neither seat kind.
         wins[0 if result.winner == a else 1] += 1
@@ -189,7 +233,12 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
         gone = off_table(final, a), off_table(final, 1 - a)
         if any(gone):
             left_in.append((game.record.seed, a, gone))
+        wrong_of = [sum(s.uid in wrong for s in final.state.squadrons if s.owner == p) for p in (a, 1 - a)]
+        if wrong:
+            misplaced_in.append((game.record.seed, a, (wrong_of[0], wrong_of[1])))
         for seat, player in ((0, a), (1, 1 - a)):
+            squadrons[seat] += sum(s.destroyed for s in final.state.squadrons if s.owner == player)
+            misplaced[seat] += wrong_of[seat]
             destroyed[seat] += result.scores[player]
             damage[seat] += damage_dealt(final, player)
             left[seat] += gone[seat]
@@ -202,7 +251,8 @@ def arena(seat_a: str, seat_b: str, games: int, seed: int, scenario: str = "core
     paired = {} if benchmark is None else _paired(margins)
     return ArenaResult((seat_a, seat_b), len(margins), (wins[0], wins[1]), sum(margins) / n, means(destroyed),
                        means(destroyed[::-1]), means(damage), means(left), (forced[0], forced[1]),
-                       tuple(left_in), standoffs / n, planned=(planned[0], planned[1]),
+                       tuple(left_in), standoffs / n, means(squadrons) if flown else None, (misplaced[0], misplaced[1]),
+                       tuple(misplaced_in), planned=(planned[0], planned[1]),
                        plan_mean_seconds=(plan_seconds[0] / (planned[0] or 1), plan_seconds[1] / (planned[1] or 1)),
                        plan_max_seconds=(plan_longest[0], plan_longest[1]), **paired)
 
@@ -253,6 +303,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     for seed, a, gone in r.off_table_games:
         print(f"  left the table with seed {seed}, {r.seats[0]} as player {a}: {gone[0]} of {r.seats[0]}'s ships, "
               f"{gone[1]} of {r.seats[1]}'s")
+    if r.squadrons_lost is not None:
+        print("  squadrons lost a game: " + ", ".join(f"{name} {lost:.1f}" for name, lost
+                                                      in zip(r.seats, r.squadrons_lost, strict=True))
+              + f"; off the table or overlapping in all: {r.misplaced[0]} and {r.misplaced[1]}")
+    for seed, a, wrong in r.misplaced_games:
+        print(f"  squadrons off the table or overlapping with seed {seed}, {r.seats[0]} as player {a}: {wrong[0]} of "
+              f"{r.seats[0]}'s, {wrong[1]} of {r.seats[1]}'s")
     if r.paired_margin is not None and r.matchups_ahead is not None:
         error = "" if r.paired_se is None else f" (standard error {r.paired_se:.1f})"
         print(f"  paired margin {r.paired_margin:+.1f}{error}, {r.seats[0]} ahead in {r.matchups_ahead[0]} of "

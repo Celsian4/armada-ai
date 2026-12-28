@@ -353,12 +353,6 @@ def circle_touches_polygon(centre: Point, radius: float, poly: Polygon, eps: flo
     return point_polygon_distance(centre, poly) <= radius + eps
 
 
-def regular_polygon(centre: Point, radius: float, sides: int) -> Polygon:
-    cx, cy = centre
-    step = 2 * math.pi / sides
-    return tuple((cx + radius * math.cos(i * step), cy + radius * math.sin(i * step)) for i in range(sides))
-
-
 def closest_point_on_polygon(pt: Point, poly: Polygon) -> Point:
     """``pt`` itself if inside the polygon, else the nearest point on its boundary."""
     if point_in_polygon(pt, poly, 0.0):
@@ -397,6 +391,24 @@ def segment_length_inside(a: Point, b: Point, poly: Polygon) -> float:
         if t0 > t1:
             return 0.0
     return (t1 - t0) * math.hypot(dx, dy)
+
+
+def segment_in_circle(a: Point, b: Point, centre: Point, radius: float) -> tuple[Point, Point] | None:
+    """The two ends of the part of segment a-b inside a circle (one point twice where it only touches), or None."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if not length:
+        return (a, a) if math.dist(a, centre) <= radius else None
+    dx, dy = dx / length, dy / length
+    along = (centre[0] - a[0]) * dx + (centre[1] - a[1]) * dy
+    off = (centre[0] - a[0]) * dy - (centre[1] - a[1]) * dx
+    if abs(off) > radius:
+        return None
+    half = math.sqrt(radius * radius - off * off)
+    start, end = max(0.0, along - half), min(length, along + half)
+    if start > end:
+        return None
+    return (a[0] + start * dx, a[1] + start * dy), (a[0] + end * dx, a[1] + end * dy)
 
 
 def segment_circle_distance(a: Point, b: Point, centre: Point) -> float:

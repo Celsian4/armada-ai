@@ -10,7 +10,7 @@ from armada.bots.habits import (
     RULES,
     _attack_damage,
     _course_score,
-    _useful_commands,
+    _is_useful,
     expected_damage,
     habit_choice,
     nearest_enemy_distance,
@@ -458,7 +458,7 @@ def test_questions_without_preference_take_the_first(kind):
 
 
 def test_die_damage_is_cached_per_ruleset(game_at):
-    from armada.bots.habits import _DIE_DAMAGE, die_expected_damage
+    from armada.bots.dice_value import _DIE_DAMAGE, die_expected_damage
 
     g, _ = game_at("set_dial", 0)
     first = die_expected_damage(g.ctx, "red")
@@ -548,10 +548,10 @@ def test_comm_noise_reduces_speed_at_top_speed_else_changes_dial(game_at):
 def test_command_is_one_the_ship_has_no_use_for(game_at):
     g, ship, d = card_choice(game_at, "command", ("navigate", "squadron", "repair", "concentrate_fire"))
     assert set(o.payload for o in d.options) <= set(g.ctx.ruleset.rules.commands)
-    useful = _useful_commands(g, ship, CFG)
-    assert ask(g, d) not in useful
+    useful = [o.payload for o in d.options if _is_useful(g, ship, o.payload, CFG)]
+    assert useful and ask(g, d) not in useful
     ship.shields = {z: 0 for z in ship.shields}  # shields low: repair is useful too
-    assert ask(g, d) not in _useful_commands(g, ship, CFG)
+    assert _is_useful(g, ship, "repair", CFG) and not _is_useful(g, ship, ask(g, d), CFG)
     assert ask(g, replace(d, options=tuple(Option(c, c) for c in useful))) in useful  # nothing else on offer
 
 

@@ -4,7 +4,7 @@ import pytest
 
 from armada.data.cards import BATTERY_COLORS, load_ship_card
 from armada.engine.game import EngineContext
-from armada.engine.state import ShipState
+from armada.engine.state import ShipState, SquadronState
 from armada.geometry.primitives import Pose
 from armada.rules import conditions, registry
 from armada.rules.conditions import eval_condition, eval_value
@@ -111,6 +111,29 @@ def test_attack_kind_and_can_salvo():
         conditions.check_condition({"can_salvo": 1})
 
 
+def test_attacker_is_and_defender_is():
+    g, ctx = _world([(SMALL, _ship(0, SMALL)), (SMALL, _ship(1, SMALL))])
+    g.squadrons = [SquadronState(uid=2, owner=1, card_id="x-wing-squadron", centre=(0.0, 0.0), hull=5, tokens=[])]
+    for role, other in (("attacker", "defender"), ("defender", "attacker")):
+        for uid, kind in ((0, "ship"), (2, "squadron")):
+            bound = {role: uid, other: 1}
+            assert [k for k in ("ship", "squadron") if eval_condition({f"{role}_is": k}, g, ctx, bound)] == [kind]
+        assert conditions.check_condition({f"{role}_is": "ship"}) == {role}
+        for wrong in (lambda: conditions.check_condition({f"{role}_is": "station"}),
+                      lambda: eval_condition({f"{role}_is": 1}, g, ctx, {role: 0})):
+            with pytest.raises(RulesetError, match=f"{role}_is") as e:
+                wrong()
+            assert f"{other}_is" not in str(e.value)  # it names the one that is wrong
+
+
+def test_own_is_the_attacker_or_the_defender():
+    bound = {"own": 2, "attacker": 2, "defender": 1}
+    assert [r for r in ("attacker", "defender") if eval_condition({"own_is": r}, None, None, bound)] == ["attacker"]
+    assert conditions.check_condition({"own_is": "defender"}) == {"own", "attacker", "defender"}
+    with pytest.raises(RulesetError, match="own_is"):
+        conditions.check_condition({"own_is": "ship"})
+
+
 def test_combinators_nested():
     s = _ship(1, SMALL, speed=2, tokens=[("brace", "ready")])
     g, ctx = _world([(SMALL, s)])
@@ -184,3 +207,15 @@ def test_unbound_range_and_unknown_size_raise_ruleset_error():
     with pytest.raises(RulesetError) as e:
         eval_condition({"attacker_size": "larger"}, g, ctx, {"attacker": 2, "defender": 1})
     assert (e.value.file, e.value.field) == ("game.toml", "size_classes")
+
+
+def test_units_are_ships_and_squadrons():
+    g, _ = _world([(SMALL, _ship(0, SMALL)), (SMALL, _ship(1, SMALL))])
+    g.squadrons = [SquadronState(uid=2, owner=1, card_id="x-wing-squadron", centre=(0.0, 0.0), hull=5, tokens=[])]
+    ship, squadron = g.ships[1], g.squadrons[0]
+    assert conditions._unit(g, 1) is ship is conditions._ship(g, 1)
+    assert conditions._unit(g, 2) is squadron is conditions._squadron(g, 2)
+    assert [conditions.is_squadron(g, uid) for uid in (0, 1, 2, 3)] == [False, False, True, False]
+    for lookup, uid in ((conditions._ship, 2), (conditions._squadron, 1), (conditions._unit, 3)):
+        with pytest.raises(ValueError, match=f"uid {uid}"):
+            lookup(g, uid)

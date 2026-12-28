@@ -5,9 +5,16 @@ import json
 from armada.display.config import load_display_config
 from armada.display.session import CourseEntry as DisplayCourseEntry
 from armada.display.session import Session
+from armada.engine.game import Game
+from armada.engine.setup import new_game
 from armada.engine.steps import Decision
+from armada.geometry.overlap import squadron_move_reach
+from armada.rules.compiler import load_ruleset
+from armada.rules.flow.squadron_activation import MoveSquadron
 from armada.seats.registry import HUMAN
 from armada.view.scene import ALL, CourseEntry, game_scene
+from tests.rules.flow.test_squadron_overlap import STRAIGHT
+from tests.squadrons import die, flying, in_attack, squadron_scenario
 
 RS = "amg-1.6.0"
 SCEN = "core_learn"
@@ -68,12 +75,13 @@ def table_scene(game, view):
 
 def test_without_table_the_scene_is_the_dev_displays():
     s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
-    added = {"rules", "measures", "attack"}
+    added = {"rules", "measures", "attack", "squadrons"}
     for view in (0, 1, ALL):
         plain, full = game_scene(s.game, view), table_scene(s.game, view)
         assert set(full) - set(plain) == added
         assert set(full["ships"][0]) - set(plain["ships"][0]) == {
-            "title", "class_title", "given_name", "number", "hull", "command", "max_shields"}
+            "title", "class_title", "given_name", "number", "hull", "command", "max_shields", "raid_tokens"}
+        assert set(full["pending"]) - set(plain["pending"]) == {"open", "spot"}
         assert all(set(o) == {"index", "label"} for o in plain["pending"]["options"] or ())
         for key in set(plain) - {"ships", "pending"}:
             assert plain[key] == full[key]
@@ -166,7 +174,7 @@ def test_attack_is_the_engines_attack_state():
                 "locked_tokens": list(a.locked_tokens), "spent_tokens": list(a.spent_tokens),
                 "spent_types": list(a.spent_types), "critical": a.critical, "damage": a.damage,
                 "prevented_criticals": list(a.prevented_criticals),
-                "pool_damage": pool_damage(s.ctx, a), "redirects": [list(r) for r in a.redirects],
+                "pool_damage": pool_damage(s.game.state, s.ctx, a), "redirects": [list(r) for r in a.redirects],
             }
             json.dumps(got)
         if a is not None:
@@ -195,7 +203,7 @@ def test_pool_damage_is_what_the_engine_totals():
         icons = s.ctx.ruleset.dice.icons
         want = sum(icons[face]["hit"] + icons[face]["crit"] for i, (_, face) in enumerate(a.pool)
                    if i not in a.spent_dice)
-        assert pool_damage(s.ctx, a) == want
+        assert pool_damage(s.game.state, s.ctx, a) == want
         state = s.game.state.clone()
         set_attack(state, replace(a, damage=None))
         TotalDamage().run(state, s.ctx)
@@ -302,3 +310,115 @@ def test_option_fields_of_every_payload_the_engine_offers():
     # anything else is told as it is, never guessed at
     assert fields("a kind of the future", ("ship", 1, 2)) == {"kind": "value"}
     assert fields("a kind of the future", 7) == {"kind": "value"}
+
+
+# ---- squadrons ----
+
+def squadron_game():
+    """The learning game with five squadrons: uids 3 to 5 are player 0's, 6 and 7 player 1's."""
+    return new_game(load_ruleset(RS), squadron_scenario(), 1, auto_single=False)
+
+
+def shown_squadrons(game, view=0):
+    return {s["uid"]: s for s in table_scene(game, view)["squadrons"]}
+
+
+def test_squadrons_are_told_from_the_state_their_cards_and_the_measures():
+    game = squadron_game()
+    game.state.squadrons[4].hull -= 1
+    game.state.squadrons[4].tokens[0] = ("brace", "exhausted")
+    for view in (0, 1, ALL):
+        shown = table_scene(game, view)["squadrons"]
+        json.dumps(shown)
+        assert [s["uid"] for s in shown] == [s.uid for s in game.state.squadrons]
+        for got, s in zip(shown, game.state.squadrons):
+            card = game.ctx.squadron_cards[s.card_id]
+            assert got == {
+                "title": got["title"], "number": [x for x in game.state.squadrons if x.owner == s.owner].index(s) + 1,
+                "uid": s.uid, "owner": s.owner, "card_id": s.card_id, "type": card.type, "name": card.name,
+                "centre": list(s.centre), "radius": game.ctx.measurements.squadron_base.radius_mm, "hull": s.hull,
+                "max_hull": card.hull, "tokens": [list(t) for t in s.tokens], "activated": False, "destroyed": False,
+                "engaged": []}
+    assert [s["title"] for s in shown] == ["TIE Fighter Squadron 1", "TIE Fighter Squadron 2", "Black Squadron",
+                                           "X-wing Squadron", "Corran Horn"]
+    assert shown[4]["hull"] == shown[4]["max_hull"] - 1 and shown[4]["tokens"][0] == ["brace", "exhausted"]
+
+
+def test_a_scene_without_squadrons_has_an_empty_list_and_no_raid_tokens():
+    s = Session.new(RS, SCEN, 1, ("random", "random"), load_display_config())
+    out = table_scene(s.game, 0)
+    assert out["squadrons"] == [] and all(ship["raid_tokens"] == [] for ship in out["ships"])
+    assert out["pending"]["open"] is False and out["pending"]["spot"] is None
+
+
+def test_engaged_squadrons_name_each_other():
+    game = squadron_game()
+    mine, theirs, other = game.state.squadrons[0], game.state.squadrons[3], game.state.squadrons[4]
+    mine.centre, theirs.centre = (250.0, 300.0), (300.0, 300.0)
+    shown = shown_squadrons(game)
+    assert shown[mine.uid]["engaged"] == [theirs.uid] and shown[theirs.uid]["engaged"] == [mine.uid]
+    assert shown[other.uid]["engaged"] == []
+    theirs.destroyed = True
+    shown = shown_squadrons(game)
+    assert shown[mine.uid]["engaged"] == [] and shown[theirs.uid]["destroyed"] is True
+
+
+def test_a_squadron_that_waits_for_its_answer_has_no_hull_and_is_not_destroyed():
+    """The state of a counter being offered or rolled: the scene says both facts as they are."""
+    game = squadron_game()
+    game.state.squadrons[3].hull = 0
+    shown = shown_squadrons(game)[game.state.squadrons[3].uid]
+    assert (shown["hull"], shown["destroyed"]) == (0, False)
+
+
+def test_ships_show_their_raid_tokens():
+    game = squadron_game()
+    game.state.ships[1].raid_tokens = ["navigate", "repair"]
+    for view in (0, 1, ALL):
+        assert [ship["raid_tokens"] for ship in table_scene(game, view)["ships"]] == [[], ["navigate", "repair"], []]
+
+
+def test_an_attack_of_a_squadron_has_no_hull_zones_of_its_own():
+    game = squadron_game()
+    mine, theirs = game.state.squadrons[0].uid, game.state.squadrons[3].uid
+    in_attack(game, mine, theirs, die(game, "blue", hit=1))
+    shown = table_scene(game, 1)["attack"]
+    assert (shown["attacker"], shown["attacking_zone"], shown["defender"], shown["defending_zone"]) == (
+        mine, None, theirs, None)
+    assert shown["pool_damage"] == 1 and shown["kind"] == "squadron"
+
+
+def test_a_move_is_open_and_says_how_far_it_goes():
+    game = squadron_game()
+    mine = game.state.squadrons[0]
+    game.state.stack = [MoveSquadron(mine.uid)]
+    speed = game.ctx.squadron_cards[mine.card_id].speed
+    for view in (0, 1, ALL):
+        pending = table_scene(game, view)["pending"]
+        assert pending["open"] is True
+        assert pending["spot"] == {"squadron": mine.uid, "ship": None, "reach_mm": squadron_move_reach(
+            mine.placed(game.ctx.measurements), speed, game.ctx.measurements)}
+        first = pending["options"][0]  # staying is the first suggestion
+        assert (first["kind"], first["x"], first["y"]) == ("spot", *mine.centre)
+    game.state.stack = [MoveSquadron(mine.uid, 1)]  # Cloak's
+    game = Game.from_state(game.state, game.ctx, auto_single=False)
+    assert table_scene(game, 0)["pending"]["spot"]["reach_mm"] == squadron_move_reach(
+        mine.placed(game.ctx.measurements), 1, game.ctx.measurements)
+
+
+def test_a_placement_is_open_and_names_the_ship():
+    game = flying([(0, "tie-fighter-squadron", (400.0, 420.0)), (1, "x-wing-squadron", (400.0, 380.0)),
+                   (1, "x-wing-squadron", (400.0, 480.0))])
+    game.apply(STRAIGHT)
+    asked = game.current()
+    assert asked.kind == "overlapped_squadron"
+    out = table_scene(game, 0)
+    assert out["pending"]["open"] is False and out["pending"]["spot"] is None and out["pending"]["ship"] == 0
+    assert [o["squadron"] for o in out["pending"]["options"]] == [2, 3]
+    # both are under the ship, off the table until they are placed: they engage nobody
+    assert [s["engaged"] for s in out["squadrons"]] == [[], [], []]
+    game.apply(asked.options[0].payload)
+    out = table_scene(game, 1)
+    assert out["pending"]["kind"] == "place_squadron" and out["pending"]["open"] is True
+    assert out["pending"]["spot"] == {"squadron": 2, "reach_mm": None, "ship": 0}
+    assert {o["kind"] for o in out["pending"]["options"]} == {"spot"}

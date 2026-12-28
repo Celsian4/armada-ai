@@ -1,10 +1,10 @@
 """Position scores for playouts cut off before the game ends (spec 5.5).
 
 A player's *earned* is its score so far plus credit for what it has done to the other side's surviving ships, plus
-credit for the damage it threatens next round (``threat``). An evaluator maps ``(game, player, weights)`` to
-``(difference, total)``: earned[player] - earned[other] and earned[0] + earned[1], which the search weights by each
-player's aggression. An evaluator reads only the (determinized) game and never changes it. Evaluators are registered by
-name in ``EVALUATORS``.
+credit for the damage it threatens next round (``threat``), and the same two for squadrons (``squadron_credit``). An
+evaluator maps ``(game, player, weights)`` to ``(difference, total)``: earned[player] - earned[other] and earned[0] +
+earned[1], which the search weights by each player's aggression. An evaluator reads only the (determinized) game and
+never changes it. Evaluators are registered by name in ``EVALUATORS``.
 
 The threat term (play styles, Task 7) is what makes a search that is cut off at round end close in: without it,
 nothing a ship's speed or course does this round shows before the cutoff, all those options tie and the search stopped
@@ -16,7 +16,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
-from armada.bots.habits import die_expected_damage
+from armada.bots.dice_value import die_expected_damage
+from armada.bots.squadron_habits import attack_in_reach
 from armada.rules.flow.attack import _battery, _dice_at, targets
 
 if TYPE_CHECKING:
@@ -60,13 +61,32 @@ def _threats(game: Game, weights: Mapping[str, float], capped: bool = False) -> 
     return threat(game, capped) if weights["threat"] else (0.0, 0.0)
 
 
-def material(game: Game, player: int, weights: Mapping[str, float],
-             threats: tuple[float, float] | None = None) -> float:
+def squadron_credit(game: Game, weights: Mapping[str, float]) -> tuple[float, float] | None:
+    """What each player has done to the other side's surviving squadrons, their points times the share of hull lost,
+    plus what its own threaten, each its best target within a move and distance 1 (``attack_in_reach``); both weighted.
+    None in a game without squadrons, whose rating has no such term."""
+    if not game.state.squadrons:
+        return None
+    out = [0.0, 0.0]
+    for squadron in game.state.squadrons:
+        if squadron.destroyed:
+            continue
+        card = game.ctx.squadron_cards[squadron.card_id]
+        out[1 - squadron.owner] += weights["squadron_damage"] * card.points * (card.hull - squadron.hull) / card.hull
+        if weights["squadron_threat"]:
+            out[squadron.owner] += weights["squadron_threat"] * attack_in_reach(game, squadron.uid)
+    return out[0], out[1]
+
+
+def material(game: Game, player: int, weights: Mapping[str, float], threats: tuple[float, float] | None = None,
+             squadrons: tuple[float, float] | None = None) -> float:
     """Raw score difference, plus weighted damage and shield losses of surviving ships, plus the weighted difference
-    of the two sides' ``threat`` (pass ``threats`` when already worked out).
+    of the two sides' ``threat``, plus that of their ``squadron_credit`` (pass ``threats`` and ``squadrons`` when
+    already worked out).
 
     Destroyed ships are left out of the damage and shield terms: their points are already in the score.
     """
+    c = squadron_credit(game, weights) if squadrons is None else squadrons
     t = _threats(game, weights) if threats is None else threats
     cards = game.ctx.cards
     scores = game.result().scores
@@ -79,17 +99,20 @@ def material(game: Game, player: int, weights: Mapping[str, float],
         sign = 1 if ship.owner != player else -1
         damage += sign * card.points * (len(ship.faceup) + len(ship.facedown)) / card.hull
         shields += sign * sum(full - ship.shields[zone] for zone, full in card.shields.items())
-    return (scores[player] - scores[1 - player] + weights["damage"] * damage + weights["shields"] * shields
-            + weights["threat"] * (t[player] - t[1 - player]))
+    ships = (scores[player] - scores[1 - player] + weights["damage"] * damage + weights["shields"] * shields
+             + weights["threat"] * (t[player] - t[1 - player]))
+    return ships if c is None else ships + (c[player] - c[1 - player])
 
 
-def earned(game: Game, weights: Mapping[str, float],
-           threats: tuple[float, float] | None = None) -> tuple[float, float]:
+def earned(game: Game, weights: Mapping[str, float], threats: tuple[float, float] | None = None,
+           squadrons: tuple[float, float] | None = None) -> tuple[float, float]:
     """Each player's score, plus weighted damage and shield losses it has inflicted on the other side's surviving
-    ships, plus its weighted ``threat`` (pass ``threats`` when already worked out).
+    ships, plus its weighted ``threat``, plus its ``squadron_credit`` (pass ``threats`` and ``squadrons`` when already
+    worked out).
 
     Destroyed ships are left out of the credit: their points are already in the score.
     """
+    c = squadron_credit(game, weights) if squadrons is None else squadrons
     t = _threats(game, weights) if threats is None else threats
     cards = game.ctx.cards
     scores = game.result().scores
@@ -104,12 +127,13 @@ def earned(game: Game, weights: Mapping[str, float],
         shields[earner] += sum(full - ship.shields[zone] for zone, full in card.shields.items())
     e0, e1 = (scores[p] + weights["damage"] * damage[p] + weights["shields"] * shields[p] + weights["threat"] * t[p]
               for p in (0, 1))
-    return e0, e1
+    return (e0, e1) if c is None else (e0 + c[0], e1 + c[1])
 
 
 def _rating(game: Game, player: int, weights: Mapping[str, float], threats: tuple[float, float]) -> tuple[float, float]:
-    e0, e1 = earned(game, weights, threats)
-    return material(game, player, weights, threats), e0 + e1
+    squadrons = squadron_credit(game, weights)
+    e0, e1 = earned(game, weights, threats, squadrons)
+    return material(game, player, weights, threats, squadrons), e0 + e1
 
 
 def material_rating(game: Game, player: int, weights: Mapping[str, float]) -> tuple[float, float]:
@@ -131,7 +155,7 @@ EVALUATORS: dict[str, Callable[[Game, int, Mapping[str, float]], tuple[float, fl
 
 # The weight names each evaluator reads; a profile's weights ([search.weights], or [planner.weights] for a planner) must
 # have exactly these keys.
-_MATERIAL_WEIGHTS = ("damage", "shields", "threat")
+_MATERIAL_WEIGHTS = ("damage", "shields", "threat", "squadron_damage", "squadron_threat")
 EVALUATOR_WEIGHTS: dict[str, tuple[str, ...]] = {"material": _MATERIAL_WEIGHTS, "material_capped": _MATERIAL_WEIGHTS}
 
 

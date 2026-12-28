@@ -1,0 +1,15 @@
+{
+  "name": "TIE Advanced Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-advanced",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"escort": 1},
+  "points": 12,
+  "text": ""
+}

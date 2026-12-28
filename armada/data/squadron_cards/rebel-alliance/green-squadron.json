@@ -1,0 +1,15 @@
+{
+  "name": "Green Squadron",
+  "faction": "Rebel Alliance",
+  "type": "a-wing",
+  "unique": true,
+  "irregular": false,
+  "speed": 5,
+  "hull": 4,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 0, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "counter": 1},
+  "points": 12,
+  "text": ""
+}

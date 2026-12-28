@@ -145,6 +145,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -238,6 +239,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -324,6 +326,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -410,6 +413,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -496,6 +500,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -513,7 +518,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [],
         "trace": null,
@@ -530,7 +537,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -670,6 +678,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -764,6 +773,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -851,6 +861,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -938,6 +949,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -1025,6 +1037,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -1042,7 +1055,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [],
         "trace": null,
@@ -1059,9 +1074,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": null,
+      "spot": null,
       "log": [{"kind": "round_started", "round": 1, "phase": "command"}, {"kind": "phase_started", "round": 1, "phase": "command"}]
     },
     {
@@ -1202,6 +1219,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -1295,6 +1313,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -1381,6 +1400,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -1467,6 +1487,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -1553,6 +1574,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -1570,7 +1592,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [0, "repair"]}],
         "trace": null,
@@ -1587,7 +1611,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -1727,6 +1752,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -1821,6 +1847,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -1908,6 +1935,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -1995,6 +2023,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -2082,6 +2111,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -2099,7 +2129,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [0, "repair"]}],
         "trace": null,
@@ -2116,9 +2148,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "repair"}]
     },
     {
@@ -2259,6 +2293,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -2352,6 +2387,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -2438,6 +2474,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -2524,6 +2561,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -2610,6 +2648,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -2622,7 +2661,9 @@ const fixture: Replay = {
           "options": null,
           "hidden": true,
           "is_course": false,
-          "ship": 2
+          "ship": 2,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [1, "repair"]}],
         "trace": null,
@@ -2639,7 +2680,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -2779,6 +2821,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -2873,6 +2916,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -2960,6 +3004,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -3047,6 +3092,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -3134,6 +3180,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -3151,7 +3198,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 2
+          "ship": 2,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [1, "repair"]}],
         "trace": null,
@@ -3168,9 +3217,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "repair"}]
     },
     {
@@ -3311,6 +3362,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -3404,6 +3456,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -3490,6 +3543,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -3576,6 +3630,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -3662,6 +3717,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -3674,7 +3730,9 @@ const fixture: Replay = {
           "options": null,
           "hidden": true,
           "is_course": false,
-          "ship": 2
+          "ship": 2,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [2]}],
         "trace": null,
@@ -3691,7 +3749,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -3831,6 +3890,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -3925,6 +3985,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -4012,6 +4073,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -4099,6 +4161,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -4186,6 +4249,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -4203,7 +4267,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 2
+          "ship": 2,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "dial_set", "data": [2, "concentrate_fire"]}],
         "trace": null,
@@ -4220,9 +4286,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 2,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 2}]
     },
     {
@@ -4363,6 +4431,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -4456,6 +4525,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -4542,6 +4612,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -4628,6 +4699,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -4714,6 +4786,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -4731,7 +4804,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "ship_destroyed", "data": [2]}],
         "trace": null,
@@ -4748,7 +4823,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -4888,6 +4964,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -4982,6 +5059,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -5069,6 +5147,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -5156,6 +5235,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -5243,6 +5323,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -5260,7 +5341,9 @@ const fixture: Replay = {
           ],
           "hidden": true,
           "is_course": false,
-          "ship": 0
+          "ship": 0,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "ship_destroyed", "data": [2]}],
         "trace": null,
@@ -5277,9 +5360,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 6,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",
@@ -5434,6 +5519,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -5527,6 +5613,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -5613,6 +5700,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -5699,6 +5787,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -5788,6 +5877,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -5805,7 +5895,9 @@ const fixture: Replay = {
           ],
           "hidden": false,
           "is_course": false,
-          "ship": null
+          "ship": null,
+          "open": false,
+          "spot": null
         },
         "events": [],
         "trace": null,
@@ -5844,7 +5936,8 @@ const fixture: Replay = {
           "damage": null,
           "pool_damage": 0,
           "redirects": []
-        }
+        },
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -5984,6 +6077,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -6078,6 +6172,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -6165,6 +6260,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -6252,6 +6348,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -6342,6 +6439,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -6359,7 +6457,9 @@ const fixture: Replay = {
           ],
           "hidden": false,
           "is_course": false,
-          "ship": null
+          "ship": null,
+          "open": false,
+          "spot": null
         },
         "events": [],
         "trace": null,
@@ -6398,9 +6498,11 @@ const fixture: Replay = {
           "damage": null,
           "pool_damage": 0,
           "redirects": []
-        }
+        },
+        "squadrons": []
       },
       "answer": null,
+      "spot": null,
       "log": [
         {
           "kind": "dice_rolled",
@@ -6549,6 +6651,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -6642,6 +6745,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -6728,6 +6832,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -6814,6 +6919,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -6903,6 +7009,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -6915,7 +7022,9 @@ const fixture: Replay = {
           "options": [{"index": 0, "label": "activate ship 1", "payload": ["ship", 1], "kind": "ship", "ship": 1}],
           "hidden": false,
           "is_course": false,
-          "ship": null
+          "ship": null,
+          "open": false,
+          "spot": null
         },
         "events": [{"kind": "damage_card_dealt", "data": [4, "facedown"]}, {"kind": "damage_card_dealt", "data": [1, "facedown"]}],
         "trace": null,
@@ -6932,7 +7041,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": false,
@@ -7072,6 +7182,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -7166,6 +7277,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -7253,6 +7365,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -7340,6 +7453,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -7430,6 +7544,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -7442,7 +7557,9 @@ const fixture: Replay = {
           "options": [{"index": 0, "label": "activate ship 1", "payload": ["ship", 1], "kind": "ship", "ship": 1}],
           "hidden": false,
           "is_course": false,
-          "ship": null
+          "ship": null,
+          "open": false,
+          "spot": null
         },
         "events": [
           {"kind": "damage_card_dealt", "data": [4, "facedown", "ruptured_engine"]},
@@ -7462,9 +7579,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",
@@ -7619,6 +7738,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -7712,6 +7832,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -7798,6 +7919,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -7890,6 +8012,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -7979,6 +8102,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -7998,7 +8122,8 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "open": {
         "game_over": true,
@@ -8138,6 +8263,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -8232,6 +8358,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 8,
             "command": 3,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
           },
           {
@@ -8319,6 +8446,7 @@ const fixture: Replay = {
             "number": 1,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -8412,6 +8540,7 @@ const fixture: Replay = {
             "number": 2,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           },
           {
@@ -8502,6 +8631,7 @@ const fixture: Replay = {
             "number": 3,
             "hull": 5,
             "command": 2,
+            "raid_tokens": [],
             "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
           }
         ],
@@ -8521,9 +8651,11 @@ const fixture: Replay = {
             "final_heading": "after_joint"
           }
         },
-        "attack": null
+        "attack": null,
+        "squadrons": []
       },
       "answer": 8,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",

@@ -5,7 +5,7 @@ import warnings
 import pytest
 
 from armada.data.config import UnconfirmedMeasurementWarning
-from armada.rulesets.data import damage_deck_spec, dice_spec, game_rules, scoring_spec
+from armada.rulesets.data import AttackKind, damage_deck_spec, dice_spec, game_rules, scoring_spec
 from armada.rulesets.loader import RulesetError, load_raw_ruleset
 
 BASE = "amg-1.6.0"
@@ -114,14 +114,44 @@ def test_damage_deck_entries_checked(raw, tmp_path):
 
 def test_attack_kinds():
     raw = load_raw_ruleset("amg-1.6.0")
-    assert {k: v.add_dice for k, v in game_rules(raw).attack_kinds.items()} == {"ship": True, "salvo": False}
-    off = load_raw_ruleset("amg-1.6.0", features={"salvo_token": False})
+    assert game_rules(raw).attack_kinds == {
+        "ship": AttackKind(add_dice=True), "salvo": AttackKind(add_dice=False),
+        "squadron": AttackKind(add_dice=True, distance=1),
+        "snipe": AttackKind(add_dice=True, distance=2, color="blue", keyword="snipe"),
+        "counter": AttackKind(add_dice=True, color="blue", keyword="counter")}
+    off = load_raw_ruleset("amg-1.6.0", features={"salvo_token": False, "squadrons": False})
     assert set(game_rules(off).attack_kinds) == {"ship"}
 
 
-@pytest.mark.parametrize("kind", [{}, {"add_dice": "no"}, 1])
+def test_an_attack_kind_may_roll_a_keywords_value():
+    raw = load_raw_ruleset("amg-1.6.0")
+    kind = {"add_dice": True, "distance": 2, "color": "blue", "keyword": "snipe"}
+    kinds = game_rules(dataclasses.replace(raw, data={**raw.data, "attack_kinds": {"far": kind}})).attack_kinds
+    assert kinds == {"far": AttackKind(True, 2, "blue", "snipe")}
+
+
+@pytest.mark.parametrize("kind", [
+    {}, {"add_dice": "no"}, 1, {"add_dice": True, "reach": 1}, {"add_dice": True, "distance": 0},
+    {"add_dice": True, "distance": True}, {"add_dice": True, "color": "blue"}, {"add_dice": True, "keyword": "snipe"},
+    {"add_dice": True, "color": "green", "keyword": "snipe"}, {"add_dice": True, "color": "blue", "keyword": "snip"},
+])
 def test_a_bad_attack_kind_is_an_error(kind):
     raw = load_raw_ruleset("amg-1.6.0")
     with pytest.raises(RulesetError) as e:
         game_rules(dataclasses.replace(raw, data={**raw.data, "attack_kinds": {"ship": kind}}))
     assert "attack_kinds" in e.value.entry
+
+
+def test_squadrons_per_turn_is_data_of_the_feature(raw):
+    assert game_rules(raw).squadrons_per_turn == 2
+    assert game_rules(load_raw_ruleset(BASE, features={"squadrons": False})).squadrons_per_turn == 0
+
+
+@pytest.mark.parametrize("table, field", [
+    ({}, "per_turn"), ({"per_turn": 0}, "per_turn"), ({"per_turn": True}, "per_turn"),
+    ({"per_turn": "two"}, "per_turn"), ({"per_turn": 2, "per_round": 4}, "per_round"),
+])
+def test_bad_squadrons_table_raises(raw, table, field):
+    with pytest.raises(RulesetError) as e:
+        game_rules(dataclasses.replace(raw, data={**raw.data, "squadrons": table}))
+    assert (e.value.file, e.value.entry, e.value.field) == ("squadron_attacks.toml", "squadrons", field)

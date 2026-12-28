@@ -14,8 +14,8 @@ from armada.bots.seats import HabitSeat
 from armada.data.config import load_measurements, load_obstacles
 from armada.geometry.primitives import Pose
 from armada.geometry.shapes import Obstacle
-from armada.rules.flow import attack
-from armada.rules.flow.attack import clear_attack_targets_cache, targets
+from armada.rules.flow import attack_targets
+from armada.rules.flow.attack_targets import clear_attack_targets_cache, targets
 from armada.seats.runner import play
 from tests.rules.flow.test_attack import CR90, UP, VICTORY, X, Y, facing, gap, place, start
 from tests.rules.flow.test_phases import BASE, _find
@@ -26,21 +26,21 @@ LIMIT = 64  # entries, for tests that need the cache on whatever performance.tom
 @pytest.fixture(autouse=True)
 def cache(monkeypatch):
     """The cache, empty and switched on; emptied again afterwards."""
-    monkeypatch.setattr(attack, "_targets_cache_limit", LIMIT)
+    monkeypatch.setattr(attack_targets, "_targets_cache_limit", LIMIT)
     clear_attack_targets_cache()
-    yield attack._TARGETS_CACHE
+    yield attack_targets._TARGETS_CACHE
     clear_attack_targets_cache()
 
 
 @pytest.fixture
 def worked_out(monkeypatch):
     """The (uid, zone) of each call that reached the uncached function."""
-    calls, real = [], attack._targets_uncached
+    calls, real = [], attack_targets._targets_uncached
 
     def spy(g, ctx, uid, zone):
         calls.append((uid, zone))
         return real(g, ctx, uid, zone)
-    monkeypatch.setattr(attack, "_targets_uncached", spy)
+    monkeypatch.setattr(attack_targets, "_targets_uncached", spy)
     return calls
 
 
@@ -53,7 +53,7 @@ def ask(g, uid=0, zone="front", ctx=None):
     """What ``targets`` says, checked against the uncached answer."""
     ctx = ctx or g.ctx
     found = targets(g.state, ctx, uid, zone)
-    assert found == attack._targets_uncached(g.state, ctx, uid, zone)
+    assert found == attack_targets._targets_uncached(g.state, ctx, uid, zone)
     return found
 
 
@@ -153,17 +153,17 @@ def test_the_context_is_in_the_key():
     assert "front" not in {t.zone for t in ask(g, ctx=replace(ctx, ruleset=rear_only))}
     big = ctx.shapes[VICTORY]
     swapped = MappingProxyType({**ctx.shapes, CR90: big})
-    before = len(attack._TARGETS_CACHE)
+    before = len(attack_targets._TARGETS_CACHE)
     ask(g, ctx=replace(ctx, shapes=swapped))
-    assert len(attack._TARGETS_CACHE) == before + 1
+    assert len(attack_targets._TARGETS_CACHE) == before + 1
 
 
 def test_least_recently_used_entry_goes_first(monkeypatch, worked_out):
-    monkeypatch.setattr(attack, "_targets_cache_limit", 2)
+    monkeypatch.setattr(attack_targets, "_targets_cache_limit", 2)
     g = at()
     for zone in ("front", "left", "front", "right"):  # front is used again, so left makes room for right
         targets(g.state, g.ctx, 0, zone)
-    assert len(attack._TARGETS_CACHE) == 2
+    assert len(attack_targets._TARGETS_CACHE) == 2
     worked_out.clear()
     for zone in ("front", "right", "left"):
         targets(g.state, g.ctx, 0, zone)
@@ -171,21 +171,21 @@ def test_least_recently_used_entry_goes_first(monkeypatch, worked_out):
 
 
 def test_zero_entries_disables(monkeypatch, worked_out):
-    monkeypatch.setattr(attack, "_targets_cache_limit", 0)
+    monkeypatch.setattr(attack_targets, "_targets_cache_limit", 0)
     g = at()
     assert targets(g.state, g.ctx, 0, "front") == targets(g.state, g.ctx, 0, "front") != ()
     assert worked_out == [(0, "front")] * 2
-    assert len(attack._TARGETS_CACHE) == 0
+    assert len(attack_targets._TARGETS_CACHE) == 0
 
 
 @pytest.mark.parametrize("seed", range(2))
 def test_records_identical_with_and_without_cache(monkeypatch, seed):
     def record(limit):
-        monkeypatch.setattr(attack, "_targets_cache_limit", limit)
+        monkeypatch.setattr(attack_targets, "_targets_cache_limit", limit)
         clear_attack_targets_cache()
         return play(BASE, "core_learn", [HabitSeat(seed), HabitSeat(seed + 100)], seed)
 
     cached = record(-1)  # -1: load the size from performance.toml
-    assert len(attack._TARGETS_CACHE) > 0
+    assert len(attack_targets._TARGETS_CACHE) > 0
     assert record(0) == cached
-    assert len(attack._TARGETS_CACHE) == 0
+    assert len(attack_targets._TARGETS_CACHE) == 0

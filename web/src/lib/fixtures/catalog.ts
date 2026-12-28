@@ -1323,18 +1323,1414 @@ const fixture: Catalog = {
       "art": "victory",
       "flotilla": false,
       "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "a-wing-squadron",
+      "name": "A-wing Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "a-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 5,
+      "hull": 4,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 2,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        }
+      ],
+      "points": 11,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "aggressor-assault-fighter",
+      "name": "Aggressor Assault Fighter",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "aggressor",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 5,
+      "anti_squadron": [0, 4, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "arc-170-starfighter-squadron",
+      "name": "ARC-170 Starfighter Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Republic",
+      "type": "arc-170",
+      "unique": false,
+      "irregular": false,
+      "speed": 2,
+      "hull": 7,
+      "anti_squadron": [1, 2, 0],
+      "battery": [0, 2, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "b-wing-squadron",
+      "name": "B-wing Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "b-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 2,
+      "hull": 5,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 1, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        }
+      ],
+      "points": 14,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "belbullab-22-starfighter-squadron",
+      "name": "Belbullab-22 Starfighter Squadron",
+      "kind": "squadron",
+      "faction": "Separatist Alliance",
+      "type": "belbullab-22",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 2, 2],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "relay",
+          "title": "Relay",
+          "value": 1,
+          "help": "If a ship's Squadron command can reach it, that command can also reach squadrons within distance 3 of it. The number says how many of them.",
+          "works": true
+        },
+        {
+          "name": "screen",
+          "title": "Screen",
+          "value": null,
+          "help": "When a squadron attacks it, its friends engaged with that attacker each give it Dodge 1. At most three of them count, and none that has Screen too.",
+          "works": true
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "black-squadron",
+      "name": "Black Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-fighter",
+      "unique": true,
+      "irregular": false,
+      "speed": 4,
+      "hull": 3,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        }
+      ],
+      "points": 9,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "btl-b-y-wing-squadron",
+      "name": "BTL-B Y-wing Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Republic",
+      "type": "btl-b-y-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 1, 1],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        }
+      ],
+      "points": 10,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "corran-horn",
+      "name": "Corran Horn",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "e-wing",
+      "unique": true,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 4, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": ["brace", "brace"],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        },
+        {
+          "name": "snipe",
+          "title": "Snipe",
+          "value": 4,
+          "help": "It can shoot at a squadron at distance 2, rolling as many blue dice as the number. The target cannot answer with Counter.",
+          "works": true
+        }
+      ],
+      "points": 22,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "dagger-squadron",
+      "name": "Dagger Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "b-wing",
+      "unique": true,
+      "irregular": false,
+      "speed": 2,
+      "hull": 5,
+      "anti_squadron": [0, 2, 1],
+      "battery": [0, 1, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "delta-7-aethersprite-squadron",
+      "name": "Delta-7 Aethersprite Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Republic",
+      "type": "delta-7",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 4,
+      "anti_squadron": [0, 3, 1],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "adept",
+          "title": "Adept",
+          "value": 1,
+          "help": "On each of its attacks, some of its dice may be rolled a second time. The number is the most it can pick.",
+          "works": true
+        },
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 2,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "dodge",
+          "title": "Dodge",
+          "value": 1,
+          "help": "When a squadron attacks it, it can make the attacker roll some dice again. It picks which ones, and the number says how many.",
+          "works": true
+        }
+      ],
+      "points": 17,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "droid-tri-fighter-squadron",
+      "name": "Droid Tri-Fighter Squadron",
+      "kind": "squadron",
+      "faction": "Separatist Alliance",
+      "type": "droid-tri-fighter",
+      "unique": false,
+      "irregular": false,
+      "speed": 5,
+      "hull": 3,
+      "anti_squadron": [1, 2, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "ai_anti_squadron",
+          "title": "AI: Anti-Squadron",
+          "value": 1,
+          "help": "When a ship's Squadron command activated it, its attacks on squadrons can get as many extra dice as the number. They must match colors it is rolling already.",
+          "works": true
+        },
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 2,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 11,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "e-wing-squadron",
+      "name": "E-wing Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "e-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 4, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "snipe",
+          "title": "Snipe",
+          "value": 3,
+          "help": "It can shoot at a squadron at distance 2, rolling as many blue dice as the number. The target cannot answer with Counter.",
+          "works": true
+        }
+      ],
+      "points": 14,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "firespray-31",
+      "name": "Firespray-31",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "firespray-31",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 2, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 18,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "gamma-squadron",
+      "name": "Gamma Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-bomber",
+      "unique": true,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 0, 1],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "grit",
+          "title": "Grit",
+          "value": null,
+          "help": "It can still move away when just one squadron is engaged with it.",
+          "works": true
+        }
+      ],
+      "points": 10,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "gold-squadron",
+      "name": "Gold Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "y-wing",
+      "unique": true,
+      "irregular": false,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 2, 0],
+      "battery": [0, 2, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "green-squadron",
+      "name": "Green Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "a-wing",
+      "unique": true,
+      "irregular": false,
+      "speed": 5,
+      "hull": 4,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "hwk-290",
+      "name": "HWK-290",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "hwk-290",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 4,
+      "anti_squadron": [0, 2, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 2,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "intel",
+          "title": "Intel",
+          "value": null,
+          "help": "Friendly squadrons within distance 1 of it have Grit, so a single enemy squadron cannot hold them in place.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "hyena-class-droid-bomber-squadron",
+      "name": "Hyena-class Droid Bomber Squadron",
+      "kind": "squadron",
+      "faction": "Separatist Alliance",
+      "type": "hyena-bomber",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 4,
+      "anti_squadron": [0, 2, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "ai_battery",
+          "title": "AI: Battery",
+          "value": 1,
+          "help": "When a ship's Squadron command activated it, its attacks on ships can get as many extra dice as the number. They must match colors it is rolling already.",
+          "works": true
+        },
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        }
+      ],
+      "points": 11,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "jumpmaster-5000",
+      "name": "JumpMaster 5000",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "jumpmaster-5000",
+      "unique": false,
+      "irregular": true,
+      "speed": 4,
+      "hull": 4,
+      "anti_squadron": [0, 2, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "intel",
+          "title": "Intel",
+          "value": null,
+          "help": "Friendly squadrons within distance 1 of it have Grit, so a single enemy squadron cannot hold them in place.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "lambda-class-shuttle",
+      "name": "Lambda-class Shuttle",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "lambda-shuttle",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 0, 2],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        },
+        {
+          "name": "relay",
+          "title": "Relay",
+          "value": 2,
+          "help": "If a ship's Squadron command can reach it, that command can also reach squadrons within distance 3 of it. The number says how many of them.",
+          "works": true
+        },
+        {
+          "name": "strategic",
+          "title": "Strategic",
+          "value": null,
+          "help": "It can shift an objective token near the spot where its move ends. It does nothing until there are objectives.",
+          "works": false
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "lancer-class-pursuit-craft",
+      "name": "Lancer-class Pursuit Craft",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "lancer",
+      "unique": false,
+      "irregular": true,
+      "speed": 4,
+      "hull": 4,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "grit",
+          "title": "Grit",
+          "value": null,
+          "help": "It can still move away when just one squadron is engaged with it.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 14,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "mandalorian-gauntlet-fighter",
+      "name": "Mandalorian Gauntlet Fighter",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "mandalorian-gauntlet",
+      "unique": false,
+      "irregular": true,
+      "speed": 4,
+      "hull": 7,
+      "anti_squadron": [1, 2, 0],
+      "battery": [0, 2, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "assault",
+          "title": "Assault",
+          "value": null,
+          "help": "Against a ship, it can give up one die that shows a hit. The ship then gets a raid token, which blocks a command that the attacker picks.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 18,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "rogue-squadron",
+      "name": "Rogue Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "x-wing",
+      "unique": true,
+      "irregular": false,
+      "speed": 3,
+      "hull": 5,
+      "anti_squadron": [0, 4, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 14,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "saber-squadron",
+      "name": "Saber Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-interceptor",
+      "unique": true,
+      "irregular": false,
+      "speed": 5,
+      "hull": 3,
+      "anti_squadron": [0, 4, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "snipe",
+          "title": "Snipe",
+          "value": 4,
+          "help": "It can shoot at a squadron at distance 2, rolling as many blue dice as the number. The target cannot answer with Counter.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "scurrg-h-6-bomber",
+      "name": "Scurrg H-6 Bomber",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "scurrg-h-6",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 2, 0],
+      "battery": [0, 1, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "grit",
+          "title": "Grit",
+          "value": null,
+          "help": "It can still move away when just one squadron is engaged with it.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        }
+      ],
+      "points": 16,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tempest-squadron",
+      "name": "Tempest Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-advanced",
+      "unique": true,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        }
+      ],
+      "points": 13,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-advanced-squadron",
+      "name": "TIE Advanced Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-advanced",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-bomber-squadron",
+      "name": "TIE Bomber Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-bomber",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 0, 1],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        }
+      ],
+      "points": 9,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-defender-squadron",
+      "name": "TIE Defender Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-defender",
+      "unique": false,
+      "irregular": false,
+      "speed": 5,
+      "hull": 6,
+      "anti_squadron": [0, 2, 2],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        }
+      ],
+      "points": 16,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-fighter-squadron",
+      "name": "TIE Fighter Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-fighter",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 3,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 8,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-interceptor-squadron",
+      "name": "TIE Interceptor Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-interceptor",
+      "unique": false,
+      "irregular": false,
+      "speed": 5,
+      "hull": 3,
+      "anti_squadron": [0, 4, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 2,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 11,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "tie-phantom-squadron",
+      "name": "TIE Phantom Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "tie-phantom",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 4,
+      "anti_squadron": [0, 4, 0],
+      "battery": [2, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "cloak",
+          "title": "Cloak",
+          "value": null,
+          "help": "When the Squadron phase ends, it can make a short extra move that stays within distance 1. Being engaged does not hold it back.",
+          "works": true
+        }
+      ],
+      "points": 14,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "v-19-torrent-squadron",
+      "name": "V-19 Torrent Squadron",
+      "kind": "squadron",
+      "faction": "Galactic Republic",
+      "type": "v-19-torrent",
+      "unique": false,
+      "irregular": false,
+      "speed": 3,
+      "hull": 5,
+      "anti_squadron": [1, 2, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 12,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "vcx-100-freighter",
+      "name": "VCX-100 Freighter",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "vcx-100",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 8,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        },
+        {
+          "name": "relay",
+          "title": "Relay",
+          "value": 1,
+          "help": "If a ship's Squadron command can reach it, that command can also reach squadrons within distance 3 of it. The number says how many of them.",
+          "works": true
+        },
+        {
+          "name": "strategic",
+          "title": "Strategic",
+          "value": null,
+          "help": "It can shift an objective token near the spot where its move ends. It does nothing until there are objectives.",
+          "works": false
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "vt-49-decimator",
+      "name": "VT-49 Decimator",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "vt-49-decimator",
+      "unique": false,
+      "irregular": true,
+      "speed": 3,
+      "hull": 8,
+      "anti_squadron": [0, 0, 3],
+      "battery": [0, 3, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 22,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "vulture-class-droid-fighter-squadron",
+      "name": "Vulture-class Droid Fighter Squadron",
+      "kind": "squadron",
+      "faction": "Separatist Alliance",
+      "type": "vulture",
+      "unique": false,
+      "irregular": false,
+      "speed": 4,
+      "hull": 3,
+      "anti_squadron": [0, 1, 1],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "ai_anti_squadron",
+          "title": "AI: Anti-Squadron",
+          "value": 1,
+          "help": "When a ship's Squadron command activated it, its attacks on squadrons can get as many extra dice as the number. They must match colors it is rolling already.",
+          "works": true
+        },
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 8,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "wat-tambor",
+      "name": "Wat Tambor",
+      "kind": "squadron",
+      "faction": "Separatist Alliance",
+      "type": "belbullab-22",
+      "unique": true,
+      "irregular": false,
+      "speed": 4,
+      "hull": 5,
+      "anti_squadron": [0, 2, 2],
+      "battery": [0, 0, 1],
+      "defense_tokens": ["brace", "evade"],
+      "keywords": [
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        },
+        {
+          "name": "relay",
+          "title": "Relay",
+          "value": 1,
+          "help": "If a ship's Squadron command can reach it, that command can also reach squadrons within distance 3 of it. The number says how many of them.",
+          "works": true
+        },
+        {
+          "name": "screen",
+          "title": "Screen",
+          "value": null,
+          "help": "When a squadron attacks it, its friends engaged with that attacker each give it Dodge 1. At most three of them count, and none that has Screen too.",
+          "works": true
+        }
+      ],
+      "points": 20,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "x-wing-squadron",
+      "name": "X-wing Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "x-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 3,
+      "hull": 5,
+      "anti_squadron": [0, 4, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        }
+      ],
+      "points": 13,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "y-wing-squadron",
+      "name": "Y-wing Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "y-wing",
+      "unique": false,
+      "irregular": false,
+      "speed": 3,
+      "hull": 6,
+      "anti_squadron": [0, 2, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "bomber",
+          "title": "Bomber",
+          "value": null,
+          "help": "Its critical icons also count as damage against ships, and it can set off a critical effect.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        }
+      ],
+      "points": 10,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "yt-1300",
+      "name": "YT-1300",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "yt-1300",
+      "unique": false,
+      "irregular": true,
+      "speed": 2,
+      "hull": 7,
+      "anti_squadron": [0, 3, 0],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "counter",
+          "title": "Counter",
+          "value": 1,
+          "help": "It can strike back at a squadron that attacked it, rolling as many blue dice as the number, even when that attack destroyed it. A counter attack itself is never countered.",
+          "works": true
+        },
+        {
+          "name": "escort",
+          "title": "Escort",
+          "value": null,
+          "help": "It shields its friends: an enemy squadron engaged with it can attack no squadrons except those with Escort. Counter attacks are free of this.",
+          "works": true
+        }
+      ],
+      "points": 13,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "yt-2400",
+      "name": "YT-2400",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "yt-2400",
+      "unique": false,
+      "irregular": true,
+      "speed": 4,
+      "hull": 6,
+      "anti_squadron": [0, 4, 0],
+      "battery": [0, 0, 1],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 16,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "yv-666",
+      "name": "YV-666",
+      "kind": "squadron",
+      "faction": "Galactic Empire",
+      "type": "yv-666",
+      "unique": false,
+      "irregular": true,
+      "speed": 2,
+      "hull": 7,
+      "anti_squadron": [0, 2, 2],
+      "battery": [0, 1, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "grit",
+          "title": "Grit",
+          "value": null,
+          "help": "It can still move away when just one squadron is engaged with it.",
+          "works": true
+        },
+        {
+          "name": "heavy",
+          "title": "Heavy",
+          "value": null,
+          "help": "It holds nobody back: squadrons engaged with it are still free to fly off or to attack ships.",
+          "works": true
+        },
+        {
+          "name": "rogue",
+          "title": "Rogue",
+          "value": null,
+          "help": "In the Squadron phase it gets both a move and an attack, in either order. Other squadrons get only one of the two.",
+          "works": true
+        }
+      ],
+      "points": 15,
+      "dice_colors": ["red", "blue", "black"]
+    },
+    {
+      "id": "z-95-headhunter-squadron",
+      "name": "Z-95 Headhunter Squadron",
+      "kind": "squadron",
+      "faction": "Rebel Alliance",
+      "type": "z-95",
+      "unique": false,
+      "irregular": false,
+      "speed": 3,
+      "hull": 3,
+      "anti_squadron": [3, 0, 0],
+      "battery": [1, 0, 0],
+      "defense_tokens": [],
+      "keywords": [
+        {
+          "name": "swarm",
+          "title": "Swarm",
+          "value": null,
+          "help": "Against a squadron that is engaged with another squadron (not only with this one), it can roll one die again.",
+          "works": true
+        }
+      ],
+      "points": 7,
+      "dice_colors": ["red", "blue", "black"]
     }
   ],
   "fleet_rules": {
     "amg-1.6.0": {
       "one_faction": true,
       "factions": ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"],
-      "max_flotillas": 0
+      "max_flotillas": 0,
+      "squadron_share": [1, 3],
+      "points_per_ace": 100,
+      "unique_squadrons": true
     },
     "tournament-2025": {
       "one_faction": true,
       "factions": ["Galactic Empire", "Rebel Alliance", "Galactic Republic", "Separatist Alliance"],
-      "max_flotillas": 2
+      "max_flotillas": 2,
+      "squadron_share": [1, 3],
+      "points_per_ace": 100,
+      "unique_squadrons": true
     }
   },
   "damage_cards": {
@@ -1342,133 +2738,133 @@ const fixture: Catalog = {
       "blinded_gunners": {
         "title": "Blinded Gunners",
         "text": "While attacking, you cannot spend accuracy icons.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "capacitor_failure": {
         "title": "Capacitor Failure",
         "text": "If a hull zone has no remaining shields, you cannot recover shields in it nor move shields to it. If that hull zone is defending, you cannot spend redirect tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "comm_noise": {
         "title": "Comm Noise",
         "text": "Your opponent may either reduce your speed by 1 or choose a new command on your top command dial. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "compartment_fire": {
         "title": "Compartment Fire",
         "text": "You cannot ready your defense tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "coolant_discharge": {
         "title": "Coolant Discharge",
         "text": "Only one attack you perform each round can target a ship.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "crew_panic": {
         "title": "Crew Panic",
         "text": "Before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard it, do not reveal a dial this round.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "damaged_controls": {
         "title": "Damaged Controls",
         "text": "When you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all other obstacle effects).",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "damaged_munitions": {
         "title": "Damaged Munitions",
         "text": "When attacking a ship, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "depowered_armament": {
         "title": "Depowered Armament",
         "text": "You cannot attack at long range.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "disengaged_fire_control": {
         "title": "Disengaged Fire Control",
         "text": "When declaring the target of an attack, you cannot choose a target against whom the attack would be obstructed.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "faulty_countermeasures": {
         "title": "Faulty Countermeasures",
         "text": "You cannot spend exhausted defense tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "injured_crew": {
         "title": "Injured Crew",
         "text": "Choose and discard 1 of your defense tokens. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "life_support_failure": {
         "title": "Life Support Failure",
         "text": "Discard all of your command tokens.\nYou cannot have any command tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "point_defense_failure": {
         "title": "Point-Defense Failure",
         "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": null,
-        "works": false
+        "switches": ["damage_effects", "squadrons"],
+        "works": true
       },
       "power_failure": {
         "title": "Power Failure",
         "text": "Your engineering value is reduced to half its value, rounded down.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "projector_misaligned": {
         "title": "Projector Misaligned",
         "text": "Your hull zone with the most remaining shields loses all of its shields. If multiple hull zones are tied, choose between the tied hull zones. Then flip this card face down.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "ruptured_engine": {
         "title": "Ruptured Engine",
         "text": "After you execute a maneuver, if the speed on your speed dial is greater than \"1,\" suffer 1 damage.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "shield_failure": {
         "title": "Shield Failure",
         "text": "Your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "structural_damage": {
         "title": "Structural Damage",
         "text": "Deal 1 facedown damage card to your ship. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "targeter_disruption": {
         "title": "Targeter Disruption",
         "text": "While attacking, you cannot resolve critical effects.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "thrust_control_malfunction": {
         "title": "Thrust-Control Malfunction",
         "text": "The yaw value for the last adjustable joint at your current speed is reduced by 1.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "thruster_fissure": {
         "title": "Thruster Fissure",
         "text": "When you change your speed by 1 or more, suffer 1 damage.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       }
     },
@@ -1476,133 +2872,133 @@ const fixture: Catalog = {
       "blinded_gunners": {
         "title": "Blinded Gunners",
         "text": "While attacking, you cannot spend accuracy icons.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "capacitor_failure": {
         "title": "Capacitor Failure",
         "text": "If a hull zone has no remaining shields, you cannot recover shields in it nor move shields to it. If that hull zone is defending, you cannot spend redirect tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "comm_noise": {
         "title": "Comm Noise",
         "text": "Your opponent may either reduce your speed by 1 or choose a new command on your top command dial. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "compartment_fire": {
         "title": "Compartment Fire",
         "text": "You cannot ready your defense tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "coolant_discharge": {
         "title": "Coolant Discharge",
         "text": "Only one attack you perform each round can target a ship.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "crew_panic": {
         "title": "Crew Panic",
         "text": "Before you reveal a command dial, you must either suffer 1 damage or discard that dial. If you discard it, do not reveal a dial this round.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "damaged_controls": {
         "title": "Damaged Controls",
         "text": "When you overlap a ship or obstacle, deal 1 facedown damage card to your ship (in addition to all other obstacle effects).",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "damaged_munitions": {
         "title": "Damaged Munitions",
         "text": "When attacking a ship, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "depowered_armament": {
         "title": "Depowered Armament",
         "text": "You cannot attack at long range.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "disengaged_fire_control": {
         "title": "Disengaged Fire Control",
         "text": "When declaring the target of an attack, you cannot choose a target against whom the attack would be obstructed.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "faulty_countermeasures": {
         "title": "Faulty Countermeasures",
         "text": "You cannot spend exhausted defense tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "injured_crew": {
         "title": "Injured Crew",
         "text": "Choose and discard 1 of your defense tokens. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "life_support_failure": {
         "title": "Life Support Failure",
         "text": "Discard all of your command tokens.\nYou cannot have any command tokens.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "point_defense_failure": {
         "title": "Point-Defense Failure",
         "text": "When attacking a squadron, before you roll your attack pool, remove 1 die of your choice.",
-        "switch": null,
-        "works": false
+        "switches": ["damage_effects", "squadrons"],
+        "works": true
       },
       "power_failure": {
         "title": "Power Failure",
         "text": "Your engineering value is reduced to half its value, rounded down.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "projector_misaligned": {
         "title": "Projector Misaligned",
         "text": "Your hull zone with the most remaining shields loses all of its shields. If multiple hull zones are tied, choose between the tied hull zones. Then flip this card face down.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "ruptured_engine": {
         "title": "Ruptured Engine",
         "text": "After you execute a maneuver, if the speed on your speed dial is greater than \"1,\" suffer 1 damage.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "shield_failure": {
         "title": "Shield Failure",
         "text": "Your opponent may choose up to 2 of your hull zones. Each of the chosen hull zones loses 1 shield. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "structural_damage": {
         "title": "Structural Damage",
         "text": "Deal 1 facedown damage card to your ship. Then flip this card facedown.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "targeter_disruption": {
         "title": "Targeter Disruption",
         "text": "While attacking, you cannot resolve critical effects.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "thrust_control_malfunction": {
         "title": "Thrust-Control Malfunction",
         "text": "The yaw value for the last adjustable joint at your current speed is reduced by 1.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       },
       "thruster_fissure": {
         "title": "Thruster Fissure",
         "text": "When you change your speed by 1 or more, suffer 1 damage.",
-        "switch": "damage_effects",
+        "switches": ["damage_effects"],
         "works": true
       }
     }

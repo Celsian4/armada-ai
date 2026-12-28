@@ -1,0 +1,114 @@
+# The Squadron command (RRG Commands; feature squadrons), added to the entry in commands.toml. The dial gives the ship's
+# squadron value and the token one; each point activates one squadron near the ship.
+[command.squadron]
+dial = [ { gain_points = { pool = "squadron", amount = "squadron" } } ]
+token = [ { gain_points = { pool = "squadron", amount = 1 } } ]
+then = [ { activate_squadrons = {} } ]
+
+# Obstacles under a squadron (RRG Obstacles). After a squadron moves, also when it stays where it is, each obstacle its
+# base overlaps resolves at squadron.overlaps_obstacle. The entry is named by the obstacle's kind; asteroids and debris
+# have none, for they do nothing to a squadron.
+[squadron_obstacle.station]
+# The squadron may recover one hull point, up to the hull on its card.
+when     = "squadron.overlaps_obstacle"
+if       = { hull_lost = true }
+optional = true
+steps    = [ { recover_hull = { by = 1 } } ]
+
+# The keywords of the squadron cards (RRG Squadron Keywords), by the names of data/squadron_keywords.toml. An entry can
+# read "own", the squadron that has the keyword, and "x", its value: printed and granted together. A standing rule says
+# what the squadron cannot or may do, or what it grants. optional = false: the steps ask whether to use it.
+# "order" says which comes first of those that apply at one moment: dice are added before any is rerolled. It
+# counts among the entries with optional = false and among those with optional = true, never between them: those with
+# false all come first.
+
+[keyword.adept]
+when     = "attack.resolve_attack_effects"
+order    = 2
+if       = { own_is = "attacker" }
+optional = false
+steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
+
+# The dice added are all of one color; no card has a value above 1.
+[keyword.ai_battery]
+when     = "attack.resolve_attack_effects"
+order    = 1
+if       = { all = [ { own_is = "attacker" }, { defender_is = "ship" }, { own_activated_by_command = true } ] }
+optional = false
+steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
+             { add_dice = { count = "x", color = "color" } } ]
+
+[keyword.ai_anti_squadron]
+when     = "attack.resolve_attack_effects"
+order    = 1
+if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { own_activated_by_command = true } ] }
+optional = false
+steps    = [ { choose = "color_in_pool", who = "own", save_as = "color", optional = true },
+             { add_dice = { count = "x", color = "color" } } ]
+
+# One die for one token, after all that changes the dice. It states no order: it comes after them only because it is
+# optional and they are not. If one of them became optional, this would need an order above it.
+[keyword.assault]
+when     = "attack.resolve_attack_effects"
+if       = { all = [ { own_is = "attacker" }, { defender_is = "ship" }, { can_raid = true } ] }
+optional = true
+steps    = [ { spend_die_for_raid = {} } ]
+
+[keyword.bomber]
+standing = { may = "count_criticals" }
+
+# At the end of the Squadron phase, engaged or not. It may stay where it is, so nothing else asks whether it moves.
+[keyword.cloak]
+when     = "squadron_phase.end"
+optional = false
+steps    = [ { move_squadron = { distance = 1 } } ]
+
+# After an attack of the kind "squadron", which only squadrons make: not after a snipe, a counter or a ship's attack.
+[keyword.counter]
+when     = "attack.end"
+if       = { all = [ { own_is = "defender" }, { attack_kind = "squadron" } ] }
+optional = true
+steps    = [ { counter_attack = {} } ]
+
+[keyword.dodge]
+when     = "attack.spend_defense_tokens"
+if       = { all = [ { own_is = "defender" }, { attacker_is = "squadron" } ] }
+optional = false
+steps    = [ { reroll_dice = { count = "x", who = "own" } } ]
+
+[keyword.escort]
+standing = { may = "guard_squadrons" }
+
+[keyword.grit]
+standing = { may = "move_while_engaged", max = 1 }
+
+[keyword.heavy]
+standing = { cannot = "hold_engaged" }
+
+# The friends include the squadron itself.
+[keyword.intel]
+standing = { grant = { keyword = "grit", value = 1, to = "friends_at_distance_1" } }
+
+[keyword.relay]
+standing = { may = "relay_commands", count = "x", distance = 3 }
+
+[keyword.rogue]
+standing = { may = "move_and_attack_in_phase" }
+
+[keyword.screen]
+standing = { grant = { keyword = "dodge", value = "screening_squadrons", to = "own", max = 3 } }
+
+# It is a kind of attack, in squadron_attacks.toml: no steps. The moment is only a place for the entry.
+[keyword.snipe]
+when = "attack.declared"
+
+# It moves objective tokens, and there are none yet: no steps. The moment is only a place for the entry.
+[keyword.strategic]
+when = "squadron_phase.end"
+
+[keyword.swarm]
+when     = "attack.resolve_attack_effects"
+order    = 3
+if       = { all = [ { own_is = "attacker" }, { defender_is = "squadron" }, { defender_engaged_elsewhere = true } ] }
+optional = false
+steps    = [ { reroll_dice = { count = 1, who = "own" } } ]

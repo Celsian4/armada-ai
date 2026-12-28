@@ -1,0 +1,15 @@
+{
+  "name": "Z-95 Headhunter Squadron",
+  "faction": "Rebel Alliance",
+  "type": "z-95",
+  "unique": false,
+  "irregular": false,
+  "speed": 3,
+  "hull": 3,
+  "anti_squadron": [3, 0, 0],
+  "battery": [1, 0, 0],
+  "defense_tokens": [],
+  "keywords": {"swarm": 1},
+  "points": 7,
+  "text": ""
+}

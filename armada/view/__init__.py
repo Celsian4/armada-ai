@@ -1,1 +1,2 @@
-"""Shared, Game-based view code: the scene JSON and the maneuver-tool previews, used by the dev display and the website."""
+"""Shared, Game-based view code: the scene JSON, the battle log and the previews of courses and of spots for squadrons,
+used by the website and, but for the squadrons, by the dev display."""

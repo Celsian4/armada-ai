@@ -4,8 +4,12 @@ Each player has a tree keyed by what that player saw: ``(decider, payload)`` for
 ``(decider, HIDDEN)`` for an opponent decision hidden from it. Keying by decider keeps one player's options apart
 from the other's equal payloads when a hidden choice changes who decides under the same path. All trees descend in
 step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every
-determinization. Chance is resolved by the game itself and is not a tree level (open loop). Every budget
-and constant comes from the ``SearchConfig``; its ``expansion`` says in which order a node's options are first tried.
+determinization. A game stops at the next choice of a squadron to activate, wherever it is, and is rated there: a
+Squadron phase in every iteration would cost more than all the rest. (A choice with one option is never pending: the
+engine answers it by itself, so a player's only squadron left to activate is still played out, dice included.) Chance is
+resolved by the game itself and is
+not a tree level (open loop). Every budget and constant comes from the ``SearchConfig``; its ``expansion`` says in which
+order a node's options are first tried.
 
 Each tree is backed up with its owner's own reward (spec 3 of the play styles design), so the search is not zero-sum
 unless both aggressions are 0.
@@ -22,6 +26,7 @@ from dataclasses import dataclass, field
 from armada.bots.profiles import POLICY_FIRST, SearchConfig
 from armada.bots.search_game import SearchGame
 from armada.engine.steps import Decision
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 
 
 class _Hidden:
@@ -100,6 +105,8 @@ def _iterate(g: SearchGame, trees: list[Node], cfg: SearchConfig, rng: random.Ra
         if not isinstance(d, Decision):
             g.resolve_chance()
             continue
+        if d.kind == ACTIVATE_SQUADRON and paths[player]:
+            break  # past the root: the evaluator stands in for the squadrons still to act
         q = d.player
         if selecting and cursors[q] is None:
             selecting = False  # the decider's tree has run out: play out from here

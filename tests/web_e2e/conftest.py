@@ -2,13 +2,15 @@
 
 Opt in with ``pytest -m e2e tests/web_e2e``; the default run leaves these out. Skipped without Python Playwright
 (not a project dependency; ``pip install playwright``). Set ``ARMADA_CHROMIUM`` to a Chromium binary when the
-bundled browser is not where Playwright looks for it. The front end is built once (``npm run build`` in ``web/``)
+bundled browser is not where Playwright looks for it. Set ``ARMADA_E2E_PICTURES`` to a folder to have the game with
+squadrons leave pictures of what it did there. The front end is built once (``npm run build`` in ``web/``)
 when ``armada/web/static/index.html`` is missing; nothing is built and no server starts when the tests skip.
 
 The server runs in its own process on a free port with a fresh data dir (the engine's placeholder-measurement
 warnings are filtered there, nothing else); a traceback in its output fails the run. Each test gets new browser
 contexts (each its own localStorage, so its own seats): ``new_seat`` makes one (``flows.Seat``). A test that needs
 other settings than web.toml's starts a server of its own with ``serve`` and a copy made by ``changed_config``.
+``hand.Hand`` points at the table itself, with real mouse events or a real finger's.
 """
 
 from __future__ import annotations
@@ -132,16 +134,17 @@ def browser() -> Iterator[Any]:
 
 
 @pytest.fixture
-def new_seat(browser: Any) -> Iterator[Callable[[], Any]]:
-    """Make a player: a browser context of its own (its own seat tokens) with one page."""
+def new_seat(browser: Any) -> Iterator[Callable[..., Any]]:
+    """Make a player: a browser context of its own (its own seat tokens; ``options`` as Playwright names them, such
+    as a phone's screen) with one page."""
     contexts: list[Any] = []
     seats: list[Any] = []
 
     # flows needs Playwright, which the browser fixture has found
     from tests.web_e2e.flows import Seat
 
-    def make() -> Seat:
-        context = browser.new_context()
+    def make(**options: Any) -> Seat:
+        context = browser.new_context(**options)
         contexts.append(context)
         seat = Seat(context.new_page())
         seats.append(seat)

@@ -16,7 +16,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "damage_effects": true,
         "flotillas": true,
         "salvo_token": true,
-        "scatter_token": true
+        "scatter_token": true,
+        "squadrons": true
       },
       "move_seconds": null
     },
@@ -31,8 +32,10 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Galactic Empire",
         "ready": true,
         "ships": 2,
+        "squadron_count": 0,
         "points": 170,
         "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
+        "squadrons": [],
         "names": ["", ""]
       },
       {
@@ -45,8 +48,10 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Rebel Alliance",
         "ready": true,
         "ships": 3,
+        "squadron_count": 0,
         "points": 171,
         "fleet": ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate", "nebulon-b-escort-frigate"],
+        "squadrons": [],
         "names": ["", "", ""]
       }
     ],

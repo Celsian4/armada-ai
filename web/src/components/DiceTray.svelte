@@ -1,6 +1,7 @@
 <!--
   The attack being resolved, as a tray of dice: who attacks whom through which hull zones and at
-  what range, the pool counted by colour, each die as it lies, and the damage so far. It is
+  what range (a squadron is named alone: it has neither), the pool counted by colour, each die as it
+  lies, and the damage so far. It is
   `scene.attack` as it is: nothing is worked out here but the words and the drawings (the damage
   is the engine's own `damage`, or its `pool_damage` while the total is not final). Both players
   are sent the same attack, so both see this. Nothing here can be pressed: the attack's decisions
@@ -13,6 +14,8 @@
   spent as an accuracy says so.
 -->
 <script lang="ts" module>
+  import { COUNTER, SALVO } from '../lib/wording'
+
   /** Each die colour's shape, inside a box from -10 to 10. */
   const SHAPES: Record<string, { shape: string; path: string }> = {
     red: { shape: 'square', path: 'M-8 -8 H8 V8 H-8 Z' },
@@ -28,11 +31,17 @@
   }
   const ICON_ORDER = ['hit', 'crit', 'accuracy']
   const ICON_STEP = 7
+  /** Per kind of attack, what the tray calls it and its verb. */
+  const KINDS: Record<string, { title: string; verb: string }> = {
+    ship: { title: 'Attack', verb: 'attacks' },
+    [SALVO]: { title: 'Salvo attack', verb: 'fires back at' },
+    [COUNTER]: { title: 'Counter attack', verb: 'strikes back at' },
+  }
 </script>
 
 <script lang="ts">
   import type { Attack, PoolDie } from '../lib/types'
-  import { SALVO, type Wording, faceWords, plain, sentence, shipOf } from '../lib/wording'
+  import { type Wording, faceWords, plain, sentence, shipOf } from '../lib/wording'
 
   interface Props {
     attack: Attack
@@ -41,7 +50,19 @@
 
   let { attack, wording }: Props = $props()
 
-  const defender = $derived(wording.scene.ships.find((ship) => ship.uid === attack.defender) ?? null)
+  const squadronBy = (uid: number) => wording.scene.squadrons?.find((squadron) => squadron.uid === uid) ?? null
+  const defender = $derived(
+    wording.scene.ships.find((ship) => ship.uid === attack.defender) ?? squadronBy(attack.defender),
+  )
+  /** The hull zone after a ship's name; a squadron has none. */
+  const zoneWords = (zone: string | null) => (zone === null ? '' : `, ${plain(zone)} hull zone`)
+  const kind = $derived(Object.hasOwn(KINDS, attack.kind) ? KINDS[attack.kind] : KINDS.ship)
+  /** A squadron's reach is not one of the ruler's ranges, whatever the server calls it. */
+  const how = $derived([
+    ...(squadronBy(attack.attacker) ? [] : [`at ${plain(attack.range)} range`]),
+    ...(attack.kind === 'snipe' ? ['from farther away (snipe)'] : []),
+    ...(attack.obstructed ? ['obstructed'] : []),
+  ])
   const tokenName = (index: number) => plain(defender?.tokens[index]?.[0] ?? `token ${index + 1}`)
   const locked = $derived(attack.locked_tokens.map(tokenName))
   const spentTokens = $derived(attack.spent_types.map(plain))
@@ -72,13 +93,15 @@
 </script>
 
 <section class="tray chamfer" aria-label="Attack being resolved" data-attack>
-  <h2 class="label">{attack.kind === SALVO ? 'Salvo attack' : 'Attack'}</h2>
+  <h2 class="label">{kind.title}</h2>
   <p class="who">
-    <span data-attacker={attack.attacker}>{sentence(shipOf(wording, attack.attacker))}, {plain(attack.attacking_zone)} hull zone</span>
-    <span class="muted">{attack.kind === SALVO ? 'fires back at' : 'attacks'}</span>
-    <span data-defender={attack.defender}>{shipOf(wording, attack.defender)}, {plain(attack.defending_zone)} hull zone</span>
+    <span data-attacker={attack.attacker}
+      >{sentence(shipOf(wording, attack.attacker))}{zoneWords(attack.attacking_zone)}</span
+    >
+    <span class="muted">{kind.verb}</span>
+    <span data-defender={attack.defender}>{shipOf(wording, attack.defender)}{zoneWords(attack.defending_zone)}</span>
   </p>
-  <p class="small muted">At {plain(attack.range)} range{attack.obstructed ? ', obstructed' : ''}.</p>
+  {#if how.length}<p class="small muted">{sentence(how.join(', '))}.</p>{/if}
 
   {#if attack.pool.length}
     <p class="small" data-testid="dice-count">

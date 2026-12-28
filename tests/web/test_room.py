@@ -10,13 +10,14 @@ import pytest
 
 from armada.engine.records import INLINE_SCENARIO, GameRecord, apply_answers, replay
 from armada.engine.setup import new_game
-from armada.engine.steps import Chance, Decision
+from armada.engine.steps import Chance, Decision, Option, Step
 from armada.rules.compiler import load_ruleset
 from armada.rules.flow.attack import SPEND_DEFENSE_TOKEN
 from armada.rules.flow.command_phase import SET_DIAL
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
-from armada.scenarios.scenario import load_scenario, scenario_from_text, scenario_to_toml
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
+from armada.scenarios.scenario import Scenario, load_scenario, scenario_from_text, scenario_to_toml
 from armada.seats.registry import HUMAN
 from armada.view import moves
 from armada.view.moves import NOT_OFFERED, WRONG_JOINTS, course_limits, course_payload
@@ -226,6 +227,53 @@ def test_game_over_refuses_everything():
         r.bot_move()
 
 
+# ---- open decisions ----
+
+@dataclasses.dataclass(frozen=True)
+class AskOpen(Step):
+    """An open decision of ``player`` that lists one answer, or a closed one."""
+
+    player: int
+    open: bool = True
+
+    def run(self, g, ctx):
+        return Decision(self.player, "toy", "pick", (Option("listed", "listed"),), open=self.open)
+
+    def validate(self, g, ctx, payload):
+        if payload != "free":
+            raise ValueError("not_free")
+
+    def answer(self, g, ctx, payload):
+        pass
+
+
+def asking(step: Step, seats=(HUMAN, HUMAN)) -> GameRoom:
+    """A room whose game asks ``step`` before it goes on, as it would after an answer."""
+    r = room(seats)
+    r.game.state.stack.append(step)
+    r.game._pending = None
+    r._settle()
+    return r
+
+
+@pytest.mark.parametrize("seats", [(HUMAN, HUMAN), (BOT, HUMAN)])
+def test_an_open_decision_with_one_option_is_never_answered_by_the_room(seats):
+    r = asking(AskOpen(0), seats)
+    assert r.answered == 0 and pending(r).open and r.waiting_on == 0
+    assert r.bot_to_move == (seats[0] == BOT)
+    assert r._is_persons_choice(pending(r)) == (seats[0] == HUMAN)  # so its time can run out, also after a reload
+    if r.bot_to_move:
+        r.bot_move()
+    else:
+        r.answer(0, 0, 0)
+    assert r.game.state.history[0] == "listed" and r.waiting_on is not None
+
+
+def test_a_closed_decision_with_one_option_is_still_answered_by_the_room():
+    r = asking(AskOpen(0, open=False))
+    assert r.game.state.history == ["listed"] and not pending(r).open
+
+
 # ---- courses ----
 
 def test_course_limits_only_for_the_player_deciding():
@@ -399,15 +447,18 @@ def time_lines(r: GameRoom, player: int = 0) -> list[dict]:
     return [line for line in r.view(player)["log"] if line["kind"] == "time_ran_out"]
 
 
-def turns_started(record: GameRecord) -> list[int]:
+def turns_started(record: GameRecord, scenario: Scenario = SCENARIO) -> list[int]:
     """For each number of answers, how many turns had started: one with every round (its command phase comes first)
-    and one with every question which ship to activate, also when there is only one to answer with."""
-    game = new_game(COMPILED, SCENARIO, record.seed, auto_single=False)
+    and one with every question which ship, or which first squadron of a turn, to activate, also when there is only
+    one to answer with."""
+    game = new_game(COMPILED, scenario, record.seed, auto_single=False)
     started, rounds, out = 0, 0, []
     steps = apply_answers(game, record.answers, partial=True)
     while True:
         asked = game.current()
-        started += (game.state.round != rounds) + (isinstance(asked, Decision) and asked.kind == ACTIVATE_SHIP)
+        started += (game.state.round != rounds) + (isinstance(asked, Decision) and (
+            asked.kind == ACTIVATE_SHIP
+            or asked.kind == ACTIVATE_SQUADRON and dict(asked.context)["activation"] == 1))
         rounds = game.state.round
         out.append(started)
         if next(steps, None) is None:

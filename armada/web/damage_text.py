@@ -2,7 +2,7 @@
 
 The titles and text are the vendored cards' own, from the file the ruleset takes its damage deck from, with the
 corrections of ``damage_text.toml``. A bracketed icon or token name ("[Redirect]") is written as a plain word.
-Which cards do something, and which switch takes that away, is read from the compiled rules.
+Which cards do something, and which switches take that away, is read from the compiled rules.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _cards(ruleset: str, overrides: Mapping[str, str]) -> dict[str, dict[str, An
         cards[slug] = {
             "title": card["title"],
             "text": _BRACKETED.sub(lambda m: m[1].lower(), overrides.get(slug, card["text"])),
-            "switch": next((name for name in switches if works and entry not in without[name]), None),
+            "switches": [name for name in switches if works and entry not in without[name]],
             "works": works,
         }
     unknown = sorted(set(overrides) - set(cards))
@@ -66,6 +66,6 @@ def _packaged(ruleset: str) -> dict[str, dict[str, Any]]:
 
 def damage_cards(ruleset: str, overrides: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
     """By card slug (what a scene's ``faceup`` holds): ``title``, ``text``, ``works`` (the rules, with every switch
-    on, give the card an effect) and ``switch`` (the switch whose being off takes that effect away, or ``None``).
+    on, give the card an effect) and ``switches`` (every switch whose being off, by itself, takes that effect away).
     ``overrides`` replaces the packaged corrections. The answer is the caller's own to change."""
     return copy.deepcopy(_packaged(ruleset)) if overrides is None else _cards(ruleset, overrides)

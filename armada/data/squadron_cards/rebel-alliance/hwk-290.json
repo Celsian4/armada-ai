@@ -1,0 +1,15 @@
+{
+  "name": "HWK-290",
+  "faction": "Rebel Alliance",
+  "type": "hwk-290",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 4,
+  "anti_squadron": [0, 2, 0],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"counter": 2, "intel": 1},
+  "points": 12,
+  "text": ""
+}

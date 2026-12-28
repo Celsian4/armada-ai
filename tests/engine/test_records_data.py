@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from armada.data import cards, config
+from armada.data import cards, config, squadrons
 from armada.display.config import load_display_config
 from armada.display.session import Session
 from armada.engine.records import GameRecord, check_record_data, replay, ship_data_hash
@@ -17,15 +17,21 @@ from armada.seats.runner import play
 from armada.web import stats
 from armada.web.replay import replays
 from armada.web.room import GameRoom
+from tests.squadrons import squadron_scenario
 
 RS = "amg-1.6.0"
 SCENARIO = "core_learn"
 REFUSED = "ship data"
 OTHER = "0" * 64
+# ``ship_data_hash`` of SCENARIO's cards on main before the squadron base was corrected from 38.0 to 34.6 mm. Old
+# records hold it, so it may change only with these ships' cards, hulls or the other measurements.
+SHIP_ONLY_HASH = "75d271103616d3be08e4b63916a3115d2e34606a21ae61917932d9a09670b1bc"
+SQUADRON_IDS = ("tie-fighter-squadron", "x-wing-squadron")
 
 
 def _clear():
-    for cached in (cards._ship_index, cards.load_ship_card, config.hull_index, config.load_ship_geometry):
+    for cached in (cards._ship_index, cards.load_ship_card, config.hull_index, config.load_ship_geometry,
+                   squadrons._squadron_index, squadrons.load_squadron_card):
         cached.cache_clear()
 
 
@@ -41,18 +47,22 @@ def card_ids() -> tuple[str, ...]:
 
 @pytest.fixture
 def data_copy(tmp_path, monkeypatch):
-    """Copies of the hull geometry, our card folder and the measurements, which a test may change."""
+    """Copies of the hull geometry, our card folder, the measurements and the squadron cards, which a test may
+    change."""
     geometry, own, data = tmp_path / "geometry", tmp_path / "cards", tmp_path / "data"
+    squadron_cards = tmp_path / "squadron_cards"
     shutil.copytree(config.SHIP_GEOMETRY_DIR, geometry)
     shutil.copytree(cards.OWN_CARD_DIR, own)
+    shutil.copytree(squadrons.SQUADRON_CARD_DIR, squadron_cards)
     data.mkdir()
     for table in config.DATA_DIR.glob("*.toml"):
         shutil.copy(table, data)
     monkeypatch.setattr(config, "SHIP_GEOMETRY_DIR", geometry)
     monkeypatch.setattr(cards, "OWN_CARD_DIR", own)
     monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setattr(squadrons, "SQUADRON_CARD_DIR", squadron_cards)
     _clear()
-    yield geometry, own, data
+    yield geometry, own, data, squadron_cards
     _clear()
 
 
@@ -159,3 +169,98 @@ def test_hash_changes_with_a_cards_hull_points(data_copy, card_ids):
     before = ship_data_hash(card_ids)
     _rewrite_card(data_copy[1], card_ids[0], lambda card: card.update(hull=int(card["hull"]) + 1))
     assert ship_data_hash(card_ids) != before
+
+
+def _set_squadron_base(data, line):
+    """Replace the line of ``[squadron_base]`` that sets ``line``'s key in the (copied) measurements."""
+    path = data / "measurements.toml"
+    head, table = path.read_text().split("[squadron_base]")
+    lines = table.split("\n")
+    at = next(i for i, old in enumerate(lines) if old.split("=")[0].strip() == line.split("=")[0].strip())
+    lines[at] = line
+    path.write_text(head + "[squadron_base]" + "\n".join(lines))
+
+
+def _rewrite_squadron(folder, squadron_id, **change):
+    (path,) = folder.rglob(f"{squadron_id}.json")
+    path.write_text(json.dumps(json.loads(path.read_text()) | change))
+    _clear()
+
+
+def test_hash_of_ships_only_is_what_it_was_before_the_squadron_base_was_corrected(card_ids):
+    assert config.load_measurements().squadron_base.diameter_mm == 34.6
+    assert ship_data_hash(card_ids) == SHIP_ONLY_HASH
+    assert ship_data_hash(card_ids, ()) == SHIP_ONLY_HASH
+
+
+@pytest.mark.parametrize("line", ["diameter_mm = 40.0", "confirmed = true"])
+def test_the_squadron_base_counts_only_in_a_game_with_squadrons(data_copy, card_ids, line):
+    before = ship_data_hash(card_ids, SQUADRON_IDS)
+    _set_squadron_base(data_copy[2], line)
+    assert ship_data_hash(card_ids) == SHIP_ONLY_HASH
+    assert ship_data_hash(card_ids, SQUADRON_IDS) != before
+
+
+def test_hash_changes_with_the_squadrons_in_the_game(card_ids):
+    hashes = [ship_data_hash(card_ids, ids) for ids in ((), SQUADRON_IDS[:1], SQUADRON_IDS[1:], SQUADRON_IDS)]
+    assert len(set(hashes)) == len(hashes)
+
+
+def test_hash_ignores_order_and_repetition_of_squadrons(card_ids):
+    assert (ship_data_hash(card_ids, SQUADRON_IDS)
+            == ship_data_hash(card_ids, [*reversed(SQUADRON_IDS), *SQUADRON_IDS]))
+
+
+@pytest.mark.parametrize("change", [{"points": 14}, {"hull": 6}, {"keywords": {"bomber": 1}}],
+                         ids=["points", "hull", "keywords"])
+def test_hash_changes_with_a_squadron_card(data_copy, card_ids, change):
+    before = ship_data_hash(card_ids, SQUADRON_IDS)
+    _rewrite_squadron(data_copy[3], "x-wing-squadron", **change)
+    assert ship_data_hash(card_ids, SQUADRON_IDS) != before
+    assert ship_data_hash(card_ids) == SHIP_ONLY_HASH
+
+
+def test_hash_ignores_a_squadrons_name(data_copy, card_ids):
+    before = ship_data_hash(card_ids, SQUADRON_IDS)
+    _rewrite_squadron(data_copy[3], "x-wing-squadron", name="Another name")
+    assert squadrons.load_squadron_card("x-wing-squadron").name == "Another name"
+    assert ship_data_hash(card_ids, SQUADRON_IDS) == before
+
+
+def _every_replay(record, scenario):
+    """Every way to play a record again, each called with no argument."""
+    text, config = scenario_to_toml(scenario), load_display_config()
+    return (lambda: replay(record, scenario), lambda: GameRoom.from_record(record, text),
+            lambda: replays(record, text), lambda: stats.moves(record, scenario),
+            lambda: Session.from_record(record, config, scenario=scenario))
+
+
+@pytest.fixture(scope="module")
+def squadron_record() -> GameRecord:
+    return replace(play(RS, squadron_scenario(), [RandomSeat(1), RandomSeat(2)], 5), seats=("random", "random"))
+
+
+def test_a_record_names_the_data_of_its_squadrons_and_every_replay_takes_it(squadron_record):
+    scenario = squadron_scenario()
+    assert squadron_record.data_hash == ship_data_hash(scenario.card_ids(), scenario.squadron_ids())
+    assert squadron_record.data_hash != ship_data_hash(scenario.card_ids())
+    for replayed in _every_replay(squadron_record, scenario):
+        replayed()
+    room = GameRoom.from_record(squadron_record, scenario_to_toml(scenario))
+    assert room.record().data_hash == squadron_record.data_hash
+    session = Session.from_record(squadron_record, load_display_config(), scenario=scenario)
+    assert session.record().data_hash == squadron_record.data_hash
+
+
+def test_every_replay_refuses_other_squadron_data(data_copy, squadron_record):
+    _rewrite_squadron(data_copy[3], "x-wing-squadron", hull=6)
+    for replayed in _every_replay(squadron_record, squadron_scenario()):
+        with pytest.raises(ValueError, match=REFUSED):
+            replayed()
+
+
+def test_every_replay_refuses_another_squadron_base(data_copy, squadron_record):
+    _set_squadron_base(data_copy[2], "diameter_mm = 40.0")
+    for replayed in _every_replay(squadron_record, squadron_scenario()):
+        with pytest.raises(ValueError, match=REFUSED):
+            replayed()

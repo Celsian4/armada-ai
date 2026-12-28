@@ -23,12 +23,14 @@ from armada.rulesets.loader import BUILTIN_DIR, MANIFEST_NAME, FeatureInfo, Rule
 from armada.scenarios.scenario import PLAYERS
 from armada.seats.registry import HUMAN, validate_seat_name
 from armada.web.config import WebConfig
-from armada.web.fleets import CardInfo, auto_fleet, catalog, check_fleet, fleet_rules
+from armada.web.fleets import CardInfo, SquadronInfo, auto_fleet, auto_squadrons, catalog, check_fleet, fleet_rules
 
 MM_PER_INCH = 25.4  # unit conversion: a custom table's size arrives in inches
 SEED_BITS = 64  # size of a game's random seed, as the engine draws its own seeds
 HOST_SEAT = 0  # the seat of the player who made the lobby
 GUEST_SEAT = 1
+SQUADRONS = "squadrons"  # the rules' feature switch without which a fleet holds only ships
+SQUADRONS_OFF = "This game is played without squadrons; take the squadrons out of your fleet."
 SECONDS_PER_MINUTE = 60  # unit conversion: a move timer's bounds are told in minutes where they are whole ones
 CUSTOM_AREA_SIDES = 2  # a custom table is (width, length)
 # A character of a ship's name that shows nothing by itself: by its Unicode category (blanks, line ends, control
@@ -108,7 +110,8 @@ class Seat:
     token: str | None = None  # the person's secret; never sent to anyone else
     bot: str | None = None
     faction: str = ""
-    fleet: tuple[str, ...] = ()  # card ids
+    fleet: tuple[str, ...] = ()  # ship card ids
+    squadrons: tuple[str, ...] = ()  # squadron card ids (a ship is known by its place in ``fleet``)
     names: tuple[str, ...] = ()  # each ship's name, always as long as ``fleet``; "" for an unnamed ship
     ready: bool = False
 
@@ -118,13 +121,15 @@ class Seat:
 
     def to_storage(self) -> dict[str, Any]:
         return {"name": self.name, "token": self.token, "bot": self.bot, "faction": self.faction,
-                "fleet": list(self.fleet), "names": list(self.names), "ready": self.ready}
+                "fleet": list(self.fleet), "squadrons": list(self.squadrons), "names": list(self.names),
+                "ready": self.ready}
 
     @classmethod
     def from_storage(cls, data: dict[str, Any]) -> Seat:
         fleet = tuple(data["fleet"])
         names = data.get("names")  # none in a lobby saved before ships had names
         return cls(name=data["name"], token=data["token"], bot=data["bot"], faction=data["faction"], fleet=fleet,
+                   squadrons=tuple(data.get("squadrons", ())),  # none in a lobby saved before there were squadrons
                    names=tuple(names) if _names_fit(names, fleet) else _unnamed(fleet), ready=data["ready"])
 
 
@@ -148,13 +153,17 @@ class Lobby:
         cards = _cards_by_id()
         seats = []
         for index, seat in enumerate(self.seats):
-            fleet = [cards[card_id] for card_id in seat.fleet if card_id in cards]  # a saved card may be gone since
+            # A saved card may be gone since.
+            fleet = [cards[card_id] for card_id in (*seat.fleet, *seat.squadrons) if card_id in cards]
             shown = {"taken": seat.taken, "name": seat.name, "is_you": index == viewer, "host": index == HOST_SEAT,
                      "is_bot": seat.bot is not None,
                      "bot": seat.bot, "faction": seat.faction, "ready": seat.ready,
-                     "ships": sum(card.kind == "ship" for card in fleet), "points": sum(card.points for card in fleet)}
+                     "ships": sum(card.kind == "ship" for card in fleet),
+                     "squadron_count": sum(card.kind == "squadron" for card in fleet),
+                     "points": sum(card.points for card in fleet)}
             if fleets_shown or index == viewer:
                 shown["fleet"] = list(seat.fleet)
+                shown["squadrons"] = list(seat.squadrons)
                 shown["names"] = list(seat.names)
             seats.append(shown)
         return {"passcode": self.passcode, "stage": self.stage.value, "settings": self.settings.to_json(),
@@ -174,13 +183,24 @@ class Lobby:
                    host_token=data["host_token"], seed=data["seed"])
 
 
-def _cards_by_id() -> dict[str, CardInfo]:
+def _cards_by_id() -> dict[str, CardInfo | SquadronInfo]:
     return {card.id: card for card in catalog()}
 
 
+def _has_squadrons(settings: Settings) -> bool:
+    """Whether the game's rules have squadrons, and with the switch on."""
+    return settings.switches.get(SQUADRONS, False)
+
+
 def _fleet_problems(lobby: Lobby, seat: Seat) -> list[str]:
+    """What is wrong with a seat's fleet, as sentences. Squadrons in a game without them are one problem, whatever
+    they are: the rest is then said of the ships alone."""
     settings = lobby.settings
-    problems = check_fleet(seat.fleet, seat.faction, settings.points_limit, fleet_rules(settings.ruleset))
+    flown = _has_squadrons(settings)
+    problems = check_fleet(seat.fleet, seat.faction, settings.points_limit, fleet_rules(settings.ruleset),
+                           seat.squadrons if flown else ())
+    if seat.squadrons and not flown:
+        problems.append(SQUADRONS_OFF)
     return problems + _name_problems(seat.names)
 
 
@@ -392,12 +412,27 @@ def rejoin(lobby: Lobby, token: str) -> int:
     return seat
 
 
-def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], cfg: WebConfig,
-              names: Sequence[str] | None = None) -> None:
-    """Save a player's side, cards and the ships' names; the seat is no longer ready.
+def _check_cards(card_ids: object, kind: str, not_a_list: str, word: str, most: int) -> None:
+    """``LobbyError`` unless ``card_ids`` (a browser's: any value at all) is a list of at most ``most`` cards of
+    ``kind``; the refusals say ``not_a_list``, or call one of them a ``word``."""
+    if (isinstance(card_ids, str) or not isinstance(card_ids, Sequence)
+            or not all(isinstance(card_id, str) for card_id in card_ids)):
+        raise LobbyError(not_a_list)
+    if len(card_ids) > most:
+        raise LobbyError(f"A fleet can have at most {most} {word}s.")
+    known = _cards_by_id()
+    for card_id in card_ids:
+        if card_id not in known or known[card_id].kind != kind:
+            raise LobbyError(f"{card_id!r} is not a {word} you can play.")
 
-    The fleet may still be illegal (over the points limit), but not longer than the config's card limit.
-    ``names`` has one name for each card ("" or nothing to see: unnamed), which is tidied and cut to the config's
+
+def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], cfg: WebConfig,
+              names: Sequence[str] | None = None, squadrons: Sequence[str] = ()) -> None:
+    """Save a player's side, ships (``card_ids``), the ships' names and squadrons; the seat is no longer ready.
+
+    The fleet may still be illegal (over the points limit, or with squadrons in a game without them), but neither list
+    longer than the config's limit for it.
+    ``names`` has one name for each ship ("" or nothing to see: unnamed), which is tidied and cut to the config's
     length; None leaves every ship unnamed.
     """
     seat = lobby.seats[rejoin(lobby, token)]
@@ -405,20 +440,13 @@ def set_fleet(lobby: Lobby, token: str, faction: str, card_ids: Sequence[str], c
     factions = fleet_rules(lobby.settings.ruleset).factions
     if faction not in factions:
         raise LobbyError(f"{faction!r} is not a side in this game; choose one of: {', '.join(factions)}.")
-    known = _cards_by_id()
-    if (isinstance(card_ids, str) or not isinstance(card_ids, Sequence)
-            or not all(isinstance(card_id, str) for card_id in card_ids)):
-        raise LobbyError("A fleet is a list of cards.")
-    if len(card_ids) > cfg.fleet_max_cards:
-        raise LobbyError(f"A fleet can have at most {cfg.fleet_max_cards} cards.")
-    for card_id in card_ids:
-        if card_id not in known:
-            raise LobbyError(f"{card_id!r} is not a card you can play.")
+    _check_cards(card_ids, "ship", "A fleet is a list of cards.", "card", cfg.fleet_max_cards)
+    _check_cards(squadrons, "squadron", "A fleet's squadrons are a list of cards.", "squadron", cfg.fleet_max_squadrons)
     if names is None:
         names = _unnamed(card_ids)
     if not _names_fit(names, card_ids):
         raise LobbyError("A fleet's names are a list with one name for each of its cards.")
-    seat.faction, seat.fleet, seat.ready = faction, tuple(card_ids), False
+    seat.faction, seat.fleet, seat.squadrons, seat.ready = faction, tuple(card_ids), tuple(squadrons), False
     seat.names = tuple(_ship_name(name, cfg) for name in names)
 
 
@@ -457,7 +485,8 @@ def _other_seat(lobby: Lobby, seat: object, refusal: str) -> Seat:
 
 
 def set_bot(lobby: Lobby, host_token: str, seat: int, bot_name: str, faction: str) -> None:
-    """Give an empty seat (or another bot's seat) to a bot, with a fleet of ``faction``, ready to play."""
+    """Give an empty seat (or another bot's seat) to a bot, with a fleet of ``faction``, squadrons in it when the game
+    has them, ready to play."""
     _require_host(lobby, host_token, "Only the host can add a bot.")
     _require_open(lobby, "Bots can only be added before the game starts.")
     target = _other_seat(lobby, seat, "You cannot give your own seat to a bot.")
@@ -474,11 +503,16 @@ def set_bot(lobby: Lobby, host_token: str, seat: int, bot_name: str, faction: st
     if faction not in rules.factions:
         raise LobbyError(f"{faction!r} is not a side in this game; choose one of: {', '.join(rules.factions)}.")
     try:
-        fleet = auto_fleet(faction, settings.points_limit, rules)
+        fleet = auto_fleet(faction, settings.points_limit, rules, squadrons=_has_squadrons(settings))
     except ValueError:
         raise LobbyError(f"No {faction} ship fits within {settings.points_limit} points, so a bot cannot "
                          "play that side.") from None
-    lobby.seats[seat] = Seat(name=bot_name, bot=bot_name, faction=faction, fleet=fleet,
+    squadrons: tuple[str, ...] = ()
+    if _has_squadrons(settings):
+        cards = _cards_by_id()
+        left = settings.points_limit - sum(cards[card_id].points for card_id in fleet)
+        squadrons = auto_squadrons(faction, settings.points_limit, left, rules)
+    lobby.seats[seat] = Seat(name=bot_name, bot=bot_name, faction=faction, fleet=fleet, squadrons=squadrons,
                              names=_unnamed(fleet), ready=True)
     _advance(lobby)
 

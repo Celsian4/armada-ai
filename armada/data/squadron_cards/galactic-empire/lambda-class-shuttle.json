@@ -1,0 +1,15 @@
+{
+  "name": "Lambda-class Shuttle",
+  "faction": "Galactic Empire",
+  "type": "lambda-shuttle",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 6,
+  "anti_squadron": [0, 0, 2],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"heavy": 1, "relay": 2, "strategic": 1},
+  "points": 15,
+  "text": ""
+}

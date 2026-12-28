@@ -4,7 +4,7 @@ import { tick } from 'svelte'
 import { vi } from 'vitest'
 
 import { API_PATH } from '../config'
-import type { Catalog, Options, ServerMessage } from '../lib/types'
+import type { Catalog, FleetRules, Options, ServerMessage } from '../lib/types'
 
 export class FakeSocket {
   static instances: FakeSocket[] = []
@@ -121,12 +121,18 @@ export const OPTIONS: Options = {
   passcode_alphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
 }
 
+const FLEET_RULES: FleetRules = {
+  one_faction: true,
+  factions: ['Galactic Empire', 'Rebel Alliance'],
+  max_flotillas: 0,
+  squadron_share: [1, 3],
+  points_per_ace: 100,
+  unique_squadrons: true,
+}
+
 export const CATALOG: Catalog = {
   cards: [],
-  fleet_rules: {
-    'rules-a': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
-    'rules-b': { one_faction: true, factions: ['Galactic Empire', 'Rebel Alliance'], max_flotillas: 0 },
-  },
+  fleet_rules: { 'rules-a': FLEET_RULES, 'rules-b': FLEET_RULES },
   damage_cards: {},
 }
 

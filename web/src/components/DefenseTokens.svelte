@@ -1,11 +1,11 @@
 <!--
   The defender's defense tokens, for the two decisions about them in an attack: `spend_accuracy`
   (the attacker locks a token with an accuracy) and `spend_defense_token` (the defender spends
-  one). Every token of the defending ship is shown as a round token with its own icon, its name and
-  its state in words (ready, exhausted; locked by an accuracy or spent in this attack); the ones
+  one). Every token of the defending ship or squadron is shown as a round token with its own icon, its
+  name and its state in words (ready, exhausted; locked by an accuracy or spent in this attack); the ones
   the engine offers carry the button that answers with that option. Whatever else the engine
   offers (done) is a button under them. Pointing at a token's button marks the defending hull
-  zone on the table, as every option that refers to a ship does.
+  zone (or squadron) on the table, as every option that refers to one does.
 
   Which tokens may be chosen is the engine's word (the options): nothing is worked out here from
   the states.
@@ -37,7 +37,11 @@
     const named = decision.context.find(([key]) => key === 'defender')?.[1]
     return typeof named === 'number' ? named : (attack?.defender ?? null)
   })
-  const defender = $derived(view.scene.ships.find((ship) => ship.uid === defenderId) ?? null)
+  const defender = $derived(
+    view.scene.ships.find((ship) => ship.uid === defenderId) ??
+      view.scene.squadrons.find((squadron) => squadron.uid === defenderId) ??
+      null,
+  )
   const locking = $derived(decision.kind === 'spend_accuracy')
   const options = $derived(decision.options ?? [])
   const labels = $derived(optionLabels(decision, wording))

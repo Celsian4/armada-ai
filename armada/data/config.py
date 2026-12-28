@@ -61,7 +61,6 @@ class BaseSize:
 @dataclass(frozen=True)
 class SquadronBase:
     diameter_mm: float
-    clip_polygon_sides: int
 
     @property
     def radius_mm(self) -> float:
@@ -204,7 +203,7 @@ def load_measurements(path: Path | None = None) -> Measurements:
             size: BaseSize(float(b["width_mm"]), float(b["length_mm"]), float(b["token_inset_mm"]))
             for size, b in raw["bases"].items()
         },
-        squadron_base=SquadronBase(float(sq["diameter_mm"]), int(sq["clip_polygon_sides"])),
+        squadron_base=SquadronBase(float(sq["diameter_mm"])),
         tool=ManeuverTool(
             start_length_mm=float(t["start_length_mm"]),
             segment_lengths_mm=tuple(float(x) for x in t["segment_lengths_mm"]),
@@ -301,6 +300,8 @@ class Performance:
     refuse_platforms: tuple[str, ...]
     tool_overlap_cache_entries: int
     attack_targets_cache_entries: int
+    squadron_targets_cache_entries: int
+    engagement_cache_entries: int
 
 
 @lru_cache(maxsize=None)
@@ -321,4 +322,6 @@ def load_performance(path: Path | None = None) -> Performance:
         refuse_platforms=tuple(str(x) for x in b["refuse_platforms"]),
         tool_overlap_cache_entries=cache_entries("tool_overlap_entries"),
         attack_targets_cache_entries=cache_entries("attack_targets_entries"),
+        squadron_targets_cache_entries=cache_entries("squadron_targets_entries"),
+        engagement_cache_entries=cache_entries("engagement_entries"),
     )

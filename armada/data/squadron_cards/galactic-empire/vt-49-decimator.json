@@ -1,0 +1,15 @@
+{
+  "name": "VT-49 Decimator",
+  "faction": "Galactic Empire",
+  "type": "vt-49-decimator",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 8,
+  "anti_squadron": [0, 0, 3],
+  "battery": [0, 3, 0],
+  "defense_tokens": [],
+  "keywords": {"counter": 1, "heavy": 1, "rogue": 1},
+  "points": 22,
+  "text": ""
+}

@@ -25,3 +25,8 @@ beginner_decision = 181350.0   # one searched beginner decision, including its o
 # course decision of PlannerSeat.choose at plan_share 1, mean over 30 course decisions from 3 seeded core games, three
 # runs within 1%), mean x 1.5. Medium plans with the same code, so it has no target of its own.
 hard_course_decision = 48150.0
+# Measured 2026-12-28 on a cloud container (one core), compiled geometry, in the first three match-ups of the test set
+# squadrons played by the habits, mean x 1.5: habit_squadron_answer 795 us (every one of 1043 answers about squadrons,
+# mean of two runs within 9%), beginner_decision_squadrons 966000 us (every 40th searched decision, 25 of them).
+habit_squadron_answer = 1192.5            # one answer of the habit bot about squadrons, including its observation
+beginner_decision_squadrons = 1449000.0   # one searched beginner decision in a game with about ten squadrons a side

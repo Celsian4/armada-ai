@@ -9,15 +9,17 @@ from pathlib import Path
 import pytest
 
 from armada.data.config import load_measurements, load_obstacles
+from armada.data.squadrons import load_squadron_card, squadron_ids
 from armada.rulesets.loader import BUILTIN_DIR
 from armada.seats.registry import HUMAN, seat_names, seat_styles
 from armada.web import config as config_module
 from armada.web.config import DATA_DIR_ENV, DEFAULT_CONFIG, WebConfig, load_web_config
+from armada.web.fleets import fleet_rules, squadron_points
 
 INT_FIELDS = ("port", "passcode_length", "name_max_chars", "ship_name_max_chars", "join_attempts_per_minute",
               "create_attempts_per_minute", "bot_workers",
               "finished_games_kept", "unfinished_games_idle_days", "points_min", "points_max", "custom_area_min_in", "custom_area_max_in",
-              "fleet_max_cards", "max_message_bytes", "ws_send_queue", "default_points",
+              "fleet_max_cards", "fleet_max_squadrons", "max_message_bytes", "ws_send_queue", "default_points",
               "move_timer_min_s", "move_timer_max_s", "move_timer_grace_seconds", "move_timer_warn_seconds")
 STR_FIELDS = ("host", "public_origin", "passcode_alphabet", "default_ruleset", "default_play_area", "default_bot",
               "default_bot_style")
@@ -336,3 +338,10 @@ def test_labels_name_exactly_what_is_offered(tmp_path, key):
     for bad in ({**labels, first: ""}, {**labels, first: 3}, ["a"], "label"):
         with pytest.raises(ValueError, match=key):
             load_web_config(_write(tmp_path, **{key: bad}))
+
+
+def test_the_most_squadrons_hold_what_fits_in_the_largest_limits_share():
+    cfg = load_web_config()
+    cheapest = min(load_squadron_card(squadron).points for squadron in squadron_ids())
+    share = squadron_points(cfg.points_max, fleet_rules(cfg.default_ruleset))
+    assert share // cheapest <= cfg.fleet_max_squadrons

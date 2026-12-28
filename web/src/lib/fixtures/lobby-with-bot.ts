@@ -16,7 +16,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "damage_effects": true,
         "flotillas": true,
         "salvo_token": true,
-        "scatter_token": true
+        "scatter_token": true,
+        "squadrons": true
       },
       "move_seconds": null
     },
@@ -31,8 +32,10 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "",
         "ready": false,
         "ships": 0,
+        "squadron_count": 0,
         "points": 0,
         "fleet": [],
+        "squadrons": [],
         "names": []
       },
       {
@@ -45,7 +48,8 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Rebel Alliance",
         "ready": true,
         "ships": 2,
-        "points": 174
+        "squadron_count": 4,
+        "points": 180
       }
     ],
     "is_host": true,

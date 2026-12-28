@@ -25,11 +25,11 @@
     /** What the chip says. */
     name: string
     card: DamageCardInfo | null
-    /** Whether the switch that takes this card's effect away (`card.switch`) is on in this game. */
-    on: boolean
+    /** The switches this card's effect needs that are off in this game, by title (lib/format.ts `switchedOff`). */
+    off?: string[]
   }
 
-  let { name, card, on }: Props = $props()
+  let { name, card, off = [] }: Props = $props()
   const id = $props.id()
   const SCROLL: Record<string, number> = { ArrowDown: CARD_POPUP.scrollPx, ArrowUp: -CARD_POPUP.scrollPx }
 
@@ -41,7 +41,7 @@
   const note = $derived.by(() => {
     if (!card) return null
     if (!card.works) return TEXT.cardNotYet
-    return card.switch !== null && !on ? TEXT.damageEffectsOff : null
+    return off.length ? TEXT.cardSwitchedOff(off) : null
   })
 
   function hover(): void {

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import tomllib
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
 import pytest
 
 from armada.bots.arena import ArenaResult, arena, damage_dealt, main
+from armada.bots.benchmarks import load_benchmark
 from armada.bots.profiles import load_planner_profile, load_profile
 from armada.bots.styles import NEUTRAL, style_names
 from armada.engine.records import replay
@@ -125,9 +127,10 @@ def test_beginner_beats_random():
 # ---- the paired mixed set ----
 
 @cache
-def mixed_result(seat_a: str, seat_b: str) -> ArenaResult:
-    """The two seats on the mixed test set; played once, several checks read it."""
-    t = STRENGTH["mixed"]
+def mixed_result(seat_a: str, seat_b: str, table: str = "mixed") -> ArenaResult:
+    """The two seats on the test set of ``table``, mixed unless another is named; played once, several checks read
+    it."""
+    t = STRENGTH[table]
     return arena(seat_a, seat_b, games=0, seed=t["seed"], benchmark=t["benchmark"], jobs=t["jobs"])
 
 
@@ -205,6 +208,108 @@ def test_no_ship_leaves_the_table_on_core(seat_a, seat_b):
 @pytest.mark.parametrize(("seat_a", "seat_b"), [tuple(pair) for pair in STRENGTH["off_table_mixed"]["pairs"]])
 def test_no_ship_leaves_the_table_on_mixed(seat_a, seat_b):
     assert_none_off_the_table(mixed_result(seat_a, seat_b))
+
+
+# ---- with squadrons ----
+
+@pytest.mark.mixed
+def test_the_habits_play_squadrons_better_than_chance():
+    """Ahead of the same bot with random squadron decisions by more than twice the standard error (design 10)."""
+    t = STRENGTH["squadrons"]
+    result = mixed_result(*t["yardstick"], "squadrons")
+    assert result.paired_margin > t["min_standard_errors"] * result.paired_se, result
+
+
+SQUADRON_PAIRS = [tuple(pair) for pair in STRENGTH["squadrons"]["pairs"]]
+
+
+def _known_losses(seat_a: str, seat_b: str) -> dict[tuple[int, int], list[int]]:
+    """The ships known to leave the table in games of this pair: (seed, seat A's player index) -> ships of A and B."""
+    return {(k["seed"], k["a_plays"]): k["ships"] for k in STRENGTH["squadrons"]["known_off_table"]
+            if k["pair"] == [seat_a, seat_b]}
+
+
+def assert_no_more_off_the_table(result: ArenaResult) -> None:
+    """No ship left the table but those that ``strength.toml`` names for this pair, game by game and seat by seat."""
+    known = _known_losses(*result.seats)
+    beyond = [(seed, a, gone) for seed, a, gone in result.off_table_games
+              if any(n > most for n, most in zip(gone, known.get((seed, a), (0, 0)), strict=True))]
+    assert not beyond, (f"ships left the table beyond the known {known}; games as (seed, seat A's player index, ships "
+                        f"of seats A and B): {beyond}; {result}")
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize(("seat_a", "seat_b"), SQUADRON_PAIRS)
+def test_no_ship_leaves_the_table_with_squadrons(seat_a, seat_b):
+    """None but the known loss of hard against medium. That one may be missing: hard reaches its time cap in that game,
+    so on a slower machine it can go another way."""
+    assert_no_more_off_the_table(mixed_result(seat_a, seat_b, "squadrons"))
+
+
+KNOWN = (3, 0, (1, 0))  # the known loss, as ``off_table_games`` has it
+
+
+@pytest.mark.parametrize("games", [(), (KNOWN,)])
+def test_the_known_loss_may_happen_or_not(played_by_hard_and_medium, games):
+    assert_no_more_off_the_table(replace(played_by_hard_and_medium, off_table_games=games))
+
+
+@pytest.mark.parametrize("games", [
+    (KNOWN, (5, 1, (1, 0))),   # another game as well
+    ((3, 1, (1, 0)),),         # the same match-up from the other side
+    ((3, 0, (2, 0)),),         # more ships
+    ((3, 0, (1, 1)),),         # one of medium's too
+    ((3, 0, (0, 1)),),         # one of medium's instead
+])
+def test_any_other_loss_fails(played_by_hard_and_medium, games):
+    with pytest.raises(AssertionError, match="beyond the known"):
+        assert_no_more_off_the_table(replace(played_by_hard_and_medium, off_table_games=games))
+
+
+def test_the_known_loss_is_no_excuse_for_another_pair(played_by_hard_and_medium):
+    result = replace(played_by_hard_and_medium, seats=("hard", "habit"), off_table_games=(KNOWN,))
+    with pytest.raises(AssertionError, match="beyond the known"):
+        assert_no_more_off_the_table(result)
+
+
+@pytest.fixture(scope="module")
+def played_by_hard_and_medium() -> ArenaResult:
+    """A result to make up others from: a random game under the names of hard and medium."""
+    return replace(arena("random", "random", games=1, seed=0), seats=("hard", "medium"))
+
+
+def test_the_known_losses_are_of_games_that_are_played():
+    t = STRENGTH["squadrons"]
+    labels = [matchup.label for matchup in load_benchmark(t["benchmark"])]
+    for k in t["known_off_table"]:
+        assert k["pair"] in t["pairs"] and labels[k["seed"] - t["seed"]] == k["matchup"]
+        assert k["a_plays"] in (0, 1) and len(k["ships"]) == 2 and sum(k["ships"]) > 0
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize(("seat_a", "seat_b"), SQUADRON_PAIRS)
+def test_no_squadron_is_misplaced(seat_a, seat_b):
+    """None is ever off the table, or on a ship or another squadron, at any moment of these games."""
+    result = mixed_result(seat_a, seat_b, "squadrons")
+    assert result.squadrons_lost is not None  # there were some
+    assert result.misplaced == (0, 0), f"games as (seed, seat A's player index, squadrons): {result.misplaced_games}"
+
+
+@pytest.mark.mixed
+def test_hard_is_fast_enough_with_squadrons():
+    t, speed = STRENGTH["squadrons"], STRENGTH["hard_speed"]
+    result = mixed_result(*t["hard_speed_pair"], "squadrons")
+    assert result.planned[0] > 0, result
+    assert result.plan_mean_seconds[0] <= speed["max_mean_s"], result
+    assert result.plan_max_seconds[0] <= speed["max_decision_s"], result
+
+
+def test_every_level_is_checked_with_squadrons():
+    """Each is also in a pair that is held to losing no ship off the table."""
+    t = STRENGTH["squadrons"]
+    held = [pair for pair in t["pairs"] if not _known_losses(*pair)]
+    assert t["yardstick"] in t["pairs"] and t["hard_speed_pair"] in t["pairs"]
+    assert {seat for pair in held for seat in pair} == {*STRENGTH["off_table_core"]["mirrors"], t["yardstick"][1]}
 
 
 # ---- fights ----

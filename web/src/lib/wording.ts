@@ -25,7 +25,7 @@ export interface Speaker {
 /** What the wording functions need to know of the game. */
 export interface Wording {
   /** `attack` (the attack being resolved) names the dice and the defender's tokens an option points at. */
-  scene: Pick<Scene, 'ships' | 'obstacles'> & Partial<Pick<Scene, 'attack'>>
+  scene: Pick<Scene, 'ships' | 'obstacles'> & Partial<Pick<Scene, 'attack' | 'squadrons'>>
   who: Speaker
 }
 
@@ -64,14 +64,22 @@ export function ownedBy(who: Speaker, player: PlayerIndex, thing: string): strin
   return player === who.you ? `your ${thing}` : owned(playerName(who, player), thing)
 }
 
+/** The squadron of this uid; undefined when it is a ship's or nobody's. */
+const squadronIn = (scene: Partial<Pick<Scene, 'squadrons'>>, uid: unknown) =>
+  scene.squadrons?.find((one) => one.uid === uid)
+
 /**
  * A ship's name on its own: the scene's `title` (the name its player gave it, or else the card's name,
  * numbered by the server when the fleet holds several of that card: "Nebulon-B Escort Frigate 2"). A list
- * of ships without titles (not a table's scene) is numbered here by the same rule.
+ * of ships without titles (not a table's scene) is numbered here by the same rule. A squadron, whose uid no
+ * ship has, is named by its `title` too.
  */
-export function shipTitle(scene: { ships: Pick<Scene['ships'][number], 'uid' | 'owner' | 'name'>[] }, uid: number): string {
+export function shipTitle(
+  scene: { ships: Pick<Scene['ships'][number], 'uid' | 'owner' | 'name'>[] } & Partial<Pick<Scene, 'squadrons'>>,
+  uid: number,
+): string {
   const ship = scene.ships.find((one) => one.uid === uid)
-  if (!ship) return `ship ${uid}`
+  if (!ship) return squadronIn(scene, uid)?.title ?? `ship ${uid}`
   if ('title' in ship && typeof ship.title === 'string' && ship.title) return ship.title
   const alike = scene.ships.filter((one) => one.owner === ship.owner && one.name === ship.name)
   return alike.length > 1 ? `${ship.name} ${alike.indexOf(ship) + 1}` : ship.name
@@ -100,9 +108,9 @@ export function classTitles(cards: readonly string[]): string[] {
   })
 }
 
-/** A ship with its owner: "your Victory II-class Star Destroyer", "Grace's CR90 Corvette A". */
+/** A ship or squadron with its owner: "your Victory II-class Star Destroyer", "Grace's CR90 Corvette A". */
 export function shipOf({ scene, who }: Wording, uid: number): string {
-  const ship = scene.ships.find((one) => one.uid === uid)
+  const ship = scene.ships.find((one) => one.uid === uid) ?? squadronIn(scene, uid)
   return ship ? ownedBy(who, ship.owner, shipTitle(scene, uid)) : `ship ${uid}`
 }
 
@@ -146,16 +154,41 @@ const COMMAND_USES: Record<string, string> = {
 /** The words after a hull zone for the range the option's field gives (a defending zone's); none without one. */
 const rangeWords = (range: string | undefined): string => (range ? `, at ${plain(range)} range` : '')
 
-/** A defense token of the ship being attacked, by its place among that ship's tokens. */
-function defenderToken(wording: Wording, index: number): string | null {
-  const attack = wording.scene.attack
-  const defender = attack ? wording.scene.ships.find((ship) => ship.uid === attack.defender) : undefined
+/** A defense token of the ship or squadron being attacked, by its place among its tokens. */
+function defenderToken({ scene }: Wording, index: number): string | null {
+  const attack = scene.attack
+  const defender = attack
+    ? (scene.ships.find((ship) => ship.uid === attack.defender) ?? squadronIn(scene, attack.defender))
+    : undefined
   return defender?.tokens[index]?.[0] ?? null
+}
+
+/** The decision an option is of, as far as its words need it. */
+type Asked = Pick<PendingDecision, 'kind'> & Partial<Pick<PendingDecision, 'context'>>
+
+/** What a rule of the squadrons' does, where its identifier does not say it. */
+const ENTRY_WORDS: Record<string, string> = {
+  'squadron_obstacle.station': 'Station: recover hull',
+}
+
+/** A rule that applies now: a squadron's keyword by its name, any other in the engine's words. */
+function entryWords(entry: string): string {
+  if (Object.hasOwn(ENTRY_WORDS, entry)) return ENTRY_WORDS[entry]
+  const keyword = /^keyword\.(.+)$/.exec(entry)?.[1]
+  return sentence(keyword ? `${plain(keyword)} (keyword)` : plain(entry))
+}
+
+/** `done`: what stopping here means, for the decisions where the engine's word does not say it. */
+function doneWords(decision: Asked): string | null {
+  if (decision.kind === 'squadron_action') return 'Do nothing'
+  if (decision.kind === 'clear_raid_tokens') return 'Keep the raid tokens'
+  if (decision.kind !== 'reroll_dice') return null
+  return tuple(about(decision, 'chosen')).length ? 'Choose no more: roll' : 'Reroll none'
 }
 
 type Worded<K extends DecisionOption['kind']> = (
   option: Extract<DecisionOption, { kind: K }>,
-  decision: Pick<PendingDecision, 'kind'>,
+  decision: Asked,
   wording: Wording,
 ) => string | null
 
@@ -168,6 +201,21 @@ const OPTION_WORDING: { [K in DecisionOption['kind']]?: Worded<K> } = {
     const ship = shipOf(wording, option.ship)
     return decision.kind === 'activate_ship' ? `Activate ${ship}` : sentence(ship)
   },
+  squadron: (option, decision, wording) => {
+    const squadron = shipOf(wording, option.squadron)
+    if (decision.kind === 'overlapped_squadron') return `Place ${squadron}`
+    const activates = decision.kind === 'activate_squadron' || decision.kind === 'command_squadron'
+    return activates ? `Activate ${squadron}` : sentence(squadron)
+  },
+  spot: (option, decision, wording) => {
+    const moved = decision.kind === 'squadron_move' ? squadronIn(wording.scene, about(decision, 'squadron')) : undefined
+    const centre = moved?.centre
+    return centre && centre[0] === option.x && centre[1] === option.y ? 'Stay where it is' : 'A suggested spot'
+  },
+  move: () => 'Move',
+  attack: () => 'Attack',
+  done: (_option, decision) => doneWords(decision),
+  none: (_option, decision) => (decision.kind === 'command_squadron' ? 'Activate no more' : null),
   zone: (option, decision) =>
     decision.kind === 'attack_zone'
       ? `Attack from the ${option.zone} hull zone`
@@ -191,16 +239,21 @@ const OPTION_WORDING: { [K in DecisionOption['kind']]?: Worded<K> } = {
   },
   faceup: (option) => `${sentence(plain(option.card))} (face up)`,
   facedown: () => 'A face-down card',
-  command: (option) => commandLabel(option.command),
-  choice: (option, decision) => (decision.kind === 'use_command' ? (COMMAND_USES[option.choice] ?? null) : null),
+  command: (option, decision) => `${decision.kind === 'raid_command' ? 'Block ' : ''}${commandLabel(option.command)}`,
+  command_token: (option) =>
+    `Discard the ${commandLabel(option.command)} token: clear the ${commandLabel(option.command)} raid token`,
+  choice: (option, decision) => {
+    if (decision.kind === 'clear_raid_tokens' && option.choice === 'dial') return 'Discard the dial: clear them all'
+    return decision.kind === 'use_command' ? (COMMAND_USES[option.choice] ?? null) : null
+  },
   speed: (option) => `Speed ${option.speed}`,
   amount: (option) => `${option.amount} damage`,
   item: (option) => `${sentence(plain(option.item))} (costs ${option.cost})`,
-  entry: (option) => sentence(plain(option.entry)),
+  entry: (option) => entryWords(option.entry),
 }
 
 /** What an option's button says. */
-export function optionLabel(decision: Pick<PendingDecision, 'kind'>, option: DecisionOption, wording: Wording): string {
+export function optionLabel(decision: Asked, option: DecisionOption, wording: Wording): string {
   const worded = Object.hasOwn(OPTION_WORDING, option.kind) ? (OPTION_WORDING[option.kind] as Worded<DecisionOption['kind']>) : undefined
   return worded?.(option, decision, wording) ?? sentence(tidied(option.label))
 }
@@ -209,7 +262,7 @@ export function optionLabel(decision: Pick<PendingDecision, 'kind'>, option: Dec
  * Every option's words, with the ones that would read alike told apart by their place ("Brace
  * token (2)"): two options are never the same button. In the order of `decision.options`.
  */
-export function optionLabels(decision: Pick<PendingDecision, 'kind' | 'options'>, wording: Wording): string[] {
+export function optionLabels(decision: Asked & Pick<PendingDecision, 'options'>, wording: Wording): string[] {
   const labels = (decision.options ?? []).map((option) => optionLabel(decision, option, wording))
   const seen = new Map<string, number>()
   return labels.map((label) => {
@@ -223,7 +276,7 @@ export function optionLabels(decision: Pick<PendingDecision, 'kind' | 'options'>
 // ---- what a decision asks ----
 
 /** A value of the decision's `context` by its key. */
-const about = (decision: PendingDecision, key: string): unknown => decision.context.find(([name]) => name === key)?.[1]
+const about = (decision: Asked, key: string): unknown => decision.context?.find(([name]) => name === key)?.[1]
 
 /**
  * The headings of the `block_choice` prompts that are not the name of what is chosen (`hull_zone`) but of
@@ -232,6 +285,19 @@ const about = (decision: PendingDecision, key: string): unknown => decision.cont
 const BLOCK_CHOICE_TITLES: Record<string, string> = {
   remove_die_to_roll: 'Choose a die to remove before the roll',
   lose_most_shielded_zone: 'Choose the hull zone that loses all its shields',
+  spend_die_for_raid: 'Choose the die to spend for a raid token',
+}
+
+/** A ship or squadron the context names, in a sentence; the fallback when it names none. */
+const pieceOf = (decision: Asked, key: string, wording: Wording, otherwise: string): string => {
+  const uid = about(decision, key)
+  return typeof uid === 'number' ? shipOf(wording, uid) : otherwise
+}
+
+/** " (2 left)" from the context's count; nothing without one. */
+const leftWords = (decision: Asked): string => {
+  const left = about(decision, 'left')
+  return typeof left === 'number' ? ` (${left} left)` : ''
 }
 
 /**
@@ -247,8 +313,30 @@ const TITLES: Record<string, (decision: PendingDecision, wording: Wording) => st
   spend_points: (decision) => `${commandLabel(decision.prompt)}: spend your points`,
   course: () => 'Choose a course',
   change_speed: () => 'Change speed',
-  attack_target: (decision) => {
+  activate_squadron: (decision) => {
+    const [turn, of] = [about(decision, 'activation'), about(decision, 'of')]
+    const counted = typeof turn === 'number' && typeof of === 'number' && of > 1
+    return `Activate a squadron${counted ? ` (${turn} of ${of})` : ''}`
+  },
+  command_squadron: (decision, wording) =>
+    `Squadron command of ${pieceOf(decision, 'ship', wording, 'the ship')}: activate a squadron${leftWords(decision)}`,
+  squadron_action: (decision, wording) => `Choose what ${pieceOf(decision, 'squadron', wording, 'the squadron')} does`,
+  squadron_move: (decision, wording) => `Move ${pieceOf(decision, 'squadron', wording, 'the squadron')}`,
+  overlapped_squadron: (decision, wording) =>
+    `Choose which squadron to place next beside ${pieceOf(decision, 'ship', wording, 'the ship')}`,
+  place_squadron: (decision, wording) => {
+    const ship = pieceOf(decision, 'ship', wording, 'the ship')
+    return `Place ${pieceOf(decision, 'squadron', wording, 'the squadron')} beside ${ship}`
+  },
+  reroll_dice: (decision) => `Choose a die to reroll${leftWords(decision)}`,
+  clear_raid_tokens: (decision, wording) =>
+    `Clear the raid tokens of ${pieceOf(decision, 'ship', wording, 'the ship')}`,
+  raid_command: (decision, wording) =>
+    `Choose the command to block on ${pieceOf(decision, 'defender', wording, 'the ship')}`,
+  attack_target: (decision, wording) => {
     const zone = about(decision, 'attacking_zone')
+    const attacker = about(decision, 'attacker')
+    if (squadronIn(wording.scene, attacker)) return `Choose a target for ${shipOf(wording, attacker as number)}`
     return typeof zone === 'string' ? `Choose a target for the ${plain(zone)} hull zone` : 'Choose a target'
   },
   defending_zone: (decision, wording) => {
@@ -268,19 +356,33 @@ export const SALVO = 'salvo'
 /** A salvo attack in words: who fires back at whom. */
 const firesBack = (attacker: string, defender: string) => `${attacker} fires back at ${defender} (salvo)`
 
-/** The heading of a decision; while a salvo is being resolved, it says so first. */
+/** The kind of attack a squadron answers one on it with. */
+export const COUNTER = 'counter'
+
+/** Per kind of attack that answers another, who attacks whom in words. */
+export const ANSWERS: Record<string, (attacker: string, defender: string) => string> = {
+  [SALVO]: firesBack,
+  [COUNTER]: (attacker, defender) => `${attacker} strikes back at ${defender} (counter)`,
+}
+
+/** The heading of a decision; while a salvo or a counter is being resolved, it says so first. */
 export function decisionTitle(decision: PendingDecision, wording: Wording): string {
   const worded = Object.hasOwn(TITLES, decision.kind) ? TITLES[decision.kind](decision, wording) : null
   const title = worded ?? sentence(tidied(decision.prompt))
   const attack = wording.scene.attack
-  if (attack?.kind !== SALVO) return title
-  return `${firesBack(sentence(shipOf(wording, attack.attacker)), shipOf(wording, attack.defender))}. ${title}`
+  if (!attack || !Object.hasOwn(ANSWERS, attack.kind)) return title
+  const answers = ANSWERS[attack.kind]
+  return `${answers(sentence(shipOf(wording, attack.attacker)), shipOf(wording, attack.defender))}. ${title}`
 }
 
-/** Context keys that name a ship by its id. */
-const SHIP_KEYS = new Set(['ship', 'attacker', 'defender'])
-/** Context keys that say nothing to a player (the owner is in the ship's name; `pool` is only a marker). */
-const SILENT_KEYS = new Set(['owner', 'pool'])
+/** Context keys that name a ship or a squadron by its id. */
+const SHIP_KEYS = new Set(['ship', 'attacker', 'defender', 'squadron'])
+/**
+ * Context keys that say nothing to a player (the owner is in the ship's name; `pool` is only a marker), or that the
+ * heading says in words (how many squadrons to activate, how many dice to reroll); `own` and `x` are a keyword's
+ * squadron, which the context names as the attacker too, and its number.
+ */
+const SILENT_KEYS = new Set(['owner', 'pool', 'activation', 'of', 'by_command', 'left', 'chosen', 'own', 'x'])
 
 /**
  * What the decision is about, as "name: value" pairs from the engine's `context`: ships, obstacles and
@@ -290,6 +392,8 @@ export function decisionContext(decision: PendingDecision, wording: Wording): { 
   const lines = []
   for (const [key, value] of decision.context) {
     if (SILENT_KEYS.has(key)) continue
+    // A squadron's reach is not one of the ruler's ranges, whatever the server calls it.
+    if (key === 'range' && squadronIn(wording.scene, about(decision, 'attacker'))) continue
     if (typeof value !== 'string' && typeof value !== 'number') continue
     const name = sentence(plain(key))
     if (SHIP_KEYS.has(key) && typeof value === 'number') lines.push({ name, value: sentence(shipOf(wording, value)) })
@@ -390,6 +494,26 @@ const commandOf = (value: unknown): string | null => (typeof value === 'string' 
 const zoneOf = (value: unknown): string | null => (typeof value === 'string' ? `${plain(value)} hull zone` : null)
 const amountOf = (value: unknown, one: string): string | null => (typeof value === 'number' ? count(value, one) : null)
 
+/** The ship or squadron a defense token of a log line belongs to. */
+const tokenOwner = (entry: Fields): unknown => entry.ship ?? entry.squadron
+
+/** An attack in the past, where no hull zone stands against another: a squadron attacks, or is attacked. */
+function squadronAttack(entry: Fields, w: Wording): string | null {
+  const [from, at] = [entry.attacking_zone, entry.defending_zone]
+  if ((from !== null && zoneOf(from) === null) || (at !== null && zoneOf(at) === null)) return null
+  const parts = [shipAt(w, entry.attacker), shipIn(w, entry.defender), textOf(entry.range)]
+  return said(parts, (attacker, defender, range) => {
+    let line = `${attacker} attacked ${defender}`
+    if (entry.attack_kind === COUNTER) line = `${attacker} struck back at ${defender} (counter)`
+    if (entry.attack_kind === SALVO) line = firesBack(attacker, defender)
+    if (entry.attack_kind === 'snipe') line += ' from farther away (snipe)'
+    if (at !== null) line += ` in its ${zoneOf(at)}`
+    // A squadron's reach is not one of the ruler's ranges, whatever the server calls it: only a ship's is said.
+    if (from !== null) line += ` from its ${zoneOf(from)}, at ${plain(range)} range`
+    return `${line}${entry.obstructed === true ? ', obstructed' : ''}.`
+  })
+}
+
 /**
  * Per kind of log line (armada/view/log.py), its sentence. A line hidden from the reader arrives
  * without what they may not know (the opponent's dial has no `command`, a face-down card no
@@ -414,14 +538,16 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
   speed_changed: (entry, w) =>
     said([shipAt(w, entry.ship), num(entry.was), num(entry.speed)], (ship) => `${ship} changed speed from ${entry.was} to ${entry.speed}.`),
   ship_moved: (entry, w) => said([shipAt(w, entry.ship), num(entry.speed)], (ship) => `${ship} moved at speed ${entry.speed}.`),
-  attack_declared: (entry, w) =>
-    said(
+  attack_declared: (entry, w) => {
+    if (entry.attacking_zone === null || entry.defending_zone === null) return squadronAttack(entry, w)
+    return said(
       [shipAt(w, entry.attacker), shipIn(w, entry.defender), zoneOf(entry.attacking_zone), zoneOf(entry.defending_zone), textOf(entry.range)],
       (attacker, defender, from, at, range) => {
         const who = entry.attack_kind === SALVO ? firesBack(attacker, defender) : `${attacker} attacked ${defender}`
         return `${who}: ${from} against ${at}, at ${plain(range)} range${entry.obstructed === true ? ', obstructed' : ''}.`
       },
-    ),
+    )
+  },
   dice_rolled: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker} rolled ${dice}.`),
   dice_changed: (entry, w) => said([shipAt(w, entry.attacker), diceWords(entry.pool)], (attacker, dice) => `${attacker}: the dice are now ${dice}.`),
   accuracy_spent: (entry, w) =>
@@ -430,10 +556,16 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
       (attacker, defender, token) => `${attacker} spent an accuracy: the ${plain(token)} token of ${defender} is locked.`,
     ),
   defense_token_spent: (entry, w) =>
-    said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state)], (ship, token, state) => `${ship} spent ${article(token)} ${plain(token)} token (now ${plain(state)}).`),
+    said([shipAt(w, tokenOwner(entry)), textOf(entry.token_type), textOf(entry.state)], (ship, token, state) =>
+      `${ship} spent ${article(token)} ${plain(token)} token (now ${plain(state)}).`,
+    ),
   defense_token_changed: (entry, w) =>
-    said([shipAt(w, entry.ship), textOf(entry.token_type), textOf(entry.state), textOf(entry.was)], (ship, token, state, was) =>
-      state === 'ready' ? `${ship} readied its ${plain(token)} token.` : `${ship}: its ${plain(token)} token is now ${plain(state)} (was ${plain(was)}).`,
+    said(
+      [shipAt(w, tokenOwner(entry)), textOf(entry.token_type), textOf(entry.state), textOf(entry.was)],
+      (ship, token, state, was) =>
+        state === 'ready'
+          ? `${ship} readied its ${plain(token)} token.`
+          : `${ship}: its ${plain(token)} token is now ${plain(state)} (was ${plain(was)}).`,
     ),
   damage_totaled: (entry, w) =>
     said(
@@ -465,6 +597,44 @@ const LOG: Record<string, (entry: Fields, wording: Wording) => string | null> = 
   damage_card_dealt: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was dealt ${damageCard(entry.face, entry.card)}.`),
   damage_card_discarded: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} discarded ${damageCard(entry.face, entry.card)}.`),
   ship_destroyed: (entry, w) => said([shipAt(w, entry.ship)], (ship) => `${ship} was destroyed.`),
+  squadron_activated: (entry, w) =>
+    said([shipAt(w, entry.squadron)], (one) =>
+      `${one} activated${entry.by_command === true ? ', by a Squadron command' : ''}.`,
+    ),
+  squadron_moved: (entry, w) =>
+    said([shipAt(w, entry.squadron)], (one) => {
+      const [from, to] = [tuple(entry.from), tuple(entry.to)]
+      const stayed = from.length > 0 && from.every((part, axis) => part === to[axis])
+      return stayed ? `${one} stayed where it was.` : `${one} moved.`
+    }),
+  squadron_placed: (entry, w) =>
+    said([shipAt(w, entry.squadron), shipIn(w, entry.ship)], (one, ship) =>
+      `${one} was placed beside ${ship}, which had moved onto it.`,
+    ),
+  squadron_damaged: (entry, w) =>
+    said([shipAt(w, entry.squadron), num(entry.amount), num(entry.hull)], (one, amount, hull) =>
+      `${one} took ${amount} damage: hull ${hull} left.`,
+    ),
+  squadron_recovered: (entry, w) =>
+    said([shipAt(w, entry.squadron), num(entry.amount), num(entry.hull)], (one, amount, hull) =>
+      `${one} recovered ${amount} hull: now ${hull}.`,
+    ),
+  squadron_destroyed: (entry, w) =>
+    said([shipAt(w, entry.squadron), amountOf(entry.points, 'point')], (one, points) => {
+      const scorer = w.who.names.findIndex((_, player) => player !== entry.owner)
+      const to = scorer < 0 ? '' : ` for ${scorer === w.who.you ? 'you' : playerName(w.who, scorer as PlayerIndex)}`
+      return `${one} was destroyed (${points}${to}).`
+    }),
+  raid_token_gained: (entry, w) =>
+    said([shipAt(w, entry.ship), commandOf(entry.command)], (ship, command) =>
+      `${ship} got ${article(command)} ${command} raid token: it cannot resolve that command until it is cleared.`,
+    ),
+  raid_tokens_cleared: (entry, w) => {
+    const commands = tuple(entry.commands).map(commandOf)
+    return said([shipAt(w, entry.ship), ...commands], (ship, ...names) =>
+      `${ship} cleared its raid ${names.length === 1 ? 'token' : 'tokens'}: ${names.join(', ')}.`,
+    )
+  },
   pass_token_spent: (entry, w) =>
     said([typeof entry.player === 'number' ? playerName(w.who, entry.player) : null], (player) => `${player} passed, spending a pass token.`),
   score_changed: (entry, w) =>

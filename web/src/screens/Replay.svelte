@@ -23,8 +23,9 @@
   table's own wording), or the dice, and the battle log's lines of that step (`step.log`: the lines
   the live table gave the reader for the same step, in the same words).
 
-  The table is the game table's `PlayArea`, turned the reader's way, with its zoom; the ship the
-  step's decision was about is outlined.
+  The table is the game table's `PlayArea`, turned the reader's way, with its zoom; the ship or squadron the
+  step's decision was about is outlined. Where the step sent a squadron to a spot, suggested or free, its
+  way there is drawn: the base it left, and a line to where it stands now.
 
   Face-up damage cards are public: each ship holding one at this step is listed under the step with its cards,
   which say what they do (`DamageCard`). When a step takes the card with the focus away, the focus goes to "Play".
@@ -41,10 +42,10 @@
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import { commandLabel } from '../lib/commands'
-  import { sentenceOf } from '../lib/format'
+  import { sentenceOf, switchedOff } from '../lib/format'
   import { seat } from '../lib/session'
   import type { TablePlayer } from '../lib/table'
-  import type { Catalog, OpenReplayScene, Replay, ReplayScene, Settings } from '../lib/types'
+  import type { Catalog, FeatureOption, OpenReplayScene, Point, Replay, ReplayScene, Settings } from '../lib/types'
   import { Button } from '../lib/ui'
   import {
     type Speaker,
@@ -66,6 +67,8 @@
     onclose: () => void
     /** The game's settings (the lobby's): which rules' damage cards these are, and which switches were on. */
     settings?: Settings
+    /** The rules' switches, for their names (the server's options). */
+    switches?: FeatureOption[]
     /**
      * The server's answer once it has come (bindable): given, it is shown without asking again. The
      * summary keeps it for as long as it is shown, so watching again does not fetch it again.
@@ -73,7 +76,7 @@
     replay?: Replay | null
   }
 
-  let { players, who, onclose, settings, replay = $bindable(null) }: Props = $props()
+  let { players, who, onclose, settings, switches = [], replay = $bindable(null) }: Props = $props()
   const uid = $props.id()
 
   // ---- the steps ----
@@ -187,10 +190,30 @@
   })
 
   // ---- what the step was ----
-  /** The ship the answered decision was about: outlined on the table. */
-  const about = $derived.by(() => {
-    const asked = index > 0 ? shown(index - 1)?.pending : null
-    return asked?.type === 'decision' ? asked.ship : null
+  /** The decision this step answered, the scene it was asked in, and the option chosen (none for a free spot). */
+  const answered = $derived.by(() => {
+    const before = index > 0 ? shown(index - 1) : null
+    const asked = before?.pending
+    if (!before || asked?.type !== 'decision') return null
+    return { before, asked, option: asked.options?.find((one) => one.index === step?.answer) ?? null }
+  })
+
+  /** The ship or squadron the answered decision was about: outlined on the table. */
+  const about = $derived.by((): number | null => {
+    if (!answered) return null
+    const { asked, option } = answered
+    const named = asked.context.find(([key]) => key === 'squadron')?.[1]
+    return asked.ship ?? (option?.kind === 'squadron' ? option.squadron : typeof named === 'number' ? named : null)
+  })
+
+  /** The spot this step sent a squadron to, and the base it left; null for any other step. */
+  const sentTo = $derived.by((): { from: Point; to: Point; radius: number; stayed: boolean } | null => {
+    const option = answered?.option
+    const to: Point | null = step?.spot ?? (option?.kind === 'spot' ? [option.x, option.y] : null)
+    const squadron = answered?.before.squadrons.find((one) => one.uid === answered.asked.spot?.squadron)
+    if (!to || !squadron) return null
+    const from = squadron.centre
+    return { from, to, radius: squadron.radius, stayed: from[0] === to[0] && from[1] === to[1] }
   })
 
   /** A title and an answer as one sentence: "Activate a ship: your CR90 Corvette A." */
@@ -213,10 +236,11 @@
     if (!before) lines.push('The game begins.')
     else if (asked?.type === 'decision') {
       const wording = { scene: before, who }
-      const option = asked.options?.find((one) => one.index === step.answer)
+      const option = answered?.option ?? null
+      const free = step.spot ? (sentTo?.stayed ? 'Stay where it is' : 'A free spot') : null
       const title = decisionTitle(asked, wording)
       const name = sentence(playerName(who, asked.player))
-      lines.push(`${name}: ${option ? joined(title, optionLabel(asked, option, wording)) : joined(title, 'answered')}`)
+      lines.push(`${name}: ${joined(title, option ? optionLabel(asked, option, wording) : (free ?? 'answered'))}`)
     } else if (asked?.type === 'chance') lines.push(CHANCE[asked.kind] ?? `${sentence(plain(asked.kind))}.`)
     for (const entry of step.log ?? []) lines.push(logSentence(entry, { scene, who }))
     if (scene.game_over) lines.push('The game is over.')
@@ -280,12 +304,24 @@
         viewer={replay.you}
         obstacles={scene.obstacles}
         ships={onTable}
+        squadrons={scene.squadrons.filter((one) => !one.destroyed)}
         {players}
+        cards={catalog?.cards}
         label="Play area at this step of the replay. Plus and minus zoom; the arrow keys move a zoomed view."
         zoomable
         selected={about}
         nameAlways={(ship) => !artFor(ship)}
-      />
+      >
+        {#snippet overlays()}
+          {#if sentTo && !sentTo.stayed}
+            {const { from, to, radius } = $derived(sentTo)}
+            <g class="sent" data-sent-to={step.spot ? 'free' : 'suggested'}>
+              <circle cx={from[0]} cy={from[1]} r={radius} />
+              <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} />
+            </g>
+          {/if}
+        {/snippet}
+      </PlayArea>
     </section>
 
     <section class="timeline" aria-label="Timeline">
@@ -348,7 +384,8 @@
               <ul aria-labelledby="{uid}-damage-{ship.uid}">
                 {#each ship.faceup as card, at (at)}
                   {const info = $derived(cards?.[card] ?? null)}
-                  <DamageCard name={sentence(plain(card))} card={info} on={settings?.features[info?.switch ?? ''] !== false} />
+                  {const off = $derived(switchedOff(info, settings?.features ?? {}, switches))}
+                  <DamageCard name={sentence(plain(card))} card={info} {off} />
                 {/each}
               </ul>
             </div>
@@ -424,6 +461,20 @@
     display: grid;
     justify-items: center;
     min-width: 0;
+  }
+
+  /* The way a squadron was sent, in the maneuver colour, as a ship's last move on the table. */
+  .sent {
+    fill: none;
+    stroke: var(--color-maneuver);
+    stroke-width: var(--table-line-width-strong);
+    stroke-dasharray: var(--table-dash-dot);
+    stroke-linecap: round;
+    pointer-events: none;
+  }
+
+  .sent > * {
+    vector-effect: non-scaling-stroke;
   }
 
   .timeline {

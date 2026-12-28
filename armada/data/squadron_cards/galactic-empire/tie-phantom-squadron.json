@@ -1,0 +1,15 @@
+{
+  "name": "TIE Phantom Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-phantom",
+  "unique": false,
+  "irregular": false,
+  "speed": 4,
+  "hull": 4,
+  "anti_squadron": [0, 4, 0],
+  "battery": [2, 0, 0],
+  "defense_tokens": [],
+  "keywords": {"cloak": 1},
+  "points": 14,
+  "text": ""
+}

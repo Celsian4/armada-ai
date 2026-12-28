@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from armada.data.config import _check_confirmed
+from armada.data.squadrons import squadron_keywords
 from armada.rulesets.loader import RawRuleset, RulesetError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,7 +18,13 @@ ICON_NAMES = ("hit", "crit", "accuracy")
 
 @dataclass(frozen=True)
 class AttackKind:
+    """A kind with a ``keyword`` is for attacks on squadrons: it rolls the attacking squadron's value of that keyword in
+    dice of ``color``. Any other kind rolls the attacker's armament."""
+
     add_dice: bool  # whether effects can add dice to an attack of this kind
+    distance: int | None = None  # how far away a squadron may declare it; None: not declared by an activating squadron
+    color: str | None = None
+    keyword: str | None = None
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,7 @@ class GameRules:
     overlap_damage_cards: int  # face-down cards dealt to a ship that overlapped another, and to the closest one
     attack_kinds: dict[str, AttackKind]  # by name, the ``kind`` of an attack
     overlap_spares_non_flotillas: bool  # an overlap with a flotilla deals cards to the flotillas only
+    squadrons_per_turn: int  # squadrons a player activates in one turn of the Squadron phase; 0: no squadrons
 
 
 @dataclass(frozen=True)
@@ -139,8 +148,42 @@ def _count(value: object, f: _Fields, field: str) -> int:
 
 def _attack_kinds(raw: RawRuleset) -> dict[str, AttackKind]:
     f = _Fields(_table(raw, "attack_kinds", "game.toml"), "game.toml", "attack_kinds")
-    return {name: AttackKind(_Fields(f.table_of(name), "game.toml", f"attack_kinds.{name}").boolean("add_dice"))
+    colors = _table(raw, "dice", "dice.toml").get("color", {})
+    return {name: _attack_kind(_Fields(f.table_of(name), "game.toml", f"attack_kinds.{name}"), colors)
             for name in sorted(f.table)}
+
+
+def _attack_kind(f: _Fields, colors: Collection[str]) -> AttackKind:
+    known = [field.name for field in fields(AttackKind)]
+    for key in f.table:
+        if key not in known:
+            raise f.err(f"unknown key {key!r}", key)
+    kind = AttackKind(f.boolean("add_dice"), f.integer("distance", None), f.string("color", None),
+                      f.string("keyword", None))
+    if kind.distance is not None and kind.distance < 1:
+        raise f.err(f"distance must be 1 or more, got {kind.distance}", "distance")
+    if (kind.color is None) != (kind.keyword is None):
+        raise f.err("color and keyword belong together: that many dice of that color", "keyword")
+    if kind.color is not None and kind.color not in colors:
+        raise f.err(f"unknown die color {kind.color!r}", "color")
+    if kind.keyword is not None and kind.keyword not in squadron_keywords():
+        raise f.err(f"unknown keyword {kind.keyword!r}", "keyword")
+    return kind
+
+
+def _squadrons_per_turn(raw: RawRuleset) -> int:
+    """``per_turn`` of the ``[squadrons]`` table; 0 for a ruleset without the table, which has no squadrons."""
+    file = "squadron_attacks.toml"
+    if "squadrons" not in raw.data:
+        return 0
+    f = _Fields(_table(raw, "squadrons", file), file, "squadrons")
+    for key in f.table:
+        if key != "per_turn":
+            raise f.err(f"unknown key {key!r}", key)
+    per_turn = f.integer("per_turn")
+    if per_turn < 1:
+        raise f.err(f"per_turn must be 1 or more, got {per_turn}", "per_turn")
+    return per_turn
 
 
 def game_rules(raw: RawRuleset) -> GameRules:
@@ -148,7 +191,7 @@ def game_rules(raw: RawRuleset) -> GameRules:
     return GameRules(f.integer("rounds"), f.integer("attacks_per_activation"), f.string("max_command_tokens"),
                      f.strs("size_classes"), f.strs("hull_zones"), f.integer("min_speed"),
                      f.integer("first_player_pass_token_reduction"), f.strs("commands"), f.integer("overlap_damage_cards"),
-                     _attack_kinds(raw), f.boolean("overlap_spares_non_flotillas"))
+                     _attack_kinds(raw), f.boolean("overlap_spares_non_flotillas"), _squadrons_per_turn(raw))
 
 
 def dice_spec(raw: RawRuleset) -> DiceSpec:

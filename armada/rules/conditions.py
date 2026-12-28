@@ -1,19 +1,20 @@
 """Named conditions and quantities that rule entries may use (spec 12.3).
 
 A condition is a TOML table with one key: a registered name (``range``, ``speed``, ``speed_above``,
-``attacker_size``, ``has_token``, ``saved``, ``attack_kind``, ``can_salvo``)
-or a combinator (``all``, ``any``, ``not``). A value is a
-number, a registered quantity name, or ``{ half = <value>, round = "up" | "down" }``. There
-are no formulas. Everything here registers at import; ``eval_condition`` / ``eval_value`` are
-the only entry points the compiler and blocks need.
+``attacker_size``, ``attacker_is``, ``defender_is``, ``own_is``, ``own_activated_by_command``,
+``defender_engaged_elsewhere``, ``has_token``, ``hull_lost``, ``saved``, ``attack_kind``, ``can_salvo``) or a
+combinator (``all``, ``any``, ``not``). A value is a number, a registered quantity name, or
+``{ half = <value>, round = "up" | "down" }``. There are no formulas. Everything here registers at import;
+``eval_condition`` / ``eval_value`` are the only entry points the compiler and blocks need.
 
-Ship-valued bindings (``ship``, ``attacker``, ``defender``) hold ship uids. Conditions and
-quantities about "the ship" read the ``ship`` binding if bound, else ``defender``.
+Ship-valued bindings (``ship``, ``attacker``, ``defender``) hold uids; the last two may name a squadron.
+Conditions and quantities about "the ship" read the ``ship`` binding if bound, else ``defender``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from armada.rules import checks
@@ -22,11 +23,14 @@ from armada.rulesets.loader import RulesetError
 
 if TYPE_CHECKING:
     from armada.engine.game import EngineContext
-    from armada.engine.state import GameState, ShipState
+    from armada.engine.observation import Observation
+    from armada.engine.state import GameState, ShipState, SquadronState, Unit
 
 # Rules vocabulary (range band names), not game numbers.
 RANGE_BANDS = ("close", "medium", "long", "extreme")
 SIZE_RELATIONS = ("larger", "smaller", "same")
+UNIT_KINDS = ("ship", "squadron")
+ATTACK_ROLES = ("attacker", "defender")
 ROUNDINGS = ("up", "down")
 
 
@@ -41,12 +45,33 @@ def _ship(g: GameState, uid: int) -> ShipState:
     raise ValueError(f"no ship with uid {uid}")
 
 
-def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
-    """The ship a condition or quantity is about: the ``ship`` binding, else ``defender``."""
+def _squadron(g: GameState, uid: int) -> SquadronState:
+    for s in g.squadrons:
+        if s.uid == uid:
+            return s
+    raise ValueError(f"no squadron with uid {uid}")
+
+
+def _unit(g: GameState, uid: int) -> Unit:
+    """The ship or squadron with this uid: they share one number space."""
+    return _squadron(g, uid) if is_squadron(g, uid) else _ship(g, uid)
+
+
+def is_squadron(g: GameState | Observation, uid: int) -> bool:
+    return any(s.uid == uid for s in g.squadrons)
+
+
+def _subject_uid(bindings: Mapping[str, Any]) -> int:
+    """What a condition or quantity is about: the ``ship`` binding, else ``defender``."""
     key = "ship" if "ship" in bindings else "defender"
     if key not in bindings:
         raise ValueError("no 'ship' or 'defender' binding")
-    return _ship(g, bindings[key])
+    return bindings[key]
+
+
+def _subject(g: GameState, bindings: Mapping[str, Any]) -> ShipState:
+    """The ship a condition or quantity is about (``_subject_uid``)."""
+    return _ship(g, _subject_uid(bindings))
 
 
 # ---- argument checks, shared by the evaluators and the compiler's static check ----
@@ -65,6 +90,16 @@ def _check_speed(arg: Any, field: str) -> None:
 def _check_attacker_size(arg: Any, field: str) -> None:
     if arg not in SIZE_RELATIONS:
         raise _bad(f"attacker_size must be one of {SIZE_RELATIONS}, got {arg!r}", field)
+
+
+def _check_one_of(condition: str, allowed: tuple[str, ...], arg: Any, field: str) -> None:
+    if arg not in allowed:
+        raise _bad(f"{condition} must be one of {allowed}, got {arg!r}", field)
+
+
+_check_attacker_is = partial(_check_one_of, "attacker_is", UNIT_KINDS)
+_check_defender_is = partial(_check_one_of, "defender_is", UNIT_KINDS)
+_check_own_is = partial(_check_one_of, "own_is", ATTACK_ROLES)
 
 
 def _check_has_token(arg: Any, field: str) -> None:
@@ -117,10 +152,14 @@ def _speed_above(g, ctx, bindings, arg) -> bool:
 
 @condition("attacker_size", {"attacker_size": ParamType.STR}, needs=frozenset({"attacker", "defender"}))
 def _attacker_size(g, ctx, bindings, arg) -> bool:
+    """How the attacking ship's size compares to the defending ship's; never true with a squadron on either side."""
     _check_attacker_size(arg, "if")
+    roles = ("attacker", "defender")
+    if any(is_squadron(g, bindings[role]) for role in roles):
+        return False
     order = ctx.ruleset.rules.size_classes  # ctx.ruleset is a CompiledRuleset
     rank = {name: i for i, name in enumerate(order)}
-    sizes = [ctx.cards[_ship(g, bindings[role]).card_id].size for role in ("attacker", "defender")]
+    sizes = [ctx.cards[_ship(g, bindings[role]).card_id].size for role in roles]
     for size in sizes:
         if size not in rank:
             raise RulesetError(f"ship size {size!r} is not in the ruleset's size_classes {order}",
@@ -129,10 +168,55 @@ def _attacker_size(g, ctx, bindings, arg) -> bool:
     return {"larger": a > d, "smaller": a < d, "same": a == d}[arg]
 
 
+@condition("attacker_is", {"attacker_is": ParamType.STR}, needs=frozenset({"attacker"}))
+def _attacker_is(g, ctx, bindings, arg) -> bool:
+    _check_attacker_is(arg, "if")
+    return is_squadron(g, bindings["attacker"]) == (arg == "squadron")
+
+
+@condition("defender_is", {"defender_is": ParamType.STR}, needs=frozenset({"defender"}))
+def _defender_is(g, ctx, bindings, arg) -> bool:
+    _check_defender_is(arg, "if")
+    return is_squadron(g, bindings["defender"]) == (arg == "squadron")
+
+
+@condition("own_is", {"own_is": ParamType.STR}, needs=frozenset({"own", *ATTACK_ROLES}))
+def _own_is(g, ctx, bindings, arg) -> bool:
+    """Whether the squadron whose entry this is (``own``) is the attacker, or the defender."""
+    _check_own_is(arg, "if")
+    return bindings["own"] == bindings[arg]
+
+
+@condition("own_activated_by_command", {"own_activated_by_command": ParamType.BOOL}, needs=frozenset({"own"}))
+def _own_activated_by_command(g, ctx, bindings, arg) -> bool:
+    """Whether the squadron whose entry this is (``own``) is being activated by a command (or, with false, is not)."""
+    from armada.rules.flow.squadron_activation import ACTIVE_SQUADRON  # it imports this module
+
+    return (g.bindings.get(ACTIVE_SQUADRON) == (bindings["own"], True)) == arg
+
+
+@condition("defender_engaged_elsewhere", {"defender_engaged_elsewhere": ParamType.BOOL},
+           needs=frozenset(ATTACK_ROLES))
+def _defender_engaged_elsewhere(g, ctx, bindings, arg) -> bool:
+    """Whether the defender is a squadron engaged with one other than the attacker (or, with false, is not)."""
+    from armada.rules.engagement import engaged_with  # it imports this module
+
+    attacker, defender = (bindings[role] for role in ATTACK_ROLES)
+    others = set(engaged_with(g, ctx, defender)) - {attacker} if is_squadron(g, defender) else set()
+    return bool(others) == arg
+
+
 @condition("has_token", {"has_token": ParamType.STR}, needs=frozenset({SUBJECT}))
 def _has_token(g, ctx, bindings, arg) -> bool:
     _check_has_token(arg, "if")
-    return any(t == arg and state != "discarded" for t, state in _subject(g, bindings).tokens)
+    return any(t == arg and state != "discarded" for t, state in _unit(g, _subject_uid(bindings)).tokens)
+
+
+@condition("hull_lost", {"hull_lost": ParamType.BOOL}, needs=frozenset({"squadron"}))
+def _hull_lost(g, ctx, bindings, arg) -> bool:
+    """Whether the bound squadron has (or, with false, has not) fewer hull points than its card gives it."""
+    squadron = _squadron(g, bindings["squadron"])
+    return (squadron.hull < ctx.squadron_cards[squadron.card_id].hull) == arg
 
 
 @condition("saved", {"saved": ParamType.STR})
@@ -152,12 +236,13 @@ def _attack_kind(g, ctx, bindings, arg) -> bool:
 
 @condition("can_salvo", {"can_salvo": ParamType.STR}, needs=frozenset({"pool"}))
 def _can_salvo(g, ctx, bindings, arg) -> bool:
-    """Whether the defender could answer the current attack with a salvo from hull zone ``arg``'s battery."""
+    """Whether the defender could answer the current attack with a salvo: from hull zone ``arg``'s battery, or with its
+    anti-squadron dice if a squadron attacks."""
     from armada.rules.attack import attack_state  # both import this module
-    from armada.rules.flow.attack import salvo_dice
+    from armada.rules.flow.attack_targets import salvo_dice
 
     a = attack_state(g)
-    return bool(salvo_dice(g, ctx, _ship(g, a.defender), arg, a.range, a.obstructed))
+    return bool(salvo_dice(g, ctx, _ship(g, a.defender), a.attacker, arg, a.range, a.obstructed))
 
 
 @condition("all", {"all": ParamType.CONDITION})
@@ -177,7 +262,9 @@ def _not(g, ctx, bindings, arg) -> bool:
 
 # Each checks its argument; ``saved`` also gives the name it reads.
 _ARG_CHECKS = {"range": _check_range, "speed": _check_speed, "speed_above": _check_speed,
-               "attacker_size": _check_attacker_size, "has_token": _check_has_token, "saved": _check_saved}
+               "attacker_size": _check_attacker_size, "attacker_is": _check_attacker_is,
+               "defender_is": _check_defender_is,
+               "own_is": _check_own_is, "has_token": _check_has_token, "saved": _check_saved}
 
 
 def eval_condition(spec: Any, g: GameState, ctx: EngineContext, bindings: Mapping[str, Any]) -> bool:
@@ -231,6 +318,8 @@ def _stat_quantity(stat_name: str):
 
 for _name in ("engineering", "command", "squadron"):
     quantity(_name, _stat_quantity(_name), needs=frozenset({SUBJECT}))
+# The value of the keyword whose entry reads it.
+quantity("x", lambda g, ctx, bindings: bindings["x"], needs=frozenset({"x"}))
 quantity("speed", lambda g, ctx, bindings: _subject(g, bindings).speed, needs=frozenset({SUBJECT}))
 
 

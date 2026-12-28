@@ -1,0 +1,15 @@
+{
+  "name": "Black Squadron",
+  "faction": "Galactic Empire",
+  "type": "tie-fighter",
+  "unique": true,
+  "irregular": false,
+  "speed": 4,
+  "hull": 3,
+  "anti_squadron": [0, 3, 0],
+  "battery": [0, 1, 0],
+  "defense_tokens": [],
+  "keywords": {"counter": 1, "escort": 1},
+  "points": 9,
+  "text": ""
+}

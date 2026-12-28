@@ -1,0 +1,15 @@
+{
+  "name": "Wat Tambor",
+  "faction": "Separatist Alliance",
+  "type": "belbullab-22",
+  "unique": true,
+  "irregular": false,
+  "speed": 4,
+  "hull": 5,
+  "anti_squadron": [0, 2, 2],
+  "battery": [0, 0, 1],
+  "defense_tokens": ["brace", "evade"],
+  "keywords": {"escort": 1, "relay": 1, "screen": 1},
+  "points": 20,
+  "text": ""
+}

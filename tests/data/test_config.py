@@ -236,9 +236,12 @@ def test_load_performance():
     assert p.refuse_platforms == ()
     assert p.tool_overlap_cache_entries == 4096
     assert p.attack_targets_cache_entries > 0
+    assert p.squadron_targets_cache_entries > 0
+    assert p.engagement_cache_entries > 0
 
 
-@pytest.mark.parametrize("key", ("tool_overlap_entries", "attack_targets_entries"))
+@pytest.mark.parametrize("key", ("tool_overlap_entries", "attack_targets_entries", "squadron_targets_entries",
+                                 "engagement_entries"))
 def test_load_performance_rejects_negative_cache_entries(tmp_path, key):
     import re
 

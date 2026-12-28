@@ -14,6 +14,7 @@ from armada.geometry.primitives import Pose
 from armada.rulesets.loader import RulesetError
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import ShipPlacement, load_scenario, scenario_from_text, scenario_to_toml
+from tests.squadrons import SQUADRONS, squadron_scenario
 
 CORE = load_scenario("core_learn")
 FLEETS = tuple(tuple(p.card_id for p in f) for f in CORE.fleets)
@@ -163,3 +164,28 @@ def test_round_trip_feature_pins():
     assert back.features == {"damage_effects": False}
     assert back == s
     assert "features" not in tomllib.loads(scenario_to_toml(CORE))  # nothing pinned, nothing written
+
+
+def test_round_trip_squadrons():
+    s = squadron_scenario()
+    back = scenario_from_text(scenario_to_toml(s), "x")
+    assert back == s
+    places = [[(p.x.hex(), p.y.hex()) for fleet in t.squadrons for p in fleet] for t in (back, s)]
+    assert places[0] == places[1]
+
+
+def test_squadrons_are_written_only_for_a_fleet_that_has_some():
+    assert [set(fleet) for fleet in tomllib.loads(scenario_to_toml(CORE))["fleet"]] == [{"ships"}, {"ships"}]
+    one_side = squadron_scenario(((), SQUADRONS[1]))
+    text = scenario_to_toml(one_side)
+    assert [set(fleet) for fleet in tomllib.loads(text)["fleet"]] == [{"ships"}, {"ships", "squadrons"}]
+    assert scenario_from_text(text, "x") == one_side
+    assert scenario_from_text(scenario_to_toml(CORE), "x").squadrons == ((), ())
+
+
+@SETTINGS
+@given(*[st.floats(allow_nan=False, allow_infinity=False)] * 2)
+def test_round_trip_any_squadron_place(x, y):
+    s = squadron_scenario(((replace(SQUADRONS[0][0], x=x, y=y),), ()))
+    (back,), _ = scenario_from_text(scenario_to_toml(s), "x").squadrons
+    assert (back.x.hex(), back.y.hex()) == (x.hex(), y.hex())

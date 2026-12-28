@@ -1,7 +1,8 @@
 # Hard bot profile: the move planner (armada/bots/planner.py). For the ship it activates it tries every maneuver, plays
 # the rest of the activation out with the habits, and keeps the maneuver that leaves the best position.
 # Values from the lab's prototype, which ran without the final table safety check. close and course_cap were measured on
-# the mixed set, 2026-12-26, and no tried value was kept; the evaluator weights are the beginner's and were not tuned.
+# the mixed set, 2026-12-26, and no tried value was kept. Of the evaluator weights only the two about squadrons were
+# tuned.
 
 kind = "planner"
 habits = "habits"                 # habits file, resolved like a profile name; they answer every other decision
@@ -25,10 +26,21 @@ evaluator = "material_capped"     # "material", the beginner's, with each threat
                                   # (+60.7), against beginner 29 (+16.1) and 30 (+18.2): no difference beyond chance.
                                   # Capped against not capped: 17 wins (-4.7), the same as capped against itself
 
-[planner.weights]                 # evaluator weights; those of beginner.toml
+[planner.weights]                 # evaluator weights; the first three are those of beginner.toml
 damage = 1.0
 shields = 0.25
 threat = 2.0
+# Both measured 2026-12-28 against the habit bot on the test set squadrons, 16 games each, seed 0 unless another is
+# named, paired margin (standard error), one weight at a time from 1.0 and 1.0.
+squadron_damage = 1.0             # 0.5, 1.0 and 2.0 gave the same margin in every match-up: what is planned is the
+                                  # ship's maneuver, which hardly ever decides how much hull a squadron loses
+squadron_threat = 2.0             # 0.5: +39.3 (19.9); 1.0: +35.3 (21.7); 2.0: +71.6 (17.5); 4.0: +69.3 (19.7). 2.0 did
+                                  # 36.3 better than 1.0, with a standard error of 13.3 on the difference; 4.0 did 2.3
+                                  # worse than 2.0 (8.2). 1.0 and 2.0 again on seed 100: +87.7 (24.2) and +89.8
+                                  # (19.3), only 2.1 better (12.3). Both seeds together, 32 games: +59.0 (16.7) and
+                                  # +78.2 (12.8), 19.2 better (9.8): more than the standard error, so 2.0 stays, but
+                                  # not twice it, so not proven. (On seed 0 a faster program later gave +30.2 (19.3)
+                                  # and +66.6 (17.2), again 36.3 apart: that run is the one counted here)
 
 [planner.drive]                   # what makes it seek a fight: a cost for ships that are out of their own attack range,
                                   # nothing once an enemy is in range

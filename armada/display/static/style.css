@@ -77,7 +77,8 @@ label.file input { max-width: 16em; }
 #course-confirm { align-self: flex-start; }
 #course-confirm:not(:disabled) { border-color: var(--ui-accent); color: var(--ui-accent); }
 .trace-differs { color: var(--ui-error); }
-#layer-ghosts .ghost.pick { cursor: pointer; }
+#layer-ghosts .pick { cursor: pointer; }
+#spot-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 
 #banner { font-weight: bold; border-left: 6px solid var(--banner-colour, var(--ui-border)); color: var(--banner-colour, var(--ui-text)); background: var(--ui-panel); }
 #decision.your-turn { outline: 2px solid var(--ui-your_turn); outline-offset: -2px; }

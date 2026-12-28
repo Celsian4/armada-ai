@@ -6,7 +6,9 @@ of joints, the speed chart (with any added yaw, read from the yaw chart the deci
 the ship's final position on that side, else simply not offered. ``preview`` never raises for any input.
 
 ``actual`` is where the engine would leave the ship: a clone of the game answers the course and runs
-to its next ask, so ship overlaps, obstacles and the play area are the engine's own. The game is never changed.
+to its next ask, so ship overlaps, obstacles and the play area are the engine's own. Questions about
+placing the squadrons the ship moved over are answered on the way, each with its first option, so that
+what comes after them still shows. The game is never changed.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from armada.engine.steps import Decision
 from armada.geometry.maneuver import final_pose, tool_footprint, tool_overlaps_final
 from armada.geometry.shapes import PlacedShip
 from armada.rules.flow.maneuver import COURSE, SIDES, ChooseCourse, added_yaw, yaw_chart
+from armada.rules.flow.squadron_overlap import OVERLAPPED_SQUADRON, PLACE_SQUADRON
 from armada.view.scene import poly
 
 WRONG_JOINTS = "wrong number of joints"
@@ -153,6 +156,7 @@ def _actual(game: Game, uid: int, payload: Hashable) -> tuple[dict[str, Any], An
     """Where the engine leaves the ship after ``payload`` (as a result entry and a pose), on a clone of the game."""
     g = game.clone()
     g.apply(payload)
-    g.current()
+    while isinstance(asked := g.current(), Decision) and asked.kind in (OVERLAPPED_SQUADRON, PLACE_SQUADRON):
+        g.apply(asked.options[0].payload)
     ship = next(s for s in g.state.ships if s.uid == uid)
     return {"base": poly(ship.placed(g.ctx.shapes).base), "destroyed": ship.destroyed}, ship.pose

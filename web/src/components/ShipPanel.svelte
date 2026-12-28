@@ -1,7 +1,8 @@
 <!--
   One ship, as the reader may know it: what it is called (with its class and number under a name its
   player gave it), whose it is, speed, hull, shields by hull zone drawn
-  around the ship, defense tokens, command tokens, damage cards, the dial it revealed and its
+  around the ship, defense tokens, command tokens, raid tokens (commands it cannot resolve now), damage
+  cards, the dial it revealed and its
   stack of set dials. All of this is the scene's own ship, its card's numbers included (`hull`,
   `max_shields`); the drawing is fitted to the base the scene sends, in its side's colour (`faction`).
   Only what a face-up damage card does (`DamageCard`) is the catalog's (`cards`).
@@ -13,8 +14,9 @@
 -->
 <script lang="ts">
   import { commandLabel } from '../lib/commands'
+  import { switchedOff } from '../lib/format'
   import { type TablePlayer, baseSize, poseOf } from '../lib/table'
-  import type { DamageCardInfo, SceneShip } from '../lib/types'
+  import type { DamageCardInfo, FeatureOption, SceneShip } from '../lib/types'
   import { Button } from '../lib/ui'
   import { owned, plain, sentence } from '../lib/wording'
   import DamageCard from './DamageCard.svelte'
@@ -37,6 +39,8 @@
     cards?: Record<string, DamageCardInfo> | null
     /** The game's switches (the lobby's settings). */
     features?: Record<string, boolean>
+    /** The rules' switches, for their names (the server's options); without them their own words are used. */
+    switches?: FeatureOption[]
     /** Why this ship is shown, when it is not the one chosen in the tabs; said before everything else. */
     showing?: string | null
     id: string
@@ -47,7 +51,8 @@
   }
 
   let {
-    ship, title, owner, mine, faction = '', cards = null, features = {}, showing = null, id, labelledby, onfind,
+    ship, title, owner, mine, faction = '', cards = null, features = {}, switches = [], showing = null,
+    id, labelledby, onfind,
   }: Props = $props()
 
   /** The ship as `ShipSilhouette` draws one: its card's drawing on a base of the size the scene's outline has. */
@@ -131,13 +136,26 @@
         </div>
       {/if}
 
+      {#if ship.raid_tokens?.length}
+        <div data-raid-tokens>
+          <span class="label" id="{id}-raids">Raid tokens</span>
+          <ul class="chips" aria-labelledby="{id}-raids">
+            {#each ship.raid_tokens as command, index (index)}<li class="chip hurt">{commandLabel(command)}</li>{/each}
+          </ul>
+          <p class="small muted">
+            It cannot resolve
+            {ship.raid_tokens.length === 1 ? 'that command until it is' : 'those commands until they are'} cleared.
+          </p>
+        </div>
+      {/if}
+
       {#if damage > 0}
         <div>
           <span class="label" id="{id}-damage">Damage cards</span>
           <ul class="chips" aria-labelledby="{id}-damage">
             {#each ship.faceup as card, index (index)}
               {const info = $derived(cards?.[card] ?? null)}
-              <DamageCard name={sentence(plain(card))} card={info} on={features[info?.switch ?? ''] !== false} />
+              <DamageCard name={sentence(plain(card))} card={info} off={switchedOff(info, features, switches)} />
             {/each}
             {#if ship.facedown_count}<li class="chip hurt">{ship.facedown_count} face down</li>{/if}
           </ul>

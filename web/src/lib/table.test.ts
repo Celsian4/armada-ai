@@ -5,11 +5,15 @@ import {
   HEADING_UP_DEG,
   baseAt,
   baseSize,
+  besideBase,
   boundsOf,
   centreOf,
   clientToTable,
+  distanceToPolygon,
   fromSvg,
   gridLines,
+  mmPerPixel,
+  outlineAround,
   poseAsSeen,
   poseOf,
   screenStepToTable,
@@ -20,9 +24,10 @@ import {
   withinBounds,
   wrapDegrees,
 } from './table'
-import type { Point } from './types'
+import type { Point, Polygon } from './types'
 
 const SETUP = setupMessage.setup
+const SHIP_CARDS = catalog.cards.filter((card) => card.kind === 'ship')
 const AREA = SETUP.play_area
 const W = AREA.width_mm
 const D = AREA.depth_mm
@@ -131,7 +136,7 @@ describe('shapes', () => {
 
   it("builds a base where the server's own outline of the ship is", () => {
     const placed = SETUP.ships[0]
-    const [width, length] = catalog.cards.find((card) => card.id === placed.card_id)!.base_mm
+    const [width, length] = SHIP_CARDS.find((card) => card.id === placed.card_id)!.base_mm
     const mine = baseAt(poseOf(placed), width, length)
     for (const corner of placed.base) {
       expect(mine.some(([x, y]) => Math.hypot(x - corner[0], y - corner[1]) < 1e-6)).toBe(true)
@@ -141,7 +146,7 @@ describe('shapes', () => {
 
   it("measures a base along and across its ship's heading", () => {
     for (const ship of [...SETUP.ships, ...gameDecision.view.scene.ships]) {
-      const [width, length] = catalog.cards.find((card) => card.id === ship.card_id)!.base_mm
+      const [width, length] = SHIP_CARDS.find((card) => card.id === ship.card_id)!.base_mm
       const size = baseSize(ship.base, poseOf(ship).headingDeg)
       expect(size.width).toBeCloseTo(width, 6)
       expect(size.length).toBeCloseTo(length, 6)
@@ -170,5 +175,41 @@ describe('shapes', () => {
     expect(wrapDegrees(180)).toBe(180)
     expect(wrapDegrees(-180)).toBe(180)
     expect(wrapDegrees(90)).toBe(90)
+  })
+})
+
+it('tells how much of the table a pixel covers, at any turn of it', () => {
+  expect(mmPerPixel({ a: 0, b: 0.5, c: -0.5, d: 0, e: 7, f: 9 })).toBe(2)
+  expect(mmPerPixel(null)).toBeNull()
+})
+
+describe('distances from a base', () => {
+  const BASE: Polygon = [[0, 0], [100, 0], [100, 40], [0, 40]]
+
+  it('finds the nearest spot at a distance from it: across a side, around a corner, and out from inside', () => {
+    expect(besideBase(BASE, 10, [50, 90])).toEqual([50, 50])
+    expect(besideBase(BASE, 10, [50, 41])).toEqual([50, 50])
+    const [x, y] = besideBase(BASE, 10, [130, 80])
+    expect([x, y]).toEqual([expect.closeTo(106), expect.closeTo(48)])
+    expect(besideBase(BASE, 10, [50, 35])).toEqual([50, 50])
+    expect(besideBase([...BASE].reverse(), 10, [4, 20])).toEqual([-10, 20])
+    expect(besideBase(BASE, 10, [50, 40])).toEqual([50, 50]) // on the edge itself
+  })
+
+  it('measures from a point to the nearest edge or corner, and nothing from inside', () => {
+    expect(distanceToPolygon([50, 60], BASE)).toBeCloseTo(20)
+    expect(distanceToPolygon([103, 44], BASE)).toBeCloseTo(5)
+    expect(distanceToPolygon([50, 20], BASE)).toBe(0)
+  })
+
+  it('draws the line at a distance around it: straight along the edges, round at the corners, whichever way it runs', () => {
+    const numbers = (path: string) => [...path.matchAll(/-?\d+(?:\.\d+)?/g)].map(Number)
+    for (const base of [BASE, [...BASE].reverse()]) {
+      const path = outlineAround(base, 10)
+      expect(path.match(/A/g)).toHaveLength(4)
+      expect(path.match(/L/g)).toHaveLength(4)
+      const ends = path.split(/(?=[MLA])/).filter((part) => part.trim() && part.trim() !== 'Z').map((part) => numbers(part).slice(-2) as Point)
+      for (const end of ends) expect(distanceToPolygon(end, BASE)).toBeCloseTo(10)
+    }
   })
 })

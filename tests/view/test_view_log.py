@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from functools import lru_cache
 
 from armada.display.config import load_display_config
 from armada.display.session import Session
+from armada.engine.events import Event
 from armada.engine.observation import observe
+from armada.engine.setup import new_game
+from armada.engine.steps import Chance
 from armada.rules.attack import ATTACK
+from armada.rules.compiler import load_ruleset
 from armada.rules.flow.end import OVER
+from armada.rules.flow.squadron_activation import ActivateSquadron
+from armada.seats.random_seat import RandomSeat
 from armada.view.log import ENTRY_FIELDS, PublicLog, changes
 from tests.rules.conftest import scratch_registry  # noqa: F401  (a fixture ``flow`` uses)
 from tests.rules.flow.test_attack import (  # noqa: F401  (flow is a fixture)
     CR90, DONE, _doomed, activate, best_face, declare, facing, flow, roll, start, to_tokens,
 )
+from tests.rules.flow.test_raid_tokens import USE_ASSAULT, assaulting
 from tests.rules.flow.test_salvo import CARRIER
+from tests.squadrons import END, FAR, SMALL, die, every_card_scenario, table_game
 
 RS = "amg-1.6.0"
 SCEN = "core_learn"
@@ -316,3 +325,161 @@ def test_a_token_spent_by_the_answer_that_ends_the_game_is_named(flow):  # noqa:
     assert g.current() is None and defender.destroyed and not defender.tokens
     (spent,) = [e for e in log.advance(g)[0] if e["kind"] == "defense_token_spent"]
     assert (spent["ship"], spent["token_index"], spent["token_type"], spent["state"]) == (1, 0, "brace", "exhausted")
+
+
+# ---- games with squadrons ----
+
+SQUADRON_GAMES = [(half, seed) for half in (0, 1) for seed in range(3)]
+# The rules' own events about squadrons, and the fields their data become.
+SQUADRON_EVENTS = {
+    "squadron_activated": ("squadron", "by_command"), "squadron_moved": ("squadron", "from", "to"),
+    "squadron_placed": ("squadron", "ship", "to"), "squadron_damaged": ("squadron", "amount", "hull"),
+    "squadron_recovered": ("squadron", "amount", "hull"), "squadron_destroyed": ("squadron", "owner", "points"),
+    "raid_token_gained": ("ship", "command"), "raid_tokens_cleared": ("ship", "commands"),
+}
+
+
+@lru_cache(maxsize=None)
+def squadron_steps(half: int, seed: int):
+    """A whole game between random bots with half of all squadron cards on the table: (game, both logs, steps), each
+    step (attack before, attack after, hull of each squadron after, the lines of player 0)."""
+    game = new_game(load_ruleset(RS), every_card_scenario(half), seed, auto_single=False)
+    seats = RandomSeat(seed), RandomSeat(seed + 1)
+    game.current()
+    log, steps = PublicLog(game), []
+    while (asked := game.current()) is not None:
+        was = game.state.bindings.get(ATTACK)
+        if isinstance(asked, Chance):
+            game.resolve_chance()
+        else:
+            game.apply(seats[asked.player].choose(game.observe(asked.player), asked))
+        game.current()
+        lines = log.advance(game)[0]
+        steps.append((was, game.state.bindings.get(ATTACK), {s.uid: s.hull for s in game.state.squadrons}, lines))
+    return game, [log.entries(player) for player in PLAYERS], steps
+
+
+def test_a_game_with_squadrons_is_told_without_a_fault(caplog):
+    squadron_steps.cache_clear()  # so that every game's faults, if any, are logged here
+    seen, attacks = Counter(), set()
+    for half, seed in SQUADRON_GAMES:
+        with caplog.at_level("ERROR", logger="armada.view.log"):
+            game, logs, _ = squadron_steps(half, seed)
+        for entries in logs:
+            json.dumps(entries)
+            for e in entries:
+                required, optional = ENTRY_FIELDS[e["kind"]]
+                fields = set(e) - {"kind", "round", "phase"}
+                assert set(required) <= fields <= set(required) | set(optional), e
+                seen[e["kind"]] += 1
+                if e["kind"].startswith("defense_token"):
+                    assert ("ship" in e) != ("squadron" in e), e
+                if e["kind"] == "attack_declared":
+                    attacks.add(e["attack_kind"])
+        for kind, names in SQUADRON_EVENTS.items():  # every event of the rules is told, with its data by name
+            told = [[e[name] for name in names] for e in logs[0] if e["kind"] == kind]
+            assert told == [json.loads(json.dumps(e.data)) for e in game.state.events if e.kind == kind], kind
+    assert not caplog.records, caplog.text
+    assert "event" not in seen  # no event of the engine is without a name
+    rare = {"raid_token_gained", "raid_tokens_cleared"}  # tests of their own
+    assert set(SQUADRON_EVENTS) - rare <= set(seen), sorted(set(SQUADRON_EVENTS) - set(seen))
+    assert {"ship", "squadron", "snipe", "counter"} <= attacks
+
+
+def test_every_attack_with_squadrons_ends_with_the_damage_it_did():
+    on_squadrons = by_squadrons = 0
+    for game in SQUADRON_GAMES:
+        state, logs, steps = squadron_steps(*game)[0].state, *squadron_steps(*game)[1:]
+        squadrons = {s.uid for s in state.squadrons}
+        kinds = [e["kind"] for e in logs[0] if e["kind"] in ("attack_declared", "attack_ended")]
+        assert kinds and kinds == ["attack_declared", "attack_ended"] * (len(kinds) // 2)
+        declared = None
+        hull = {s.uid: squadron_steps(*game)[0].ctx.squadron_cards[s.card_id].hull for s in state.squadrons}
+        at_declared: dict[int, int] = {}
+        for _, _, now, lines in steps:
+            for e in lines:
+                if e["kind"] == "attack_declared":
+                    declared = e
+                    at_declared = dict(hull)
+                    hull = {**hull}
+                elif e["kind"] == "squadron_damaged":
+                    hull[e["squadron"]] = e["hull"]
+                elif e["kind"] == "squadron_recovered":
+                    hull[e["squadron"]] = e["hull"]
+                elif e["kind"] == "attack_ended":
+                    ends = ("attacker", "attacking_zone", "defender", "defending_zone")
+                    assert [e[k] for k in ends] == [declared[k] for k in ends]
+                    by_squadrons += e["attacker"] in squadrons
+                    if e["defender"] in squadrons:
+                        on_squadrons += 1
+                        assert e["damage"] == at_declared[e["defender"]] - hull[e["defender"]]
+                        assert e["defending_zone"] is None
+            assert hull == now  # the lines keep up with every squadron's hull
+    assert on_squadrons and by_squadrons
+
+
+def test_a_squadrons_defense_tokens_are_told_as_its_own():
+    told = Counter()
+    for game in SQUADRON_GAMES:
+        played, logs, _ = squadron_steps(*game)
+        last: dict[tuple[int, int], str] = {}
+        for e in logs[1]:
+            if e["kind"] in ("defense_token_spent", "defense_token_changed") and "squadron" in e:
+                last[e["squadron"], e["token_index"]] = e["state"]
+                told[e["kind"]] += 1
+        for s in played.state.squadrons:
+            for i, (_, state) in enumerate(s.tokens):
+                assert last.get((s.uid, i), "ready") == state
+    assert told["defense_token_spent"] and told["defense_token_changed"]
+
+
+def test_a_counter_is_told_after_the_attack_it_answers_while_its_squadron_has_no_hull_left():
+    """Its destruction waits for the counter: 0 hull, then the counter, then destroyed."""
+    game = table_game([(0, SMALL, END), FAR], [(0, "x-wing-squadron", (600.0, 600.0)),
+                                               (1, "tie-interceptor-squadron", (640.0, 600.0))])
+    mine, other = game.state.squadrons
+    other.hull = 1
+    game.state.stack = [ActivateSquadron(mine.uid, by_command=False)]
+    game.current()
+    log, lines = PublicLog(game), []
+    while (asked := game.current()) is not None:
+        if isinstance(asked, Chance):
+            game.resolve_chance(tuple(die(game, c, hit=1)[1] for c in game.state.stack[-1].colors))
+        else:
+            wanted = [o.payload for o in asked.options if o.payload in (("attack",), ("squadron", other.uid))
+                      or asked.kind == "use_effect" and o.payload != DONE]
+            game.apply(wanted[0] if wanted else asked.options[-1].payload)
+        lines += log.advance(game)[0]
+    wanted = ("attack_declared", "squadron_damaged", "attack_ended", "squadron_destroyed")
+    told = [e for e in lines if e["kind"] in wanted]
+    assert [(e["kind"], e.get("attack_kind", e.get("squadron", e.get("attacker")))) for e in told] == [
+        ("attack_declared", "squadron"), ("squadron_damaged", other.uid), ("attack_ended", mine.uid),
+        ("attack_declared", "counter"), ("squadron_damaged", mine.uid),
+        ("squadron_destroyed", other.uid), ("attack_ended", other.uid)]
+    assert told[1]["hull"] == 0 and told[2]["destroyed"] is False
+    assert told[5]["owner"] == 1 and told[5]["points"] == game.ctx.squadron_cards[other.card_id].points
+
+
+def test_a_raid_token_is_told_with_its_command():
+    game, _ = assaulting("hit", "hit")
+    log = PublicLog(game)
+    for payload in (USE_ASSAULT, 0, "navigate"):
+        game.apply(payload)
+        game.current()
+        lines = log.advance(game)[1]
+    assert {"kind": "raid_token_gained", "round": game.state.round, "phase": game.state.phase, "ship": 1,
+            "command": "navigate"} in lines
+
+
+def test_clearing_raid_tokens_is_told_with_the_commands_they_were_for():
+    before = table_game([(0, SMALL, END), FAR], [])
+    was = before.observe(0)
+    before.state.events.append(Event("raid_tokens_cleared", PLAYERS, (0, ("navigate", "repair"))))
+    lines = changes(before.ctx, was, before.observe(0))
+    assert lines == [{"kind": "raid_tokens_cleared", "round": was.round, "phase": was.phase, "ship": 0,
+                      "commands": ["navigate", "repair"]}]
+
+
+def test_a_ship_only_step_has_no_squadrons_fields():
+    s, log, _ = played_steps(SEEDS[0])
+    assert not any("squadron" in e for player in PLAYERS for e in log.entries(player))

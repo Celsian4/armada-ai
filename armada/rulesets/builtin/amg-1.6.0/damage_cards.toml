@@ -111,13 +111,14 @@ when  = [ "ship.overlaps_obstacle", "ship.overlaps_ship" ]
 steps = [ { deal_damage_card = { faceup = false, count = 1 } } ]
 
 # Damaged Munitions: when attacking a ship, before you roll your attack pool, remove 1 die of your choice.
-# (Before an obstructed attack's die is removed; with no dice left there is no attack.)
+# (Before an obstructed attack's die is removed; with no dice left there is no attack. With squadrons in the game,
+# squadron_damage_cards.toml adds that the defender is a ship.)
 [damage_card.damaged_munitions]
 when  = "attack.before_roll"
 steps = [ { remove_die_to_roll = {} } ]
 
 # Point-Defense Failure: when attacking a squadron, before you roll your attack pool, remove 1 die of your choice.
-# No entry yet: it waits for squadrons (then, like Damaged Munitions: remove_die_to_roll before a squadron attack's roll).
+# Its entry is in squadron_damage_cards.toml.
 
 # Ruptured Engine: after you execute a maneuver, if the speed on your speed dial is greater than "1," suffer 1 damage.
 [damage_card.ruptured_engine]

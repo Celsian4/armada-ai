@@ -8,6 +8,7 @@ A scenario file is TOML::
                                           # (optionally setup_margin_x_mm / setup_margin_y_mm)
     [[fleet]]                             # player 0, then player 1
     ships = [ { card = "<ship card id>", x = 457.2, y = 80.0, heading_deg = 90.0, speed = 1 } ]
+    squadrons = [ { card = "<squadron card id>", x = 400.0, y = 90.0 } ]    # optional
     [features]                            # optional: pin feature switches (name = true/false)
     damage_effects = false
     [[obstacle]]
@@ -16,7 +17,8 @@ A scenario file is TOML::
     y = 457.2
     heading_deg = 0.0
 
-Positions are in mm, headings in degrees anticlockwise from +x; player 0 sits at the y = 0 edge.
+Positions are in mm (a squadron's is the centre of its base), headings in degrees anticlockwise from +x; player 0 sits
+at the y = 0 edge.
 A ship or obstacle may give ``heading_rad`` (radians) in place of ``heading_deg``: written scenarios use it
 for the headings that no number of degrees gives back exactly.
 Errors are ``RulesetError`` naming the file and the field.
@@ -36,6 +38,7 @@ from typing import Any
 
 from armada.data.cards import load_ship_card
 from armada.data.config import PlayArea, load_measurements, load_obstacles, playable_ship_ids
+from armada.data.squadrons import squadron_ids
 from armada.geometry.primitives import Pose
 from armada.rulesets.loader import RulesetError
 
@@ -44,8 +47,10 @@ TOP_KEYS = frozenset({"title", "description", "hand_made", "ruleset", "first_pla
                       "obstacle", "features"})
 HEADING_KEYS = frozenset({"heading_deg", "heading_rad"})  # a pose gives exactly one of these
 SHIP_KEYS = frozenset({"card", "x", "y", "speed"}) | HEADING_KEYS
+SQUADRON_KEYS = frozenset({"card", "x", "y"})  # a squadron faces no way and has the speed of its card
 OBSTACLE_KEYS = frozenset({"name", "x", "y"}) | HEADING_KEYS
 PLAY_AREA_KEYS = frozenset({"width_mm", "depth_mm", "setup_margin_x_mm", "setup_margin_y_mm"})
+FLEET_KEYS = frozenset({"ships", "squadrons"})
 PLAYERS = 2  # fleets in a scenario: one per player
 
 
@@ -57,6 +62,13 @@ class ShipPlacement:
 
 
 @dataclass(frozen=True)
+class SquadronPlacement:
+    card_id: str
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
 class Scenario:
     ruleset: str
     play_area: PlayArea
@@ -65,10 +77,15 @@ class Scenario:
     first_player: int
     # Feature switches the scenario pins (``[features]``); a feature not named here is free.
     features: Mapping[str, bool] = field(default_factory=dict, hash=False)
+    squadrons: tuple[tuple[SquadronPlacement, ...], tuple[SquadronPlacement, ...]] = ((), ())  # fleet by fleet
 
     def card_ids(self) -> tuple[str, ...]:
         """The card of every ship, fleet by fleet (a card two ships share is named twice)."""
         return tuple(ship.card_id for fleet in self.fleets for ship in fleet)
+
+    def squadron_ids(self) -> tuple[str, ...]:
+        """The card of every squadron, fleet by fleet (a card two squadrons share is named twice)."""
+        return tuple(squadron.card_id for fleet in self.squadrons for squadron in fleet)
 
 
 def scenario_path(path_or_name: str | Path) -> Path:
@@ -143,6 +160,12 @@ class _Reader:
             raise self.err(f"speed {speed} is not on {card_id}'s speed chart {sorted(chart)}", f"{field}.speed")
         return ShipPlacement(card_id, self.pose(t, field), speed)
 
+    def squadron(self, value: Any, field: str) -> SquadronPlacement:
+        t = self.table(value, field, SQUADRON_KEYS, SQUADRON_KEYS)
+        if t["card"] not in squadron_ids():
+            raise self.err(f"unknown squadron card {t['card']!r}", f"{field}.card")
+        return SquadronPlacement(t["card"], self.number(t["x"], f"{field}.x"), self.number(t["y"], f"{field}.y"))
+
     def obstacle(self, value: Any, field: str) -> tuple[str, Pose]:
         t = self.table(value, field, OBSTACLE_KEYS, OBSTACLE_KEYS - HEADING_KEYS)
         known = load_obstacles()
@@ -157,13 +180,15 @@ class _Reader:
         fleets_raw = self.items(t["fleet"], "fleet")
         if len(fleets_raw) != PLAYERS:
             raise self.err(f"needs one [[fleet]] per player ({PLAYERS}), got {len(fleets_raw)}", "fleet")
-        fleets = []
+        fleets, squadrons = [], []
         for p, fleet in enumerate(fleets_raw):
-            f = self.table(fleet, f"fleet[{p}]", frozenset({"ships"}), frozenset({"ships"}))
+            f = self.table(fleet, f"fleet[{p}]", FLEET_KEYS, frozenset({"ships"}))
             ships = self.items(f["ships"], f"fleet[{p}].ships")
             if not ships:
                 raise self.err("a fleet needs at least one ship", f"fleet[{p}].ships")
             fleets.append(tuple(self.ship(s, f"fleet[{p}].ships[{i}]") for i, s in enumerate(ships)))
+            squadrons.append(tuple(self.squadron(s, f"fleet[{p}].squadrons[{i}]") for i, s in enumerate(
+                self.items(f.get("squadrons", []), f"fleet[{p}].squadrons"))))
         first = self.integer(t["first_player"], "first_player")
         if first not in range(PLAYERS):
             raise self.err(f"must be a player index below {PLAYERS}, got {first}", "first_player")
@@ -176,7 +201,7 @@ class _Reader:
             if not isinstance(value, bool):
                 raise self.err(f"must be true or false, got {value!r}", f"features.{name}")
         return Scenario(t["ruleset"], self.play_area(t["play_area"]), (fleets[0], fleets[1]), obstacles, first,
-                        dict(pins))
+                        dict(pins), (squadrons[0], squadrons[1]))
 
 
 def load_scenario(path_or_name: str | Path) -> Scenario:
@@ -251,12 +276,17 @@ def scenario_to_toml(s: Scenario, title: str = "") -> str:
         lines.append(f"title = {_toml_string(title)}")
     lines += [f"ruleset = {_toml_string(s.ruleset)}", f"first_player = {s.first_player}",
               f"play_area = {_play_area_value(s.play_area)}"]
-    for fleet in s.fleets:
+    for fleet, squadrons in zip(s.fleets, s.squadrons, strict=True):
         lines += ["", "[[fleet]]", "ships = ["]
         for ship in fleet:
             items = [("card", _toml_string(ship.card_id)), *_pose_items(ship.pose), ("speed", str(ship.speed))]
             lines.append("  { " + ", ".join(f"{k} = {v}" for k, v in items) + " },")
         lines.append("]")
+        if squadrons:
+            lines.append("squadrons = [")
+            lines += [f"  {{ card = {_toml_string(q.card_id)}, x = {_toml_number(q.x)}, y = {_toml_number(q.y)} }},"
+                      for q in squadrons]
+            lines.append("]")
     for name, pose in s.obstacles:
         lines += ["", "[[obstacle]]", f"name = {_toml_string(name)}"]
         lines += [f"{k} = {v}" for k, v in _pose_items(pose)]

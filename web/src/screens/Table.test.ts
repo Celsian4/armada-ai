@@ -20,7 +20,7 @@ const SEAT = { passcode: 'ABC234', token: 'secret-token' }
 const COMMANDS = /Navigate|Squadron|Concentrate fire|Repair/
 
 const person = (name: string, isYou: boolean, faction: string, host = false): LobbySeat => ({
-  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction, ready: true, ships: 2, points: 100,
+  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction, ready: true, ships: 2, squadron_count: 0, points: 100,
 })
 /** The lobby of a game being played, seen from seat `you`: Ada (seat 0) against Grace (seat 1). */
 function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {
@@ -595,14 +595,29 @@ describe('ship by ship', () => {
     await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
     const text = screen.getByRole('tooltip').textContent!.replace(/\s+/g, ' ')
     expect(text).toContain('You cannot have any command tokens.')
-    expect(text).toContain(TEXT.damageEffectsOff)
+    expect(text).toContain('This card does nothing in this game: “Damage card effects” is switched off.')
+  })
+
+  it('says of Point-Defense Failure, which is about squadrons, that they are what is off', async () => {
+    const lobby = lobbyOf(1)
+    const { features } = lobby.settings
+    const switched = { ...features, damage_effects: true, squadrons: false }
+    const off = { ...lobby, settings: { ...lobby.settings, features: switched } }
+    const view = structuredClone(gameFaceup.view)
+    view.scene.ships.find((one) => one.uid === 0)!.faceup = ['point_defense_failure']
+    await table(view, { lobby: off })
+    await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
+    await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Point defense failure' }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'This card does nothing in this game: “Squadrons” is switched off.',
+    )
   })
 
   it('does not say a card is off in a game with the effects on', async () => {
     await table(gameFaceup.view)
     await fireEvent.click(tab(/Victory II-class Star Destroyer 1/))
     await fireEvent.focus(within(shipPanel()).getByRole('button', { name: 'Life support failure' }))
-    expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
+    expect(screen.getByRole('tooltip').textContent).not.toContain('switched off')
   })
 
   it('counts the face-down damage cards as text, never as a control: there is nothing to read', async () => {

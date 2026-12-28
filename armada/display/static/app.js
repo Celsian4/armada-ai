@@ -26,8 +26,9 @@ const S = {
   overlays: {},
   playing: false,
   timer: null,
-  confirm: null, // {kind: "answer", option} | {kind: "redecide"}: the inline branch confirmation shown
-  highlight: new Set(), // ship uids highlighted by hovering a decision or a ship card
+  // the inline branch confirmation shown: {kind: "answer", option} | {kind: "spot", x, y} | {kind: "redecide"}
+  confirm: null,
+  highlight: new Set(), // ship and squadron uids highlighted by hovering a decision or a card
   followedCursor: null, // the cursor at which "view as" last followed a deciding human
   loadedRecord: null,
   queue: Promise.resolve(), // requests run one after another, in click order
@@ -168,6 +169,19 @@ function chooseOption(index) {
   enqueue(() => send("/api/answer", { option: index }));
 }
 
+// A spot typed by hand: the server takes it or says why not (the message lands in the status line).
+function chooseSpot(ev) {
+  ev.preventDefault();
+  const sc = S.scene;
+  const [x, y] = ["spot-x", "spot-y"].map((id) => $(id).valueAsNumber);
+  if (sc.cursor < sc.length) {
+    S.confirm = { kind: "spot", x, y };
+    renderDecision();
+    return;
+  }
+  enqueue(() => send("/api/spot", { x, y }));
+}
+
 function askRedecide() {
   S.confirm = { kind: "redecide" };
   renderDecision();
@@ -177,6 +191,7 @@ function confirmBranch() {
   const c = S.confirm;
   S.confirm = null;
   if (c.kind === "answer") enqueue(() => send("/api/answer", { option: c.option }));
+  else if (c.kind === "spot") enqueue(() => send("/api/spot", { x: c.x, y: c.y }));
   else if (c.kind === "course") enqueue(() => send("/api/course", { clicks: c.clicks, side: c.side }));
   else enqueue(() => send("/api/redecide"));
 }
@@ -421,6 +436,7 @@ function render() {
   renderSummary();
   renderDecision();
   renderShips();
+  renderSquadrons();
   renderEvents();
   renderBar();
 }
@@ -437,6 +453,7 @@ function renderTable() {
   drawArea(sc);
   drawObstacles(sc);
   drawShips(sc);
+  drawSquadrons(sc);
   drawTrace(sc);
   drawGhosts();
   drawTool();
@@ -524,6 +541,29 @@ function drawShips(sc) {
   }
 }
 
+// Squadrons, in a game that has any: round bases with their number; the list beside the table says the rest.
+function drawSquadrons(sc) {
+  const c = S.config;
+  const g = clear("layer-squadrons");
+  for (const s of sc.squadrons || []) {
+    const colour = playerColour(s.owner);
+    const [cx, cy] = s.centre;
+    const sg = svg("g", {
+      "data-testid": "squadron", "data-uid": s.uid, class: "squadron",
+      opacity: s.destroyed ? c.destroyed_opacity : null,
+    });
+    const base = svg("g", { class: "ov-bases" });
+    base.append(svg("circle", {
+      class: "base", cx, cy, r: s.radius, fill: colour, "fill-opacity": c.ship_fill_opacity, stroke: colour,
+      "stroke-width": c.stroke_widths.base,
+    }));
+    const title = svg("title", {});
+    title.textContent = `${s.title}, hull ${s.hull} of ${s.max_hull}`;
+    sg.append(title, base, label(cx, cy, `#${s.uid}`));
+    g.append(sg);
+  }
+}
+
 // The last move: where the ship started, the tool as set, where the tool put it and where the engine left it
 // (drawn in the "actual" colour only when it differs from the planned end).
 function drawTrace(sc) {
@@ -559,6 +599,34 @@ function drawGhosts() {
     if (pick) node.addEventListener("click", () => setPanel(ghost.clicks, ghost.side));
     node.append(svg("title", {}));
     node.lastChild.textContent = `${JSON.stringify(ghost.clicks)} ${ghost.side}`;
+  }
+  drawSpots(g);
+}
+
+// The spots suggested to a squadron that is asked where it goes, drawn like the ghosts of courses; for a human, a
+// click on one answers with it, as its button does.
+function drawSpots(g) {
+  const c = S.config;
+  const sc = S.scene;
+  if (!sc.spot) return;
+  const radius = sc.squadrons.find((s) => s.uid === sc.spot.squadron).radius;
+  const pick = sc.seats[sc.pending.player] === HUMAN;
+  for (const [option, [cx, cy]] of sc.spot.suggested) {
+    const node = svg("circle", {
+      "data-testid": "spot", "data-option": option, class: pick ? "spot pick" : "spot", cx, cy, r: radius,
+      fill: c.ghost_colour, "fill-opacity": c.ghost_opacity, stroke: c.ghost_colour,
+      "stroke-width": c.stroke_widths.ghost,
+    });
+    if (pick) node.addEventListener("click", () => chooseOption(option));
+    g.append(node);
+  }
+}
+
+// The suggested spot of the option hovered (none for null) is outlined like a chosen ghost.
+function markSpot(option) {
+  const { ghost, ghost_selected } = S.config.stroke_widths;
+  for (const node of document.querySelectorAll("#layer-ghosts .spot")) {
+    node.setAttribute("stroke-width", node.dataset.option === String(option) ? ghost_selected : ghost);
   }
 }
 
@@ -596,20 +664,21 @@ function setHighlight(uids) {
 
 function applyHighlight() {
   const c = S.config;
-  for (const sg of document.querySelectorAll("#layer-ships g.ship")) {
+  const units = [...S.scene.ships, ...(S.scene.squadrons || [])];
+  for (const sg of document.querySelectorAll("#layer-ships g.ship, #layer-squadrons g.squadron")) {
     const on = S.highlight.has(Number(sg.dataset.uid));
-    const base = sg.querySelector("polygon.base");
-    const ship = S.scene.ships.find((s) => String(s.uid) === sg.dataset.uid);
-    base.setAttribute("stroke", on ? c.highlight_colour : playerColour(ship.owner));
+    const base = sg.querySelector(".base");
+    const unit = units.find((s) => String(s.uid) === sg.dataset.uid);
+    base.setAttribute("stroke", on ? c.highlight_colour : playerColour(unit.owner));
     base.setAttribute("stroke-width", on ? c.stroke_widths.highlight : c.stroke_widths.base);
     sg.classList.toggle("highlight", on);
   }
-  for (const card of document.querySelectorAll("#ships .ship-card")) {
+  for (const card of document.querySelectorAll(".ship-card")) {
     card.classList.toggle("highlight", S.highlight.has(Number(card.dataset.uid)));
   }
 }
 
-// Ship uids named in a decision's context, under the keys the config lists as naming a ship.
+// Ship and squadron uids named in a decision's context, under the keys the config lists as naming one.
 function contextShips(pending) {
   const keys = new Set(S.config.ship_context_keys);
   return (pending.context || []).filter(([k, v]) => keys.has(k) && Number.isInteger(v)).map(([, v]) => v);
@@ -717,6 +786,7 @@ function renderDecision() {
       parts.push(renderCoursePanel());
     } else {
       parts.push(renderOptions(p));
+      if (sc.spot) parts.push(renderSpotForm());
     }
     if (sc.cursor < sc.length && seat !== HUMAN) {
       parts.push(el("button", { id: "redecide", type: "button", onclick: askRedecide, text: "Re-decide here (ask the bot again)" }));
@@ -743,15 +813,26 @@ function renderOptions(p) {
   return list;
 }
 
-// Hovering an option highlights the ships it names and, for a course, previews it like its ghost.
+// Any other spot for the squadron, typed: the middle of its base, in millimetres on the table.
+function renderSpotForm() {
+  const field = (id, text) => el("label", {}, `${text} `,
+    el("input", { id, type: "number", step: "any", required: true }));
+  return el("form", { id: "spot-form", onsubmit: chooseSpot },
+    el("span", { class: "muted", text: "or any other spot (mm):" }), field("spot-x", "x"), field("spot-y", "y"),
+    el("button", { id: "spot-go", type: "submit", text: "Put it there" }));
+}
+
+// Hovering an option highlights the ships it names and, for a course or a spot, shows it on the table.
 function hoverOption(index, ships) {
   setHighlight(ships);
   const ghost = S.ghosts.find((g) => g.option_index === index);
   if (ghost) hoverGhost(ghost);
+  markSpot(index);
 }
 
 function unhoverOption() {
   setHighlight([]);
+  markSpot(null);
   if (S.hover) unhoverGhost();
 }
 
@@ -792,8 +873,10 @@ function renderConfirm() {
   const sc = S.scene;
   const n = sc.length - sc.cursor;
   const steps = `${n} later step${n === 1 ? "" : "s"}`;
-  const text = S.confirm.kind === "redecide" ? `If the bot answers differently, this discards ${steps}.`
-    : `This discards ${steps}.`;
+  const text = {
+    redecide: `If the bot answers differently, this discards ${steps}.`,
+    spot: `If this is another spot than the recorded one, this discards ${steps}.`,
+  }[S.confirm.kind] || `This discards ${steps}.`;
   return el("div", { id: "branch-confirm", class: "confirm" },
     el("span", { text }),
     el("button", { id: "branch-ok", type: "button", onclick: confirmBranch, text: "Continue" }),
@@ -822,6 +905,27 @@ function renderShips() {
     row("command tokens", s.command_tokens.join(", ") || "none"));
   });
   $("ships").replaceChildren(el("h3", { text: "Ships" }), ...cards);
+  applyHighlight();
+}
+
+// The list of squadrons, in a game that has any (none: the panel is not shown).
+function renderSquadrons() {
+  const sc = S.scene;
+  const box = $("squadrons");
+  const squadrons = sc.squadrons || [];
+  box.hidden = squadrons.length === 0;
+  const cards = squadrons.map((s) => {
+    const flags = [s.destroyed ? "destroyed" : null, s.activated ? "activated" : null,
+      s.engaged.length ? `engaged with ${s.engaged.map((uid) => `#${uid}`).join(", ")}` : null].filter(Boolean);
+    const tokens = s.tokens.map(([t, st]) => `${t} (${st})`).join(", ");
+    return el("div", {
+      class: "ship-card", "data-uid": s.uid, style: `border-left-color:${playerColour(s.owner)}`,
+      onmouseenter: () => setHighlight([s.uid]), onmouseleave: () => setHighlight([]),
+    },
+    el("div", { class: "ship-title", text: [`${s.title} #${s.uid}`, `P${s.owner}`, ...flags].join(" · ") }),
+    el("div", { text: `hull ${s.hull} of ${s.max_hull}${tokens ? ` · tokens ${tokens}` : ""}` }));
+  });
+  box.replaceChildren(el("h3", { text: "Squadrons" }), ...cards);
   applyHighlight();
 }
 

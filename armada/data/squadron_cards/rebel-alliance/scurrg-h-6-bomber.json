@@ -1,0 +1,15 @@
+{
+  "name": "Scurrg H-6 Bomber",
+  "faction": "Rebel Alliance",
+  "type": "scurrg-h-6",
+  "unique": false,
+  "irregular": true,
+  "speed": 3,
+  "hull": 6,
+  "anti_squadron": [0, 2, 0],
+  "battery": [0, 1, 1],
+  "defense_tokens": [],
+  "keywords": {"bomber": 1, "grit": 1, "heavy": 1},
+  "points": 16,
+  "text": ""
+}

@@ -21,11 +21,13 @@ A ship's maneuver, in order:
    ``overlap_damage_cards`` face-down cards, through the damage module, the moving ship first; with
    ``overlap_spares_non_flotillas``, when either of the two is a flotilla only the flotillas are dealt them. Then
    ``ship.overlaps_ship`` opens.
-5. ``maneuver.executed`` opens.
-6. Each obstacle the final base overlaps resolves at ``ship.overlaps_obstacle`` (``obstacle`` bound to its index in
+5. Squadrons the ship overlaps where it ended are placed beside it by the opponent (``squadron_overlap``). A ship over
+   none adds no step.
+6. ``maneuver.executed`` opens.
+7. Each obstacle the final base overlaps resolves at ``ship.overlaps_obstacle`` (``obstacle`` bound to its index in
    ``g.obstacles``); with several, the owner picks the next (``obstacle_order``, options in scenario order). The
    ``obstacle`` entry gatherer names the bound obstacle's entry: ``obstacle.<kind>``.
-7. A ship with any part of its base outside the play area is destroyed.
+8. A ship with any part of its base outside the play area is destroyed.
 
 A ship destroyed part way (an overlap card, an obstacle, leaving the table) resolves nothing more: every later step
 does nothing for a destroyed ship, and the end module ends the game at once if its fleet is gone.
@@ -47,6 +49,7 @@ from armada.rules.blocks import Bindings
 from armada.rules.conditions import _ship
 from armada.rules.flow import enter
 from armada.rules.flow.damage import destroy
+from armada.rules.flow.squadron_overlap import PlaceOverlapped, overlapped_squadrons
 from armada.rules.windows import OpenMoment
 
 if TYPE_CHECKING:
@@ -166,7 +169,8 @@ def move_end(g: GameState, ctx: EngineContext, ship: ShipState, clicks: tuple[in
 
 @dataclass(frozen=True)
 class Move(Step):
-    """Take the course's final pose, reducing the speed of the move by one while it ends overlapping a ship."""
+    """Take the course's final pose, reducing the speed of the move by one while it ends overlapping a ship; then come
+    the ships it overlapped and the squadrons it is over."""
 
     ship: int
     clicks: tuple[int, ...]
@@ -177,6 +181,9 @@ class Move(Step):
         if ship.destroyed:
             return None
         ship.pose, overlapped = move_end(g, ctx, ship, self.clicks, self.side)
+        squadrons = overlapped_squadrons(g, ctx, ship)
+        if squadrons:
+            g.stack.append(PlaceOverlapped(self.ship, squadrons))
         if overlapped:
             g.stack.append(ShipOverlap(self.ship, overlapped))
         return None

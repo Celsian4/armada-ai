@@ -5,7 +5,8 @@ import { option } from '../testing/decisions'
 import * as fixtures from './fixtures'
 import {
   gameAttack, gameAttackDamage, gameCourse, gameDecision, gameDefendingZone, gameDefenseToken, gameDialRevealed, gameEffect, gameFaceup, gameHidden,
-  gameOpponent, gameOver, setup,
+  gameOpponent, gameOver, gameRaidTokens, gameSquadronAction, gameSquadronAttack, gameSquadronChoice, gameSquadronMove,
+  gameSquadronPlace, setup,
 } from './fixtures'
 import type { GameView, LogEntry, OptionFields, PendingDecision, SceneEvent } from './types'
 import {
@@ -35,7 +36,7 @@ const asAda: Wording = { scene, who: { you: 0, names: ['You', 'Grace'] } }
 const label = (kind: string, text: string, fields: OptionFields = { kind: 'value' }, wording = asGrace) =>
   optionLabel({ kind }, option(0, text, fields), wording)
 const decision = (kind: string, prompt: string, context: [string, unknown][] = []): PendingDecision => ({
-  type: 'decision', player: 1, kind, prompt, context, options: [], hidden: false, is_course: false, ship: null,
+  type: 'decision', player: 1, kind, prompt, context, options: [], hidden: false, is_course: false, ship: null, open: false, spot: null,
 })
 
 describe('ship names', () => {
@@ -468,5 +469,159 @@ describe('logSentence (the battle log: view.log)', () => {
       { text: 'A.', count: 1 }, { text: 'B.', count: 3 }, { text: 'A.', count: 2 }, { text: 'C.', count: 1 },
     ])
     expect(groupRepeats([])).toEqual([])
+  })
+})
+
+describe('squadrons in words', () => {
+  /** Grace (you) flies Nebulon-Bs 1 and 2, Corran Horn 7, an X-wing 8 and a Y-wing 9; Ada a Victory 0 and 3 to 6. */
+  const inFight: Wording = { scene: gameSquadronAttack.view.scene, who: { you: 1, names: ['Ada', 'You'] } }
+  const said = (entry: object) => logSentence({ round: 2, phase: 'squadron', ...entry } as LogEntry, inFight)
+  const asks = (kind: string, prompt: string, context: [string, unknown][] = []) =>
+    decisionTitle(decision(kind, prompt, context), inFight)
+  const words = (kind: string, fields: OptionFields, context: [string, unknown][] = []) =>
+    optionLabel(decision(kind, kind, context), option(0, 'the_label', fields), inFight)
+  const pendingOf = (message: { view: GameView }) => message.view.scene.pending as PendingDecision
+  const TIE = "Ada's TIE Interceptor Squadron"
+
+  it('names a squadron as a ship is named: its owner, and its number where there are several of its card', () => {
+    expect(shipOf(inFight, 8)).toBe('your X-wing Squadron')
+    expect(shipOf(inFight, 4)).toBe("Ada's Mandalorian Gauntlet Fighter 2")
+    expect(shipTitle(inFight.scene, 7)).toBe('Corran Horn')
+  })
+
+  it('has a heading of its own for each of their decisions', () => {
+    expect(asks('activate_squadron', 'x', [['activation', 1], ['of', 2]])).toBe('Activate a squadron (1 of 2)')
+    expect(asks('command_squadron', 'x', [['ship', 2], ['left', 3]])).toBe(
+      'Squadron command of your Nebulon-B Escort Frigate 2: activate a squadron (3 left)',
+    )
+    expect(asks('squadron_action', 'x', [['squadron', 8], ['by_command', false]])).toBe(
+      'Choose what your X-wing Squadron does',
+    )
+    expect(asks('squadron_move', 'x', [['squadron', 8]])).toBe('Move your X-wing Squadron')
+    expect(asks('overlapped_squadron', 'x', [['ship', 0]])).toBe(
+      "Choose which squadron to place next beside Ada's Victory II-class Star Destroyer",
+    )
+    expect(asks('place_squadron', 'x', [['ship', 0], ['squadron', 5]])).toBe(
+      `Place ${TIE} beside Ada's Victory II-class Star Destroyer`,
+    )
+    expect(asks('attack_target', 'target for squadron 8', [['attacker', 8], ['attacking_zone', null]])).toBe(
+      'Choose a target for your X-wing Squadron',
+    )
+    expect(asks('reroll_dice', 'x', [['chosen', []], ['left', 2]])).toBe('Choose a die to reroll (2 left)')
+    expect(asks('clear_raid_tokens', 'x', [['ship', 2]])).toBe(
+      'Clear the raid tokens of your Nebulon-B Escort Frigate 2',
+    )
+    expect(asks('raid_command', 'x', [['attacker', 8], ['defender', 0]])).toBe(
+      "Choose the command to block on Ada's Victory II-class Star Destroyer",
+    )
+    expect(asks('block_choice', 'spend_die_for_raid')).toBe('Choose the die to spend for a raid token')
+  })
+
+  it('words what each of their options does', () => {
+    expect(words('activate_squadron', { kind: 'squadron', squadron: 8 })).toBe('Activate your X-wing Squadron')
+    expect(words('command_squadron', { kind: 'squadron', squadron: 8 })).toBe('Activate your X-wing Squadron')
+    expect(words('command_squadron', { kind: 'none' })).toBe('Activate no more')
+    expect(words('overlapped_squadron', { kind: 'squadron', squadron: 5 })).toBe(`Place ${TIE}`)
+    expect(words('attack_target', { kind: 'squadron', squadron: 5 })).toBe(TIE)
+    expect(words('squadron_action', { kind: 'move' })).toBe('Move')
+    expect(words('squadron_action', { kind: 'attack' })).toBe('Attack')
+    expect(words('squadron_action', { kind: 'done' })).toBe('Do nothing')
+    const at = inFight.scene.squadrons!.find((one) => one.uid === 8)!.centre
+    const moved: [string, unknown][] = [['squadron', 8]]
+    expect(words('squadron_move', { kind: 'spot', x: at[0], y: at[1] }, moved)).toBe('Stay where it is')
+    expect(words('squadron_move', { kind: 'spot', x: at[0] + 9, y: at[1] }, moved)).toBe('A suggested spot')
+    expect(words('clear_raid_tokens', { kind: 'choice', choice: 'dial' })).toBe('Discard the dial: clear them all')
+    expect(words('clear_raid_tokens', { kind: 'command_token', command: 'navigate' })).toBe(
+      'Discard the Navigate token: clear the Navigate raid token',
+    )
+    expect(words('clear_raid_tokens', { kind: 'done' })).toBe('Keep the raid tokens')
+    expect(words('raid_command', { kind: 'command', command: 'repair' })).toBe('Block Repair')
+    expect(words('reroll_dice', { kind: 'pool_die', die_index: 1 })).toBe('Blue die: hit')
+    expect(words('reroll_dice', { kind: 'done' }, [['chosen', []]])).toBe('Reroll none')
+    expect(words('reroll_dice', { kind: 'done' }, [['chosen', [1]]])).toBe('Choose no more: roll')
+    expect(words('use_effect', { kind: 'entry', entry: 'keyword.counter', key: [] })).toBe('Counter (keyword)')
+    expect(words('use_effect', { kind: 'entry', entry: 'squadron_obstacle.station', key: [] })).toBe(
+      'Station: recover hull',
+    )
+  })
+
+  it('says of the real decisions what they are about without an identifier or a number of the engine\'s', () => {
+    for (const message of [
+      gameSquadronChoice, gameSquadronAction, gameSquadronMove, gameSquadronPlace, gameSquadronAttack, gameRaidTokens,
+    ]) {
+      const pending = pendingOf(message)
+      const wording: Wording = { scene: message.view.scene, who: { you: 1, names: ['Ada', 'You'] } }
+      for (const label of [decisionTitle(pending, wording), ...optionLabels(pending, wording)])
+        expect(label).not.toMatch(/_|\b(ship|squadron) \d|undefined|null/)
+    }
+    expect(decisionContext(pendingOf(gameSquadronChoice), inFight)).toEqual([])
+    expect(decisionContext(pendingOf(gameSquadronAttack), inFight)).toEqual([
+      { name: 'Attacker', value: "Ada's Mandalorian Gauntlet Fighter 2" },
+      { name: 'Defender', value: 'Your Corran Horn' },
+    ])
+  })
+
+  it('writes the battle log of what they do and suffer', () => {
+    const X = 'Your X-wing Squadron'
+    expect(said({ kind: 'squadron_activated', squadron: 8, by_command: false })).toBe(`${X} activated.`)
+    expect(said({ kind: 'squadron_activated', squadron: 8, by_command: true })).toBe(
+      `${X} activated, by a Squadron command.`,
+    )
+    expect(said({ kind: 'squadron_moved', squadron: 8, from: [1, 2], to: [3, 4] })).toBe(`${X} moved.`)
+    expect(said({ kind: 'squadron_moved', squadron: 8, from: [1, 2], to: [1, 2] })).toBe(`${X} stayed where it was.`)
+    expect(said({ kind: 'squadron_placed', squadron: 8, ship: 0, to: [1, 2] })).toBe(
+      `${X} was placed beside Ada's Victory II-class Star Destroyer, which had moved onto it.`,
+    )
+    expect(said({ kind: 'squadron_damaged', squadron: 8, amount: 1, hull: 2 })).toBe(`${X} took 1 damage: hull 2 left.`)
+    expect(said({ kind: 'squadron_recovered', squadron: 8, amount: 1, hull: 3 })).toBe(`${X} recovered 1 hull: now 3.`)
+    expect(said({ kind: 'squadron_destroyed', squadron: 5, owner: 0, points: 11 })).toBe(
+      `${TIE} was destroyed (11 points for you).`,
+    )
+    expect(said({ kind: 'squadron_destroyed', squadron: 8, owner: 1, points: 13 })).toBe(
+      `${X} was destroyed (13 points for Ada).`,
+    )
+    expect(said({ kind: 'raid_token_gained', ship: 0, command: 'navigate' })).toBe(
+      "Ada's Victory II-class Star Destroyer got a Navigate raid token: " +
+        'it cannot resolve that command until it is cleared.',
+    )
+    expect(said({ kind: 'raid_tokens_cleared', ship: 2, commands: ['navigate', 'repair'] })).toBe(
+      'Your Nebulon-B Escort Frigate 2 cleared its raid tokens: Navigate, Repair.',
+    )
+    const token = { squadron: 7, token_index: 0, token_type: 'brace' }
+    expect(said({ kind: 'defense_token_spent', ...token, state: 'exhausted' })).toBe(
+      'Your Corran Horn spent a brace token (now exhausted).',
+    )
+    expect(said({ kind: 'defense_token_changed', ...token, state: 'ready', was: 'exhausted' })).toBe(
+      'Your Corran Horn readied its brace token.',
+    )
+  })
+
+  it('writes an attack with no hull zone where there is none, and says what kind of attack it is', () => {
+    const fight = { attacker: 8, attacking_zone: null, defender: 5, defending_zone: null }
+    const attack = { kind: 'attack_declared', ...fight, range: 'close', obstructed: false, attack_kind: 'squadron' }
+    expect(said(attack)).toBe(`Your X-wing Squadron attacked ${TIE}.`)
+    expect(said({ ...attack, obstructed: true })).toBe(`Your X-wing Squadron attacked ${TIE}, obstructed.`)
+    expect(said({ ...attack, attack_kind: 'counter' })).toBe(`Your X-wing Squadron struck back at ${TIE} (counter).`)
+    expect(said({ ...attack, attack_kind: 'snipe' })).toBe(
+      `Your X-wing Squadron attacked ${TIE} from farther away (snipe).`,
+    )
+    expect(said({ ...attack, defender: 0, defending_zone: 'front' })).toBe(
+      "Your X-wing Squadron attacked Ada's Victory II-class Star Destroyer in its front hull zone.",
+    )
+    expect(said({ ...attack, attacker: 2, attacking_zone: 'left', attack_kind: 'ship', range: 'medium' })).toBe(
+      `Your Nebulon-B Escort Frigate 2 attacked ${TIE} from its left hull zone, at medium range.`,
+    )
+    expect(said({ kind: 'attack_ended', ...fight, damage: 2, destroyed: true })).toBe(
+      `Your X-wing Squadron finished its attack on ${TIE}: 2 damage, destroying it.`,
+    )
+    // Not as expected: nothing is guessed.
+    expect(said({ ...attack, attacking_zone: undefined })).toBe('Attack declared.')
+  })
+
+  it('says in a heading that a counter is being resolved', () => {
+    const scene = { ...inFight.scene, attack: { ...inFight.scene.attack!, kind: 'counter' } }
+    expect(decisionTitle(pendingOf(gameSquadronAttack), { ...inFight, scene })).toBe(
+      "Ada's Mandalorian Gauntlet Fighter 2 strikes back at your Corran Horn (counter). Spend a defense token",
+    )
   })
 })
