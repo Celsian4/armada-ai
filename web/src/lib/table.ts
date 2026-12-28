@@ -18,7 +18,7 @@
  * on the screen for both players. Only the view differs by seat: everything sent to the server and
  * everything drawn inside the table's `<g transform>` is in the server's coordinates, unchanged.
  */
-import type { PlayerIndex, Point, Polygon, SceneShip, SetupShip } from './types'
+import type { PlayerIndex, Point, Polygon, SceneShip, SceneSquadron, SetupShip, SetupView } from './types'
 
 /** The colour that goes with a player's side (a `Panel` tone); `plain` for a side this page does not know. */
 export type Tone = 'plain' | 'empire' | 'rebels' | 'republic' | 'separatists'
@@ -56,6 +56,9 @@ export interface TableView {
   /** Table coordinates to SVG user units. */
   matrix: Matrix
 }
+
+/** A game has two seats. */
+const PLAYERS = 2
 
 /** The player whose edge is at the bottom when the viewer is not a player (and before a seat is known). */
 const DEFAULT_VIEWER: PlayerIndex = 0
@@ -97,6 +100,15 @@ function inverse(m: Matrix): Matrix | null {
 export function svgTransform(view: TableView): string {
   const { a, b, c, d, e, f } = view.matrix
   return `matrix(${a} ${b} ${c} ${d} ${e} ${f})`
+}
+
+/**
+ * The CSS `transform` that stands upright, for this viewer, what is drawn inside the table's `<g>` about a middle of
+ * its own: the turning part of the view undone, so that y runs down again and text reads from left to right.
+ */
+export function uprightTransform(view: TableView): string {
+  const { a, b, c, d } = inverse(view.matrix) ?? view.matrix
+  return `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)`
 }
 
 /** A point of the table in the SVG's user units. */
@@ -161,6 +173,24 @@ export function poseOf(ship: SetupShip | SceneShip): TablePose {
     return { x, y, headingDeg: heading * DEGREES_PER_RADIAN }
   }
   return { x: ship.x, y: ship.y, headingDeg: ship.heading_deg }
+}
+
+/** What the table draws of a squadron: a squadron of the game scene is one as it was sent. */
+export type TableSquadron = Pick<SceneSquadron, 'uid' | 'owner' | 'type' | 'title' | 'centre' | 'radius'> &
+  Partial<Pick<SceneSquadron, 'hull' | 'max_hull' | 'activated'>>
+
+/**
+ * The squadrons of the setup message for the table. They have no `uid` yet: each gets a key below zero, unlike any
+ * ship's (its place in the list), by its place among its owner's squadrons, so that it keeps it as others are placed.
+ */
+export function placedSquadrons(
+  setup: Pick<SetupView, 'squadrons' | 'squadron_radius_mm'>,
+): (TableSquadron & Pick<SetupView['squadrons'][number], 'card_id' | 'nearest_free'>)[] {
+  const counts: number[] = Array(PLAYERS).fill(0)
+  return setup.squadrons.map(({ card_id, name, type, owner, x, y, nearest_free }) => ({
+    uid: -1 - owner - PLAYERS * counts[owner]++,
+    owner, card_id, type, title: name, centre: [x, y], radius: setup.squadron_radius_mm, nearest_free,
+  }))
 }
 
 /**

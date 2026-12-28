@@ -82,6 +82,19 @@ export function sideColour(faction: string): string {
 /** How many initials stand for a type of squadron that has no drawing: more would not fit on its base. */
 export const TYPE_INITIALS_MAX = 3
 
+/**
+ * A squadron on the table (components/SquadronToken.svelte), as parts of its base's radius: the size of its two badges
+ * (hull left, activated) and how far down and to the side of the middle they sit; then the height of the initials of
+ * a type with no drawing, and of the number in a badge as a part of that badge's radius.
+ */
+export const SQUADRON_TOKEN = { badgeRadius: 0.4, badgeAside: 0.74, initials: 0.8, badgeText: 1.5 } as const
+
+/**
+ * The least a finger needs to hit, in CSS pixels: what is drawn smaller on the table (a squadron) takes a tap from
+ * this wide around its middle. The theme's `--control-height` is the same length for buttons.
+ */
+export const TOUCH_TARGET_PX = 44
+
 /** The dice colours the theme has a look for (`DiePip`); any other is drawn striped, beside its name. */
 export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
 
@@ -338,6 +351,8 @@ export const TEXT = {
   damageEffectsOff: 'This card does nothing in this game: a rules option it needs is switched off.',
   /** ...or the rules give it no effect at all, whatever the switches. */
   cardNotYet: 'This card has no effect in the game yet.',
+  /** Said with the help of a squadron's keyword that the rules do not play yet. */
+  keywordNotYet: 'It has no effect in the game yet.',
   replayFaceup: 'Face-up damage cards',
   replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {

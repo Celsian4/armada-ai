@@ -116,6 +116,7 @@
   --table-zone-opacity: 0.1; /* the fill of the zone you may place in */
   --table-base-opacity: 0.16; /* a base's tint of its side's colour */
   --table-ghost-opacity: 0.55; /* the drawing of a ship that is not placed yet */
+  --squadron-rim: 3; /* the part of a squadron's rim that shows its hull left, in millimetres of the table */
   --table-label-width: 9rem; /* the widest a ship's name gets over the table */
   --table-chip-opacity: 0.85; /* the ground under a label over the table */
   --table-edge-height: 1.25rem; /* the line in the table's margin that says whose edge it is */

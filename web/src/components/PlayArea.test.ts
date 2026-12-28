@@ -2,10 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/svelte'
 import { createRawSnippet } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { TABLE_KEYS, TABLE_WHEEL, TABLE_ZOOM } from '../config'
+import { TABLE_KEYS, TABLE_WHEEL, TABLE_ZOOM, TOUCH_TARGET_PX } from '../config'
 
-import { gameCourse, gameDecision, setup as setupMessage } from '../lib/fixtures'
-import { baseAt, centreOf, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
+import { gameCourse, gameDecision, gameSquadronMove, setup as setupMessage, setupSquadrons } from '../lib/fixtures'
+import { baseAt, centreOf, clientToTable, placedSquadrons, poseOf, svgTransform, tableView, toPercent } from '../lib/table'
 import type { Point } from '../lib/types'
 import PlayArea from './PlayArea.svelte'
 
@@ -625,5 +625,110 @@ describe('PlayArea', () => {
       expect(parseFloat(sheetOf(container).style.left)).toBeCloseTo(-(TABLE_ZOOM.find - 1) * 50)
       expect(parseFloat(sheetOf(container).style.top)).toBeCloseTo(-(TABLE_ZOOM.find - 1) * 50)
     })
+  })
+})
+
+describe('squadrons on the table', () => {
+  const GAME = gameSquadronMove.view.scene
+  const PLACED = setupSquadrons.setup
+  const AREA = PLACED.play_area
+  const squadrons = placedSquadrons(PLACED)
+  const tokens = (container: Element) => all(container, '[data-squadron]')
+  const label = (container: Element, uid: number) => container.querySelector(`[data-squadron-label="${uid}"]`)!
+  const text = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
+
+  it('draws the scene\'s squadrons as sent, above ships and obstacles and below overlays', () => {
+    const overlays = createRawSnippet(() => ({ render: () => '<g data-over></g>' }))
+    const { container } = render(PlayArea, {
+      area: GAME.play_area, ships: GAME.ships, obstacles: GAME.obstacles, squadrons: GAME.squadrons, overlays,
+    })
+    expect(tokens(container).map((token) => Number(token.getAttribute('data-squadron')))).toEqual(GAME.squadrons.map(({ uid }) => uid))
+    const order = all(container, '[data-obstacle], [data-ship], [data-squadron], [data-over]').map((one) =>
+      ['obstacle', 'ship', 'squadron', 'over'].find((kind) => one.hasAttribute(`data-${kind}`)))
+    expect([...new Set(order)]).toEqual(['obstacle', 'ship', 'squadron', 'over'])
+    expect(order).toEqual([...order].sort((a, b) => ['obstacle', 'ship', 'squadron', 'over'].indexOf(a!) - ['obstacle', 'ship', 'squadron', 'over'].indexOf(b!)))
+    const [first] = GAME.squadrons
+    expect(text(tokens(container)[0].querySelector('[data-hull]')!)).toBe(String(first.hull))
+  })
+
+  it('tells a screen reader whose each is, its hull and whether it has activated; its name is in sight when pointed at or chosen', async () => {
+    const [first, second] = GAME.squadrons.map((squadron, index) => ({ ...squadron, activated: index === 0 }))
+    const players = [{ name: 'You', tone: 'empire' as const }, { name: 'Grace', tone: 'rebels' as const }]
+    const { container } = render(PlayArea, { area: GAME.play_area, squadrons: [first, second], players, selected: second.uid })
+    expect(text(label(container, first.uid))).toBe(
+      `${players[first.owner].name}: ${first.title} , hull ${first.hull} of ${first.max_hull}, activated`,
+    )
+    expect(text(label(container, second.uid))).not.toContain('activated')
+    const named = (uid: number) => label(container, uid).classList.contains('named')
+    expect([named(first.uid), named(second.uid)]).toEqual([false, true])
+    expect(container.querySelectorAll('circle[data-selected]')).toHaveLength(1)
+    await fireEvent.pointerEnter(tokens(container)[0])
+    expect(named(first.uid)).toBe(true)
+  })
+
+  it('takes setup\'s squadrons with the one radius the message gives, and keys that no ship has', () => {
+    const { container } = render(PlayArea, { area: AREA, squadrons, ships: PLACED.ships })
+    expect(tokens(container)).toHaveLength(PLACED.squadrons.length)
+    for (const base of all(container, '[data-squadron] circle.base')) expect(Number(base.getAttribute('r'))).toBe(PLACED.squadron_radius_mm)
+    expect(new Set(squadrons.map(({ uid }) => uid)).size).toBe(squadrons.length)
+    for (const { uid } of squadrons) expect(PLACED.ships[uid]).toBeUndefined()
+    expect(container.querySelector('[data-hull]')).toBeNull()
+    // One more of the first player's comes before the second player's in the message: nobody's key changes.
+    const [mine] = PLACED.squadrons
+    const theirs = { ...mine, owner: 1 }
+    const before = placedSquadrons({ ...PLACED, squadrons: [mine, theirs] })
+    const after = placedSquadrons({ ...PLACED, squadrons: [mine, mine, theirs] })
+    expect(after[0].uid).toBe(before[0].uid)
+    expect(after[2].uid).toBe(before[1].uid)
+  })
+
+  it('tells which squadron was clicked, and the table not', async () => {
+    const onsquadron = vi.fn()
+    const onpoint = vi.fn()
+    const { container } = render(PlayArea, { area: AREA, squadrons, onsquadron, onpoint, pointer: true })
+    await fireEvent.click(tokens(container)[1])
+    expect(onsquadron.mock.calls).toEqual([[squadrons[1].uid]])
+    expect(onpoint).not.toHaveBeenCalled()
+  })
+
+  it('has a touch area of at least the least size, which gives the nearest squadron, and lies under every base', async () => {
+    layOut()
+    const onsquadron = vi.fn()
+    const { container } = render(PlayArea, { area: AREA, squadrons, ships: PLACED.ships, onsquadron })
+    const areas = all(container, '[data-touch]')
+    expect(areas).toHaveLength(squadrons.length)
+    for (const area of areas) expect(area.getAttribute('stroke-width')).toBe(String(TOUCH_TARGET_PX)) // a screen length
+    expect(areas[0].compareDocumentPosition(container.querySelector('[data-ship]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Beside the first squadron's base, on the area of the second: the first is nearer.
+    const [x, y] = squadrons[0].centre
+    const clientX = SCREEN.e + (x + squadrons[0].radius + 1) * SCREEN.a
+    const clientY = SCREEN.f + (AREA.depth_mm - y) * SCREEN.d
+    expect(clientToTable(tableView(AREA), SCREEN, clientX, clientY)![1]).toBeCloseTo(y, 6)
+    await fireEvent.click(areas[1], { clientX, clientY })
+    expect(onsquadron.mock.calls).toEqual([[squadrons[0].uid]])
+  })
+
+  it('leaves the ground beside a base to the table while the table takes spots: a squadron may be set down there', () => {
+    const { container } = render(PlayArea, { area: AREA, squadrons, onsquadron: vi.fn(), onpoint: vi.fn(), pointer: true })
+    expect(container.querySelector('[data-touch]')).toBeNull()
+  })
+
+  it('has no touch areas and takes no clicks when nobody asks for them', async () => {
+    const onpoint = vi.fn()
+    layOut()
+    const { container } = render(PlayArea, { area: AREA, squadrons, onpoint, pointer: true })
+    expect(container.querySelector('[data-touch]')).toBeNull()
+    await fireEvent.click(tokens(container)[0])
+    expect(onpoint).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the drawings upright for either seat', () => {
+    for (const [viewer, upright] of [[0, 'matrix(1, 0, 0, -1, 0, 0)'], [1, 'matrix(-1, 0, 0, 1, 0, 0)']] as const) {
+      const { container, unmount } = render(PlayArea, { area: AREA, squadrons, viewer })
+      const sheet = container.querySelector<SVGGElement>('g[data-table]')!
+      expect(sheet.style.getPropertyValue('--table-upright').replace(/-0/g, '0')).toBe(upright)
+      unmount()
+    }
   })
 })
