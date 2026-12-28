@@ -21,7 +21,7 @@ damage = 1.0
 shields = 0.25
 threat = 2.0
 squadron_damage = 1.0
-squadron_threat = 2.0
+squadron_threat = 2.0             # hard's value, not measured for medium: see hard.toml
 
 [planner.drive]
 when = "not_ahead"

@@ -180,8 +180,20 @@ taken, and what they threaten to do. We tried half and double of each, against t
 | 1 / 0.5 | +18.6 (43.2) | +18.5 (11.1) | +18.6 |
 | 1 / 2 | +10.9 (30.5) | −37.5 (28.1) | −13.3 |
 
-- **Decided: threat counts double for Hard, and for Medium**, which is the same player held back by one setting. Medium
-  was not tuned separately.
+The start and the chosen value once more with other dice, 16 games each:
+
+| Damage / threat | First 16 | Second 16 | All 32 |
+| --- | --- | --- | --- |
+| 1 / 1 | +30.2 (19.3) | +87.7 (24.2) | +59.0 (16.7) |
+| **1 / 2** | +66.6 (17.2) | +89.8 (19.3) | +78.2 (12.8) |
+| Difference | +36.3 (13.3) | +2.1 (12.3) | +19.2 (9.8) |
+
+The first 16 were played again here with the faster program. That changed one match-up, by the same amount for both
+values.
+
+- **Decided: threat counts double for Hard.** The second 16 games showed hardly any gain, but over all 32 it is better
+  by more than the standard error of the difference, which is our rule. It is not twice that, so it is not proven.
+- **Medium takes Hard's value.** It is the same player held back by one setting. The value was not measured for Medium.
 - **Decided: the beginner keeps the start values.** Our rule was to change a value only if it was better by more than
   the standard error of the difference. In the first 16 games two values seemed to be. In the second 16 both were worse
   than the start, so it was chance.
@@ -198,7 +210,7 @@ for Hard are those of its speed check, which plays four games at once.
 | A beginner's searched decision, against the ship set | at most 2 times as long | 1.63 times (1.09 s against 0.67 s) | Met |
 | Hard's planned decision, average | at most 0.25 s | 0.235 s against Medium, 0.21 s and 0.20 s against the others | Met, close |
 | Hard's planned decision, slowest | at most 5 s | 4.35 s | Met |
-| Maneuvers Hard gets to try before its time runs out | at least 90 in 100 | 99 in 100 | Met |
+| Maneuvers Hard gets to try before its time runs out | at least 90 in 100 | 99.6 in 100 against Medium, 99.3 against the rule-of-thumb player | Met |
 | Games with ships only | within our speed tests (half as much again) | at most 4 in 100 slower than before squadrons; Hard a third faster | Met |
 
 - **Wasted work removed, twice.** At first the beginner took 1.97 times as long (1.40 s against 0.71 s), just inside its
@@ -211,8 +223,8 @@ for Hard are those of its speed check, which plays four games at once.
 - **The factor 1.63 compares two sets with different ships.** The same ships with their squadrons taken away needed only
   0.40 s for a decision. Against that, squadrons make it 2.7 times as long.
 - **A beginner's slowest decision was 4.2 s**, and one in twenty takes 2.8 s or more. It has no time limit.
-- **Hard reached its time limit of 4 seconds** in 2 of 693 decisions against the rule-of-thumb player. On a slower
-  computer, such as the live server, this will happen more often.
+- **Hard reached its time limit of 4 seconds** in 2 of 693 decisions against the rule-of-thumb player, and in 2 of 690
+  against Medium. On a slower computer, such as the live server, this will happen more often.
 - What remains is mostly the work of placing squadrons beside a ship that moved over them, about a quarter of a
   beginner's decision.
 
@@ -247,7 +259,12 @@ can happen without squadrons just as well, but with the settings in use it did n
 
 **For you to decide:** should the players keep a margin for such a card? They would then stay further from the edge in
 all games, which changes how they fly with ships only, and everything measured so far. We did not do that in this
-build. The check of this one pairing is marked as an expected failure, with the reason, so that it stays visible.
+build.
+
+**How it is watched.** The check names this one loss: the match-up, the dice, the side and one ship of Hard. Any other
+ship off the table makes it fail: in another game, a second one in this game, or one of Medium's. It does not fail if
+the loss stops happening. Hard runs into its time limit twice in this game, so on a slower computer the game can go
+another way.
 
 ### What is weak
 
@@ -271,7 +288,7 @@ These run with the long checks (`-m mixed`, about 81 minutes in all, of which 18
 | --- | --- |
 | The rule-of-thumb player against its random copy | ahead by more than twice the standard error |
 | Squadrons off the table or on another base, five pairings | none |
-| Ships off the table, five pairings | none; Hard against Medium is an expected failure |
+| Ships off the table, five pairings | none, but for the one known loss of Hard against Medium |
 | Hard's speed against Medium | average at most 0.25 s, none over 5 s |
 
 The ladder with squadrons is not a check. Two of its pairings take a quarter of an hour each.
@@ -279,10 +296,11 @@ The ladder with squadrons is not a check. Two of its pairings take a quarter of 
 ### How it was measured
 
 - The same machine as in part 1: four cores, a rented cloud machine, compiled geometry. Strength was measured with four
-  games at a time, times with one and nothing else running.
+  games at a time. So were Hard's times, as in its speed check, but for the share of maneuvers it gets to try against
+  the rule-of-thumb player. The other times were measured with one game at a time. Nothing else was running.
 - The beginner's times: every tenth searched decision in games of the rule-of-thumb player against itself, 285 with
-  squadrons and 413 on the ship set. Hard's times: its 16 games
-  against each of the other three.
+  squadrons and 413 on the ship set. Hard's times: its 16 games against each of
+  the other three.
 - Ship games: our speed tests, run on this version and on the version before squadrons (commit 493ce60) directly after
   each other. The tests with their enforced limits passed.
 - In the test set squadrons are placed after everything else, so ships and obstacles stand where they would without
