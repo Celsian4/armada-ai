@@ -350,10 +350,12 @@ players. The aces with special abilities are not, and the computer players' squa
 
 ### Setup
 
-- **Setup can always be finished.** If a squadron has no legal place, the server puts it at the nearest free one. If
-  nothing is free at all, the squadron is left out of the game.
+- **A squadron never stops setup.** If it has no legal place, the server puts it at the nearest free one. If nothing is
+  free at all, the squadron is left out of the game.
 - **If a ship has no room, both players go back to building fleets**, with a sentence that says why. So a player can
   force a new start by crowding their own zone on purpose, and has by then seen the other fleet.
+- **In a crowded setup zone, one placement can keep the server busy for up to about a second.** Every other game on the
+  site waits that long, and nothing limits how often a player asks for one. That is fine for a site among friends.
 - **When the server places the very last piece, the game starts at once.** The note about where that piece went is then
   never shown.
 - **On your own turn, a click or tap on a placed squadron sets the spot there**, which is then shown as not allowed.
@@ -370,6 +372,9 @@ players. The aces with special abilities are not, and the computer players' squa
   sentence that changed in those games.
 - **The page works out for itself how far a Squadron command reaches** when it draws it; the server does not send it.
   If that rule ever changes, both places must be changed. What is allowed is always decided by the server.
+- **The setup screen says "two squadrons" as fixed words**, while the number for each turn is a setting
+  (`squadrons_per_setup_turn` in `armada/web/fleet_rules.toml`). If the setting is changed, the words are wrong until
+  they are changed too, in `web/src/screens/Setup.svelte`.
 
 ### Found by the games in a real browser
 

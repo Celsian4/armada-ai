@@ -77,6 +77,8 @@ Defense Tokens.*
 
 - **The station's hull point** is offered, never forced, and not offered to a squadron without damage. Only a
   squadron's own move brings it (Cloak's too): one that an opponent places on a station gets nothing.
+- **Two stations under one base** would give one hull point each, each offered by itself, as long as there is damage
+  left to recover. No obstacle set has two.
 
 ## Keywords
 
@@ -97,7 +99,12 @@ Defense Tokens.*
   Heavy it must attack a squadron if it can, even if an Escort shields that one.
 - **Relay:** each relay brings up to its number of squadrons that are outside the command's range. Which relay brings
   which is not asked: every choice that fits the relays' numbers in some way is allowed. The relay itself must be in
-  the command's range and may have been activated already. What counts is where it was when the squadron was activated.
+  the command's range and may have been activated already.
+- **A squadron within the command's range takes up no relay**, also when a relay is near it: the relays' numbers are
+  kept for the squadrons outside.
+- **Which relays count for a squadron is fixed when it is activated.** One that later moves away or is destroyed still
+  counts for the squadrons it brought, against its number too, but brings nobody new. One that comes near later does not
+  count for a squadron activated before.
 - **Snipe** is an attack of its own kind, and only on squadrons.
 - **Strategic** does nothing until there are objectives.
 

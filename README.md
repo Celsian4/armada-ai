@@ -170,13 +170,16 @@ both), hold enemy squadrons near them engaged, and have 17 keywords. The keyword
 block a ship's command. Every bot level plays them, by the same rules of thumb. Rulings:
 [docs/reference/rules-notes/squadrons.md](docs/reference/rules-notes/squadrons.md).
 
-The feature switch `squadrons` is on by default; `--without squadrons`, or the checkbox for a new game on the website
-and the display, plays with ships only. To try them without the website:
+The feature switch `squadrons` is on by default. To try them without the website, leave it on (this scenario has
+squadrons, and does not start without the switch):
 
 ```bash
 python -m armada.seats.runner --scenario core_squadrons --seats terminal beginner   # the learning game with squadrons
 python -m armada.display --scenario core_squadrons
 ```
+
+To play with ships only, clear the switch's checkbox for a new game on the website or the display, or start a scenario
+that has no squadrons, such as the default one, with the switch off: `python -m armada.display --without squadrons`.
 
 A squadron may go to any legal spot; what the game lists are suggestions.
 
@@ -198,11 +201,25 @@ To add a squadron:
 
 1. Write its card file, with keywords that exist. A new keyword needs both of the entries just named.
 2. For a new `type`, add the drawing. Then remake the website's examples and check them, as for a ship (above).
-3. An ace with a text of its own also needs a rules entry for that text, and entries for cards do not exist yet: they
+3. Add its id to a fleet of its side in the test set `squadrons` (a `squadrons` list under `[[sets.squadrons]]` in
+   `armada/data/bots/benchmarks.toml`), beside the others or in place of a card that the set has more than once: the set
+   must use every card, and each fleet must stay within the points under `[limits]` there.
+   `tests/bots/test_arena_benchmarks.py` checks both.
+   This changes the games the bots were measured on, so the figures in the notes no longer describe the set.
+4. Bring `tests/data/test_squadrons.py` up to date: it holds the number of cards of each side, the types, and the
+   unique cards. A test that plays random games with every card may then miss a rare event it waits for, and needs
+   another seed.
+5. An ace with a text of its own also needs a rules entry for that text, and entries for cards do not exist yet: they
    come with the second batch, the 63 aces. Until then a card file whose `text` is not empty is refused.
 
-Changing a card, a ruleset file, or the base size in `armada/data/measurements.toml` ends the replays of the saved
-games that used it. The settings:
+Changing the values of a card, of a ruleset file, or of the base size in `armada/data/measurements.toml` ends the saved
+games that used them, from the server's next start. A game still being played is over, and cannot be taken up again; a
+finished one keeps its summary but loses its replay. The base size counts only for games with squadrons in them. The
+ruleset files `squadrons.toml`, `squadron_attacks.toml` and (when `damage_effects` is on too)
+`squadron_damage_cards.toml` count for every game played with the switch `squadrons` on, also one in which nobody had a
+squadron. A game played with the switch off does not use these three files, and a change to them leaves it as it was.
+
+The settings:
 
 | Setting | File | What it does |
 |---|---|---|
