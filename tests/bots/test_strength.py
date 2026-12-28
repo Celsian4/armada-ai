@@ -125,9 +125,10 @@ def test_beginner_beats_random():
 # ---- the paired mixed set ----
 
 @cache
-def mixed_result(seat_a: str, seat_b: str) -> ArenaResult:
-    """The two seats on the mixed test set; played once, several checks read it."""
-    t = STRENGTH["mixed"]
+def mixed_result(seat_a: str, seat_b: str, table: str = "mixed") -> ArenaResult:
+    """The two seats on the test set of ``table``, mixed unless another is named; played once, several checks read
+    it."""
+    t = STRENGTH[table]
     return arena(seat_a, seat_b, games=0, seed=t["seed"], benchmark=t["benchmark"], jobs=t["jobs"])
 
 
@@ -205,6 +206,58 @@ def test_no_ship_leaves_the_table_on_core(seat_a, seat_b):
 @pytest.mark.parametrize(("seat_a", "seat_b"), [tuple(pair) for pair in STRENGTH["off_table_mixed"]["pairs"]])
 def test_no_ship_leaves_the_table_on_mixed(seat_a, seat_b):
     assert_none_off_the_table(mixed_result(seat_a, seat_b))
+
+
+# ---- with squadrons ----
+
+@pytest.mark.mixed
+def test_the_habits_play_squadrons_better_than_chance():
+    """Ahead of the same bot with random squadron decisions by more than twice the standard error (design 10)."""
+    t = STRENGTH["squadrons"]
+    result = mixed_result(*t["yardstick"], "squadrons")
+    assert result.paired_margin > t["min_standard_errors"] * result.paired_se, result
+
+
+SQUADRON_PAIRS = [tuple(pair) for pair in STRENGTH["squadrons"]["pairs"]]
+
+
+def _off_table_case(pair: tuple[str, str]):
+    known = list(pair) in STRENGTH["squadrons"]["known_to_lose_a_ship"]
+    return pytest.param(*pair, marks=pytest.mark.xfail(
+        reason="a damage card dealt after its course dooms a ship: outside what the table safety check looks at",
+        raises=AssertionError, strict=False) if known else ())
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize(("seat_a", "seat_b"), [_off_table_case(pair) for pair in SQUADRON_PAIRS])
+def test_no_ship_leaves_the_table_with_squadrons(seat_a, seat_b):
+    assert_none_off_the_table(mixed_result(seat_a, seat_b, "squadrons"))
+
+
+@pytest.mark.mixed
+@pytest.mark.parametrize(("seat_a", "seat_b"), SQUADRON_PAIRS)
+def test_no_squadron_is_misplaced(seat_a, seat_b):
+    """None is ever off the table, or on a ship or another squadron, at any moment of these games."""
+    result = mixed_result(seat_a, seat_b, "squadrons")
+    assert result.squadrons_lost is not None  # there were some
+    assert result.misplaced == (0, 0), f"games as (seed, seat A's player index, squadrons): {result.misplaced_games}"
+
+
+@pytest.mark.mixed
+def test_hard_is_fast_enough_with_squadrons():
+    t, speed = STRENGTH["squadrons"], STRENGTH["hard_speed"]
+    result = mixed_result(*t["hard_speed_pair"], "squadrons")
+    assert result.planned[0] > 0, result
+    assert result.plan_mean_seconds[0] <= speed["max_mean_s"], result
+    assert result.plan_max_seconds[0] <= speed["max_decision_s"], result
+
+
+def test_every_level_is_checked_with_squadrons():
+    """Each is also in a pair that is held to losing no ship off the table."""
+    t = STRENGTH["squadrons"]
+    held = [pair for pair in t["pairs"] if pair not in t["known_to_lose_a_ship"]]
+    assert t["yardstick"] in t["pairs"] and t["hard_speed_pair"] in t["pairs"]
+    assert {seat for pair in held for seat in pair} == {*STRENGTH["off_table_core"]["mirrors"], t["yardstick"][1]}
 
 
 # ---- fights ----

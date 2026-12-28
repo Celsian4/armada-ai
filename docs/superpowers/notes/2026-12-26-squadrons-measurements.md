@@ -98,3 +98,192 @@ In a game with squadrons, about 9 squadrons were placed beside a ship that had m
   than 5 in 100.
 - One processor core of the same machine as in part 1, with the compiled geometry. No other test was running; an earlier
   long test had ended before.
+
+## 3. Computer players with squadrons (2026-12-28)
+
+**In short:**
+
+- **The squadron play is worth something.** The rule-of-thumb player finished 37.6 points ahead of a copy of itself that
+  moves and attacks with its squadrons at random. Our test asked for more than 34.2, so it passed, but not by much.
+- **It is fast enough** by every limit in the design, after we removed wasted work twice. Before that the beginner was
+  only just inside its limit, and Hard was over its own. Hard's average is still close to it.
+- **Hard is the strongest player with squadrons too.** Medium comes second, too close behind to tell them apart.
+- **The beginner is not better than the rule-of-thumb player with squadrons.** With ships only it was clearly ahead.
+- **One ship flew off the table**, in one game of Hard against Medium. We wanted none. The cause is an old limit of the
+  table check, not squadrons. It needs your decision: see "The ship that left the table".
+
+"The rule-of-thumb player" is the habit bot. It follows fixed rules and does not look ahead. All the other levels use
+its rules for their squadrons.
+
+### The test set
+
+Eight new match-ups of about 400 points, each with 110 to 121 points of squadrons a side. Every one of the 43 squadron
+cards is used at least once, and every faction plays four times. The nine ship match-ups we had are unchanged. Each
+match-up is played twice with the sides swapped, so a comparison is 16 games.
+
+| Match-up | First side: points, of which squadrons (number) | Second side |
+| --- | --- | --- |
+| Empire – Rebels | 382, 117 (11) | 382, 121 (9) |
+| Empire – Republic | 384, 117 (11) | 387, 113 (9) |
+| Separatists – Empire | 381, 118 (12) | 382, 118 (7) |
+| Rebels – Republic | 389, 118 (11) | 394, 115 (10) |
+| Separatists – Rebels | 395, 118 (11) | 383, 116 (9) |
+| Republic – Separatists | 380, 117 (9) | 392, 118 (11) |
+| Rebels – Empire | 396, 115 (10) | 386, 110 (9) |
+| Republic – Separatists, second | 391, 118 (9) | 394, 119 (13) |
+
+As before, a margin is the first player's points minus the second's, averaged over the match-ups. The standard error in
+brackets says how far chance alone can move it. We call a difference inside one standard error "not measurable" and one
+inside two "not proven".
+
+### Is the squadron play worth anything?
+
+The rule-of-thumb player against the same player with every decision about squadrons made at random:
+
+| Games | Margin (standard error) | Needed | Ahead in | Games won of 16 |
+| --- | --- | --- | --- | --- |
+| **The test** | **+37.6 (17.1)** | more than 34.2 | 7 of 8 match-ups | 11 |
+| Other dice, 1 | +72.2 (22.6) | for information | | |
+| Other dice, 2 | +36.6 (22.7) | for information | | |
+| Other dice, 3 | +31.9 (19.6) | for information | | |
+| Other dice, 4 | +61.1 (21.7) | for information | | |
+
+- **Decided: the rules for squadrons stay as they are.** The build allowed three rounds of tuning if this failed. It did
+  not fail, so none was done. The values are still first guesses.
+- Two of the four extra runs would not have passed alone. All five point the same way, which is why we trust the result.
+- The random copy still sets its ships' dials and decides on Squadron commands by the rules. So this does not show
+  whether those decisions are good.
+- Squadrons mostly survive. The player lost 0.6 squadrons a game, its random copy 1.9.
+
+### How much should squadrons count when a player looks ahead?
+
+The players that look ahead give a position a score. Two values say what squadrons add to it: the damage they have
+taken, and what they threaten to do. We tried half and double of each, against the rule-of-thumb player.
+
+**Hard** (16 games each):
+
+| Damage / threat | Margin (standard error) | Compared with 1 / 1 |
+| --- | --- | --- |
+| 1 / 1 (the start) | +35.3 (21.7) | |
+| 1 / 0.5 | +39.3 (19.9) | +4.0 (5.3) |
+| **1 / 2, chosen** | **+71.6 (17.5)** | **+36.3 (13.3)** |
+| 1 / 4 | +69.3 (19.7) | 2.3 worse than 1 / 2 (8.2) |
+| 0.5 / 1 and 2 / 1 | the same games as 1 / 1 | none |
+
+**The beginner** (16 games, then 16 more with other dice):
+
+| Damage / threat | First 16 | Second 16 | All 32 |
+| --- | --- | --- | --- |
+| **1 / 1, kept** | −12.2 (25.9) | +29.9 (24.7) | +8.9 (18.1) |
+| 0.5 / 1 | +29.8 (30.1) | +14.1 (27.0) | +21.9 |
+| 2 / 1 | +15.1 (33.4) | −3.4 (20.4) | +5.8 |
+| 1 / 0.5 | +18.6 (43.2) | +18.5 (11.1) | +18.6 |
+| 1 / 2 | +10.9 (30.5) | −37.5 (28.1) | −13.3 |
+
+- **Decided: threat counts double for Hard, and for Medium**, which is the same player held back by one setting. Medium
+  was not tuned separately.
+- **Decided: the beginner keeps the start values.** Our rule was to change a value only if it was better by more than
+  the standard error of the difference. In the first 16 games two values seemed to be. In the second 16 both were worse
+  than the start, so it was chance.
+- What damage to squadrons counts for makes no difference to Hard in these games.
+
+### Is it fast enough?
+
+Compiled geometry, nothing else running, one processor core for each game, the same machine for every row. The limits
+for Hard are those of its speed check, which plays four games at once.
+
+| What | Limit in the design | Measured | |
+| --- | --- | --- | --- |
+| The rule-of-thumb player's answer about squadrons, average | under 10 ms | 0.78 ms (slowest 5.8) | Met |
+| A beginner's searched decision, against the ship set | at most 2 times as long | 1.63 times (1.09 s against 0.67 s) | Met |
+| Hard's planned decision, average | at most 0.25 s | 0.235 s against Medium, 0.21 s and 0.20 s against the others | Met, close |
+| Hard's planned decision, slowest | at most 5 s | 4.35 s | Met |
+| Maneuvers Hard gets to try before its time runs out | at least 90 in 100 | 99 in 100 | Met |
+| Games with ships only | within our speed tests (half as much again) | at most 4 in 100 slower than before squadrons; Hard a third faster | Met |
+
+- **Wasted work removed, twice.** At first the beginner took 1.97 times as long (1.40 s against 0.71 s), just inside its
+  limit. The players were working out every squadron that could be commanded, also when no answer depended on it. Later
+  the check found Hard over its limit: 0.276 s on average against Medium. Most of what we could save there was in the
+  check that keeps ships on the table. It measured the whole base of a ship even in the middle of the table, two million
+  times in 86 decisions. Now it does so only near an edge.
+- **Play did not change.** Every game we compared before and after went exactly the same way. The two further remedies
+  the design allows, looking at fewer spots and ignoring Squadron commands when looking ahead, were not needed.
+- **The factor 1.63 compares two sets with different ships.** The same ships with their squadrons taken away needed only
+  0.40 s for a decision. Against that, squadrons make it 2.7 times as long.
+- **A beginner's slowest decision was 4.2 s**, and one in twenty takes 2.8 s or more. It has no time limit.
+- **Hard reached its time limit of 4 seconds** in 2 of 693 decisions against the rule-of-thumb player. On a slower
+  computer, such as the live server, this will happen more often.
+- What remains is mostly the work of placing squadrons beside a ship that moved over them, about a quarter of a
+  beginner's decision.
+
+### The ladder with squadrons
+
+Every pairing on the new set, with the final settings, 16 games each.
+
+| Pairing | Margin (standard error) | Ahead in | Games won of 16 | |
+| --- | --- | --- | --- | --- |
+| Hard – beginner | +90.8 (36.4) | 6 of 8 | 12 | Proven |
+| Medium – beginner | +58.8 (27.7) | 5 of 8 | 11 | Proven, just |
+| Hard – Medium | +22.9 (36.7) | 4 of 8 | 9 | Not measurable |
+| Hard – rule-of-thumb | +66.6 (17.2) | 7 of 8 | 11 | Proven |
+| Medium – rule-of-thumb | +36.3 (18.7) | 5 of 8 | 9 | Not proven |
+| Beginner – rule-of-thumb | −12.2 (25.9) | 3 of 8 | 6 | Not measurable |
+
+Hard against the rule-of-thumb player gave +71.6 in the tuning and +66.6 here with the same settings. Decisions that run
+into the time limit depend on how busy the computer is, so a few games can go differently.
+
+No squadron was ever off the table or on top of another base, in any game measured. Something was destroyed in
+every game of the ladder.
+
+### The ship that left the table
+
+In one of the 96 games of the ladder, Hard lost an Assault Frigate over the edge (match-up 4, Rebels – Republic,
+against Medium). It flew towards the edge in round 3 and could still turn away. In round 4, after it had set its dial,
+an attack gave it the damage card Thrust Control Malfunction, which takes away part of its turn. From then on every way
+led off the table.
+
+The table check never promised to cover this. It looks at the damage cards a ship has, not at cards it may still get. It
+can happen without squadrons just as well, but with the settings in use it did not in our ship tests.
+
+**For you to decide:** should the players keep a margin for such a card? They would then stay further from the edge in
+all games, which changes how they fly with ships only, and everything measured so far. We did not do that in this
+build. The check of this one pairing is marked as an expected failure, with the reason, so that it stays visible.
+
+### What is weak
+
+- The squadron play passes its test, but only just, and its values are untuned.
+- The beginner gains nothing measurable over the rule-of-thumb player with squadrons (+8.9 (18.1) over 32 games). With
+  ships only it was ahead by 79.7 (28.6).
+- Hard and Medium cannot be told apart with squadrons.
+- Waiting times: a beginner with squadrons can think for several seconds.
+
+### Did anything change for ships only?
+
+No. The checks from the earlier builds pass as they are, and none of their limits was touched. Played again on the ship
+set, the margins are the same to the last digit as before squadrons: beginner over the rule-of-thumb player +79.7
+(28.6), Medium over it +99.9 (23.1), Hard over it +105.4 (26.7), and Hard over Medium +37.4 (24.2).
+
+### What is checked from now on
+
+These run with the long checks (`-m mixed`, about 81 minutes in all, of which 18 are for squadrons):
+
+| Check | Limit |
+| --- | --- |
+| The rule-of-thumb player against its random copy | ahead by more than twice the standard error |
+| Squadrons off the table or on another base, five pairings | none |
+| Ships off the table, five pairings | none; Hard against Medium is an expected failure |
+| Hard's speed against Medium | average at most 0.25 s, none over 5 s |
+
+The ladder with squadrons is not a check. Two of its pairings take a quarter of an hour each.
+
+### How it was measured
+
+- The same machine as in part 1: four cores, a rented cloud machine, compiled geometry. Strength was measured with four
+  games at a time, times with one and nothing else running.
+- The beginner's times: every tenth searched decision in games of the rule-of-thumb player against itself, 285 with
+  squadrons and 413 on the ship set. Hard's times: its 16 games
+  against each of the other three.
+- Ship games: our speed tests, run on this version and on the version before squadrons (commit 493ce60) directly after
+  each other. The tests with their enforced limits passed.
+- In the test set squadrons are placed after everything else, so ships and obstacles stand where they would without
+  them.

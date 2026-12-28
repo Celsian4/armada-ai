@@ -60,7 +60,7 @@ python -m armada.bots.arena beginner habit --games 20 --seed 0   # many games, s
 python -m armada.bots.arena beginner habit --benchmark mixed --jobs 4   # a test set: every match-up from both sides,
                                                                         # in 4 processes (the result is the same)
 .venv/bin/pytest -m slow tests/bots   # routine strength checks, about 9 min on 4 cores (tests/bots/data/strength.toml)
-.venv/bin/pytest -m mixed    # the paired test set, about 57 min on 4 cores, compiled: run before merging bot changes
+.venv/bin/pytest -m mixed    # the paired test set, about 85 min on 4 cores, compiled: run before merging bot changes
 .venv/bin/pytest -m styles   # play-style ordering, about 20 min: run before merging and after retuning a style
 ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benchmark-only   # beginner and Hard speed
 ```
