@@ -163,15 +163,15 @@ lost.
 
 ## Squadrons
 
-There are 43 squadron cards, for the same four sides: the regular squadrons, and the unique ones without a text of their
-own. A fleet may spend a third of its points on them. They are placed in setup two at a time near a ship, activated in the
-Squadron phase (two in a turn, each moves or attacks) or by a ship's Squadron command (each may do both), hold enemy
-squadrons near them engaged, and have 17 keywords. The keyword Assault brings raid tokens, which block a ship's command.
-Every bot level plays them, by the same rules of thumb. Rulings:
+There are 43 squadron cards, for the same four sides: the regular squadrons, and the unique ones without a text of
+their own. A fleet may spend a third of its points on them. They are placed in setup two at a time near a ship,
+activated in the Squadron phase (two in a turn, each moves or attacks) or by a ship's Squadron command (each may do
+both), hold enemy squadrons near them engaged, and have 17 keywords. The keyword Assault brings raid tokens, which
+block a ship's command. Every bot level plays them, by the same rules of thumb. Rulings:
 [docs/reference/rules-notes/squadrons.md](docs/reference/rules-notes/squadrons.md).
 
-The feature switch `squadrons` is on by default; `--without squadrons`, or the checkbox for a new game on the website and
-the display, plays with ships only. To try them without the website:
+The feature switch `squadrons` is on by default; `--without squadrons`, or the checkbox for a new game on the website
+and the display, plays with ships only. To try them without the website:
 
 ```bash
 python -m armada.seats.runner --scenario core_squadrons --seats terminal beginner   # the learning game with squadrons
@@ -183,26 +183,26 @@ A squadron may go to any legal spot; what the game lists are suggestions.
 - **Website:** drag the squadron's ghost, click or tap a spot on the table, or use the arrows, and confirm.
 - **Terminal:** answer with a suggestion's number, or type the spot's x and y in mm (`300 450`). A spot that is not
   allowed is refused with the reason, and you are asked again.
-- **Display:** click a suggested spot on the table or its button, or type x and y in the side panel and press the button
-  beside them. A refusal says why there too.
+- **Display:** click a suggested spot on the table or its button, or type x and y in the side panel and press the
+  button beside them. A refusal says why there too.
 
 A squadron is data, as a ship is:
 
-- **Card:** `armada/data/squadron_cards/<faction>/<card id>.json`. Every field is needed. How each value was checked is in
-  [docs/reference/squadron-card-check.md](docs/reference/squadron-card-check.md).
+- **Card:** `armada/data/squadron_cards/<faction>/<card id>.json`. Every field is needed. How each value was checked is
+  in [docs/reference/squadron-card-check.md](docs/reference/squadron-card-check.md).
 - **Drawing:** our own, in `web/src/lib/art/squadrons.ts`, one for each `type`; cards of one type share it.
-- **Keywords:** named and explained in `armada/data/squadron_keywords.toml`; what they do is an entry `[keyword.<name>]` in
-  `armada/rulesets/builtin/amg-1.6.0/squadrons.toml`.
+- **Keywords:** named and explained in `armada/data/squadron_keywords.toml`; what they do is an entry
+  `[keyword.<name>]` in `armada/rulesets/builtin/amg-1.6.0/squadrons.toml`.
 
 To add a squadron:
 
 1. Write its card file, with keywords that exist. A new keyword needs both of the entries just named.
 2. For a new `type`, add the drawing. Then remake the website's examples and check them, as for a ship (above).
-3. An ace with a text of its own also needs a rules entry for that text, and entries for cards do not exist yet: they come
-   with the second batch, the 63 aces. Until then a card file whose `text` is not empty is refused.
+3. An ace with a text of its own also needs a rules entry for that text, and entries for cards do not exist yet: they
+   come with the second batch, the 63 aces. Until then a card file whose `text` is not empty is refused.
 
-Changing a card, a ruleset file, or the base size in `armada/data/measurements.toml` ends the replays of the saved games
-that used it. The settings:
+Changing a card, a ruleset file, or the base size in `armada/data/measurements.toml` ends the replays of the saved
+games that used it. The settings:
 
 | Setting | File | What it does |
 |---|---|---|
@@ -273,7 +273,7 @@ npm --prefix web run build               # or build the pages once; the Python s
 
 .venv/bin/pytest tests/web               # server tests
 npm --prefix web test                    # front end tests
-.venv/bin/pytest -m e2e tests/web_e2e    # whole games in a real browser, about 13 min (needs Playwright and Chromium)
+.venv/bin/pytest -m e2e tests/web_e2e    # whole games in a real browser, about 12 min (needs Playwright and Chromium)
 ```
 
 For players:
