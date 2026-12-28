@@ -3,7 +3,9 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, SPOT_STEPS, TEXT, TOUCH_TARGET_PX } from '../config'
+import {
+  COARSE_POINTER_QUERY, DECISION_LOCKOUT_MS, PREVIEW_DEBOUNCE_MS, SPOT_CHECK_TRIES, SPOT_STEPS, TEXT, TOUCH_TARGET_PX,
+} from '../config'
 import {
   catalog as CATALOG, gameAttack, gameAttackTarget, gameCourse, gameDamageChoice, gameDecision, gameDefenseToken,
   gameFaceup, gameRaidTokens, gameSquadronAction, gameSquadronAttack, gameSquadronChoice, gameSquadronMove,
@@ -48,6 +50,8 @@ const asked = () => sent().filter((message) => message.type === 'preview_spot')
 const answers = () => sent().filter((message) => message.type === 'answer' || message.type === 'spot')
 const words = (element: Element | null) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim()
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
+/** Whether a button does nothing now, though it can have the focus. */
+const off = (name: string) => button(name).getAttribute('aria-disabled') === 'true'
 const press = (name: string | RegExp) => fireEvent.click(button(name))
 const area = () => document.querySelector<HTMLElement>('.play-area')!
 const verdict = () => document.querySelector('[data-spot-verdict]')!
@@ -200,12 +204,12 @@ describe('moving a squadron', () => {
     await fireEvent.keyDown(area(), { key: 'ArrowRight' })
     await answerSpot({}, first)
     expect(verdict().getAttribute('data-spot-verdict')).toBe('checking')
-    expect(button('Confirm move').disabled).toBe(true)
+    expect(off('Confirm move')).toBe(true)
     await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
     await answerSpot({}, first) // the second is asked: the first one's answer comes once more
-    expect(button('Confirm move').disabled).toBe(true)
+    expect(off('Confirm move')).toBe(true)
     await answerSpot()
-    expect(button('Confirm move').disabled).toBe(false)
+    expect(off('Confirm move')).toBe(false)
   })
 
   it('says why a spot is refused, in a polite live region, marks the ghost and does not confirm it', async () => {
@@ -214,7 +218,7 @@ describe('moving a squadron', () => {
     expect(words(verdict())).toBe(previewSpotIllegal.result.reason)
     expect(verdict().getAttribute('role')).toBe('status')
     expect(ghost().querySelector('.token')!.classList.contains('outside')).toBe(true)
-    expect(button('Confirm move').disabled).toBe(true)
+    expect(off('Confirm move')).toBe(true)
     await fireEvent.keyDown(area(), { key: 'Enter' })
     expect(spots()).toEqual([])
   })
@@ -231,13 +235,85 @@ describe('moving a squadron', () => {
     expect(words(screen.getByRole('region', { name: 'Your decision' }))).not.toMatch(/(can|could|will) attack/i)
   })
 
-  it('leaves the word to the server where it would not check a spot', async () => {
-    await table(MOVE)
+  /** The server answers the check it is asked for with an error. */
+  const failCheck = async () => {
     await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS)
     FakeSocket.last.receive({ type: 'error', message: 'No spot is asked for.' })
     await settle()
-    expect(words(verdict())).toBe(TEXT.spotUnchecked)
-    expect(button('Confirm move').disabled).toBe(false)
+  }
+
+  it('asks again when an error comes in place of an answer, and stays closed until one comes', async () => {
+    await table(MOVE)
+    await drag(MOVE, HOME, TO)
+    await failCheck()
+    expect(off('Confirm move')).toBe(true)
+    expect(verdict().getAttribute('data-spot-verdict')).toBe('checking')
+    await press('Confirm move')
+    expect(spots()).toEqual([])
+    await allow()
+    expect(asked()).toHaveLength(2)
+    expect(asked()[1]).toEqual(asked()[0])
+    expect(off('Confirm move')).toBe(false)
+  })
+
+  it('gives a spot up after a few tries, says so, and still takes a suggested one or "Stay"', async () => {
+    await table(MOVE)
+    await drag(MOVE, HOME, TO)
+    for (let times = 0; times < SPOT_CHECK_TRIES + 2; times += 1) await failCheck()
+    expect(asked()).toHaveLength(SPOT_CHECK_TRIES)
+    expect(words(verdict())).toBe(TEXT.spotUncheckedMove)
+    expect(off('Confirm move')).toBe(true)
+    expect(button('Stay').disabled).toBe(false)
+    await press('Next suggested spot')
+    expect(words(verdict())).toBe(TEXT.spotSuggested)
+    expect(off('Confirm move')).toBe(false)
+    await press('Confirm move')
+    const [x, y] = optionSpots(MOVE)[1]
+    expect(spots()).toEqual([{ type: 'spot', x, y, answered: MOVE.answered }])
+  })
+
+  it('does not take a suggested spot that the server then refuses', async () => {
+    await table(MOVE)
+    for (let times = 0; times < SPOT_CHECK_TRIES; times += 1) await failCheck()
+    await press('Next suggested spot')
+    await allow({ legal: false, reason: previewSpotIllegal.result.reason })
+    expect(off('Confirm move')).toBe(true)
+  })
+
+  it('keeps the focus, and so the arrow keys, on Confirm while the ghost moves', async () => {
+    await table(MOVE)
+    await allow()
+    const confirm = button('Confirm move')
+    confirm.focus()
+    for (let times = 0; times < 2; times += 1) {
+      await fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+      expect(off('Confirm move')).toBe(true)
+      expect(document.activeElement).toBe(confirm)
+    }
+    expect(apart(ghostAt(), HOME)).toBeCloseTo(2 * SPOT_STEPS.nudgeMm)
+  })
+
+  it('tells of the keys only where there is likely a keyboard, and of fingers otherwise', async () => {
+    const said = () =>
+      `${words(screen.getByRole('region', { name: 'Your decision' }))} ${area().getAttribute('aria-label')}`
+    const first = await table(MOVE)
+    expect(said()).toMatch(/arrow keys.*Shift.*Enter.*Escape/)
+    first.unmount()
+    leave()
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === COARSE_POINTER_QUERY }))
+    try {
+      const second = await table(MOVE)
+      expect(said()).toMatch(/finger.*tap a spot.*arrow buttons/)
+      expect(said()).not.toMatch(/keys|Shift|Enter|Escape|click/i)
+      second.unmount()
+      leave()
+      await table(PLACE)
+      expect(said()).toMatch(/finger.*tap a spot.*arrow buttons/)
+      expect(said()).not.toMatch(/keys|Shift|Enter|Escape|click/i)
+    } finally {
+      vi.unstubAllGlobals()
+      installFakeSocket()
+    }
   })
 
   it('sends one message for a double press', async () => {
@@ -305,6 +381,16 @@ describe('placing a squadron beside the ship that moved onto it', () => {
   const { squadron: uid, ship: beside } = pendingOf(PLACE).spot!
   const ship = PLACE.scene.ships.find((one) => one.uid === beside)!
   const { radius } = PLACE.scene.squadrons.find((one) => one.uid === uid)!
+
+  it('does not draw the last move, which would run through the spots, and draws it again afterwards', async () => {
+    await table(PLACE)
+    expect(PLACE.scene.trace).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Last move' })).toBeNull()
+    expect(document.querySelector('[data-trace-words]')).toBeNull()
+    const view = withDecision(PLACE, gameSquadronChoice.view.scene.pending as PendingDecision)
+    await tell({ ...view, answered: PLACE.answered + 1 })
+    expect(button('Last move')).toBeTruthy()
+  })
 
   it('starts at the first suggestion, with no reach and no "Stay"', async () => {
     await table(PLACE)
@@ -427,11 +513,36 @@ describe('choosing a squadron', () => {
     await table(command)
     const line = document.querySelector('[data-command-range="2"]')!
     expect(line.getAttribute('d')).toContain(`A${CHOICE.scene.measures.range_ruler.medium_mm} `)
-    expect(words(document.querySelector('[data-range-words]'))).toContain('its Squadron command reaches')
+    const said = words(document.querySelector('[data-range-words]'))
+    expect(said).toMatch(/squadrons whose bases are at least partly within it, and others that one with Relay/)
     await press('Range')
     expect(document.querySelector('[data-command-range]')).toBeNull()
     await press('Activate no more')
     expect(answers()).toEqual([{ type: 'answer', option: 1, answered: command.answered }])
+  })
+
+  it('says the type of a squadron with a name of its own, on the table, in its row, panel and card', async () => {
+    await table(CHOICE)
+    const label = document.querySelector('[data-squadron-label="7"]')!
+    await fireEvent.pointerEnter(onTable(7))
+    expect(label.classList.contains('named')).toBe(true)
+    expect(words(label)).toMatch(/^You: Corran Horn \(E-wing\)/)
+    expect(words(row(7))).toMatch(/^Corran Horn E-wing Hull/)
+    expect(words(row(8))).toMatch(/^X-wing Squadron Hull/)
+    await fireEvent.click(row(7))
+    const panel = document.querySelector('[data-panel-squadron="7"]')!
+    expect(words(panel.querySelector('[data-type]'))).toBe('E-wing')
+    expect(words(panel.querySelector('article header'))).toMatch(/^Corran Horn E-wing · Unique squadron/)
+  })
+
+  it('leaves the chosen one\'s name off the table while several are offered, and on it otherwise', async () => {
+    await table(CHOICE)
+    const named = () => mark('.squadron-name.named').map((one) => one.dataset.squadronLabel)
+    await fireEvent.click(row(8))
+    expect(named()).toEqual([])
+    expect(onTable(8).querySelector('[data-selected]')).toBeTruthy()
+    await fireEvent.click(row(4)) // none of those offered
+    expect(named()).toEqual(['4'])
   })
 
   it('chooses which overlapped one to place next', async () => {
@@ -485,8 +596,11 @@ describe('what the table shows of squadrons', () => {
 })
 
 describe('a table without squadrons', () => {
-  /** The words that were there before there were any: a command, a phase of the round. */
-  const OLD = /Squadron (dial|token|command)|(^|[\s:.,])Squadron(?=$|[\s:.,;])/g
+  /** The word was there before there were any, as a command: in the dial's list, on a token, on the next dial. */
+  const OLD = [
+    'Commands Navigate Squadron Concentrate fire Repair', 'Command tokens Squadron Command dials',
+    'Then: Squadron Only you can see your dials.',
+  ]
 
   it.each([
     ['a ship to activate', gameDecision], ['a course', gameCourse], ['an attack', gameAttack],
@@ -505,7 +619,7 @@ describe('a table without squadrons', () => {
       ...['aria-label', 'title'].flatMap((name) =>
         [...game.querySelectorAll(`[${name}]`)].map((one) => one.getAttribute(name)),
       ),
-    ].map((text) => (text ?? '').replace(OLD, ' '))
+    ].map((text) => OLD.reduce((left, phrase) => left.replaceAll(phrase, ' '), text ?? ''))
     for (const text of said) expect(text).not.toMatch(/squadron|raid|engaged/i)
     expect(screen.queryByText(TEXT.pickPieceOnTable)).toBeNull()
     expect(area().getAttribute('role')).toBe('group')

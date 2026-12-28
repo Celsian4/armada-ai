@@ -58,7 +58,7 @@
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, titled } from '../lib/format'
+  import { botLabel, factionName, squadronTypeName, titled } from '../lib/format'
   import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
@@ -171,6 +171,8 @@
   interface SquadronRow {
     card: string
     name: string
+    /** Its type in words, where its name does not say it. */
+    typeName: string | null
     count: number
     state: 'placed' | 'nearest' | 'waiting' | 'left_out'
   }
@@ -188,6 +190,12 @@
   const squadronType = (table: SetupView, cardId: string): string =>
     table.squadrons.find((one) => one.card_id === cardId)?.type ?? squadronCard(cardId)?.type ?? cardId
 
+  /** What a card's squadron is called, with its type where that does not say it. */
+  const named = (table: SetupView, cardId: string) => {
+    const name = squadronName(table, cardId)
+    return { name, typeName: squadronTypeName({ name, type: squadronType(table, cardId) }, catalog?.cards) }
+  }
+
   /** Cards with how many there are of each, in the order they come. */
   const counted = (cards: string[]) =>
     [...new Set(cards)].map((card) => ({ card, count: cards.filter((one) => one === card).length }))
@@ -202,7 +210,7 @@
       ['left_out', table.left_out_squadrons[player] ?? []],
     ]
     return cards.flatMap(([state, ids]) =>
-      counted(ids).map((one) => ({ ...one, name: squadronName(table, one.card), state })),
+      counted(ids).map((one) => ({ ...named(table, one.card), ...one, state })),
     )
   }
 
@@ -217,7 +225,9 @@
         return theirs.map((one, index) => [one.uid, names[index]] as const)
       }),
     )
-    return all.map((one) => ({ ...one, title: titles.get(one.uid) ?? one.title }))
+    return all.map((one) => ({
+      ...one, title: titles.get(one.uid) ?? one.title, typeName: squadronTypeName(one, catalog?.cards),
+    }))
   })
 
   const isOffTable = ({ state }: SquadronRow) => state === 'waiting' || state === 'left_out'
@@ -266,7 +276,7 @@
     if (!$setup || me === null) return []
     const table = $setup
     return counted(table.unplaced_squadrons[me] ?? []).map((one) => ({
-      ...one, name: squadronName(table, one.card), type: squadronType(table, one.card),
+      ...one, ...named(table, one.card), type: squadronType(table, one.card),
     }))
   })
   const mineLeft = $derived(shipsLeft + tray.reduce((sum, { count }) => sum + count, 0))
@@ -515,6 +525,7 @@
           obstacles={$setup.obstacles}
           ships={$setup.ships}
           squadrons={onTable}
+          cards={catalog?.cards}
           zones={$setup.zones}
           highlightZone={myTurn && !flying ? me : null}
           {players}
@@ -603,6 +614,7 @@
                   : (mine?.name ?? (withSquadrons ? 'Everything you have is placed' : 'All your ships are placed'))}
               </h2>
               {#if !forSquadron && mine?.klass}<p class="muted small">{mine.klass}</p>{/if}
+              {#if forSquadron && flying?.typeName}<p class="muted small">{flying.typeName}</p>{/if}
             </div>
             {#if !myTurn}
               <p class="small waiting">
@@ -758,13 +770,16 @@
                 <ShipSilhouette card={{ kind: 'squadron', type: one.type, faction: seat.faction }} />
               {/snippet}
               <span><span class="visually-hidden">{who}:</span>{' '}<span class="name">{one.title}</span></span>{' '}
+              {#if one.typeName}<span class="muted klass" data-type>{one.typeName}</span>{' '}{/if}
               <span class="state">{SQUADRON_STATE_WORDS[one.nearest_free ? 'nearest' : 'placed']}</span>
             </PieceButton>
           </li>
         {/each}
         {#each squadrons.filter(isOffTable) as row (`${row.state} ${row.card}`)}
           <li class="ship-{row.state}">
-            <span class="ship-name"><span class="number">{row.count} ×</span> {row.name}</span>
+            <span class="ship-name"><span class="number">{row.count} ×</span> {row.name}
+              {#if row.typeName}<span class="muted klass" data-type>{row.typeName}</span>{/if}
+            </span>
             <span class="state">{SQUADRON_STATE_WORDS[row.state]}</span>
           </li>
         {/each}

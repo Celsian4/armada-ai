@@ -60,7 +60,7 @@
   import type { Snippet } from 'svelte'
 
   import { INCHES_PER_FOOT, MM_PER_INCH, TABLE_GRID, TABLE_LABEL_ROOM, TABLE_ZOOM, TOUCH_TARGET_PX } from '../config'
-  import { titled } from '../lib/format'
+  import { squadronTypeName, titled } from '../lib/format'
   import {
     type AreaSize,
     type TablePlayer,
@@ -79,7 +79,7 @@
     toSvg,
     uprightTransform,
   } from '../lib/table'
-  import type { ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
+  import type { CardInfo, ObstacleShape, PlayerIndex, Point, Polygon, SceneShip, SetupShip } from '../lib/types'
   import { type GestureState, tableGestures, viewKey } from '../lib/tableGestures'
   import { type Zoom, WHOLE_TABLE, centredOn, clampZoom, sheetBox } from '../lib/zoom'
   import { shipLabel } from '../lib/wording'
@@ -103,6 +103,10 @@
     /** The player whose zone is lit: where a ship may be placed now. */
     highlightZone?: PlayerIndex | null
     players?: TablePlayer[]
+    /** The catalog's cards, for the type of a squadron whose name does not say it. */
+    cards?: readonly CardInfo[] | null
+    /** Ships and squadrons (by key) whose name does not come in sight by their being the chosen one. */
+    quiet?: readonly number[]
     /** The table's name for a screen reader. */
     label?: string
     /** The id of an element that explains how to use the table. */
@@ -160,6 +164,8 @@
     zones = [],
     highlightZone = null,
     players = [],
+    cards = null,
+    quiet = [],
     label = 'Play area',
     describedby,
     interactive = false,
@@ -237,7 +243,8 @@
     ships.map((ship, index) => {
       const key = keyOf(ship, index)
       const named =
-        names === 'always' || key === selected || (names === 'hover' && key === pointed) || (nameAlways?.(ship) ?? false)
+        names === 'always' || (key === selected && !quiet.includes(key)) || (names === 'hover' && key === pointed) ||
+        (nameAlways?.(ship) ?? false)
       const pose = poseOf(ship)
       return { ship, key, at: labelPlace([pose.x, pose.y], ship.base), named, ...shipLabel(ship) }
     }),
@@ -248,7 +255,8 @@
       const { uid, centre: [x, y], radius } = squadron
       const at = labelPlace([x, y], [[x, y - radius], [x, y + radius]])
       const words = shipLabel({ name: squadron.name, given_name: null, class_title: squadron.title })
-      return { squadron, at, named: uid === selected || uid === pointed, ...words }
+      const named = uid === pointed || (uid === selected && !quiet.includes(uid))
+      return { squadron, at, named, type: squadronTypeName(squadron, cards), ...words }
     }),
   )
 
@@ -502,7 +510,7 @@
       </span>
     {/each}
 
-    {#each squadronNames as { squadron, at, named, name, number } (squadron.uid)}
+    {#each squadronNames as { squadron, at, named, name, number, type } (squadron.uid)}
       <span
         class={['chip', 'ship-name', 'squadron-name', at.side, `align-${at.align}`, { named, 'on-rim': !named }]}
         data-squadron-label={squadron.uid}
@@ -513,6 +521,7 @@
         {#if players[squadron.owner]}<span class="visually-hidden">{players[squadron.owner].name}:</span>{/if}
         <span class={['name', { 'visually-hidden': !named }]}>{name}</span>
         {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
+        {#if type}<span class={['type', { 'visually-hidden': !named }]} data-type>{' '}({type})</span>{/if}
         {#if squadron.hull !== undefined}
           <span class="visually-hidden"
             >, hull {squadron.hull} of {squadron.max_hull}{squadron.activated ? ', activated' : ''}</span
@@ -771,8 +780,9 @@
     text-overflow: ellipsis;
   }
 
-  /* The number is never cut short: it is what tells two ships of one card apart. */
-  [data-ship-number] {
+  /* The number is never cut short: it is what tells two ships of one card apart; nor is a squadron's type. */
+  [data-ship-number],
+  .type:not(:global(.visually-hidden)) {
     flex: none;
   }
 

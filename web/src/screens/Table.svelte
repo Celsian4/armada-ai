@@ -53,7 +53,8 @@
   range is drawn. A decision for a squadron's spot (`decision.spot`) is set with one tool, lib/spotTool.svelte.ts: the
   table then takes clicks and the arrow keys for its ghost (`SpotOverlay`), as does the control, and neither the
   squadron nor the ship it is put down beside has its name on the table, which would lie over the spots (the control
-  names them); a click on another squadron's base or on a ship still only chooses what to look at. A game without
+  names them), nor is the last move drawn; a click on another squadron's base or on a ship still only chooses what to
+  look at. While several are offered to choose from, the chosen one has no name on the table either. A game without
   squadrons shows none of this.
 
   Layout slots: `TableTopBar`; `.board` (overlay switches, the `PlayArea` with its `overlays`
@@ -76,7 +77,9 @@
   import TableTopBar from '../components/TableTopBar.svelte'
   import TargetOutline from '../components/TargetOutline.svelte'
   import ZoomButtons from '../components/ZoomButtons.svelte'
-  import { DECISION_LOCKOUT_MS, SIDE_TONES, SPOT_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
+  import {
+    COARSE_POINTER_QUERY, DECISION_LOCKOUT_MS, SIDE_TONES, SPOT_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT,
+  } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
@@ -321,6 +324,14 @@
     const uids = (mine.options ?? []).map((option) => optionTarget(mine, option, scene)?.squadron)
     return squadrons.filter((one) => !one.destroyed && uids.includes(one.uid))
   })
+  /**
+   * The pieces offered, when there are several and squadrons among them: they may stand close, and a name would lie
+   * over the next one. They are ringed; the pointer, the options and the panel name them.
+   */
+  const crowd = $derived.by(() => {
+    const all = [...offered, ...offeredSquadrons.map((one) => one.uid)]
+    return offeredSquadrons.length && all.length > 1 ? all : []
+  })
   /** What a click on the table can answer: ships, hull zones, squadrons (lib/decisions.ts `optionAt`). */
   const pickHint = $derived.by(() => {
     const kinds = new Set((mine?.options ?? []).map((option) => option.kind))
@@ -431,6 +442,7 @@
 
   // ---- the layout: one column in a narrow window, where the page itself scrolls ----
   const narrow = mediaQuery(TABLE_ONE_COLUMN_QUERY)
+  const finger = mediaQuery(COARSE_POINTER_QUERY)
   const stacked = $derived(narrow.matches)
 
   // ---- overlays ----
@@ -441,8 +453,8 @@
 
   /** The course being set: the ship and the server's answer about it. */
   const courseShip = $derived(mine?.kind === 'course' ? shipBy(view?.course?.ship ?? mine.ship) : null)
-  /** The last course moved, when nothing is being set. */
-  const trace = $derived(!coursePreview && scene?.trace ? scene.trace : null)
+  /** The last course moved, when nothing is being set: neither a course nor a squadron's spot. */
+  const trace = $derived(!coursePreview && !spot && scene?.trace ? scene.trace : null)
   const traceShip = $derived(shipBy(trace?.ship))
 
   /** While the reader chooses an attack: the ship that attacks and the hull zones whose ranges to draw. */
@@ -498,7 +510,7 @@
         <button type="button" class="switch" aria-pressed={showArcs} onclick={() => (showArcs = !showArcs)}>Firing arcs</button>
         {#if ranges || commander}
           <button type="button" class="switch" aria-pressed={showRange} onclick={() => (showRange = !showRange)}>Range</button>
-        {:else if scene.trace && !coursePreview}
+        {:else if trace}
           <button type="button" class="switch" aria-pressed={showTrace} onclick={() => (showTrace = !showTrace)}>Last move</button>
         {/if}
         {#if showArcs}
@@ -511,8 +523,8 @@
           </span>
         {:else if commander && showRange}
           <span class="muted small" data-range-words>
-            The line around {shipTitle(scene, commander.uid)}: its Squadron command reaches a squadron whose base is
-            within it.
+            The line around {shipTitle(scene, commander.uid)}: its Squadron command reaches your squadrons whose bases
+            are at least partly within it, and others that one with Relay can pass it on to.
           </span>
         {:else if trace && traceShip && showTrace}
           <span class="muted small" data-trace-words>
@@ -532,7 +544,7 @@
         squadrons={squadrons.filter((one) => !one.destroyed)}
         {players}
         label={spot
-          ? 'Play area. The arrow keys move the ghost, with Shift by a small step; Enter confirms, Escape puts it back.'
+          ? finger.matches ? TEXT.spotTableTouch : TEXT.spotTable
           : 'Play area. Choose a ship here or in the list of ships; plus and minus zoom, ' +
             'the arrow keys move a zoomed view.'}
         pointer={spot !== null}
@@ -544,7 +556,11 @@
         zoomButtons={false}
         wheel={stacked ? 'modifier' : 'plain'}
         selected={[spot?.squadron.uid, spot?.ship?.uid].includes(selected ?? undefined) ? null : selected}
-        nameAlways={(ship) => !artFor(ship) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
+        cards={catalog?.cards}
+        quiet={crowd}
+        nameAlways={(ship) =>
+          !artFor(ship) ||
+          ('uid' in ship && ((offered.has(ship.uid) && !crowd.length) || ship.uid === hinted?.ship))}
         onship={(ship, _key, point, event) => 'uid' in ship && clickedShip(ship.uid, point, event)}
         onsquadron={squadrons.length ? clickedSquadron : undefined}
       >
@@ -674,6 +690,7 @@
           selected={chosenSquadron?.uid ?? null}
           onselect={selectRow}
           card={squadronCard}
+          cards={catalog?.cards}
           showing={shownSquadron ? showing : null}
           onfind={() => shownSquadron && playArea?.showSpot(shownSquadron.centre)}
         />

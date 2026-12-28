@@ -542,6 +542,11 @@ describe('a game with squadrons', () => {
     await replay()
     for (let at = 0; at < STEPS.length; at += 1) {
       expect(document.querySelector('[data-squadron], [data-sent-to]')).toBeNull()
+      const page = document.body.cloneNode(true) as HTMLElement
+      page.querySelector('[aria-label="Phases of the round"]')!.remove()
+      const names = ['aria-label', 'title'].flatMap((name) =>
+        [...page.querySelectorAll(`[${name}]`)].map((one) => one.getAttribute(name)))
+      for (const text of [page.textContent, ...names]) expect(text).not.toMatch(/squadron|raid|engaged|a free spot/i)
       await key('ArrowRight')
     }
   })

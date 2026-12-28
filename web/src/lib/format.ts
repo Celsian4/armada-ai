@@ -1,6 +1,8 @@
 /** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
 import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT, TYPE_INITIALS_MAX } from '../config'
-import type { DamageCardInfo, FeatureOption, FleetRules, Options, PlayAreaChoice, PlayAreaPreset } from './types'
+import type {
+  CardInfo, DamageCardInfo, FeatureOption, FleetRules, Options, PlayAreaChoice, PlayAreaPreset, SquadronCardInfo,
+} from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
 export function tableSize(widthIn: number, lengthIn: number): string {
@@ -39,6 +41,22 @@ export function switchedOff(
   return (card?.switches ?? [])
     .filter((name) => features[name] === false)
     .map((name) => switches.find((one) => one.name === name)?.title ?? titled(name.replaceAll('_', ' ')))
+}
+
+const plainWords = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
+
+/**
+ * The type of a squadron in words, where its own name does not say it: "E-wing" for Corran Horn, null for an "E-wing
+ * Squadron". The words are the server's: the name of the type's ordinary card in the catalog (`cards`), less its
+ * "Squadron"; the type's identifier while the catalog has not come, or has no such card.
+ */
+export function squadronTypeName(
+  { type, name }: Pick<SquadronCardInfo, 'type' | 'name'>, cards: readonly CardInfo[] | null | undefined,
+): string | null {
+  const said = plainWords(name)
+  if (plainWords(type).every((word) => said.includes(word))) return null
+  const ordinary = cards?.find((card) => card.kind === 'squadron' && card.type === type && !card.unique)
+  return ordinary ? ordinary.name.replace(/ Squadron$/, '') : titled(type)
 }
 
 /** What stands for a type of squadron nobody has drawn: the first letters of its words (`tie-fighter` is "TF"). */

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import { OPTIONS as FAKES } from '../testing/fakes'
-import { options as OPTIONS } from './fixtures'
+import { catalog as CATALOG, options as OPTIONS } from './fixtures'
 import {
-  botLabel, botName, durationText, moveTimerText, squadronPoints, switchedOff, tidyShipName, typeInitials,
+  botLabel, botName, durationText, moveTimerText, squadronPoints, squadronTypeName, switchedOff, tidyShipName,
+  typeInitials,
 } from './format'
 
 describe('a bot seat in words', () => {
@@ -93,4 +94,24 @@ describe('squadrons', () => {
   it.each([['tie-fighter', 'TF'], ['x-wing', 'XW'], ['a-made-up-long-type', 'AMU'], ['nova', 'N']])(
     'the type %s has the initials %s', (type, initials) => expect(typeInitials(type)).toBe(initials),
   )
+})
+
+describe('the type of a squadron in words', () => {
+  const cards = CATALOG.cards.filter((card) => card.kind === 'squadron')
+  const wordsOf = (id: string) => squadronTypeName(cards.find((card) => card.id === id)!, CATALOG.cards)
+
+  it('is what the ordinary card of the type is called, for every squadron with a name of its own', () => {
+    expect(wordsOf('corran-horn')).toBe('E-wing')
+    expect(wordsOf('black-squadron')).toBe('TIE Fighter')
+    for (const card of cards.filter((one) => one.unique)) expect(wordsOf(card.id), card.name).toMatch(/\w/)
+  })
+
+  it('is not said again of one whose name says it: every ordinary squadron of the catalog', () => {
+    for (const card of cards.filter((one) => !one.unique)) expect(wordsOf(card.id), card.name).toBeNull()
+  })
+
+  it('is the type as the server writes it while the catalog has not come', () => {
+    expect(squadronTypeName({ type: 'e-wing', name: 'Corran Horn' }, null)).toBe('E-wing')
+    expect(squadronTypeName({ type: 'e-wing', name: 'E-wing Squadron' }, null)).toBeNull()
+  })
 })

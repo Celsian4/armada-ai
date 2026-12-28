@@ -131,6 +131,9 @@ export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateF
  */
 export const SPOT_STEPS = { nudgeMm: 10, nudgeFineMm: 1, snapPx: 8 } as const
 
+/** How often one spot is asked about (every `PREVIEW_DEBOUNCE_MS`) when the server answers with an error instead. */
+export const SPOT_CHECK_TRIES = 3
+
 /** The keys of the table and of the control while a squadron's spot is set; `confirm` on the table only. */
 export const SPOT_KEYS = {
   left: 'ArrowLeft',
@@ -292,6 +295,9 @@ export const REPLAY = {
   keys: { previous: ['ArrowLeft', ','], next: ['ArrowRight', '.'], toggle: [' ', 'k'], first: ['Home'], last: ['End'] },
 } as const
 
+/** The media query that says the player points with a finger, so that a keyboard is unlikely. */
+export const COARSE_POINTER_QUERY = '(pointer: coarse)'
+
 /** The media query that says the player asked their device for less motion. */
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
@@ -363,14 +369,28 @@ export const TEXT = {
   pickToMove: 'Clicking the squadron on the table chooses Move.',
   checkingSpot: 'Checking that spot…',
   spotNotChecked: 'This spot has not been checked yet.',
-  /** The server would not check the spot (it said why in its own words): it is then the one to refuse it. */
-  spotUnchecked: 'This spot could not be checked; the server will say if it is not allowed.',
+  /** The server did not check the spot, however often it was asked. What it suggested itself needs no check. */
+  spotUncheckedMove:
+    'This spot could not be checked, so the squadron cannot be sent there. Choose one of the suggested spots, or Stay.',
+  spotUncheckedPlacement:
+    'This spot could not be checked, so the squadron cannot be put there. Choose one of the suggested spots.',
+  spotSuggested: 'The server suggested this spot, so it needs no check.',
   spotRefused: 'The squadron cannot be put there.',
   setMove:
     'Drag the squadron\'s ghost, click a spot on the table, or use the arrow keys (with Shift for a small step).',
   setPlacement:
     'The ship moved onto it. Drag its ghost around the ship, click a spot, or use the arrow keys (with Shift for a ' +
     'small step).',
+  /** The same for a finger, where no keyboard is likely. */
+  setMoveTouch:
+    'Drag the squadron\'s ghost with a finger, tap a spot on the table, or press the arrow buttons. Then press ' +
+    '“Confirm move”, or “Stay” to leave it where it is.',
+  setPlacementTouch:
+    'The ship moved onto it. Drag its ghost around the ship with a finger, tap a spot, or press the arrow buttons. ' +
+    'Then press “Confirm placement”.',
+  spotTable:
+    'Play area. The arrow keys move the ghost, with Shift by a small step; Enter confirms, Escape puts it back.',
+  spotTableTouch: 'Play area. Drag the ghost or tap a spot; the buttons of your decision do the same.',
   actsInPhase: 'In the Squadron phase it moves or attacks, not both, unless a keyword lets it.',
   actsByCommand: 'By a Squadron command it may move once and attack once, in either order.',
   setSpotKeys: 'On the table, Enter confirms and Escape puts the ghost back.',

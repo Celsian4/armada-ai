@@ -14,10 +14,13 @@
  *
  * Asking. Whether a spot is allowed is the server's word alone (`preview_spot`). The spot the ghost is at is asked
  * about at most once every `PREVIEW_DEBOUNCE_MS`, also while it is dragged, until there is an answer about that very
- * spot; answers about older ones count for nothing. It can be confirmed (`ready`) once the answer allows it; also
- * where the server would not check it at all, for it then refuses what is not allowed itself.
+ * spot; answers about older ones count for nothing. It can be confirmed (`ready`) once the answer allows it.
+ *
+ * An error in place of an answer may be about something older, so the same spot is asked about again, at the same
+ * pace, `SPOT_CHECK_TRIES` times in all. After that this decision's spots count as ones that cannot be checked: a
+ * suggested spot, which the server named itself, can then be confirmed without an answer, any other cannot.
  */
-import { PREVIEW_DEBOUNCE_MS, SPOT_KEYS, SPOT_STEPS } from '../config'
+import { PREVIEW_DEBOUNCE_MS, SPOT_CHECK_TRIES, SPOT_KEYS, SPOT_STEPS } from '../config'
 import { type TableView, apart, besideBase, screenStepToTable } from './table'
 import type {
   GameView, PendingDecision, Point, SceneShip, SceneSquadron, SpotPreview, SpotPreviewResult,
@@ -39,8 +42,8 @@ export interface SpotTool {
   readonly atStart: boolean
   /** The server's answer about the spot it is at; null while there is none. */
   readonly verdict: SpotPreviewResult | null
-  /** `asked`: the answer is on its way; `refused`: the server would not check it; `none`: not asked yet. */
-  readonly asking: 'asked' | 'refused' | 'none'
+  /** `asked`: the answer is on its way; `given_up`: the server did not check it; `none`: not asked yet. */
+  readonly asking: 'asked' | 'given_up' | 'none'
   /** It can be confirmed now. */
   readonly ready: boolean
   /** Move the ghost to a spot (a drag). */
@@ -98,11 +101,17 @@ export function spotTool(from: Sources): { readonly active: SpotTool | null } {
     const last = task ? from.previewed() : null
     return last && last.x === at[0] && last.y === at[1] ? last : null
   })
-  const ready = $derived(task !== null && !from.busy() && (asked?.result?.legal === true || asked?.refused === true))
   const suggested = $derived.by(() => {
     const index = task?.suggestions.findIndex((spot) => same(spot, at)) ?? -1
     return index < 0 ? null : index
   })
+  /** The spot asked about last and how often in a row; once that was in vain, it is `failed`. */
+  let tried: { key: number; at: Point; times: number } | null = null
+  let failed = $state.raw<{ key: number; at: Point } | null>(null)
+  const givenUp = $derived(task !== null && failed?.key === task.key && !asked?.result)
+  const ready = $derived(
+    task !== null && !from.busy() && (asked?.result ? asked.result.legal : givenUp && suggested !== null),
+  )
 
   // The timer runs on while the ghost moves, and then asks about where it is: a drag asks as it goes, never faster.
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -112,10 +121,16 @@ export function spotTool(from: Sources): { readonly active: SpotTool | null } {
   }
   $effect(() => {
     void at
-    if (!task || from.busy() || asked) return stopAsking()
+    if (!task || from.busy() || (asked && !asked.refused)) return stopAsking()
+    if (asked?.refused && (tried?.times ?? 0) >= SPOT_CHECK_TRIES) {
+      failed = { key: task.key, at }
+      return stopAsking()
+    }
+    const { key } = task
     timer ??= setTimeout(() => {
       timer = null
-      from.ask(at)
+      const again = tried?.key === key && same(tried.at, at)
+      if (from.ask(at)) tried = { key, at, times: again ? tried!.times + 1 : 1 }
     }, PREVIEW_DEBOUNCE_MS)
   })
   $effect(() => stopAsking)
@@ -154,7 +169,8 @@ export function spotTool(from: Sources): { readonly active: SpotTool | null } {
       return asked?.result ?? null
     },
     get asking() {
-      return asked ? (asked.refused ? 'refused' : 'asked') : 'none'
+      if (givenUp && (suggested !== null || same(failed!.at, at))) return 'given_up'
+      return asked ? 'asked' : 'none'
     },
     get ready() {
       return ready

@@ -10,8 +10,9 @@
   promise of an attack after this move.
 -->
 <script lang="ts">
-  import { SPOT_STEPS, TEXT } from '../config'
+  import { COARSE_POINTER_QUERY, SPOT_STEPS, TEXT } from '../config'
   import type { DecisionProps } from '../lib/decisions'
+  import { mediaQuery } from '../lib/media.svelte'
   import { Button } from '../lib/ui'
   import { decisionTitle, shipTitle } from '../lib/wording'
   import OptionList from './OptionList.svelte'
@@ -20,6 +21,13 @@
 
   const wording = $derived({ scene: view.scene, who })
   const uid = $props.id()
+
+  /** How it is set, by a finger or with a mouse and keyboard. */
+  const finger = mediaQuery(COARSE_POINTER_QUERY)
+  const help = $derived.by(() => {
+    if (finger.matches) return spot?.ship ? TEXT.setPlacementTouch : TEXT.setMoveTouch
+    return `${spot?.ship ? TEXT.setPlacement : TEXT.setMove} ${TEXT.setSpotKeys}`
+  })
 
   const ARROWS = [
     { name: 'Move the ghost up', sign: '↑', where: 'up', right: 0, up: 1 },
@@ -33,7 +41,10 @@
   const line = $derived.by(() => {
     if (!spot) return { text: '', refused: false }
     const { verdict, asking } = spot
-    if (asking === 'refused') return { text: TEXT.spotUnchecked, refused: false }
+    if (asking === 'given_up') {
+      const no = spot.ship ? TEXT.spotUncheckedPlacement : TEXT.spotUncheckedMove
+      return { text: spot.suggested === null ? no : TEXT.spotSuggested, refused: false }
+    }
     if (!verdict) return { text: asking === 'asked' ? TEXT.checkingSpot : TEXT.spotNotChecked, refused: false }
     if (!verdict.legal) return { text: verdict.reason ?? TEXT.spotRefused, refused: true }
     const { engages, attacks } = verdict
@@ -41,7 +52,10 @@
     const reached = attacks.length ? `In reach from there: ${named(attacks)}.` : 'No enemy in reach from there.'
     return { text: `${engaged} ${reached}`, refused: false }
   })
-  const state = $derived(spot?.verdict ? (spot.verdict.legal ? 'legal' : 'illegal') : 'checking')
+  const state = $derived.by(() => {
+    if (spot?.verdict) return spot.verdict.legal ? 'legal' : 'illegal'
+    return spot?.asking === 'given_up' ? 'unchecked' : 'checking'
+  })
 
   const suggestedWords = $derived.by(() => {
     const count = spot?.suggestions.length ?? 0
@@ -54,7 +68,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (keys for the controls in it, each a button too) -->
   <div class="spot" role="group" aria-labelledby="{uid}-title" onkeydown={(event) => spot.keyed(event, false)}>
     <h2 id="{uid}-title">{decisionTitle(decision, wording)}</h2>
-    <p class="small muted">{spot.ship ? TEXT.setPlacement : TEXT.setMove} {TEXT.setSpotKeys}</p>
+    <p class="small muted">{help}</p>
 
     <p class={['small', 'line', { refused: line.refused }]} role="status" data-spot-verdict={state}>{line.text}</p>
 
@@ -94,7 +108,8 @@
     </div>
 
     <div class="answers">
-      <Button variant="primary" disabled={!spot.ready} onclick={spot.confirm}>
+      <!-- Never `disabled`: that would drop the focus, and with it the arrow keys, at the first step of the ghost. -->
+      <Button variant="primary" aria-disabled={!spot.ready} onclick={spot.confirm}>
         {spot.ship ? 'Confirm placement' : 'Confirm move'}
       </Button>
       {#if !spot.ship}<Button disabled={busy} onclick={spot.stay}>Stay</Button>{/if}

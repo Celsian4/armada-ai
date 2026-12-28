@@ -28,6 +28,15 @@ describe('SquadronCard', () => {
     expect(stat('Against ships')).toBe('1 blue')
   })
 
+  it('says the type of a squadron with a name of its own, and not twice of another', () => {
+    const under = () => said(screen.getByRole('heading', { level: 2 }).nextElementSibling)
+    const { unmount } = render(SquadronCard, { card: card('corran-horn'), cards: CATALOG.cards })
+    expect(under()).toMatch(/^E-wing · Unique squadron · /)
+    unmount()
+    render(SquadronCard, { card: card('e-wing-squadron'), cards: CATALOG.cards })
+    expect(under()).toMatch(/^Squadron · /)
+  })
+
   it.each(SQUADRONS.map((one) => [one.id, one] as const))('gives every keyword of %s with its number and its help', (_id, shown) => {
     render(SquadronCard, { card: shown })
     const list = screen.getByRole('list', { name: 'Keywords' })

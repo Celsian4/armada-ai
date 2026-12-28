@@ -964,7 +964,7 @@ describe('squadrons in the fleet', () => {
     await fleets(withSquadrons([DESTROYER], []))
     await openSquadrons()
     const row = button(`Add ${BLACK.name} to fleet`).closest('li')!
-    expect(words(row)).toContain('Unique')
+    expect(words(row)).toContain('TIE Fighter · Squadron · Unique')
     const adding = button(`Add ${BLACK.name} to fleet`)
     adding.focus()
     await fireEvent.click(adding)

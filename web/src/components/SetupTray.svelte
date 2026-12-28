@@ -10,8 +10,8 @@
   interface Props {
     /** The next ship's name; null when every ship is down. */
     ship: string | null
-    /** The squadrons still to place, one for each card. */
-    squadrons: { card: string; name: string; type: string; count: number }[]
+    /** The squadrons still to place, one for each card; `typeName` where its name does not say its type. */
+    squadrons: { card: string; name: string; type: string; typeName: string | null; count: number }[]
     /** The player's side, for the drawings. */
     faction: SquadronCardInfo['faction']
     /** What is being placed: `ship`, or a squadron by its card; null while it is not the player's turn. */
@@ -30,10 +30,10 @@
   {#if ship !== null}
     <PieceButton pressed={chosen === 'ship'} off={shipOff} onclick={() => onpick(null)}>{ship}</PieceButton>
   {/if}
-  {#each squadrons as { card, name, type, count } (card)}
+  {#each squadrons as { card, name, type, typeName, count } (card)}
     <PieceButton pressed={isChosen(card)} off={squadronsOff} onclick={() => onpick(card)}>
       {#snippet drawing()}<ShipSilhouette card={{ kind: 'squadron', type, faction }} />{/snippet}
-      <span><span class="number">{count} ×</span> {name}</span>
+      <span><span class="number">{count} ×</span> {name}{typeName ? ` (${typeName})` : ''}</span>
     </PieceButton>
   {/each}
 </div>

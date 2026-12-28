@@ -1,14 +1,16 @@
 <!--
-  The squadrons of the game, beside the table: one row each, by side and by type, with the hull it has left and whether
-  it has activated, is engaged or was destroyed, all in words. A row is a button: it chooses its squadron, which is then
-  outlined on the table and shown here first, with its state now and its card from the catalog. This is the way to
-  name a squadron without a pointer, and while the table takes the clicks for a spot; it never answers a decision.
+  The squadrons of the game, beside the table: one row each, by side and by type, with its type in words where its name
+  does not say it, the hull it has left and whether it has activated, is engaged or was destroyed, all in words. A row
+  is a button: it chooses its squadron, which is then outlined on the table and shown here first, with its state now
+  and its card from the catalog. This is the way to name a squadron without a pointer, and while the table takes the
+  clicks for a spot; it never answers a decision.
 
   `showing` is a line of the screen's about why the chosen one is shown (it is attacked, an option points at it).
 -->
 <script lang="ts">
+  import { squadronTypeName } from '../lib/format'
   import type { TablePlayer } from '../lib/table'
-  import type { SceneSquadron, SquadronCardInfo } from '../lib/types'
+  import type { CardInfo, SceneSquadron, SquadronCardInfo } from '../lib/types'
   import { Button } from '../lib/ui'
   import { owned, plain, sentence, shipTitle } from '../lib/wording'
   import PieceButton from './PieceButton.svelte'
@@ -30,13 +32,15 @@
     onselect: (uid: number) => void
     /** The catalog's card of the one shown; null until it has come. */
     card?: SquadronCardInfo | null
+    /** All the catalog's cards, for the words of a squadron's type. */
+    cards?: readonly CardInfo[] | null
     showing?: string | null
     /** Bring the one shown into the middle of the table. */
     onfind?: () => void
   }
 
   let {
-    squadrons, players, factions, you = null, shown = null, selected = null, onselect, card = null,
+    squadrons, players, factions, you = null, shown = null, selected = null, onselect, card = null, cards = null,
     showing = null, onfind,
   }: Props = $props()
 
@@ -57,6 +61,8 @@
       })),
   )
 
+  const typeOf = (one: SceneSquadron) => squadronTypeName(one, cards)
+
   function stateOf(one: SceneSquadron): string {
     if (one.destroyed) return 'Destroyed'
     const parts = [`Hull ${one.hull} of ${one.max_hull}`]
@@ -72,7 +78,10 @@
     <div class="shown" data-panel-squadron={shown.uid}>
       {#if showing}<p class="showing" data-showing>{showing}</p>{/if}
       <div class="head">
-        <h2>{shown.title}</h2>
+        <div>
+          <h2>{shown.title}</h2>
+          {#if typeOf(shown)}<p class="small muted" data-type>{typeOf(shown)}</p>{/if}
+        </div>
         {#if onfind && !shown.destroyed}
           <Button size="small" variant="quiet" onclick={onfind}>Find on table</Button>
         {/if}
@@ -96,7 +105,7 @@
           Defense tokens: {shown.tokens.map(([name, state]) => `${plain(name)} (${plain(state)})`).join(', ')}.
         </p>
       {/if}
-      {#if card}<SquadronCard {card} />{/if}
+      {#if card}<SquadronCard {card} {cards} />{/if}
     </div>
   {/if}
 
@@ -113,6 +122,7 @@
                 <ShipSilhouette card={{ kind: 'squadron', type: one.type, faction: factions[one.owner] ?? '' }} />
               {/snippet}
               <span class="name">{one.title}</span>{' '}
+              {#if typeOf(one)}<span class="state" data-type>{typeOf(one)}</span>{' '}{/if}
               <span class="state">{stateOf(one)}</span>
             </PieceButton>
           </li>

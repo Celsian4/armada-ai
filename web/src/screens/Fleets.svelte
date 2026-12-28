@@ -35,7 +35,8 @@
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
   import {
-    botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, squadronPoints, titled,
+    botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, squadronPoints, squadronTypeName,
+    titled,
   } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
@@ -69,6 +70,11 @@
   const rules = $derived(($lobby && offered?.catalog.fleet_rules[$lobby.settings.ruleset]) || null)
   /** The ships and the squadrons, whatever this game is played with. */
   const cards = $derived(offered?.catalog.cards ?? [])
+  /** The type of a squadron before the other words about it, where its name does not say it. */
+  const typeWords = (card: SquadronCardInfo) => {
+    const type = squadronTypeName(card, cards)
+    return type ? `${type} · ` : ''
+  }
   const cardsById = $derived(new Map(cards.map((card) => [card.id, card])))
   const hasSquadrons = $derived($lobby?.settings.features[SQUADRONS_FEATURE] ?? false)
   /** Whether there are squadrons to choose from; until the cards have come, whether there may be. */
@@ -560,7 +566,7 @@
                             </span>
                           {:else}
                             <span class="muted small">
-                              Squadron{card.unique ? ' · Unique' : ''} · {card.points} points
+                              {typeWords(card)}Squadron{card.unique ? ' · Unique' : ''} · {card.points} points
                             </span>
                             <span class="muted small">
                               Speed {card.speed} · Hull {card.hull}
@@ -648,7 +654,7 @@
         {#if open?.kind === 'ship'}
           <ShipCard card={open} side={sideName(open.faction)} />
         {:else if open}
-          <SquadronCard card={open} side={sideName(open.faction)} />
+          <SquadronCard card={open} side={sideName(open.faction)} {cards} />
         {/if}
       </div>
 

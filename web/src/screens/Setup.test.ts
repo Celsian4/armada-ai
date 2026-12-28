@@ -972,6 +972,18 @@ describe('squadrons in setup', () => {
     expect(screen.getByRole('list', { name: 'Fleets' }).textContent).toContain(`1 of ${mineAll} placed`)
   })
 
+  it('says the type of a squadron with a name of its own: placed, waiting, in the tray and on the table', async () => {
+    const [one] = SQUADRONS.squadrons
+    const corran = { ...one, card_id: 'corran-horn', name: 'Corran Horn', type: 'e-wing', owner: 1 - you }
+    const waiting = SQUADRONS.unplaced_squadrons.map(() => ['corran-horn'])
+    const { container } = await begin({ ...SQUADRONS, squadrons: [corran], unplaced_squadrons: waiting })
+    const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
+    expect(rows("Ada's squadrons")).toEqual(['Ada: Corran Horn E-wing Placed', '1 × Corran Horn E-wing Waiting'])
+    expect(words(within(screen.getByRole('group', { name: 'What to place' })).getByRole('button', { name: /Corran/ })))
+      .toBe('1 × Corran Horn (E-wing)')
+    expect(words(container.querySelector('[data-squadron-label]')!)).toContain('Corran Horn (E-wing)')
+  })
+
   it('takes several new squadrons of either player and the end of the turn in one message', async () => {
     const { container } = await begin()
     await take(TRAY[0])

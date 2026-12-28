@@ -15,7 +15,7 @@ function show(more: Record<string, unknown> = {}) {
   const onselect = vi.fn()
   render(SquadronPanel, {
     squadrons, players: [{ name: 'Ada', tone: 'empire' }, { name: 'You', tone: 'rebels' }],
-    factions: ['Galactic Empire', 'Rebel Alliance'], you: 1, onselect, ...more,
+    factions: ['Galactic Empire', 'Rebel Alliance'], cards: catalog.cards, you: 1, onselect, ...more,
   })
   return onselect
 }
@@ -38,7 +38,7 @@ describe('the list of squadrons', () => {
         : one.uid === 9 ? { ...one, hull: 0, destroyed: true } : one)
     show({ squadrons: changed })
     // Still on the table: it may yet strike back.
-    expect(words(row(/Corran Horn/))).toMatch(/^Corran Horn Hull 0 of \d+$/)
+    expect(words(row(/Corran Horn/))).toMatch(/^Corran Horn E-wing Hull 0 of \d+$/)
     expect(words(row(/X-wing Squadron/))).toBe('X-wing Squadron Hull 2 of 5, Activated, Engaged')
     expect(words(row(/Y-wing Squadron/))).toBe('Y-wing Squadron Destroyed')
   })
@@ -56,7 +56,9 @@ describe('the squadron shown', () => {
     const one = { ...by(7), hull: 2, max_hull: 5, engaged: [4] }
     show({ shown: one, card: cardOf(one), showing: 'Showing the defender: your Corran Horn.' })
     const shown = document.querySelector('[data-panel-squadron]')!
-    expect(words(shown)).toContain('Showing the defender: your Corran Horn. Corran Horn Your squadron Hull 2 of 5')
+    expect(words(shown)).toContain(
+      'Showing the defender: your Corran Horn. Corran Horn E-wing Your squadron Hull 2 of 5',
+    )
     expect(words(shown)).toContain('Engaged with Mandalorian Gauntlet Fighter 2.')
     expect(words(shown)).toMatch(/Defense tokens: brace \(\w+\), brace \(\w+\)\./)
     expect(within(shown as HTMLElement).getByRole('article')).toBeTruthy()

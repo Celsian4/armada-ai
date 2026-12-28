@@ -306,6 +306,7 @@
         ships={onTable}
         squadrons={scene.squadrons.filter((one) => !one.destroyed)}
         {players}
+        cards={catalog?.cards}
         label="Play area at this step of the replay. Plus and minus zoom; the arrow keys move a zoomed view."
         zoomable
         selected={about}

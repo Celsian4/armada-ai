@@ -1,12 +1,13 @@
 <!--
   The detail card of one squadron, the sibling of ShipCard, every number from the catalog: its type's drawing on its
   round base, its speed and hull, its dice against squadrons and against ships, its defense tokens, and each keyword
-  with its number and what it does in the server's words. A keyword the rules do not play yet says so.
+  with its number and what it does in the server's words. A keyword the rules do not play yet says so. A squadron with
+  a name of its own says its type under it.
 -->
 <script lang="ts">
   import { SIDE_TONES, TEXT } from '../config'
-  import { titled } from '../lib/format'
-  import type { SquadronCardInfo } from '../lib/types'
+  import { squadronTypeName, titled } from '../lib/format'
+  import type { CardInfo, SquadronCardInfo } from '../lib/types'
   import { Panel } from '../lib/ui'
   import Dice from './Dice.svelte'
   import ShipSilhouette from './ShipSilhouette.svelte'
@@ -15,17 +16,22 @@
     card: SquadronCardInfo
     /** What the page calls the card's side (the server's name for it); the card's own word when not given. */
     side?: string
+    /** The catalog's cards, for the words of its type. */
+    cards?: readonly CardInfo[] | null
   }
 
-  let { card, side = card.faction }: Props = $props()
+  let { card, side = card.faction, cards = null }: Props = $props()
   const id = $props.id()
+  const type = $derived(squadronTypeName(card, cards))
 </script>
 
 <Panel tone={SIDE_TONES[card.faction] ?? 'plain'} as="article">
   <div class="card">
     <header>
       <h2>{card.name}</h2>
-      <p class="muted">{card.unique ? 'Unique squadron' : 'Squadron'} · {card.points} points · {side}</p>
+      <p class="muted">
+        {type ? `${type} · ` : ''}{card.unique ? 'Unique squadron' : 'Squadron'} · {card.points} points · {side}
+      </p>
     </header>
 
     <div class="facts">
