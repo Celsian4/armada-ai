@@ -157,15 +157,9 @@ def new_hub(cfg, tmp_path, executor, **kw) -> Hub:
 
 
 def settings(cfg) -> dict:
-    """A game of ships alone. The battle log and the summary do not know squadrons yet, so a game with them cannot be
-    played to its end here; the tests of squadrons, which stop before that, take ``with_squadrons``. Task 15 of the
-    squadrons plan turns them on here: the summary and the battle log must take squadrons first."""
+    """A game with every switch as it comes, squadrons too: a bot brings some."""
     return {"ruleset": cfg.default_ruleset, "points_limit": cfg.points_presets[0],
-            "play_area": cfg.play_area_presets[0], "features": {"squadrons": False}}
-
-
-def with_squadrons(cfg) -> dict:
-    return {**settings(cfg), "features": {"squadrons": True}}
+            "play_area": cfg.play_area_presets[0]}
 
 
 def factions(cfg) -> tuple[str, ...]:
@@ -1332,7 +1326,7 @@ def test_a_game_made_with_a_switch_off_is_played_recorded_replayed_and_rematched
 
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        wanted = {**settings(cfg), "features": {**settings(cfg)["features"], feature.name: False}}
+        wanted = {**settings(cfg), "features": {feature.name: False}}
         passcode, token, client = await person_and_bot(hub, cfg, settings_=wanted)
         assert client.last("lobby")["lobby"]["settings"]["features"][feature.name] is False
         room = hub.room(passcode)
@@ -1849,7 +1843,7 @@ SQUADRON_FLEETS = (("victory-ii-class-star-destroyer", ["tie-fighter-squadron"] 
 
 async def two_people_with_squadrons(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
     """Two people whose fleets are ``SQUADRON_FLEETS``, both ships placed: only squadrons are left."""
-    passcode, tokens, clients = await two_people(hub, cfg, with_squadrons(cfg))
+    passcode, tokens, clients = await two_people(hub, cfg)
     for seat, (ship, squadrons) in enumerate(SQUADRON_FLEETS):
         await hub.handle(passcode, tokens[seat], {"type": "fleet", "faction": factions(cfg)[seat], "cards": [ship],
                                                   "squadrons": squadrons})
@@ -1941,7 +1935,7 @@ def test_malformed_squadron_places_during_setup(cfg, tmp_path, pool):
 def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        passcode, token, client = await person_and_bot(hub, cfg, settings_=with_squadrons(cfg))
+        passcode, token, client = await person_and_bot(hub, cfg)
         await hub.idle()
         lobby = client.last("lobby")["lobby"]
         assert lobby["seats"][GUEST_SEAT]["squadrons"] and not lobby["seats"][HOST_SEAT]["squadrons"]
@@ -1951,11 +1945,72 @@ def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
     asyncio.run(go())
 
 
+def _lost_points(room: GameRoom, by: int) -> tuple[int, int]:
+    """What the opponent of player ``by`` scored for ``by``'s ships and for its squadrons, from the final position."""
+    ctx, state = room.game.ctx, room.game.state
+    return (sum(ctx.cards[s.card_id].points for s in state.ships if s.destroyed and s.owner == by),
+            sum(ctx.squadron_cards[s.card_id].points for s in state.squadrons if s.destroyed and s.owner == by))
+
+
+def test_a_whole_game_with_squadrons_against_a_bot(cfg, tmp_path, pool, caplog):
+    """From the first message to the summary, the replay and a rematch, with squadrons on both sides."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
+        ship, squadrons = SQUADRON_FLEETS[HOST_SEAT]
+        await hub.handle(passcode, token, {"type": "fleet", "faction": factions(cfg)[HOST_SEAT], "cards": [ship],
+                                           "squadrons": squadrons})
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        room = hub.room(passcode)
+        owners = {s.uid: s.owner for s in room.game.state.squadrons}
+        assert set(owners.values()) == set(PLAYERS)
+        await person_plays(hub, passcode, token)
+        assert not client.of("error") and not caplog.records, caplog.text
+        assert client.last("lobby")["lobby"]["stage"] == Stage.FINISHED
+
+        # every kind of thing a squadron does was done, by squadrons of both sides
+        entries = room.view(HOST_SEAT)["log"]
+        for kind in ("squadron_activated", "squadron_moved"):
+            assert {owners[e["squadron"]] for e in entries if e["kind"] == kind} == set(PLAYERS)
+        assert any(e["from"] != e["to"] for e in entries if e["kind"] == "squadron_moved")
+        attacks = [e for e in entries if e["kind"] == "attack_declared" and e["attacker"] in owners]
+        assert attacks
+
+        shown = client.last("summary")["summary"]
+        assert shown == Store(tmp_path / "data").load_all()[0][0].summary
+        result = room.record().result
+        assert shown["scores"] == list(result.scores) and shown["finished"]
+        for player in PLAYERS:
+            ships, flown = _lost_points(room, 1 - player)
+            assert shown["points_from_squadrons"][player] == flown
+            assert shown["points_by_round"][player][-1] == ships + flown == room.game.state.players[player].score
+        assert {u["uid"] for u in shown["damage_by_unit"]} >= set(owners)
+
+        told = json.loads(gzip.decompress(await hub.replay(passcode, token)))
+        assert len(told["steps"]) == room.answered + 1
+        assert not caplog.records, caplog.text
+
+        await hub.handle(passcode, token, {"type": "rematch"})
+        lobby = client.last("lobby")["lobby"]
+        assert lobby["stage"] == Stage.FLEETS
+        assert lobby["seats"][HOST_SEAT]["squadrons"] == squadrons
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        await hub.idle()
+        assert {s.owner for s in hub.room(passcode).game.state.squadrons} == set(PLAYERS)
+        assert not client.of("error")
+
+    asyncio.run(go())
+
+
 def test_a_bot_with_more_squadrons_than_its_ship_has_room_for_finishes_setup(cfg, tmp_path, pool):
     """It gets the rule a person gets, and the lobby does not go back to fleet building."""
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        largest = {**with_squadrons(cfg), "points_limit": cfg.points_max}
+        largest = {**settings(cfg), "points_limit": cfg.points_max}
         passcode, token, client = await person_and_bot(hub, cfg, start=False, settings_=largest)
         seat = hub._entries[passcode].lobby.seats[GUEST_SEAT]
         seat.fleet, seat.names = ("hammerhead-torpedo-corvette",), ("",)
@@ -2023,7 +2078,7 @@ def test_a_ship_without_room_takes_both_players_back_to_fleets(cfg, tmp_path, po
 def test_a_bot_looks_everywhere_before_it_gives_up_on_a_ship(cfg, tmp_path, pool, monkeypatch, hole):
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        passcode, token, client = await person_and_bot(hub, cfg, start=False, settings_=with_squadrons(cfg))
+        passcode, token, client = await person_and_bot(hub, cfg, start=False)
         await hub.handle(passcode, token, {"type": "ready", "ready": True})
         entry = hub._entries[passcode]
         full = _full_zone(cfg, entry.setup.play_area, GUEST_SEAT, hole=hole)
@@ -2048,7 +2103,7 @@ def test_a_game_without_squadrons_takes_none(cfg, tmp_path, pool):
     """A fleet with squadrons is kept, but its player cannot be ready; one from before there were any can."""
     async def go():
         hub = new_hub(cfg, tmp_path, pool)
-        passcode, tokens, clients = await two_people(hub, cfg)
+        passcode, tokens, clients = await two_people(hub, cfg, {**settings(cfg), "features": {"squadrons": False}})
         ship, squadrons = SQUADRON_FLEETS[HOST_SEAT]
         fleet = {"type": "fleet", "faction": factions(cfg)[HOST_SEAT], "cards": [ship]}
         await hub.handle(passcode, tokens[HOST_SEAT], {**fleet, "squadrons": squadrons})

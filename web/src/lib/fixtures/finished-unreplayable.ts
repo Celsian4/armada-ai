@@ -82,6 +82,8 @@ const fixture: ServerMessage[] = [
         {"player": 1, "uid": 4, "name": "Nebulon-B Escort Frigate (3)", "round": 4},
         {"player": 1, "uid": 2, "name": "Nebulon-B Escort Frigate", "round": 4}
       ],
+      "squadrons_lost": [0, 0],
+      "points_from_squadrons": [0, 0],
       "damage_stopped": [0, 4],
       "dice": [{"player": 0, "actual": 8, "expected": 11.25}, {"player": 1, "actual": 1, "expected": 1.5}]
     }

@@ -603,6 +603,9 @@ export interface Measures {
   }
 }
 
+/** Whose defense token it is: a ship's or a squadron's. */
+type TokenOwner = { ship: number; squadron?: undefined } | { squadron: number; ship?: undefined }
+
 interface LogStamp {
   /** The round and phase it happened in. */
   round: number
@@ -610,8 +613,9 @@ interface LogStamp {
 }
 
 /**
- * One line of the log (`armada/view/log.py`), as this player may know it. Ships are uids (`ship`, `attacker`,
- * `defender`), `token_index` an index into the ship's `tokens`, poses `[x mm, y mm, heading radians]`.
+ * One line of the log (`armada/view/log.py`), as this player may know it. Ships and squadrons are uids (`ship`,
+ * `squadron`, and `attacker` and `defender`, either), a squadron's hull zone is null, `token_index` an index into the
+ * `tokens` of the ship or squadron, poses `[x mm, y mm, heading radians]`.
  */
 export type LogEntry = LogStamp &
   (
@@ -632,7 +636,7 @@ export type LogEntry = LogStamp &
         defending_zone: string
         range: string
         obstructed: boolean
-        /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+        /** As an attack's `kind`: `ship`, `squadron`, `snipe`, `salvo`, `counter`. */
         attack_kind: string
       }
     /** `dice_changed`: a die was added, rerolled or removed; `pool` is the whole pool after it. */
@@ -640,9 +644,14 @@ export type LogEntry = LogStamp &
     /** The defender's token the accuracy locks. */
     | { kind: 'accuracy_spent'; attacker: number; defender: number; token_index: number; token_type: string }
     /** `state`: what the token is now (`exhausted`, `discarded`). */
-    | { kind: 'defense_token_spent'; ship: number; token_index: number; token_type: string; state: string }
+    | ({ kind: 'defense_token_spent' } & TokenOwner & { token_index: number; token_type: string; state: string })
     /** A defense token changed state other than by being spent in an attack (readied: `state` `ready`); `was` before. */
-    | { kind: 'defense_token_changed'; ship: number; token_index: number; token_type: string; state: string; was: string }
+    | ({ kind: 'defense_token_changed' } & TokenOwner & {
+          token_index: number
+          token_type: string
+          state: string
+          was: string
+        })
     /** `was`: the total before a defense token changed it. */
     | { kind: 'damage_totaled'; attacker: number; defender: number; damage: number; was?: number }
     /** `shields`: what the zone has left; `redirected`: an attack's damage sent to a zone other than the one attacked. */
@@ -662,8 +671,10 @@ export type LogEntry = LogStamp &
     /** `card`: the name of a face-up card; a face-down one has none. */
     | { kind: 'damage_card_dealt' | 'damage_card_discarded'; ship: number; face: 'faceup' | 'facedown'; card?: string }
     /**
-     * Closes every `attack_declared`, after that attack's damage lines. `damage`: shields and damage cards the
-     * defender lost to it (0 when it did nothing or was cancelled); `destroyed`: the defender was destroyed.
+     * Closes every `attack_declared`, after that attack's damage lines. `damage`: shields and damage cards, or a
+     * squadron's hull points, the defender lost to it (0 when it did nothing or was cancelled); `destroyed`: the
+     * defender was destroyed. A squadron with no hull left that may still answer with a counter is not yet: its
+     * `squadron_destroyed` follows the counter.
      */
     | {
         kind: 'attack_ended'
@@ -674,6 +685,19 @@ export type LogEntry = LogStamp &
         damage: number
         destroyed: boolean
       }
+    /** `by_command`: by a ship's squadron command, not in the squadron phase. */
+    | { kind: 'squadron_activated'; squadron: number; by_command: boolean }
+    /** `from` and `to` are the same when it stayed where it was. */
+    | { kind: 'squadron_moved'; squadron: number; from: Point; to: Point }
+    /** Put down beside `ship`, which moved over it. */
+    | { kind: 'squadron_placed'; squadron: number; ship: number; to: Point }
+    /** `hull`: the hull points it has left (0: it is about to be destroyed) or has again. */
+    | { kind: 'squadron_damaged' | 'squadron_recovered'; squadron: number; amount: number; hull: number }
+    /** `points`: what the opponent of `owner` scores. */
+    | { kind: 'squadron_destroyed'; squadron: number; owner: PlayerIndex; points: number }
+    /** The ship cannot resolve `command` until the raid token is cleared. */
+    | { kind: 'raid_token_gained'; ship: number; command: string }
+    | { kind: 'raid_tokens_cleared'; ship: number; commands: string[] }
     | { kind: 'pass_token_spent'; player: PlayerIndex }
     | { kind: 'score_changed'; player: PlayerIndex; score: number; was: number }
     /** The player's time ran out: what follows was answered for them. Told once per player and turn. */
@@ -813,7 +837,7 @@ export interface CoursePreview {
 export interface UnitDamage {
   player: PlayerIndex
   uid: number
-  /** The name its player gave it, or else its card's, numbered from the second ship of that card on. */
+  /** The name its player gave the ship, or else its card's, numbered from the second one of that card on. */
   name: string
   damage: number
 }
@@ -843,12 +867,17 @@ export interface Summary {
   winner: PlayerIndex
   margin: number
   rounds: number
-  /** Per player: points for destroyed enemy ships, cumulative, one entry per round begun. */
+  /** Per player: points for destroyed enemy ships and squadrons, cumulative, one entry per round begun. */
   points_by_round: number[][]
+  /** The ships, then the squadrons. */
   damage_by_unit: UnitDamage[]
-  /** Per player: damage received that no ship's attack did (obstacles, overlaps). */
+  /** Per player: damage received that no attack did (obstacles, overlaps). */
   other_damage: number[]
   ships_lost: ShipLost[]
+  /** Per player: how many squadrons they lost. Absent, like the next, in a summary saved before there were any. */
+  squadrons_lost?: number[]
+  /** Per player: what they scored for the enemy squadrons destroyed; their other points are for ships. */
+  points_from_squadrons?: number[]
   /** Per player: damage their defense tokens stopped. */
   damage_stopped: number[]
   dice: DiceLuck[]
