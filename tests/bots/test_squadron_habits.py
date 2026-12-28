@@ -5,16 +5,26 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import replace
+from itertools import count
 
 import pytest
 
 from armada.bots.dice_value import expected_damage
 from armada.bots.habits import RULES, habit_choice
 from armada.bots.profiles import load_habits
-from armada.bots.squadron_habits import about_squadrons, attack_in_reach, best_attack_value, short_look, spot_score
+from armada.bots.squadron_habits import (
+    about_squadrons,
+    any_ready,
+    attack_in_reach,
+    best_attack_value,
+    ready_squadrons,
+    short_look,
+    spot_score,
+)
 from armada.data.config import load_measurements
 from armada.engine.observation import observe
-from armada.engine.steps import Decision, Option
+from armada.engine.setup import new_game
+from armada.engine.steps import Chance, Decision, Option
 from armada.geometry.primitives import Pose
 from armada.rules import registry
 from armada.rules.attack import ATTACK
@@ -25,8 +35,10 @@ from armada.rules.flow.activation import BOTH, DIAL, NOT_NOW, TOKEN
 from armada.rules.flow.attack import NO_MORE
 from armada.rules.flow.attack_targets import squadron_targets, targets
 from armada.rules.flow.squadron_activation import ActivateSquadron
+from armada.rules.flow.squadron_command import commandable, in_command_range
 from armada.rules.windows import DONE
-from tests.squadrons import die, flying, in_attack, table_game
+from tests.bots.conftest import RULESET
+from tests.squadrons import die, every_card_scenario, flying, in_attack, table_game
 
 CFG = load_habits()
 SHIPS = ((0, "cr90-corvette-a", Pose(100.0, 100.0, math.pi / 2)), (1, "cr90-corvette-a", Pose(800.0, 800.0, 0.0)))
@@ -308,6 +320,32 @@ def test_the_command_activates_only_squadrons_with_work():
     assert ask(g, asked) == ("squadron", 2)
     assert attack_in_reach(g, 3) == 0
     assert ask(g, replace(asked, options=(asked.options[0], asked.options[2]))) == NO_MORE
+
+
+def test_ready_squadrons_are_the_commandable_ones_with_an_enemy_in_reach():
+    """Held to the rule's own list, for every ship at every eighth question of games with every squadron card; some of
+    the squadrons are reached only through a relay, and some have no enemy in reach."""
+    relayed = idle = 0
+    for half in (0, 1):
+        game, rng = new_game(load_ruleset(RULESET), every_card_scenario(half), half), random.Random(half)
+        for n in count():
+            pending = game.current()
+            if pending is None:
+                break
+            if isinstance(pending, Chance):
+                game.resolve_chance()
+                continue
+            if n % 8 == 0:
+                g, ctx = game.state, game.ctx
+                for ship in g.ships:
+                    reached = commandable(g, ctx, ship.uid)
+                    ready = tuple(uid for uid in reached if attack_in_reach(game, uid) > 0)
+                    assert tuple(ready_squadrons(game, ship)) == ready
+                    assert any_ready(game, ship) == bool(ready)
+                    relayed += any(not in_command_range(g, ctx, ship.uid, uid) for uid in ready)
+                    idle += len(ready) < len(reached)
+            game.apply(rng.choice(pending.options).payload)
+    assert relayed and idle
 
 
 # ---- squadrons under a ship ----

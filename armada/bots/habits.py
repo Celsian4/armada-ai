@@ -85,12 +85,13 @@ def _wanted_dial(game: Game, ship: ShipState, cfg: HabitConfig) -> str:
     return cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
 
 
-def _useful_commands(game: Game, ship: ShipState, cfg: HabitConfig) -> tuple[str, ...]:
-    """The commands worth resolving for ``ship`` now: the one for its position, repair if shields are low, and squadron
-    if one near it has something to attack."""
-    near_or_far = cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far
-    useful = (near_or_far, cfg.dial_repair) if _shields_low(game, ship, cfg) else (near_or_far,)
-    return (*useful, squadron_habits.SQUADRON) if squadron_habits.ready_squadrons(game, ship) else useful
+def _is_useful(game: Game, ship: ShipState, command: str, cfg: HabitConfig) -> bool:
+    """Whether ``command`` is worth resolving for ``ship`` now: the one for its position, repair if shields are low, and
+    squadron if one near it has something to attack. (That is slow to find out, so only when squadron is asked about.)"""
+    if command == (cfg.dial_near if _enemy_in_range(game, ship.uid, cfg) else cfg.dial_far):
+        return True
+    return ((command == cfg.dial_repair and _shields_low(game, ship, cfg))
+            or (command == squadron_habits.SQUADRON and squadron_habits.any_ready(game, ship)))
 
 
 def _context(decision: Decision) -> dict:
@@ -173,7 +174,7 @@ def activate_ship(game: Game, decision: Decision, cfg: HabitConfig, rng: random.
 
 def dial_or_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     ship = ship_by_uid(game, _context(decision)["ship"])
-    keep = decision.prompt in _useful_commands(game, ship, cfg)
+    keep = _is_useful(game, ship, decision.prompt, cfg)
     payloads = [o.payload for o in decision.options]
     return TOKEN if not keep and TOKEN in payloads else _first(decision)
 
@@ -237,8 +238,7 @@ def spend_points(game: Game, decision: Decision, cfg: HabitConfig, rng: random.R
 def discard_command_token(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """Discard a token the ship has no use for now, else the first."""
     ship = ship_by_uid(game, _context(decision)["ship"])
-    useful = _useful_commands(game, ship, cfg)
-    return next((o.payload for o in decision.options if o.payload not in useful), _first(decision))
+    return next((o.payload for o in decision.options if not _is_useful(game, ship, o.payload, cfg)), _first(decision))
 
 
 def use_effect(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
@@ -341,8 +341,8 @@ def _choose_comm_noise(game: Game, decision: Decision, cfg: HabitConfig) -> Hash
 
 def _choose_command(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:
     """The new top dial: a command the ship has no use for now (the first such in canonical order)."""
-    useful = _useful_commands(game, _card_ship(game, decision), cfg)
-    return next((o.payload for o in decision.options if o.payload not in useful), _first(decision))
+    ship = _card_ship(game, decision)
+    return next((o.payload for o in decision.options if not _is_useful(game, ship, o.payload, cfg)), _first(decision))
 
 
 def _choose_shielded_zone(game: Game, decision: Decision, cfg: HabitConfig) -> Hashable:

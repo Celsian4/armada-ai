@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable, Iterable, Iterator
 from dataclasses import replace
+from itertools import islice
 from typing import TYPE_CHECKING
 
 from armada.bots.dice_value import attack_damage, die_expected_damage
@@ -36,7 +37,7 @@ from armada.rules.flow.attack_targets import (
     squadron_targets,
 )
 from armada.rules.flow.squadron_activation import ATTACK, MOVE, SQUADRON_MOVE
-from armada.rules.flow.squadron_command import commandable
+from armada.rules.flow.squadron_command import in_command_range, relays_reaching
 from armada.rules.registry import SHIP_OPTION, SQUADRON_OPTION
 from armada.rules.spots import spot_of
 from armada.rules.windows import DONE
@@ -120,20 +121,24 @@ def _own_kind(ctx: EngineContext) -> tuple[str, float]:
 Prey = tuple[PlacedShip | PlacedSquadron, float]  # an enemy, and what an attack on it is worth
 
 
-def _prey(game: Game, me: SquadronState) -> list[Prey]:
-    """Every enemy that ``me`` would hurt with its own attack, wherever it is."""
+def _prey(game: Game, me: SquadronState, within: float = math.inf) -> list[Prey]:
+    """Every enemy whose base is at most ``within`` (mm) from that of ``me``, and that ``me`` would hurt with its own
+    attack from beside it."""
     g, ctx = game.state, game.ctx
+    radius = ctx.measurements.squadron_base.radius_mm
+    ships = [(s, base) for s in g.ships if s.owner != me.owner and not s.destroyed
+             if _apart(me.centre, base := s.placed(ctx.shapes), radius) <= within]
+    squadrons = [(s, base) for s in g.squadrons if s.owner != me.owner and not s.destroyed
+                 if _apart(me.centre, base := s.placed(ctx.measurements), radius) <= within]
     kind, _ = _own_kind(ctx)
-    criticals = checks.may(g, ctx, me, checks.COUNT_CRITICALS) is not None
-    at_ship = attack_damage(ctx, squadron_attack_dice(g, ctx, me, kind, at_squadron=False), criticals)
-    at_squadron = attack_damage(ctx, squadron_attack_dice(g, ctx, me, kind, at_squadron=True), criticals=False)
     out: list[Prey] = []
-    if at_ship:
-        out += [(s.placed(ctx.shapes), _gain(ctx, s, None, at_ship)) for s in g.ships
-                if s.owner != me.owner and not s.destroyed]
-    if at_squadron:
-        out += [(s.placed(ctx.measurements), _gain(ctx, s, None, at_squadron)) for s in g.squadrons
-                if s.owner != me.owner and not s.destroyed]
+    if ships:
+        criticals = checks.may(g, ctx, me, checks.COUNT_CRITICALS) is not None
+        damage = attack_damage(ctx, squadron_attack_dice(g, ctx, me, kind, at_squadron=False), criticals)
+        out += [(base, _gain(ctx, s, None, damage)) for s, base in ships if damage]
+    if squadrons:
+        damage = attack_damage(ctx, squadron_attack_dice(g, ctx, me, kind, at_squadron=True), criticals=False)
+        out += [(base, _gain(ctx, s, None, damage)) for s, base in squadrons if damage]
     return out
 
 
@@ -144,9 +149,8 @@ def attack_in_reach(game: Game, uid: int) -> float:
     g, ctx = game.state, game.ctx
     if held(g, ctx, uid):
         return best_attack_value(game, uid)
-    me, radius = _squadron(g, uid), ctx.measurements.squadron_base.radius_mm
-    reach = _speed_reach(ctx, me) + _own_kind(ctx)[1]
-    return max((value for enemy, value in _prey(game, me) if _apart(me.centre, enemy, radius) <= reach), default=0.0)
+    me = _squadron(g, uid)
+    return max((value for _, value in _prey(game, me, _speed_reach(ctx, me) + _own_kind(ctx)[1])), default=0.0)
 
 
 # ---- what a place is worth ----
@@ -322,11 +326,19 @@ def squadron_action(game: Game, decision: Decision, cfg: HabitConfig, rng: rando
 
 # ---- the Squadron command ----
 
-def ready_squadrons(game: Game, ship: ShipState) -> tuple[int, ...]:
-    """The squadrons that ``ship`` could activate by a command now and that have an enemy in reach."""
-    if not game.state.squadrons:
-        return ()
-    return tuple([uid for uid in commandable(game.state, game.ctx, ship.uid) if attack_in_reach(game, uid) > 0])
+def ready_squadrons(game: Game, ship: ShipState) -> Iterator[int]:
+    """The squadrons that ``ship`` could activate by a command now (``commandable``) and that have an enemy in reach. One
+    at a time, and what is slow to find out last: a dial asks for two of them at most, and mostly there are none."""
+    g, ctx = game.state, game.ctx
+    for s in g.squadrons:
+        if (s.owner == ship.owner and not s.activated and not s.destroyed and attack_in_reach(game, s.uid) > 0
+                and (in_command_range(g, ctx, ship.uid, s.uid) or relays_reaching(g, ctx, ship.uid, s.uid))):
+            yield s.uid
+
+
+def any_ready(game: Game, ship: ShipState) -> bool:
+    """Whether there is one of the ``ready_squadrons``."""
+    return next(ready_squadrons(game, ship), None) is not None
 
 
 def _dial_activates(game: Game, ship: ShipState) -> int:
@@ -336,14 +348,17 @@ def _dial_activates(game: Game, ship: ShipState) -> int:
 
 def wants_squadron_dial(game: Game, ship: ShipState, cfg: HabitConfig) -> bool:
     """Whether a Squadron dial would activate ``dial_min_ready`` squadrons with an enemy in reach, as things are."""
-    return min(len(ready_squadrons(game, ship)), _dial_activates(game, ship)) >= cfg.squadrons_dial_min_ready
+    wanted = cfg.squadrons_dial_min_ready
+    if not game.state.squadrons or _dial_activates(game, ship) < wanted:
+        return False
+    return len(list(islice(ready_squadrons(game, ship), wanted))) == wanted
 
 
 def use_squadron_command(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     """Resolve the command when a squadron near has an enemy in reach; with dial and token only if the dial activates
     too few."""
     ship = _ship(game.state, _context(decision)["ship"])
-    payloads, ready = [o.payload for o in decision.options], len(ready_squadrons(game, ship))
+    payloads, ready = [o.payload for o in decision.options], len(list(ready_squadrons(game, ship)))
     if not ready:
         return NOT_NOW
     if BOTH in payloads and ready > _dial_activates(game, ship):
