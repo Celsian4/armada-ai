@@ -17,8 +17,7 @@ this order: the attack (declared, dice, accuracy, defense tokens, the damage tot
 otherwise (readied, or spent in the step that ended an attack); ships (activated, commands and command tokens,
 speed, moves, shields, damage cards discarded); the damage dealt and the engine's own events of the step; the end
 of an attack with what it did, and the salvo or counter that answers it if there is one (declared); pass tokens and
-scores;
-then the round and the phase that began.
+scores; then the round and the phase that began.
 
 The step that ends an attack (the engine drops the attack once its damage is suffered) is told from what is on
 the table after it: a token of the defender that went from ready to exhausted or exhausted to discarded in that

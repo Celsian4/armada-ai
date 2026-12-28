@@ -14,7 +14,8 @@ What the numbers mean:
   are the ``damage_card_dealt`` events, a squadron's hull the ``squadron_damaged`` ones. Repairs are not subtracted:
   the damage counts as it happens.
 - **Damage showing on dice**: the hit icons, and the critical icons in an attack in which they are damage
-  (``counts_criticals``, the attack flow's own rule: never against a squadron).
+  (``counts_criticals``, the attack flow's own rule: never against a squadron, and from a squadron only with the
+  keyword that says so).
 - ``damage_by_unit``: damage the defender of an attack takes while that attack is in progress (the ``attack``
   binding names it before the answer) is the attacker's, a ship's or a squadron's; the ships are listed first. All
   other damage (obstacles, overlapping ships) is in ``other_damage``, by the player who received it. So for each
