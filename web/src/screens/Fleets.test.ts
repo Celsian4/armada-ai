@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SEND_PENDING_MS, SIDE_TONES, sideColour } from '../config'
+import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
 import { catalog as CATALOG, lobbyFleets, options as OPTIONS } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
-import type { ShipCardInfo, Catalog, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
+import type { Catalog, Lobby as LobbyState, LobbySeat, Options, ShipCardInfo, SquadronCardInfo } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Fleets from './Fleets.svelte'
 
@@ -160,12 +160,13 @@ describe('Fleets', () => {
     damage_cards: {},
   }
 
-  it('offers the ships of a side alone: the catalog\'s squadrons are not among them', async () => {
+  it('without squadrons in the game offers the ships of a side alone, with no tabs', async () => {
     await fleets(asHost(mine(REPUBLIC, [])))
     const list = screen.getByRole('list', { name: `Ships of the ${REPUBLIC}` })
     expect(within(list).getAllByRole('button', { name: /to fleet$/ })).toHaveLength(of(REPUBLIC).length)
     const squadron = CATALOG.cards.find((card) => card.kind === 'squadron' && card.faction === REPUBLIC)!
     expect(screen.queryByText(squadron.name)).toBeNull()
+    expect(screen.queryByRole('tablist')).toBeNull()
   })
 
   it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {
@@ -830,5 +831,238 @@ describe('Fleets', () => {
     await fleets(asHost(mine(EMPIRE, [])))
     await press('Leave game')
     expect(get(seat)).toBeNull()
+  })
+})
+
+describe('squadrons in the fleet', () => {
+  const SQUADRONS = CATALOG.cards.filter((card) => card.kind === 'squadron')
+  const flown = (faction: string): SquadronCardInfo[] => SQUADRONS.filter((card) => card.faction === faction)
+  const named = (id: string): SquadronCardInfo => {
+    const found = SQUADRONS.find((card) => card.id === id)
+    if (!found) throw new Error(`the catalog has no ${id}`)
+    return found
+  }
+  const FIGHTER = named('tie-fighter-squadron')
+  const BLACK = named('black-squadron') // unique, and drawn as a TIE fighter
+  const LIMIT_400 = 400
+  const cost = (cards: SquadronCardInfo[]) => cards.reduce((sum, card) => sum + card.points, 0)
+  const withSquadrons = (
+    ships: ShipCardInfo[], squadrons: SquadronCardInfo[], { on = true, seat = {}, ...more }: Partial<LobbyState> & { on?: boolean; seat?: Partial<LobbySeat> } = {},
+  ): LobbyState => {
+    const own = mine(EMPIRE, ships)
+    const state = asHost(
+      { ...own, squadrons: squadrons.map((card) => card.id), squadron_count: squadrons.length, points: own.points + cost(squadrons), ...seat },
+      more,
+    )
+    return { ...state, settings: { ...state.settings, points_limit: LIMIT_400, features: { squadrons: on } } }
+  }
+  const tab = (name: string) => screen.getByRole<HTMLButtonElement>('tab', { name })
+  const openSquadrons = () => fireEvent.click(tab('Squadrons'))
+  const words = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
+  const addSquadron = (card: SquadronCardInfo) => press(`Add ${card.name} to fleet`)
+  const removeSquadron = (card: SquadronCardInfo) => press(`Remove one ${card.name}`)
+  const lines = () => within(screen.getByRole('list', { name: 'Your squadrons' })).getAllByRole('listitem').map(words)
+  const fleet = (ships: ShipCardInfo[], squadrons: SquadronCardInfo[]) => ({
+    type: 'fleet', faction: EMPIRE, cards: ships.map((card) => card.id), names: ships.map(() => ''),
+    ...(squadrons.length ? { squadrons: squadrons.map((card) => card.id) } : {}),
+  })
+
+  it('has a Squadrons tab beside Ships, worked by pointer and arrow keys', async () => {
+    await fleets(withSquadrons([DESTROYER], []))
+    expect(screen.getAllByRole('tab').map(words)).toEqual(['Ships', 'Squadrons'])
+    expect(tab('Ships').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('list', { name: `Ships of the ${EMPIRE}` })).toBeTruthy()
+
+    await openSquadrons()
+    expect(tab('Squadrons').getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('list', { name: `Ships of the ${EMPIRE}` })).toBeNull()
+    expect(screen.getByRole('list', { name: `Squadrons of the ${EMPIRE}` })).toBeTruthy()
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tab('Squadrons').id)
+
+    tab('Squadrons').focus()
+    await fireEvent.keyDown(tab('Squadrons'), { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tab('Ships'))
+    expect(tab('Ships').getAttribute('aria-selected')).toBe('true')
+    expect(tab('Squadrons').tabIndex).toBe(-1)
+    await fireEvent.keyDown(tab('Ships'), { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tab('Squadrons'))
+  })
+
+  it('offers only the own side\'s squadrons, one drawing for each type', async () => {
+    await fleets(withSquadrons([DESTROYER], []))
+    await openSquadrons()
+    const list = screen.getByRole('list', { name: `Squadrons of the ${EMPIRE}` })
+    const offered = within(list).getAllByRole('button', { name: /to fleet$/ }).map(words)
+    expect(offered.sort()).toEqual(flown(EMPIRE).map((card) => `Add ${card.name} to fleet`).sort())
+    expect(list.querySelectorAll('.silhouette')).toHaveLength(new Set(flown(EMPIRE).map((card) => card.type)).size)
+    for (const card of flown(REBELS)) expect(screen.queryByText(card.name)).toBeNull()
+  })
+
+  it('adds and removes them one by one, sent with the ships and their names, and counts their points in words', async () => {
+    await fleets(withSquadrons([DESTROYER], []))
+    await openSquadrons()
+    const counter = () => words(screen.getByRole('meter', { name: 'Squadrons' }).parentElement!)
+    expect(counter()).toContain('Squadrons 0 of 134 points')
+    await addSquadron(FIGHTER)
+    await addSquadron(FIGHTER) // before the answer to the first
+    await addSquadron(BLACK)
+    expect(sent()).toEqual([
+      fleet([DESTROYER], [FIGHTER]), fleet([DESTROYER], [FIGHTER, FIGHTER]), fleet([DESTROYER], [FIGHTER, FIGHTER, BLACK]),
+    ])
+    const spent = cost([FIGHTER, FIGHTER, BLACK])
+    expect(counter()).toContain(`Squadrons ${spent} of 134 points`)
+    expect(counter()).toContain(`${134 - spent} points left`)
+    expect(screen.getByText(`${LIMIT_400 - DESTROYER.points - spent} points left`)).toBeTruthy() // of the fleet's
+    expect(lines()).toEqual([
+      `2 × ${FIGHTER.name} ${2 * FIGHTER.points} points Remove one ${FIGHTER.name} from your fleet`,
+      `1 × ${BLACK.name} ${BLACK.points} points Remove one ${BLACK.name} from your fleet`,
+    ])
+    for (const held of [[FIGHTER], [FIGHTER, FIGHTER], [FIGHTER, FIGHTER, BLACK]]) await say(withSquadrons([DESTROYER], held))
+    expect(vi.getTimerCount()).toBe(0) // every answer was recognised
+    expect(button('Ready').disabled).toBe(false)
+
+    await removeSquadron(FIGHTER)
+    expect(sent().at(-1)).toEqual(fleet([DESTROYER], [FIGHTER, BLACK]))
+    await press(`Remove one ${BLACK.name} from your fleet`) // in the fleet list
+    expect(sent().at(-1)).toEqual(fleet([DESTROYER], [FIGHTER]))
+  })
+
+  it('a change to the ships keeps the squadrons', async () => {
+    await fleets(withSquadrons([DESTROYER], [FIGHTER]))
+    await add(DESTROYER)
+    expect(sent().at(-1)).toEqual(fleet([DESTROYER, DESTROYER], [FIGHTER]))
+    await type(`${DESTROYER.name} 1`, 'Relentless')
+    expect(sent().at(-1)).toEqual({ ...fleet([DESTROYER, DESTROYER], [FIGHTER]), names: ['Relentless', ''] })
+  })
+
+  it('stops a unique squadron at one, says so, and leaves the focus on its row', async () => {
+    await fleets(withSquadrons([DESTROYER], []))
+    await openSquadrons()
+    const row = button(`Add ${BLACK.name} to fleet`).closest('li')!
+    expect(words(row)).toContain('Unique')
+    const adding = button(`Add ${BLACK.name} to fleet`)
+    adding.focus()
+    await fireEvent.click(adding)
+    await settle()
+    expect(adding.disabled).toBe(true)
+    expect(words(row)).toContain('Unique: one is the most')
+    expect(document.activeElement).toBe(button(`Remove one ${BLACK.name}`))
+    await addSquadron(FIGHTER)
+    await addSquadron(FIGHTER)
+    expect(button(`Add ${FIGHTER.name} to fleet`).disabled).toBe(false)
+  })
+
+  it('leaves a unique squadron unlimited under rules that do not limit it', async () => {
+    const free: Catalog = {
+      ...CATALOG, fleet_rules: { [RULESET]: { ...CATALOG.fleet_rules[RULESET], unique_squadrons: false } },
+    }
+    await fleets(withSquadrons([DESTROYER], [BLACK]), { catalog: free })
+    await openSquadrons()
+    expect(button(`Add ${BLACK.name} to fleet`).disabled).toBe(false)
+  })
+
+  it('says in words when they cost too much, with the server\'s problems', async () => {
+    const many = Array<SquadronCardInfo>(17).fill(FIGHTER)
+    const problems = ['The squadrons cost 136 points; at most 134 of a fleet\'s 400 points may be squadrons.']
+    await fleets(withSquadrons([DESTROYER], many, { problems }))
+    await openSquadrons()
+    expect(screen.getByText('2 points over the limit')).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: 'What is wrong with your fleet' })).getByText(problems[0])).toBeTruthy()
+    expect(button('Ready').disabled).toBe(true)
+  })
+
+  it('opens the card of the squadron that is picked, and the ship\'s again on the Ships tab', async () => {
+    await fleets(withSquadrons([DESTROYER], []))
+    await openSquadrons()
+    await press(new RegExp(`^${BLACK.name}`))
+    expect(screen.getByRole('heading', { level: 2, name: BLACK.name })).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Keywords' })).toBeTruthy()
+    await fireEvent.click(tab('Ships'))
+    expect(screen.queryByRole('heading', { level: 2, name: BLACK.name })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: DESTROYER.name })).toBeTruthy()
+  })
+
+  it('keeps the focus in the fleet list when a squadron\'s last is removed there', async () => {
+    await fleets(withSquadrons([DESTROYER], [FIGHTER, BLACK]))
+    for (const [card, next] of [[FIGHTER, BLACK], [BLACK, null]] as const) {
+      const taking = button(`Remove one ${card.name} from your fleet`)
+      taking.focus()
+      await fireEvent.click(taking)
+      await settle()
+      expect(document.activeElement).toBe(
+        button(next ? `Remove one ${next.name} from your fleet` : `Remove ${DESTROYER.name} from your fleet`),
+      )
+    }
+  })
+
+  it('switching side asks first when there are only squadrons, and drops them', async () => {
+    await fleets(withSquadrons([], [FIGHTER]))
+    await press(REBELS)
+    expect(screen.getByText(/empties your fleet: its ships and squadrons cannot fight/)).toBeTruthy()
+    await press(`Switch to the ${REBELS}`)
+    expect(sent()).toEqual([{ type: 'fleet', faction: REBELS, cards: [], names: [] }])
+    expect(screen.queryByRole('list', { name: 'Your squadrons' })).toBeNull()
+  })
+
+  it('says what is wrong with a fleet of squadrons alone', async () => {
+    await fleets(withSquadrons([], [FIGHTER], { problems: ['A fleet needs at least one ship.'] }))
+    expect(screen.getByRole('list', { name: 'What is wrong with your fleet' })).toBeTruthy()
+  })
+
+  it('in a game without squadrons shows no tab, why a fleet that still has some is not ready, and a way to take them out', async () => {
+    const problems = ['This game is played without squadrons; take the squadrons out of your fleet.']
+    await fleets(withSquadrons([DESTROYER], [FIGHTER, FIGHTER], { on: false, problems }))
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(within(screen.getByRole('list', { name: 'What is wrong with your fleet' })).getByText(problems[0])).toBeTruthy()
+    expect(lines()).toHaveLength(1)
+    const list = screen.getByRole('group', { name: 'Fleet list' })
+    expect(within(list).getByText(TEXT.squadronsOff)).toBeTruthy()
+
+    await press('Take out all squadrons')
+    await settle()
+    expect(sent()).toEqual([fleet([DESTROYER], [])])
+    expect(document.activeElement).toBe(list)
+    await say(withSquadrons([DESTROYER], [], { on: false }))
+    expect(screen.queryByRole('list', { name: 'Your squadrons' })).toBeNull()
+    expect(screen.queryByText(TEXT.squadronsOff)).toBeNull()
+    expect(button('Ready').disabled).toBe(false)
+  })
+
+  it('counts the opponent\'s squadrons, and names none', async () => {
+    const state = withSquadrons([DESTROYER], [])
+    const opponent = person('Grace', false, { faction: REBELS, ships: 1, squadron_count: 3, points: 90 })
+    await fleets({ ...state, seats: [state.seats[0], opponent] })
+    const panel = within(screen.getByRole('region', { name: 'Your opponent' }))
+    expect(panel.getByText('Building a fleet: 1 ship, 3 squadrons, 90 points so far')).toBeTruthy()
+    await say({ ...state, seats: [state.seats[0], { ...opponent, squadron_count: 1, ready: true }] })
+    expect(panel.getByText('Ready: 1 ship, 1 squadron, 90 points')).toBeTruthy()
+  })
+})
+
+describe('coming back from a setup that could not be finished', () => {
+  const WHY = 'There is no room left in Ada\'s deployment zone for the Relentless, so this setup cannot be finished: it starts again from the fleets.'
+
+  it('says why, at the top, until the player changes something', async () => {
+    installFakeApi({ '/catalog': { status: 200, body: CATALOG }, '/options': { status: 200, body: OPTIONS } })
+    enter(SEAT)
+    const socket = FakeSocket.last
+    socket.open()
+    const state = asHost(mine(EMPIRE, [DESTROYER]))
+    socket.receive({ type: 'lobby', lobby: { ...state, stage: 'setup' } })
+    socket.receive({ type: 'error', message: WHY })
+    socket.receive({ type: 'lobby', lobby: state })
+    render(Fleets, { connection: get(connection)! })
+    await settle()
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe(WHY)
+    expect(alert.compareDocumentPosition(screen.getByRole('group', { name: 'Your side' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await say(state) // news of the other player
+    expect(screen.getByRole('alert').textContent).toBe(WHY)
+
+    await add(DESTROYER)
+    expect(screen.queryByRole('alert')).toBeNull()
+    socket.receive({ type: 'error', message: 'A fleet can have at most 1 cards.' })
+    await settle()
+    expect(screen.getByRole('alert').closest('.ready')).not.toBeNull() // an ordinary refusal, where it always is
   })
 })

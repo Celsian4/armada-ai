@@ -95,6 +95,9 @@ export const SQUADRON_TOKEN = { badgeRadius: 0.4, badgeAside: 0.74, initials: 0.
  */
 export const TOUCH_TARGET_PX = 44
 
+/** The rules' switch for squadrons (a game's `settings.features`): without it a fleet holds ships alone. */
+export const SQUADRONS_FEATURE = 'squadrons'
+
 /** The dice colours the theme has a look for (`DiePip`); any other is drawn striped, beside its name. */
 export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
 
@@ -337,6 +340,7 @@ export const TEXT = {
   /** Said while the reader's own clock is at zero and the game waits for them: the server then answers for them. */
   outOfTime: 'Your time ran out.',
   pickOnTable: 'You can also choose by clicking that ship or hull zone on the table.',
+  squadronsOff: 'This game is played without squadrons, so you cannot be ready while your fleet has some.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
   noReplay: "This game can no longer be replayed: the game's rules have changed since it was played.",

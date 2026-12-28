@@ -1,11 +1,15 @@
 <!--
-  Fleet building: pick a side, add ships from the catalog against the game's points limit, look at
-  any ship's card, give the ships names, and say "ready". The other player's fleet is hidden until
-  setup: their panel shows only what the lobby message gives (side, number of ships, points, ready).
+  Fleet building: pick a side, add ships and squadrons from the catalog against the game's points limit, look at
+  any card, give the ships names, and say "ready". The other player's fleet is hidden until setup: their panel
+  shows only what the lobby message gives (side, number of ships and squadrons, points, ready).
+
+  The catalog has a tab for the ships and one for the squadrons. In a game without squadrons (the `squadrons`
+  switch) there are no tabs; a fleet that still has some from an earlier game is not legal there, so the fleet
+  list then says so and offers to take them out.
 
   The fleet list has one line per ship, in the fleet's order, which is also the order the ships are
   placed in: a name belongs to one ship, not to a card. The catalog's "Remove" takes the last ship of
-  its card, a line's own "Remove" that ship.
+  its card, a line's own "Remove" that ship. Squadrons are not told apart before the game: one line per card.
 
   The server holds the fleet and decides what is legal. Every change, a name's too, is sent whole as
   `fleet` at once; what is wrong with the fleet (`problems`) and whether "ready" was taken are the
@@ -16,7 +20,7 @@
 
   The main heading and focus on arriving here are App's; this screen moves focus only when one of
   its own controls is replaced or taken away (the question about switching side, a ship's card on a
-  phone, the line of a removed ship).
+  phone, the line of a removed ship or squadron, the "Add" of a unique squadron).
 -->
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
@@ -26,13 +30,14 @@
   import PointsBar from '../components/PointsBar.svelte'
   import RemovePlayer from '../components/RemovePlayer.svelte'
   import ShipSilhouette from '../components/ShipSilhouette.svelte'
-  import { SEND_PENDING_MS, SIDE_TONES, TEXT, sideColour } from '../config'
+  import SquadronCard from '../components/SquadronCard.svelte'
+  import { SEND_PENDING_MS, SIDE_TONES, SQUADRONS_FEATURE, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, titled } from '../lib/format'
+  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, squadronPoints, titled } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import type { ShipCardInfo, Catalog, LobbySeat, Options } from '../lib/types'
+  import type { CardInfo, Catalog, LobbySeat, Options, SquadronCardInfo } from '../lib/types'
   import { Button, ConnectionStatus, Panel } from '../lib/ui'
   import { focusFirst } from '../lib/ui/focus'
   import { classTitles } from '../lib/wording'
@@ -40,6 +45,8 @@
   let { connection }: { connection: Connection } = $props()
   const id = $props.id()
   const { lobby, lastError, status } = $derived(connection)
+  /** Why the game is back at the fleets, when a setup that could not be finished brought it here (lib/connection.ts). */
+  const broughtBack = untrack(() => $lastError)
 
   // ---- what the server offers (the cards, the sides, the names of rules and bots) ----
   let offered = $state<{ options: Options; catalog: Catalog } | null>(null)
@@ -58,9 +65,10 @@
 
   const options = $derived(offered?.options ?? null)
   const rules = $derived(($lobby && offered?.catalog.fleet_rules[$lobby.settings.ruleset]) || null)
-  /** The catalog holds squadrons too, which this screen does not offer yet. */
-  const shipCards = $derived((offered?.catalog.cards ?? []).filter((card) => card.kind === 'ship'))
-  const cardsById = $derived(new Map(shipCards.map((card) => [card.id, card])))
+  /** The ships and the squadrons, whatever this game is played with. */
+  const cards = $derived(offered?.catalog.cards ?? [])
+  const cardsById = $derived(new Map(cards.map((card) => [card.id, card])))
+  const hasSquadrons = $derived($lobby?.settings.features[SQUADRONS_FEATURE] ?? false)
 
   // ---- the seats ----
   const me = $derived($lobby?.seats.find((seat) => seat.is_you) ?? null)
@@ -83,6 +91,8 @@
 
   let side = $state('')
   let fleet = $state.raw<FleetShip[]>([])
+  /** The squadrons' card ids. */
+  let squadrons = $state.raw<string[]>([])
   /**
    * The fleet messages the server has not answered yet, oldest first (as text, to compare). The
    * server answers each in turn with the whole fleet it then holds, so the answer to the oldest
@@ -96,17 +106,18 @@
     cards: string
     names: string
   }
-  const asText = (faction: string, ships: readonly Pick<FleetShip, 'card' | 'name'>[]): FleetText => ({
-    cards: JSON.stringify([faction, ships.map((ship) => ship.card)]),
+  const asText = (faction: string, ships: readonly Pick<FleetShip, 'card' | 'name'>[], flown: readonly string[]): FleetText => ({
+    cards: JSON.stringify([faction, ships.map((ship) => ship.card), flown]),
     names: JSON.stringify(ships.map((ship) => ship.name)),
   })
   const checking = $derived(unanswered.length > 0)
   /** Gives up waiting when the last change sent gets no answer in time. */
   let patience: ReturnType<typeof setTimeout> | null = null
 
-  /** The fleet the server holds. */
+  /** The ships the server holds. */
   const heldBy = (seat: LobbySeat) =>
     (seat.fleet ?? []).map((card, index) => ({ card, name: seat.names?.[index] ?? '' }))
+  const heldText = (seat: LobbySeat) => asText(seat.faction, heldBy(seat), seat.squadrons ?? [])
 
   /** Show the server's fleet; a ship that is where the page has one of the same card keeps that one's mark. */
   function showHeld(seat: LobbySeat): void {
@@ -114,6 +125,7 @@
     fleet = heldBy(seat).map(({ card, name }, index) =>
       fleet[index]?.card === card ? { ...fleet[index], name } : newShip(card, name),
     )
+    squadrons = seat.squadrons ?? []
   }
 
   function stopWaiting(): void {
@@ -131,7 +143,7 @@
     untrack(() => {
       if (refused || !connected) stopWaiting()
       else if (unanswered.length) {
-        const held = asText(seat.faction, heldBy(seat))
+        const held = heldText(seat)
         if (unanswered[0].cards === held.cards && unanswered[0].names === held.names) unanswered = unanswered.slice(1)
       }
       if (unanswered.length) return // an older answer, or news of the opponent
@@ -153,14 +165,15 @@
   })
 
   /** Send the fleet as it is to be, and show it; false when it could not be sent. */
-  function change(faction: string, ships: FleetShip[]): boolean {
+  function change(faction: string, ships: FleetShip[], flown: string[]): boolean {
     connection.clearError()
     const sent = connection.send({
       type: 'fleet', faction, cards: ships.map((ship) => ship.card), names: ships.map((ship) => ship.name),
+      ...(flown.length ? { squadrons: flown } : {}), // left out, the fleet has none
     })
     changeNotSent = !sent
     if (!sent) return false
-    unanswered = [...unanswered, asText(faction, ships)]
+    unanswered = [...unanswered, asText(faction, ships, flown)]
     if (patience !== null) clearTimeout(patience)
     patience = setTimeout(() => {
       stopWaiting()
@@ -168,6 +181,7 @@
     }, SEND_PENDING_MS)
     side = faction
     fleet = ships
+    squadrons = flown
     return true
   }
 
@@ -193,57 +207,120 @@
 
   async function pickSide(faction: string): Promise<void> {
     if (faction === side) switchingTo = null
-    else if (fleet.length) {
+    else if (fleet.length || squadrons.length) {
       switchingTo = faction
       await tick()
       // To the answer that loses nothing: a stray Enter must not empty the fleet.
       ;(question?.querySelector<HTMLElement>('[data-keep]') ?? question)?.focus()
-    } else change(faction, [])
+    } else change(faction, [], [])
   }
 
   function switchSide(): void {
-    if (switchingTo !== null) change(switchingTo, [])
+    if (switchingTo !== null) change(switchingTo, [], [])
     closeQuestion()
   }
 
   // ---- the catalog and the fleet ----
-  const shown = $derived(
-    shipCards.filter((card) => side !== '' && (!rules?.one_faction || card.faction === side)),
-  )
-  /** The shown cards by hull, the hulls and their cards in the catalog's order. */
-  const hulls = $derived.by(() => {
-    const by = new Map<string, ShipCardInfo[]>()
-    for (const card of shown) by.set(card.hull_id, [...(by.get(card.hull_id) ?? []), card])
-    return [...by].map(([hull, cards]) => ({ hull, cards }))
-  })
-  const countOf = (id: string) => fleet.filter((ship) => ship.card === id).length
+  const TABS = [
+    { kind: 'ship', name: 'Ships' },
+    { kind: 'squadron', name: 'Squadrons' },
+  ] as const
+  type Kind = CardInfo['kind']
+  let tab = $state<Kind>('ship')
+  const kind = $derived<Kind>(hasSquadrons ? tab : 'ship')
+  let tabList = $state<HTMLElement>()
 
-  function add(card: ShipCardInfo): void {
-    change(side, [...fleet, newShip(card.id, '')])
+  /** The keys of a tab list: the arrows (and Home, End) move the choice and the focus with it. */
+  async function tabKeyed(event: KeyboardEvent): Promise<void> {
+    const at = TABS.findIndex((one) => one.kind === kind)
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+    const to = step ? (at + step + TABS.length) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : null
+    if (to === null) return
+    event.preventDefault()
+    tab = TABS[to].kind
+    await tick()
+    tabList?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
   }
 
-  /** Take the last ship of a card. With none left its Remove is disabled: focus goes to Add, beside it in `row`. */
-  async function removeOne(card: ShipCardInfo, row: HTMLElement | null): Promise<void> {
-    const last = fleet.map((ship) => ship.card).lastIndexOf(card.id)
-    if (last < 0 || !change(side, fleet.filter((_, index) => index !== last)) || countOf(card.id) > 0) return
+  const shown = $derived(
+    cards.filter((card) => card.kind === kind && side !== '' && (!rules?.one_faction || card.faction === side)),
+  )
+  /** The shown cards by their drawing (a ship's hull, a squadron's type), both in the catalog's order. */
+  const groups = $derived.by(() => {
+    const by = new Map<string, CardInfo[]>()
+    for (const card of shown) {
+      const key = card.kind === 'ship' ? card.hull_id : card.type
+      by.set(key, [...(by.get(key) ?? []), card])
+    }
+    return [...by].map(([key, cards]) => ({ key, cards }))
+  })
+  const countOf = (card: CardInfo) =>
+    card.kind === 'ship' ? fleet.filter((ship) => ship.card === card.id).length : squadrons.filter((id) => id === card.id).length
+  /** Whether the fleet has all it may hold of a card: a unique squadron is there once. The server checks the rest. */
+  const isFull = (card: CardInfo) =>
+    card.kind === 'squadron' && card.unique && (rules?.unique_squadrons ?? false) && countOf(card) > 0
+
+  /** Focus to what can still be pressed in a card's `row`, once the button that was pressed cannot. */
+  async function focusRow(row: HTMLElement | null): Promise<void> {
     await tick()
     focusFirst(row)
+  }
+
+  function add(card: CardInfo, row: HTMLElement | null): void {
+    const sent =
+      card.kind === 'ship'
+        ? change(side, [...fleet, newShip(card.id, '')], squadrons)
+        : change(side, fleet, [...squadrons, card.id])
+    if (sent && isFull(card)) void focusRow(row)
+  }
+
+  /** `squadrons` without the last one of a card. */
+  function withoutOne(id: string): string[] {
+    const last = squadrons.lastIndexOf(id)
+    return squadrons.filter((_, index) => index !== last)
+  }
+
+  /** Take the last ship or squadron of a card; with none left its Remove is disabled. */
+  function removeOne(card: CardInfo, row: HTMLElement | null): void {
+    if (countOf(card) === 0) return
+    const last = fleet.map((ship) => ship.card).lastIndexOf(card.id)
+    const sent =
+      card.kind === 'ship'
+        ? change(side, fleet.filter((_, index) => index !== last), squadrons)
+        : change(side, fleet, withoutOne(card.id))
+    if (sent && countOf(card) === 0) void focusRow(row)
   }
 
   /** The fleet list with what goes with it: what keeps focus when its last line is removed. */
   let listed = $state<HTMLElement | null>(null)
 
-  /** Take the ship of a line. Focus goes to the line that took its place, or the last one. */
-  async function removeShip(index: number): Promise<void> {
-    if (!change(side, fleet.filter((_, at) => at !== index))) return
+  /** Once a line of the list is gone: focus to the one that took its place, or the last one, or the list. */
+  async function focusLine(index: number): Promise<void> {
     await tick()
     const buttons = listed?.querySelectorAll<HTMLElement>('[data-remove]') ?? []
     ;(buttons[Math.min(index, buttons.length - 1)] ?? listed)?.focus()
   }
 
-  function nameShip(key: number, name: string): boolean {
-    return change(side, fleet.map((ship) => (ship.key === key ? { ...ship, name } : ship)))
+  /** Take the ship of a line. */
+  function removeShip(index: number): void {
+    if (change(side, fleet.filter((_, at) => at !== index), squadrons)) void focusLine(index)
   }
+
+  /** Take one squadron of the line at `index`, which goes with its last. */
+  function removeSquadron(id: string, index: number): void {
+    if (change(side, fleet, withoutOne(id)) && !squadrons.includes(id)) void focusLine(fleet.length + index)
+  }
+
+  function removeSquadrons(): void {
+    if (change(side, fleet, [])) void tick().then(() => listed?.focus())
+  }
+
+  function nameShip(key: number, name: string): boolean {
+    return change(side, fleet.map((ship) => (ship.key === key ? { ...ship, name } : ship)), squadrons)
+  }
+
+  const keywordNames = (card: SquadronCardInfo) =>
+    card.keywords.map(({ title, value }) => (value === null ? title : `${title} ${value}`)).join(', ')
 
   /** The fleet as lines, one per ship in the fleet's order. */
   const lines = $derived.by(() => {
@@ -252,24 +329,31 @@
       key, name, title: titles[index], points: cardsById.get(card)?.points ?? null,
     }))
   })
-  // While a change is on its way the server's total is of the older fleet: count the page's copy.
-  const points = $derived(
-    !checking && me ? me.points : fleet.reduce((sum, ship) => sum + (cardsById.get(ship.card)?.points ?? 0), 0),
+  /** The squadrons as lines, one per card. */
+  const squadronLines = $derived(
+    [...new Set(squadrons)].map((id) => {
+      const count = squadrons.filter((other) => other === id).length
+      const card = cardsById.get(id)
+      return { id, count, name: card?.name ?? id, points: card ? count * card.points : null }
+    }),
   )
+  const cost = (ids: string[]) => ids.reduce((sum, id) => sum + (cardsById.get(id)?.points ?? 0), 0)
+  // While a change is on its way the server's total is of the older fleet: count the page's copy.
+  const points = $derived(!checking && me ? me.points : cost(fleet.map((ship) => ship.card)) + cost(squadrons))
 
-  // ---- the ship whose card is open ----
-  let picked = $state('')
-  const open = $derived(shown.find((card) => card.id === picked) ?? shown[0] ?? null)
+  // ---- the ship or squadron whose card is open: one of each kind, so that each tab keeps its own ----
+  const picked = $state<Record<Kind, string>>({ ship: '', squadron: '' })
+  const open = $derived(shown.find((card) => card.id === picked[kind]) ?? shown[0] ?? null)
   let build = $state<HTMLElement | null>(null)
   let detail = $state<HTMLElement | null>(null)
 
   /**
-   * Open a ship's card. Where the card is drawn below the list (one column: a phone) it may be
+   * Open a card. Where the card is drawn below the list (one column: a phone) it may be
    * off the screen, so it is brought into view and focus goes to its heading; beside the list it
-   * is already in sight and focus stays on the ship.
+   * is already in sight and focus stays on what was picked.
    */
-  async function pick(card: ShipCardInfo): Promise<void> {
-    picked = card.id
+  async function pick(card: CardInfo): Promise<void> {
+    picked[card.kind] = card.id
     await tick()
     if (!build || !detail || detail.getBoundingClientRect().top <= build.getBoundingClientRect().top) return
     const heading = detail.querySelector<HTMLElement>('h2')
@@ -290,7 +374,7 @@
    */
   const checkingCards = $derived.by(() => {
     if (!checking || !me) return false
-    const held = asText(me.faction, heldBy(me))
+    const held = heldText(me)
     return unanswered.some((sent) => sent.cards !== held.cards)
   })
   const canBeReady = $derived(
@@ -331,7 +415,14 @@
   const readyLine = $derived(
     `You are ready. The game moves on to deployment when ${other?.taken ? seatName(other) : 'your opponent'} is ready too.`,
   )
-  const ships = (count: number) => `${count} ${count === 1 ? 'ship' : 'ships'}`
+  const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+  /** How large the opponent's fleet is: all that is known of it. */
+  const fleetSize = (seat: LobbySeat) =>
+    [
+      counted(seat.ships, 'ship'),
+      ...(seat.squadron_count ? [counted(seat.squadron_count, 'squadron')] : []),
+      `${seat.points} points`,
+    ].join(', ')
 </script>
 
 <svelte:window onpointerup={letGo} />
@@ -355,9 +446,13 @@
     <ConnectionStatus {status} />
   </header>
 
+  {#if $lastError !== null && $lastError === broughtBack}
+    <p class="error" role="alert">{$lastError}</p>
+  {/if}
+
   {#if $lobby && me}
     <div class="columns">
-      <section class="build" aria-label="Your fleet and the ships you can add" bind:this={build}>
+      <section class="build" aria-label="Your fleet and what you can add to it" bind:this={build}>
         {#if rules}
           <div class="sides" role="group" aria-label="Your side" tabindex="-1" bind:this={sides}>
             <span class="muted" aria-hidden="true">Your side</span>
@@ -377,7 +472,7 @@
 
           {#if switchingTo !== null}
             <div class="confirm" role="group" aria-label="Switch side" aria-describedby="{id}-switch" tabindex="-1" bind:this={question}>
-              <p id="{id}-switch">Switching to the {sideName(switchingTo)} empties your fleet: its ships cannot fight for the other side.</p>
+              <p id="{id}-switch">Switching to the {sideName(switchingTo)} empties your fleet: its {squadrons.length ? 'ships and squadrons' : 'ships'} cannot fight for the other side.</p>
               <div class="actions">
                 <Button variant="primary" disabled={!connected} onclick={switchSide}>Switch to the {sideName(switchingTo)}</Button>
                 <Button data-keep onclick={closeQuestion}>Keep my fleet</Button>
@@ -388,17 +483,52 @@
           <p class="error">{offerError}</p>
           <div><Button size="small" onclick={askOffer}>Try again</Button></div>
         {:else}
-          <p class="muted">Asking the game server which ships can be played…</p>
+          <p class="muted">Asking the game server which cards can be played…</p>
         {/if}
 
         <PointsBar {points} limit={$lobby.settings.points_limit} />
 
         {#if rules && side === ''}
-          <p class="muted">Choose a side to see its ships.</p>
+          <p class="muted">Choose a side to see its {hasSquadrons ? 'ships and squadrons' : 'ships'}.</p>
         {:else if rules}
-          <ul class="catalog" aria-label="Ships of the {sideName(side)}">
-            {#each hulls as group (group.hull)}
-              <li class="hull" data-hull={group.hull}>
+          {#if hasSquadrons}
+            <div class="tabs" role="tablist" aria-label="What to add" bind:this={tabList}>
+              {#each TABS as { kind: of, name } (of)}
+                <button
+                  type="button"
+                  role="tab"
+                  id="{id}-tab-{of}"
+                  class={['tab', { on: of === kind }]}
+                  aria-selected={of === kind}
+                  aria-controls="{id}-catalog"
+                  tabindex={of === kind ? 0 : -1}
+                  onclick={() => (tab = of)}
+                  onkeydown={tabKeyed}
+                >
+                  {name}
+                </button>
+              {/each}
+            </div>
+            <div class="tabbed" id="{id}-catalog" role="tabpanel" aria-labelledby="{id}-tab-{kind}">
+              {#if kind === 'squadron'}
+                <PointsBar
+                  label="Squadrons"
+                  unit="points"
+                  points={cost(squadrons)}
+                  limit={squadronPoints($lobby.settings.points_limit, rules)}
+                />
+              {/if}
+              {@render catalogList()}
+            </div>
+          {:else}
+            {@render catalogList()}
+          {/if}
+        {/if}
+
+        {#snippet catalogList()}
+          <ul class="catalog" aria-label="{kind === 'ship' ? 'Ships' : 'Squadrons'} of the {sideName(side)}">
+            {#each groups as group (group.key)}
+              <li class="hull" data-hull={group.key}>
                 <div class="drawing"><ShipSilhouette card={group.cards[0]} /></div>
                 <ul class="cards">
                   {#each group.cards as card (card.id)}
@@ -406,20 +536,26 @@
                       <button class="pick" type="button" aria-pressed={card.id === open?.id} onclick={() => pick(card)}>
                         <span class="about">
                           <span class="name">{card.name}</span>
-                          <span class="muted small">{titled(card.size)} {card.kind}{card.flotilla ? ' · Flotilla' : ''} · {card.points} points</span>
-                          <span class="muted small">Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering {card.engineering}</span>
+                          {#if card.kind === 'ship'}
+                            <span class="muted small">{titled(card.size)} {card.kind}{card.flotilla ? ' · Flotilla' : ''} · {card.points} points</span>
+                            <span class="muted small">Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering {card.engineering}</span>
+                          {:else}
+                            <span class="muted small">Squadron{card.unique ? ' · Unique' : ''} · {card.points} points</span>
+                            <span class="muted small">Speed {card.speed} · Hull {card.hull}{card.keywords.length ? ' · ' : ''}{keywordNames(card)}</span>
+                          {/if}
+                          {#if isFull(card)}<span class="small">Unique: one is the most a fleet may hold.</span>{/if}
                         </span>
                       </button>
                       <div class="count">
-                        <span class="number held">{countOf(card.id)}{' '}<span class="visually-hidden">in your fleet</span></span>
+                        <span class="number held">{countOf(card)}{' '}<span class="visually-hidden">in your fleet</span></span>
                         <Button
                           size="small"
-                          disabled={!connected || countOf(card.id) === 0}
+                          disabled={!connected || countOf(card) === 0}
                           onclick={(event) => removeOne(card, event.currentTarget.parentElement)}
                         >
                           <span>Remove <span class="visually-hidden">one {card.name}</span></span>
                         </Button>
-                        <Button size="small" variant="primary" disabled={!connected} onclick={() => add(card)}>
+                        <Button size="small" variant="primary" disabled={!connected || isFull(card)} onclick={(event) => add(card, event.currentTarget.parentElement)}>
                           <span>Add <span class="visually-hidden">{card.name}</span> to fleet</span>
                         </Button>
                       </div>
@@ -429,7 +565,7 @@
               </li>
             {/each}
           </ul>
-        {/if}
+        {/snippet}
 
         <Panel title="Fleet list">
           <div class="listed" role="group" aria-label="Fleet list" tabindex="-1" bind:this={listed}>
@@ -449,13 +585,32 @@
             {#if lines.length === 0}
               <p class="muted">{side ? 'Add ships from the list above.' : 'No ships yet.'}</p>
             {/if}
+            {#if squadronLines.length}
+              <ul class="list" aria-label="Your squadrons">
+                {#each squadronLines as line, index (line.id)}
+                  <li class="squadrons">
+                    <span class="listed-name"><span class="number">{line.count} ×</span> {line.name}</span>
+                    {#if line.points !== null}<span class="muted number">{line.points} points</span>{/if}
+                    <Button size="small" disabled={!connected} data-remove onclick={() => removeSquadron(line.id, index)}>
+                      <span>Remove one <span class="visually-hidden">{line.name} from your fleet</span></span>
+                    </Button>
+                  </li>
+                {/each}
+              </ul>
+              {#if !hasSquadrons}
+                <p class="error">{TEXT.squadronsOff}</p>
+                <div><Button size="small" disabled={!connected} onclick={removeSquadrons}>Take out all squadrons</Button></div>
+              {/if}
+            {/if}
           </div>
         </Panel>
       </section>
 
       <div class="detail" bind:this={detail}>
-        {#if open}
+        {#if open?.kind === 'ship'}
           <ShipCard card={open} side={sideName(open.faction)} />
+        {:else if open}
+          <SquadronCard card={open} side={sideName(open.faction)} />
         {/if}
       </div>
 
@@ -468,12 +623,12 @@
                 <p>{other.faction ? sideName(other.faction) : 'Has not chosen a side yet'}</p>
                 <p class="muted">
                   {#if other.ready}
-                    Ready: {ships(other.ships)}, {other.points} points
+                    Ready: {fleetSize(other)}
                   {:else}
-                    Building a fleet: {ships(other.ships)}, {other.points} points so far
+                    Building a fleet: {fleetSize(other)} so far
                   {/if}
                 </p>
-                <p class="muted small">Their ships stay hidden until both fleets are ready.</p>
+                <p class="muted small">Their fleet stays hidden until both fleets are ready.</p>
                 {#if $lobby.is_host}
                   <div><RemovePlayer seat={otherIndex} name={seatName(other)} disabled={!connected || outbox.pending} send={outbox.send} /></div>
                 {/if}
@@ -487,7 +642,7 @@
         <div class="ready" bind:this={readyArea}>
           {#if checking && side && $lobby.problems.length}
             <p class="muted">Checking your fleet with the game server…</p>
-          {:else if problems.length && fleet.length}
+          {:else if problems.length && (fleet.length || squadrons.length)}
             <div class="problems">
               <p>Before you can be ready:</p>
               <ul aria-label="What is wrong with your fleet">
@@ -495,7 +650,7 @@
               </ul>
             </div>
           {/if}
-          {#if $lastError}
+          {#if $lastError && $lastError !== broughtBack}
             <p class="error" role="alert">{$lastError}</p>
           {:else if notSent}
             <p class="error" role="alert">{TEXT.notSent}</p>
@@ -615,7 +770,45 @@
     padding: calc(var(--focus-ring-offset) + var(--focus-ring-width));
   }
 
-  /* A hull: its drawing once, its cards beside it; on a narrow screen the cards go under it. */
+  .tabs {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: var(--space-1);
+  }
+
+  /* As the ships' tabs at the game table: the chosen one has an accent edge, a lighter ground and `aria-selected`. */
+  .tab {
+    min-height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: var(--border-width) solid var(--color-line);
+    background: none;
+    color: var(--color-text-muted);
+    font-family: var(--font-display);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-display-strong);
+    letter-spacing: var(--tracking-label);
+    cursor: pointer;
+  }
+
+  .tab:hover {
+    border-color: var(--color-line-strong);
+    color: var(--color-text);
+  }
+
+  .tab.on {
+    border-color: var(--color-accent);
+    background: var(--color-dial);
+    color: var(--color-text);
+  }
+
+  .tabbed {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  /* A hull, or a type of squadron: its drawing once, its cards beside it; on a narrow screen the cards go under it. */
   .hull {
     display: flex;
     flex-wrap: wrap;
@@ -690,6 +883,22 @@
     font-size: var(--text-lg);
     font-weight: var(--weight-display-strong);
     text-align: center;
+  }
+
+  .listed {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .squadrons {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .listed-name {
+    overflow-wrap: anywhere;
   }
 
   .list:empty {
