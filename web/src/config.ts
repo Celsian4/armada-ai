@@ -125,6 +125,23 @@ export const TABLE_GRID = { linesPerFoot: 4 } as const
 export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1, squadronGapMm: 5 } as const
 
 /**
+ * Setting a squadron's spot at the game table (lib/spotTool.svelte.ts): how far an arrow key or button moves the
+ * ghost, in millimetres (`fine` with Shift), and how near a mouse's click must be to a suggested spot to choose it,
+ * in pixels of the screen (a finger's: half of `TOUCH_TARGET_PX`).
+ */
+export const SPOT_STEPS = { nudgeMm: 10, nudgeFineMm: 1, snapPx: 8 } as const
+
+/** The keys of the table and of the control while a squadron's spot is set; `confirm` on the table only. */
+export const SPOT_KEYS = {
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  back: 'Escape',
+  confirm: 'Enter',
+} as const
+
+/**
  * The keys that steer the ghost while the table has focus (`KeyboardEvent.key`, letters in lower
  * case). The arrows move it as the player sees the table.
  */
@@ -341,6 +358,22 @@ export const TEXT = {
   /** Said while the reader's own clock is at zero and the game waits for them: the server then answers for them. */
   outOfTime: 'Your time ran out.',
   pickOnTable: 'You can also choose by clicking that ship or hull zone on the table.',
+  pickPieceOnTable: 'You can also choose by clicking that ship, hull zone or squadron on the table.',
+  pickSquadronOnTable: 'You can also choose by clicking that squadron on the table.',
+  pickToMove: 'Clicking the squadron on the table chooses Move.',
+  checkingSpot: 'Checking that spot…',
+  spotNotChecked: 'This spot has not been checked yet.',
+  /** The server would not check the spot (it said why in its own words): it is then the one to refuse it. */
+  spotUnchecked: 'This spot could not be checked; the server will say if it is not allowed.',
+  spotRefused: 'The squadron cannot be put there.',
+  setMove:
+    'Drag the squadron\'s ghost, click a spot on the table, or use the arrow keys (with Shift for a small step).',
+  setPlacement:
+    'The ship moved onto it. Drag its ghost around the ship, click a spot, or use the arrow keys (with Shift for a ' +
+    'small step).',
+  actsInPhase: 'In the Squadron phase it moves or attacks, not both, unless a keyword lets it.',
+  actsByCommand: 'By a Squadron command it may move once and attack once, in either order.',
+  setSpotKeys: 'On the table, Enter confirms and Escape puts the ghost back.',
   squadronsOff: 'This game is played without squadrons, so you cannot be ready while your fleet has some.',
   diceLuck:
     'Dice luck compares the damage showing on the first roll of each attack with what those same dice show on average.',
@@ -361,10 +394,12 @@ export const TEXT = {
   noPlaceForShip:
     'If you find no place for a ship, let the server search your whole zone. ' +
     'When there is none, both players go back to their fleets.',
-  /** Why a face-up damage card does nothing, said with its text: a switch it needs is off (it may need several)... */
-  damageEffectsOff: 'This card does nothing in this game: a rules option it needs is switched off.',
-  /** ...or the rules give it no effect at all, whatever the switches. */
+  /** Why a face-up damage card does nothing, said with its text: the rules give it no effect... */
   cardNotYet: 'This card has no effect in the game yet.',
+  /** ...or switches it needs are off in this game, by the names the rules' switches have. */
+  cardSwitchedOff: (switches: string[]) =>
+    `This card does nothing in this game: ${switches.map((name) => `“${name}”`).join(' and ')} ` +
+    `${switches.length === 1 ? 'is' : 'are'} switched off.`,
   /** Said with the help of a squadron's keyword that the rules do not play yet. */
   keywordNotYet: 'It has no effect in the game yet.',
   replayFaceup: 'Face-up damage cards',

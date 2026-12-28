@@ -11,7 +11,7 @@
   words (PlayArea's labels): nothing here is told by its colour alone.
 
   `ghost` is a squadron that is not down yet: dashed and in the maneuver colour, never a side's; `outside` (a ghost
-  where it may not go) is dotted and hollow, and whoever sets it says so in words.
+  where it may not go) is red, dotted and hollow, and whoever sets it says so in words.
 -->
 <svelte:options namespace="svg" />
 
@@ -100,6 +100,10 @@
 
   .ghost {
     --tone: var(--color-maneuver);
+  }
+
+  .outside {
+    --tone: var(--color-alert);
   }
 
   .upright {

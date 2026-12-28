@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REDUCED_MOTION_QUERY, REPLAY as SETTINGS, TEXT } from '../config'
-import { catalog, lobbyWithBot } from '../lib/fixtures'
+import { catalog, gameSquadronMove, gameSquadronPlace, lobbyWithBot, options } from '../lib/fixtures'
 import { enter, leave } from '../lib/session'
 import type { TablePlayer } from '../lib/table'
 import type { Replay as ReplayAnswer } from '../lib/types'
@@ -425,7 +425,8 @@ describe('face-up damage cards', () => {
   async function watch(settings = SETTINGS_ON, answer = dealt()) {
     installFakeApi({ '/replay': { status: 200, body: answer }, '/catalog': { status: 200, body: catalog } })
     enter(SEAT)
-    render(Replay, { players: PLAYERS, who: WHO, settings, onclose: () => undefined })
+    const switches = options.features[settings.ruleset]
+    render(Replay, { players: PLAYERS, who: WHO, settings, switches, onclose: () => undefined })
     await settle()
     await settle()
   }
@@ -435,7 +436,7 @@ describe('face-up damage cards', () => {
     const list = screen.getByRole('list', { name: new RegExp(shipTitle(STEPS[0].scene, STEPS[0].scene.ships[0].uid)) })
     await fireEvent.click(within(list).getByRole('button', { name: 'Life support failure' }))
     expect(screen.getByRole('tooltip').textContent).toContain('You cannot have any command tokens.')
-    expect(screen.getByRole('tooltip').textContent).not.toContain(TEXT.damageEffectsOff)
+    expect(screen.getByRole('tooltip').textContent).not.toContain('switched off')
     // A card the catalog no longer knows is still named, and is no control.
     expect(list.textContent).toContain('A card since dropped')
     expect(within(list).getAllByRole('button')).toHaveLength(1)
@@ -446,7 +447,9 @@ describe('face-up damage cards', () => {
   it('say that the effects are off when the game had them off', async () => {
     await watch({ ...SETTINGS_ON, features: { ...SETTINGS_ON.features, damage_effects: false } })
     await fireEvent.click(button('Life support failure'))
-    expect(screen.getByRole('tooltip').textContent).toContain(TEXT.damageEffectsOff)
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'This card does nothing in this game: “Damage card effects” is switched off.',
+    )
   })
 
   it('hand the focus to the controls when a step takes the focused card away, so the keys go on working', async () => {
@@ -469,5 +472,77 @@ describe('face-up damage cards', () => {
     await settle()
     expect(where()).toBe(at(1))
     expect(document.activeElement).toBe(slider())
+  })
+})
+
+describe('a game with squadrons', () => {
+  const FREE: [number, number] = [700, 800]
+  /** Two steps of a game: a squadron is asked where it goes, and then stands there. */
+  function moved(answer: { option?: number; spot?: [number, number] }, from = gameSquadronMove): ReplayAnswer {
+    const before = structuredClone(from.view.scene)
+    const after = structuredClone(before)
+    const asked = before.pending!
+    const chosen = asked.options!.find((one) => one.index === answer.option)
+    const to = answer.spot ?? (chosen?.kind === 'spot' ? ([chosen.x, chosen.y] as [number, number]) : null)
+    if (to) after.squadrons.find((one) => one.uid === asked.spot!.squadron)!.centre = to
+    after.pending = null
+    const step = (scene: typeof before) => ({ ...STEPS[0], scene, open: { ...scene, ships: [] } })
+    return {
+      ...REPLAY, you: 1,
+      steps: [
+        { ...step(before), answer: null, spot: null, log: [] },
+        { ...step(after), answer: answer.option ?? null, spot: answer.spot ?? null, log: [] },
+      ],
+    } as unknown as ReplayAnswer
+  }
+  const WHO_SECOND = { you: 1, names: ['Ada', 'You'] }
+  async function watch(body: ReplayAnswer) {
+    installFakeApi({ '/replay': { status: 200, body } })
+    enter(SEAT)
+    render(Replay, { players: PLAYERS, who: WHO_SECOND, onclose: () => undefined })
+    await settle()
+    await settle()
+    await key('End')
+  }
+  const way = () => document.querySelector('[data-sent-to]')
+
+  it('draws them, and the free spot one was sent to with its way there from where it was', async () => {
+    await watch(moved({ spot: FREE }))
+    const { squadrons } = gameSquadronMove.view.scene
+    expect(document.querySelectorAll('[data-squadron]')).toHaveLength(squadrons.filter((one) => !one.destroyed).length)
+    const [x, y] = squadrons.find((one) => one.uid === 8)!.centre
+    expect(way()!.getAttribute('data-sent-to')).toBe('free')
+    const line = way()!.querySelector('line')!
+    expect(['x1', 'y1', 'x2', 'y2'].map((name) => Number(line.getAttribute(name)))).toEqual([x, y, ...FREE])
+    expect(told()).toEqual(['You: Move your X-wing Squadron: A free spot.'])
+    expect(document.querySelector('[data-squadron="8"] [data-selected]')).toBeTruthy()
+  })
+
+  it('says of a listed spot that it was suggested, and of its own that it stayed, with no way drawn', async () => {
+    await watch(moved({ option: 1 }))
+    expect(way()!.getAttribute('data-sent-to')).toBe('suggested')
+    expect(told()).toEqual(['You: Move your X-wing Squadron: A suggested spot.'])
+  })
+
+  it.each([
+    ['by the listed option', { option: 0 }],
+    ['as a free spot', { spot: gameSquadronMove.view.scene.squadrons.find((one) => one.uid === 8)!.centre }],
+  ])('says that it stayed where it was, %s', async (_, answer) => {
+    await watch(moved(answer))
+    expect(way()).toBeNull()
+    expect(told()).toEqual(['You: Move your X-wing Squadron: Stay where it is.'])
+  })
+
+  it('draws where a ship\'s move put one', async () => {
+    await watch(moved({ option: 1 }, gameSquadronPlace))
+    expect(way()).toBeTruthy()
+  })
+
+  it('has none of it in a game without', async () => {
+    await replay()
+    for (let at = 0; at < STEPS.length; at += 1) {
+      expect(document.querySelector('[data-squadron], [data-sent-to]')).toBeNull()
+      await key('ArrowRight')
+    }
   })
 })

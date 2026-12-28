@@ -1,6 +1,6 @@
 /** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
 import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT, TYPE_INITIALS_MAX } from '../config'
-import type { FleetRules, Options, PlayAreaChoice, PlayAreaPreset } from './types'
+import type { DamageCardInfo, FeatureOption, FleetRules, Options, PlayAreaChoice, PlayAreaPreset } from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
 export function tableSize(widthIn: number, lengthIn: number): string {
@@ -25,6 +25,20 @@ export function playAreaLabel(area: PlayAreaChoice, options: Options | null): st
 /** An identifier of the server's as a name: first letter upper case. Only for what the server gives no label. */
 export function titled(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/**
+ * The switches a damage card's effect needs that are off in a game, by the titles the server's options give them
+ * (`switches`; the switch's own words until those have come). A switch the game says nothing of counts as on.
+ */
+export function switchedOff(
+  card: Pick<DamageCardInfo, 'switches'> | null,
+  features: Record<string, boolean>,
+  switches: Pick<FeatureOption, 'name' | 'title'>[],
+): string[] {
+  return (card?.switches ?? [])
+    .filter((name) => features[name] === false)
+    .map((name) => switches.find((one) => one.name === name)?.title ?? titled(name.replaceAll('_', ' ')))
 }
 
 /** What stands for a type of squadron nobody has drawn: the first letters of its words (`tie-fighter` is "TF"). */

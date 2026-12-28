@@ -33,7 +33,8 @@
  * it: waiting, the server's answer, or refused (an `error` came while it waited). The server answers in
  * order and its answer names the setting it is about, so an answer to an earlier setting that comes while a
  * later one waits is not taken for it. A preview belongs to the view it was asked about and to its socket: a
- * `game` message or a closed socket forgets it, and the tool asks again.
+ * `game` message or a closed socket forgets it, and the tool asks again. `spotPreview` is the same for the spots of a
+ * squadron being moved or placed (`preview_spot`).
  *
  * `status`: `connecting` (also while waiting to try again), `open`, or `closed` (for good: `close()`
  * was called or the server said this seat does not exist).
@@ -52,6 +53,7 @@ import type {
   PlayerIndex,
   ServerMessage,
   SetupView,
+  SpotPreview,
   Summary,
 } from './types'
 
@@ -68,6 +70,8 @@ export interface Connection {
   readonly thinking: Readable<PlayerIndex | null>
   /** The last `preview` message sent on this socket for this view, and its answer once it has come. */
   readonly preview: Readable<CoursePreview | null>
+  /** As `preview`, of the last `preview_spot`. */
+  readonly spotPreview: Readable<SpotPreview | null>
   /**
    * The last refusal, as a sentence for the player; stays until `clearError()` or a new stage (but for the one that
    * says why setup went back to the fleets).
@@ -118,6 +122,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   const ended = writable<string | null>(null)
   const thinking = writable<PlayerIndex | null>(null)
   const preview = writable<CoursePreview | null>(null)
+  const spotPreview = writable<SpotPreview | null>(null)
   const lastError = writable<string | null>(null)
   const status = writable<ConnectionStatus>('connecting')
 
@@ -132,7 +137,8 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   // The log lines are kept over a change of stage: the server goes on from the lines this socket has had while
   // the game is the same one (playing, then finished), and a new game's first view starts from line 0.
   function dropStageState(): void {
-    for (const store of [setup, game, clock, summary, ended, thinking, preview, lastError]) store.set(null)
+    const stores = [setup, game, clock, summary, ended, thinking, preview, spotPreview, lastError]
+    for (const store of stores) store.set(null)
   }
 
   /**
@@ -173,6 +179,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
         // and clearing in between would make the notice flicker); anything else ends it.
         if (get(thinking) !== waitingOn(message.view)) thinking.set(null)
         preview.set(null) // a preview belongs to the view it was asked for
+        spotPreview.set(null)
         break
       case 'summary':
         summary.set(message.summary)
@@ -190,11 +197,21 @@ export function connect(passcode: string, token: string, options: ConnectOptions
         preview.set({ clicks: message.clicks, side: message.side, result: message.result, refused: false })
         break
       }
+      case 'preview_spot': {
+        // As above: an answer about an older spot is dropped while a newer one waits.
+        const { x, y, result } = message
+        const asked = get(spotPreview)
+        if (asked && asked.result === null && !asked.refused && !(asked.x === x && asked.y === y)) break
+        spotPreview.set({ x, y, result, refused: false })
+        break
+      }
       case 'error': {
         lastError.set(message.message)
         // The server answers in order: a refusal while a preview waits may be the preview's (it then gets no answer).
         const asked = get(preview)
         if (asked && asked.result === null) preview.set({ ...asked, refused: true })
+        const spot = get(spotPreview)
+        if (spot && spot.result === null) spotPreview.set({ ...spot, refused: true })
         break
       }
       // Any other type is from a newer server than this page: ignored.
@@ -224,6 +241,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
       if (!current()) return
       socket = null
       preview.set(null) // what it waited for will not come on another socket
+      spotPreview.set(null)
       stopClock()
       if (event.code === WS_CLOSE.noSeat) {
         done = true
@@ -255,12 +273,14 @@ export function connect(passcode: string, token: string, options: ConnectOptions
     ended,
     thinking,
     preview,
+    spotPreview,
     lastError,
     status,
     send(message) {
       if (done || socket === null || get(status) !== 'open') return false
       socket.send(JSON.stringify(message))
       if (message.type === 'preview') preview.set({ clicks: message.clicks, side: message.side, result: null, refused: false })
+      if (message.type === 'preview_spot') spotPreview.set({ x: message.x, y: message.y, result: null, refused: false })
       return true
     },
     clearError: () => lastError.set(null),

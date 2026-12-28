@@ -117,6 +117,9 @@
   --table-base-opacity: 0.16; /* a base's tint of its side's colour */
   --table-ghost-opacity: 0.55; /* the drawing of a ship that is not placed yet */
   --squadron-rim: 3; /* the part of a squadron's rim that shows its hull left, in millimetres of the table */
+  --spot-dot-size: 8px; /* a suggested spot of a squadron being moved */
+  --spot-dot-opacity: 0.6;
+  --command-range-dash: 12 5; /* how far a ship's Squadron command reaches */
   --table-label-width: 9rem; /* the widest a ship's name gets over the table */
   --table-chip-opacity: 0.85; /* the ground under a label over the table */
   --table-edge-height: 1.25rem; /* the line in the table's margin that says whose edge it is */
@@ -131,6 +134,7 @@
 
   /* ---- the game table screen ---- */
   --table-header: 3.5rem; /* the round and phase tracker's row: the rest of the window's height is the table's and the side column's */
+  --squadron-row-width: 10rem; /* the narrowest a squadron's row in the side column gets */
   --table-side-width: 25rem; /* the side column: ship tabs, the chosen ship, the decision */
   --table-log-height: 7.5rem; /* the least the battle log gets under the table */
   --phases-width-min: 13rem; /* two of a round's phases beside each other */

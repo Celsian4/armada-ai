@@ -144,6 +144,12 @@ export function clientToTable(
   return back ? fromSvg(view, apply(back, [clientX, clientY])) : null
 }
 
+/** How many millimetres of the table one pixel of the screen covers; null when the SVG is not laid out. */
+export function mmPerPixel(screenMatrix: Matrix | null | undefined): number | null {
+  const pixels = screenMatrix ? Math.hypot(screenMatrix.a, screenMatrix.b) : 0
+  return pixels > 0 ? 1 / pixels : null
+}
+
 /** A step on the screen (`right`, `up`, in millimetres) as a step on the table, for this viewer. */
 export function screenStepToTable(view: TableView, right: number, up: number): Point {
   const back = inverse(view.matrix)
@@ -254,15 +260,38 @@ export function inside([x, y]: Point, polygon: Polygon): boolean {
 /** How far a point is from a polygon's outline; 0 inside it. */
 export function distanceToPolygon(point: Point, polygon: Polygon): number {
   if (inside(point, polygon)) return 0
-  const [x, y] = point
-  return Math.min(
-    ...polygon.map(([ax, ay], index) => {
-      const [bx, by] = polygon[(index + 1) % polygon.length]
-      const [dx, dy] = [bx - ax, by - ay]
-      const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
-      return Math.hypot(x - ax - along * dx, y - ay - along * dy)
-    }),
-  )
+  return apart(point, nearestEdge(polygon, point))
+}
+
+/** The point of a line from `from` to `to` that is nearest to a point. */
+function nearestOn([ax, ay]: Point, [bx, by]: Point, [x, y]: Point): Point {
+  const [dx, dy] = [bx - ax, by - ay]
+  const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+  return [ax + along * dx, ay + along * dy]
+}
+
+const nearestTo = (point: Point, spots: Point[]): Point =>
+  spots.reduce((one, other) => (apart(other, point) < apart(one, point) ? other : one))
+
+/** The point of a polygon's outline that is nearest to a point. */
+const nearestEdge = (polygon: Polygon, point: Point): Point =>
+  nearestTo(point, polygon.map((corner, index) => nearestOn(corner, polygon[(index + 1) % polygon.length], point)))
+
+/** How far apart two points are. */
+export function apart(one: Point, other: Point): number {
+  return Math.hypot(one[0] - other[0], one[1] - other[1])
+}
+
+/** The spot `distance` from a convex polygon's outline that is nearest to a point, which may lie inside it. */
+export function besideBase(polygon: Polygon, distance: number, point: Point): Point {
+  if (!inside(point, polygon)) {
+    const edge = nearestEdge(polygon, point)
+    const away = apart(point, edge)
+    const out = (axis: 0 | 1) => edge[axis] + ((point[axis] - edge[axis]) / away) * distance
+    if (away > 0) return [out(0), out(1)]
+  }
+  // Inside (or on the line): straight out through the nearest side.
+  return nearestTo(point, sidesAt(polygon, distance).map(([start, end]) => nearestOn(start, end, point)))
 }
 
 /** The sides of a convex polygon, each moved `distance` straight out from it. */

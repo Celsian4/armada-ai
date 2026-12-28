@@ -512,6 +512,7 @@
           faction={seats[shown.owner]?.faction ?? ''}
           cards={catalog?.damage_cards[$lobby?.settings.ruleset ?? '']}
           features={$lobby?.settings.features}
+          switches={options?.features[$lobby?.settings.ruleset ?? '']}
           {showing}
           id={PANEL_ID}
           labelledby={tabId(shown.uid)}

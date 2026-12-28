@@ -11,13 +11,16 @@ import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fake
 import { type Connection, connect } from './connection'
 import * as fixtures from './fixtures'
 import { screenFor } from './screen'
-import type { Catalog, GameView, Options, ServerMessage } from './types'
+import type { Catalog, GameView, Options, ServerMessage, ServerMessageOf, SpotPreview } from './types'
 
 /**
  * What the `game` store holds after a connection's only view: the view with its log as the whole log so far
  * (`log_from` 0). Most examples come from a connection that was sent the lines before them earlier.
  */
 const held = (message: { view: GameView }): GameView => ({ ...message.view, log_from: 0 })
+
+/** What the connection holds of an answered `preview_spot`. */
+const spotHeld = ({ x, y, result }: ServerMessageOf<'preview_spot'>): SpotPreview => ({ x, y, result, refused: false })
 
 /** Every example of a server message with the store it belongs in and what that store then holds. */
 const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) => Readable<unknown>, held: unknown][] = [
@@ -62,17 +65,14 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['previewLegal', fixtures.previewLegal, (c) => c.preview, { clicks: fixtures.previewLegal.clicks, side: fixtures.previewLegal.side, result: fixtures.previewLegal.result, refused: false }],
   ['previewIllegal', fixtures.previewIllegal, (c) => c.preview, { clicks: fixtures.previewIllegal.clicks, side: fixtures.previewIllegal.side, result: fixtures.previewIllegal.result, refused: false }],
   ['previewUndrawable', fixtures.previewUndrawable, (c) => c.preview, { clicks: fixtures.previewUndrawable.clicks, side: fixtures.previewUndrawable.side, result: fixtures.previewUndrawable.result, refused: false }],
+  ['previewSpotLegal', fixtures.previewSpotLegal, (c) => c.spotPreview, spotHeld(fixtures.previewSpotLegal)],
+  ['previewSpotIllegal', fixtures.previewSpotIllegal, (c) => c.spotPreview, spotHeld(fixtures.previewSpotIllegal)],
   ['thinking', fixtures.thinking, (c) => c.thinking, fixtures.thinking.player],
   ['error', fixtures.error, (c) => c.lastError, fixtures.error.message],
   ['ended', fixtures.ended, (c) => c.ended, fixtures.ended.message],
   ['endedByUpdate', fixtures.endedByUpdate, (c) => c.ended, fixtures.endedByUpdate.message],
   ['summary', fixtures.summary, (c) => c.summary, fixtures.summary.summary],
   ['summarySquadrons', fixtures.summarySquadrons, (c) => c.summary, fixtures.summarySquadrons.summary],
-]
-/** Messages the connection has no store for yet: it lets them pass. */
-const PASSING: [string, ServerMessage][] = [
-  ['previewSpotLegal', fixtures.previewSpotLegal],
-  ['previewSpotIllegal', fixtures.previewSpotIllegal],
 ]
 const HTTP: { options: Options; optionsPlainBot: Options; catalog: Catalog } = {
   options: fixtures.options,
@@ -87,7 +87,7 @@ afterEach(removeFakeSocket)
 
 describe('what the real server sends', () => {
   it('every example is used here', () => {
-    const used = [...[...MESSAGES, ...PASSING].map(([name]) => name), ...Object.keys(HTTP), ...Object.keys(SEQUENCES)]
+    const used = [...MESSAGES.map(([name]) => name), ...Object.keys(HTTP), ...Object.keys(SEQUENCES)]
     expect(used.sort()).toEqual(Object.keys(fixtures).sort())
   })
 
@@ -96,7 +96,7 @@ describe('what the real server sends', () => {
       lobby: true, setup: true, game: true, summary: true, ended: true, thinking: true, preview: true, preview_spot: true,
       error: true,
     }
-    expect([...new Set([...MESSAGES, ...PASSING].map(([, message]) => message.type))].sort()).toEqual(Object.keys(kinds).sort())
+    expect([...new Set(MESSAGES.map(([, message]) => message.type))].sort()).toEqual(Object.keys(kinds).sort())
   })
 
   it.each(MESSAGES)('%s lands in its store, as it was sent', (_name, message, store, held) => {

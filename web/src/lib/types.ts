@@ -914,6 +914,19 @@ export interface SpotPreviewResult {
   attacks: number[]
 }
 
+/**
+ * A `preview_spot` this page sent on the current connection, and what came of it. The server's answer names the spot
+ * it is about, as asked, so an answer is only ever taken for that spot.
+ */
+export interface SpotPreview {
+  x: number
+  y: number
+  /** The server's answer; null while it has not come. */
+  result: SpotPreviewResult | null
+  /** The server would not check it (an `error` came in place of the answer): it is not asked again by itself. */
+  refused: boolean
+}
+
 // ---- summary ----
 
 export interface UnitDamage {

@@ -5,12 +5,14 @@ import {
   HEADING_UP_DEG,
   baseAt,
   baseSize,
+  besideBase,
   boundsOf,
   centreOf,
   clientToTable,
   distanceToPolygon,
   fromSvg,
   gridLines,
+  mmPerPixel,
   outlineAround,
   poseAsSeen,
   poseOf,
@@ -176,8 +178,23 @@ describe('shapes', () => {
   })
 })
 
+it('tells how much of the table a pixel covers, at any turn of it', () => {
+  expect(mmPerPixel({ a: 0, b: 0.5, c: -0.5, d: 0, e: 7, f: 9 })).toBe(2)
+  expect(mmPerPixel(null)).toBeNull()
+})
+
 describe('distances from a base', () => {
   const BASE: Polygon = [[0, 0], [100, 0], [100, 40], [0, 40]]
+
+  it('finds the nearest spot at a distance from it: across a side, around a corner, and out from inside', () => {
+    expect(besideBase(BASE, 10, [50, 90])).toEqual([50, 50])
+    expect(besideBase(BASE, 10, [50, 41])).toEqual([50, 50])
+    const [x, y] = besideBase(BASE, 10, [130, 80])
+    expect([x, y]).toEqual([expect.closeTo(106), expect.closeTo(48)])
+    expect(besideBase(BASE, 10, [50, 35])).toEqual([50, 50])
+    expect(besideBase([...BASE].reverse(), 10, [4, 20])).toEqual([-10, 20])
+    expect(besideBase(BASE, 10, [50, 40])).toEqual([50, 50]) // on the edge itself
+  })
 
   it('measures from a point to the nearest edge or corner, and nothing from inside', () => {
     expect(distanceToPolygon([50, 60], BASE)).toBeCloseTo(20)

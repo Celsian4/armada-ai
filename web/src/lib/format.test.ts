@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { OPTIONS as FAKES } from '../testing/fakes'
 import { options as OPTIONS } from './fixtures'
-import { botLabel, botName, durationText, moveTimerText, squadronPoints, tidyShipName, typeInitials } from './format'
+import {
+  botLabel, botName, durationText, moveTimerText, squadronPoints, switchedOff, tidyShipName, typeInitials,
+} from './format'
 
 describe('a bot seat in words', () => {
   it('uses the label of a bot the lobby does not offer', () => {
@@ -14,6 +16,22 @@ describe('a bot seat in words', () => {
   it('keeps the server\'s name for a bot it has no label for, or before the options arrive', () => {
     expect(botLabel('stranger', FAKES)).toBe('stranger bot')
     expect(botLabel('relic', null)).toBe('relic bot')
+  })
+})
+
+describe('the switches a damage card needs that are off', () => {
+  const titles = OPTIONS.features[OPTIONS.default_ruleset]
+  const card = { switches: ['damage_effects', 'squadrons'] }
+
+  it('are named by the titles the server gives them, and only those that are off', () => {
+    expect(switchedOff(card, { damage_effects: true, squadrons: false }, titles)).toEqual(['Squadrons'])
+    expect(switchedOff(card, { damage_effects: false, squadrons: false }, titles)).toHaveLength(2)
+    expect(switchedOff(card, { damage_effects: true, squadrons: true }, titles)).toEqual([])
+    expect(switchedOff(null, {}, titles)).toEqual([])
+  })
+
+  it('are named by their own words until the titles have come, and are on when the game says nothing of them', () => {
+    expect(switchedOff(card, { damage_effects: false }, [])).toEqual(['Damage effects'])
   })
 })
 

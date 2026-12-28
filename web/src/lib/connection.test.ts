@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RATE_LIMITED_RETRY_MS, RECONNECT_DELAYS_MS, TEXT, WS_CLOSE, WS_PATH, waitWords } from '../config'
 import { connect } from './connection'
 import { FakeSocket, installFakeSocket, removeFakeSocket } from '../testing/fakes'
-import { gameDecision, gameOver, gameOverWhole, gameTimed, lobbyOpen, previewIllegal, previewLegal, setup as fixtureSetup, summary } from './fixtures'
+import {
+  gameDecision, gameOver, gameOverWhole, gameTimed, lobbyOpen, previewIllegal, previewLegal, previewSpotIllegal,
+  previewSpotLegal, setup as fixtureSetup, summary,
+} from './fixtures'
 import type { GameView, Lobby, PendingDecision } from './types'
 
 // What the real server sent (see fixtures/): a view that waits on a decision, and one of a game that is over.
@@ -354,6 +357,46 @@ describe('the maneuver tool\'s previews', () => {
     ask(connection, asked)
     FakeSocket.last.drop()
     expect(get(connection.preview)).toBeNull()
+  })
+})
+
+describe('the previews of a squadron\'s spot', () => {
+  const asked = { x: previewSpotLegal.x, y: previewSpotLegal.y }
+  const other = { x: previewSpotIllegal.x, y: previewSpotIllegal.y }
+  const opened = () => {
+    const connection = connect('ABC234', 't')
+    FakeSocket.last.open()
+    return connection
+  }
+  const waiting = { ...asked, result: null, refused: false }
+
+  it('waits for the answer about the last spot asked: a late one about an older spot is dropped', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...other })
+    connection.send({ type: 'preview_spot', ...asked })
+    expect(get(connection.spotPreview)).toEqual(waiting)
+    FakeSocket.last.receive(previewSpotIllegal)
+    expect(get(connection.spotPreview)).toEqual(waiting)
+    FakeSocket.last.receive(previewSpotLegal)
+    expect(get(connection.spotPreview)).toEqual({ ...asked, result: previewSpotLegal.result, refused: false })
+  })
+
+  it('is marked when an error comes in its place, and leaves the maneuver tool\'s alone', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.receive({ type: 'error', message: 'No spot is being asked for.' })
+    expect(get(connection.spotPreview)).toEqual({ ...waiting, refused: true })
+    expect(get(connection.preview)).toBeNull()
+  })
+
+  it('is forgotten with a new view and with a closed socket', () => {
+    const connection = opened()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.receive({ type: 'game', view: gameView, clock: null })
+    expect(get(connection.spotPreview)).toBeNull()
+    connection.send({ type: 'preview_spot', ...asked })
+    FakeSocket.last.drop()
+    expect(get(connection.spotPreview)).toBeNull()
   })
 })
 

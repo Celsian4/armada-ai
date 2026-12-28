@@ -12,7 +12,8 @@ const CARD: DamageCardInfo = {
   switches: ['damage_effects'],
   works: true,
 }
-const show = (card: DamageCardInfo | null = CARD, on = true) => render(DamageCard, { name: 'Loose rivets', card, on })
+const show = (card: DamageCardInfo | null = CARD, off: string[] = []) =>
+  render(DamageCard, { name: 'Loose rivets', card, off })
 const chip = () => screen.getByRole('button', { name: 'Loose rivets' })
 const popup = () => screen.queryByRole('tooltip')
 const words = () => popup()!.textContent!.replace(/\s+/g, ' ').trim()
@@ -68,15 +69,19 @@ describe('a face-up damage card', () => {
     expect(popup()).not.toBeNull()
   })
 
-  it('says when a switch that the card needs is off in this game, without naming one: it may need several', async () => {
-    show(CARD, false)
+  it('names the switch that the card needs and that is off in this game, or each of several', async () => {
+    show(CARD, ['Squadrons'])
     await fireEvent.click(chip())
-    expect(words()).toBe(`Loose Rivets Your ship rattles. ${TEXT.damageEffectsOff}`)
-    expect(TEXT.damageEffectsOff).toBe('This card does nothing in this game: a rules option it needs is switched off.')
+    expect(words()).toBe(
+      'Loose Rivets Your ship rattles. This card does nothing in this game: “Squadrons” is switched off.',
+    )
+    expect(TEXT.cardSwitchedOff(['Damage card effects', 'Squadrons'])).toBe(
+      'This card does nothing in this game: “Damage card effects” and “Squadrons” are switched off.',
+    )
   })
 
   it('says when the rules give the card no effect, whatever the switches', async () => {
-    show({ ...CARD, works: false }, false)
+    show({ ...CARD, works: false }, ['Squadrons'])
     await fireEvent.click(chip())
     expect(words()).toBe(`Loose Rivets Your ship rattles. ${TEXT.cardNotYet}`)
     expect(TEXT.cardNotYet).toBe('This card has no effect in the game yet.')
