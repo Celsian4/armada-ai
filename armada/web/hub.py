@@ -51,10 +51,11 @@ and the players are told something else: if its end could not be saved, it is fi
 
 Errors. A message that is refused (malformed, not allowed now, not legal) is answered with ``error {message}``
 to its sender only: the connection named in ``handle`` when it is one of the sender's own, or else all of that
-seat's connections; nothing a browser sends makes ``handle`` raise. The exceptions are for the caller to turn
-into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token has no seat in it; from ``join``,
-``connect`` and ``handle``), ``RateLimited`` (``join`` and ``create``), and plain ``HubError`` (a refused
-``create`` or ``join``). Their text is a sentence for the player.
+seat's connections. Only when setup cannot begin or go on, which takes the lobby back to fleet building, does the
+``error`` that says why go to every connection of both players. Nothing a browser sends makes ``handle`` raise. The
+exceptions are for the caller to turn into an HTTP error or a closed socket: ``NotFound`` (no such game, or the token
+has no seat in it; from ``join``, ``connect`` and ``handle``), ``RateLimited`` (``join`` and ``create``), and plain
+``HubError`` (a refused ``create`` or ``join``). Their text is a sentence for the player.
 
 The replay. ``replay`` (the HTTP side, like ``create`` and ``join``) answers a seated player of a finished game
 with the game's position after every answer, as that player saw it and with both sides' hidden information
@@ -151,6 +152,8 @@ TIMEOUT_FAULT = "Something went wrong on the server when a player's time ran out
 TIMEOUT_END_FAULT = ("Something went wrong on the server when a player's time ran out and the game ended; if its "
                      "summary does not show, reload the page.")
 BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
+NO_ROOM_FOR_SHIP = ("There is no room left in {player}'s deployment zone for {ship}, so this setup cannot be finished: "
+                    "it starts again from the fleets.")
 NOT_IN_SETUP = "No fleets are being placed right now."
 NOT_PLAYING = "No game is being played right now."
 NO_REMATCH_YET = "A rematch can start once this game is over."
@@ -672,7 +675,7 @@ class Hub:
     async def _handle(self, entry: _Entry, seat: int, token: str, message: object, connection: int | None) -> None:
         """``handle`` with the lobby locked and the sender's seat known."""
         stage = entry.lobby.stage
-        kind, reply, refusal, resend = None, None, None, False
+        kind, reply, refusal, resend, back = None, None, None, False, False
         try:
             kind, fields = _checked(message)
             reply = getattr(self, f"_on_{kind}")(entry, seat, token, **fields)
@@ -682,7 +685,8 @@ class Hub:
             elif kind not in _READ_ONLY:
                 self._save_lobby(entry)
         except (_BadMessage, LobbyError, RoomError) as refused:
-            refusal, resend = str(refused), isinstance(refused, _BackToFleets)
+            refusal, back = str(refused), isinstance(refused, _BackToFleets)
+            resend = back
         except Exception:  # a fault of the server's, not the player's: they are told, and it is logged
             log.exception("game %s: a %s message failed", entry.lobby.passcode, kind)
             refusal, resend = SERVER_FAULT, True  # it may have failed half way: everyone gets the state again
@@ -693,7 +697,11 @@ class Hub:
                 self._forget(entry, removed)
             entry.removed = []
             if refusal is not None:
-                await self._send_to(entry, seat, connection, [{"type": "error", "message": refusal}])
+                told = {"type": "error", "message": refusal}
+                if back:  # it has happened to both players
+                    await self._send_all(entry, told)
+                else:
+                    await self._send_to(entry, seat, connection, [told])
                 if resend:  # back at fleet building, or a fault that may have changed something
                     await self._publish(entry, stage_changed=True)
             elif reply is not None:
@@ -727,8 +735,11 @@ class Hub:
                                                  names=_fleet_names(entry.lobby))
 
     def _on_auto_place(self, entry: _Entry, player: int, token: str) -> None:
-        entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed,
-                                             names=_fleet_names(entry.lobby))
+        try:
+            entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed,
+                                                 names=_fleet_names(entry.lobby))
+        except setup_stage.NoRoomForShip as error:
+            raise self._back_to_fleets(entry, error) from None
 
     def _on_answer(self, entry: _Entry, player: int, token: str, *, option: Any, answered: Any) -> None:
         self._game(entry).answer(player, option, answered)
@@ -784,9 +795,9 @@ class Hub:
         added to a ready host begins it as well as a ``ready``), place a bot's fleet when it is its turn, and
         start the game when everything is placed.
 
-        If the table cannot be laid or a bot finds no place for a ship, the lobby goes back to fleet building
-        (people are no longer ready, and the seed is drawn again), which is saved, and ``_BackToFleets`` says
-        why; a fault of the server's is logged.
+        If the table cannot be laid or a bot's ship has no place, the lobby goes back to fleet building
+        (``_back_to_fleets``: people are no longer ready, and the seed is drawn again), and ``_BackToFleets``
+        says why; a fault of the server's is logged.
         """
         lobby = entry.lobby
         if lobby.stage is not Stage.SETUP:
@@ -802,14 +813,22 @@ class Hub:
         except Exception as error:
             if not isinstance(error, LobbyError):
                 log.exception("game %s: setup failed", lobby.passcode)
-            lobby.stage = Stage.FLEETS
-            entry.setup = None
-            lobbies.clear_ready(lobby)
-            lobby.seed = self._rng.getrandbits(SEED_BITS)  # another try lays the table differently
-            self._save_lobby(entry)
-            raise _BackToFleets(str(error) if isinstance(error, LobbyError) else SERVER_FAULT) from None
+            raise self._back_to_fleets(entry, error) from None
         if entry.setup.to_place is None:
             self._start_game(entry)
+
+    def _back_to_fleets(self, entry: _Entry, error: Exception) -> _BackToFleets:
+        """End a setup that ``error`` keeps from going on: the lobby is back at fleet building, with its fleets, and
+        saved. What is returned is for the caller to raise: it tells the players why."""
+        lobby = entry.lobby
+        lobby.stage = Stage.FLEETS
+        entry.setup = None
+        lobbies.clear_ready(lobby)
+        lobby.seed = self._rng.getrandbits(SEED_BITS)  # another try lays the table differently
+        self._save_lobby(entry)
+        if isinstance(error, setup_stage.NoRoomForShip):
+            return _BackToFleets(NO_ROOM_FOR_SHIP.format(player=lobby.seats[error.player].name, ship=error.ship))
+        return _BackToFleets(str(error) if isinstance(error, LobbyError) else SERVER_FAULT)
 
     def _start_game(self, entry: _Entry) -> None:
         """The game on the finished table, saved before the lobby is (by the caller) as being played."""

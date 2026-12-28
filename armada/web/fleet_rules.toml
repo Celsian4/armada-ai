@@ -19,6 +19,10 @@ squadrons_per_setup_turn = 2        # a turn of setup places so many squadrons, 
 # setup area whose places are so many mm apart (a squadron's base is 34.6 mm wide). Smaller finds tighter gaps, but
 # takes longer: half the step, four times as long.
 setup_scan_step_mm = 2
+# When random tries find no place for a ship that is placed automatically, its deployment zone is searched in rows
+# setup_scan_step_mm apart, at headings so many degrees apart. Smaller finds tighter places, but takes longer in
+# proportion.
+setup_scan_heading_deg = 5
 bot_squadron_share = 0.25           # the part of the point limit that a bot's ships leave for its squadrons
 
 # The squadrons of a bot, by side: it goes round the list, taking each card that still fits in the points left. Each

@@ -18,6 +18,10 @@ squadron:
   (``nearest_free``), or, when nothing in the setup area is free, leaves it out of the game (``left_out``). It counts
   as placed in their turn. The same table always gives the same places.
 
+A ship has to stand in its deployment zone, so for one without room there is nothing like that. ``auto_place`` says so
+(``NoRoomForShip``) only after a search of the zone, and the hub then takes the lobby back to fleet building. By hand a
+player is only refused: ``may_place`` does not say whether the ship has room.
+
 The state knows nothing of the names players give their ships: ``to_json``, ``place``, ``place_squadron`` and
 ``auto_place`` are given them (``Names``). Every refusal is a ``LobbyError`` whose text is a whole
 sentence a player can read: the page shows it as it is.
@@ -46,6 +50,7 @@ from armada.view.scene import obstacle_shape, poly, ship_geometry
 from armada.web.config import WebConfig
 from armada.web.fleets import catalog, fleet_rules
 from armada.web.lobby import LobbyError
+from armada.web.ship_scan import free_pose
 
 # The refusals, each a whole sentence; the braces are filled in where it is raised.
 EVERY_ONE_PLACED = "Every {piece} is already placed."
@@ -71,6 +76,16 @@ NO_ROOM_NEAR_SHIPS = "There is no room for a squadron near your ships: place you
 
 SHIP, SQUADRON = "ship", "squadron"  # what a turn may put down: ``SetupState.may_place`` and the refusals' ``piece``
 OWN_FRAME = Pose(0.0, 0.0, 0.0)  # the pose at which a ship's shapes on the table are its shapes in its own frame
+
+
+class NoRoomForShip(LobbyError):
+    """``player``'s next ship, called ``ship``, has no legal place left, so the setup cannot be finished."""
+
+    def __init__(self, player: int, ship: str) -> None:
+        super().__init__(NO_ROOM_LEFT.format(name=ship))
+        self.player = player
+        self.ship = ship
+
 
 Fleets = tuple[tuple[str, ...], tuple[str, ...]]  # each player's card ids; ships in the order they are placed
 Names = Sequence[Sequence[str]]  # each player's ship names, one for each card of their fleet; "" for an unnamed ship
@@ -565,8 +580,8 @@ def auto_place(state: SetupState, player: int, seed: int, *, names: Names | None
     """``state`` with the rest of ``player``'s turn at random legal places: the second squadron of a turn begun with
     one, else their next ship, else two squadrons (or their last one), near ships that can command squadrons.
 
-    The same state and seed give the same places. ``LobbyError`` when it is not ``player``'s turn, or no room is found
-    for the ship, which is then called by its name in ``names`` (None when no ship has one).
+    The same state and seed give the same places. ``LobbyError`` when it is not ``player``'s turn; ``NoRoomForShip``
+    when the ship has no legal place, which calls it by its name in ``names`` (None when no ship has one).
     """
     _check_turn(state, player, SHIP if state._ships_left(player) else SQUADRON)
     m = load_measurements()
@@ -577,11 +592,16 @@ def auto_place(state: SetupState, player: int, seed: int, *, names: Names | None
             if state.turn != player or not state.turn_squadrons:
                 return state
     taken = [component for _, component in _taken(state, m, names)]
+    card_id = _ship_to_place(state, player)
     try:
-        placement, _ = random_ship_placement(_ship_to_place(state, player), player, state.play_area, rng, m, taken)
+        placement, _ = random_ship_placement(card_id, player, state.play_area, rng, m, taken)
     except ValueError:
-        name = _ship_label(state, player, len(state.placed[player]), names)
-        raise LobbyError(NO_ROOM_LEFT.format(name=name)) from None
+        rules, shape = fleet_rules(state.ruleset), ShipShape.build(load_ship_geometry(card_id), m)
+        pose = free_pose(shape, player, state.play_area, m, taken, rules.setup_scan_step_mm,
+                         rules.setup_scan_heading_deg)
+        if pose is None:
+            raise NoRoomForShip(player, _ship_label(state, player, len(state.placed[player]), names)) from None
+        placement = ShipPlacement(card_id, pose, rng.choice(sorted(load_ship_card(card_id).speed_chart)))
     return _with_ship(state, player, placement)
 
 

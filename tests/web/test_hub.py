@@ -30,6 +30,7 @@ from armada.web.lobby import GUEST_SEAT, HOST_SEAT, SQUADRONS_OFF, LobbyError, S
 from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
 from armada.web.store import LOBBY_FILE, RECORD_FILE, SUMMARY_FILE, Store
 from tests.web.sentences import is_sentence
+from tests.web.test_setup_stage import _full_zone
 
 BOT = "random"
 SEED = 11
@@ -466,9 +467,8 @@ def test_setup_that_cannot_begin_goes_back_to_fleets(cfg, tmp_path, pool, monkey
         for seat in PLAYERS:
             await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
             await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
-        assert clients[GUEST_SEAT].last("error")["message"] == setup_stage.OBSTACLES_DO_NOT_FIT
-        assert not clients[HOST_SEAT].of("error")
-        for client in clients:  # both see the lobby back at fleet building, nobody ready
+        for client in clients:  # both are told why and see the lobby back at fleet building, nobody ready
+            assert [m["message"] for m in client.of("error")] == [setup_stage.OBSTACLES_DO_NOT_FIT]
             lobby = client.messages[-1]["lobby"]
             assert lobby["stage"] == Stage.FLEETS and not any(seat["ready"] for seat in lobby["seats"])
         saved = Store(tmp_path / "data").load_all()[0][0].lobby
@@ -1967,6 +1967,78 @@ def test_a_bot_with_more_squadrons_than_its_ship_has_room_for_finishes_setup(cfg
             await hub.handle(passcode, token, {"type": "auto_place"})
         state = hub.room(passcode).game.state
         assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == list(seat.squadrons)
+        await hub.shutdown()
+
+    asyncio.run(go())
+
+
+def _lay(entry, table: setup_stage.SetupState) -> None:
+    """Put ``table`` in the place of a lobby's setup, with fleets to match."""
+    entry.setup = table
+    for seat, fleet, squadrons in zip(entry.lobby.seats, table.fleets, table.squadrons):
+        seat.fleet, seat.names, seat.squadrons = fleet, ("",) * len(fleet), squadrons
+
+
+def _no_luck(*args):
+    raise ValueError("no legal place in so many attempts")
+
+
+def test_a_ship_without_room_takes_both_players_back_to_fleets(cfg, tmp_path, pool):
+    """A person's zone is full before their last ship: Auto-place ends the setup, and the next one can be finished."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+        entry = hub._entries[passcode]
+        seed = entry.lobby.seed
+        _lay(entry, _full_zone(cfg, entry.setup.play_area))
+        fleets = [(seat.fleet, seat.squadrons) for seat in entry.lobby.seats]
+        x, y = entry.setup.placed_squadrons[0][1].x, entry.setup.placed_squadrons[0][1].y
+        await hub.handle(passcode, tokens[0], {"type": "place", "x": x + 60, "y": y, "heading_deg": 90, "speed": 1})
+        assert clients[0].last("error")["message"].startswith("That overlaps") and not clients[1].of("error")
+        assert entry.lobby.stage is Stage.SETUP  # by hand they are only refused
+        await hub.handle(passcode, tokens[0], {"type": "auto_place"})
+        for client in clients:
+            assert client.last("error")["message"] == (
+                "There is no room left in Carter's deployment zone for MC75 Armored Cruiser, so this setup cannot be "
+                "finished: it starts again from the fleets.")
+            assert is_sentence(client.last("error")["message"])
+            lobby = client.messages[-1]["lobby"]
+            assert lobby["stage"] == Stage.FLEETS and not any(seat["ready"] for seat in lobby["seats"])
+        assert [(seat.fleet, seat.squadrons) for seat in entry.lobby.seats] == fleets and entry.lobby.seed != seed
+        saved = Store(tmp_path / "data").load_all()[0][0]
+        assert saved.lobby.stage is Stage.FLEETS and saved.setup is None and saved.problem is None
+
+        for seat in PLAYERS:
+            await hub.handle(passcode, tokens[seat], fleet_message(cfg, seat))
+            await hub.handle(passcode, tokens[seat], {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            assert entry.lobby.stage is Stage.SETUP
+            await hub.handle(passcode, tokens[entry.setup.to_place], {"type": "auto_place"})
+        assert entry.lobby.stage is Stage.PLAYING
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("hole", [True, False])
+def test_a_bot_looks_everywhere_before_it_gives_up_on_a_ship(cfg, tmp_path, pool, monkeypatch, hole):
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, token, client = await person_and_bot(hub, cfg, start=False, settings_=with_squadrons(cfg))
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        entry = hub._entries[passcode]
+        full = _full_zone(cfg, entry.setup.play_area, GUEST_SEAT, hole=hole)
+        ship = full.placed[HOST_SEAT][0]
+        _lay(entry, dataclasses.replace(full, placed=((), full.placed[GUEST_SEAT]), turn=HOST_SEAT))
+        monkeypatch.setattr(setup_stage, "random_ship_placement", _no_luck)
+        await hub.handle(passcode, token, {"type": "place", "x": ship.pose.x, "y": ship.pose.y,
+                                           "heading_deg": 90, "speed": ship.speed})
+        if hole:
+            assert not client.of("error") and hub.room(passcode) is not None
+        else:
+            name = entry.lobby.seats[GUEST_SEAT].name
+            assert client.last("error")["message"].startswith(
+                f"There is no room left in {name}'s deployment zone for MC75 Armored Cruiser, so ")
+            assert entry.lobby.stage is Stage.FLEETS and entry.setup is None
         await hub.shutdown()
 
     asyncio.run(go())

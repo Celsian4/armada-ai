@@ -17,7 +17,7 @@ from armada.engine.setup import new_game
 from armada.geometry.overlap import components_overlap, in_deployment_zone, in_setup_area, inside_play_area
 from armada.geometry.primitives import Pose
 from armada.geometry.ranges import component_distance, distance_band
-from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ShipShape
+from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ShipShape, component_parts
 from armada.scenarios.random_scenario import random_ship_placement
 from armada.scenarios.scenario import (PLAYERS, Scenario, ShipPlacement, SquadronPlacement, scenario_from_text,
                                        scenario_to_toml)
@@ -27,6 +27,7 @@ from armada.web.fleets import catalog
 from armada.web.lobby import LobbyError
 from armada.web import setup_stage
 from armada.web.setup_stage import SetupState, auto_place, place, place_squadron, start_setup, to_scenario
+from armada.web.ship_scan import _Shadow
 from tests.web.sentences import is_sentence
 
 M = load_measurements()
@@ -952,3 +953,103 @@ def test_squadrons_without_any_free_place_are_left_out(cfg, pa):
     assert data["left_out_squadrons"] == [[TIE, INTERCEPTOR, TIE], [X_WING]]
     scenario = to_scenario(after)
     assert scenario.squadrons == ((), ()) and new_game(cfg.default_ruleset, scenario, SEED).current()
+
+
+# ---- no room for a ship ----
+
+BIG = "mc75-armored-cruiser"  # on a large base
+
+
+def _full_zone(cfg, pa, player: int = 0, hole: bool = False) -> SetupState:
+    """``player`` places their second ship, a large one, in a zone that their squadrons fill in rows, too close for it
+    to stand between them at any heading. With ``hole`` one squadron less: there is just room where it would be."""
+    shape = ShipShape.build(load_ship_geometry(BIG), M)
+    apart = 2 * RADIUS + shape.width_mm * 0.7
+    cards, first = ((SMALL, BIG), (SMALL,)), ShipShape.build(load_ship_geometry(SMALL), M)
+    spots = [(x, y) for x in _steps(pa.setup_x0 + first.length_mm + RADIUS, pa.setup_x1 - RADIUS, apart)
+             for y in _steps(RADIUS, ZONE_DEPTH, apart)]
+    if hole:
+        spots.remove(min(spots, key=lambda spot: math.dist(spot, (pa.width_mm / 2, ZONE_DEPTH / 2))))
+    corners = [Pose(pa.setup_x0 + first.width_mm / 2, first.length_mm / 2, math.pi / 2),
+               Pose(pa.setup_x1 - first.width_mm / 2, pa.depth_mm - first.length_mm / 2, -math.pi / 2)]
+    down = [tuple(SquadronPlacement(TIE, *spot) for spot in spots), ()]
+    if player == 1:  # the same, seen from the other side of the table
+        cards = cards[::-1]
+        down = [(), tuple(SquadronPlacement(TIE, x, pa.depth_mm - y) for x, y in spots)]
+        corners = [Pose(p.x, pa.depth_mm - p.y, -p.heading) for p in corners[::-1]]
+    state = _start(cfg, pa, fleets=cards, squadrons=[(TIE,) * len(side) for side in down])
+    ships = tuple((ShipPlacement(SMALL, pose, _speed(SMALL)),) for pose in corners)
+    return replace(_with_first(state, player), obstacles=(), placed=ships, placed_squadrons=tuple(down))
+
+
+def _steps(low: float, high: float, step: float) -> list[float]:
+    return [low + i * step for i in range(int((high - low) // step) + 1)]
+
+
+def _no_luck(*args):
+    raise ValueError("no legal place in so many attempts")
+
+
+@pytest.mark.parametrize("player", range(PLAYERS))
+def test_auto_place_says_there_is_no_room_only_when_there_is_none(cfg, pa, player):
+    state = _full_zone(cfg, pa, player)
+    assert (state.to_place, state.may_place) == (player, ("ship",))
+    shape, taken = ShipShape.build(load_ship_geometry(BIG), M), [*_ships(state), *_bases(state)]
+    low = 0.0 if player == 0 else pa.depth_mm - ZONE_DEPTH
+    for degrees in range(0, 180, 15):  # a turn of half a circle gives the same base
+        for x in _steps(pa.setup_x0, pa.setup_x1, 8):
+            for y in _steps(low, low + ZONE_DEPTH, 8):
+                ship = PlacedShip(shape, Pose(x, y, math.radians(degrees)))
+                assert (not in_deployment_zone(ship, pa, player, M)
+                        or any(components_overlap(ship, other, M.epsilon_mm) for other in taken))
+    with pytest.raises(setup_stage.NoRoomForShip) as refusal:
+        auto_place(state, player, SEED)
+    assert str(refusal.value) == "There is no room left in your deployment zone for MC75 Armored Cruiser."
+    assert (refusal.value.player, refusal.value.ship) == (player, "MC75 Armored Cruiser")
+
+
+@pytest.mark.parametrize("player", range(PLAYERS))
+def test_auto_place_finds_the_last_room_for_a_ship_where_random_tries_do_not(cfg, pa, monkeypatch, player):
+    monkeypatch.setattr(setup_stage, "random_ship_placement", _no_luck)
+    state = _full_zone(cfg, pa, player, hole=True)
+    after = auto_place(state, player, SEED)
+    assert auto_place(state, player, SEED) == after
+    put = after.placed[player][-1]
+    assert put.card_id == BIG and put.speed in load_ship_card(BIG).speed_chart
+    # A legal place by the rules for placing by hand.
+    assert place(state, player, put.pose.x, put.pose.y, math.degrees(put.pose.heading), put.speed).placed[
+        player][-1].pose[:2] == put.pose[:2]
+
+
+def test_the_scan_knows_where_a_ship_overlaps(cfg, pa):
+    """What it keeps a ship out of is what ``components_overlap`` says, for squadrons, ships and obstacles alike."""
+    state, rng = _full_zone(cfg, pa), random.Random(SEED)
+    placed = [Obstacle.place(spec, Pose(300, 300, 0.7)) for spec in load_obstacles().values()]
+    shape, seen = ShipShape.build(load_ship_geometry(BIG), M), set()
+    for part_of in (*placed, _ships(state)[0], _bases(state)[0]):
+        for _ in range(12):
+            heading = rng.uniform(0, math.pi)
+            base = PlacedShip(shape, Pose(0.0, 0.0, heading)).base
+            shadows = [_Shadow(part, base) for part in component_parts(part_of)]
+            about = component_parts(part_of)[0][1]
+            at = about if component_parts(part_of)[0][0] == "circle" else about[0]
+            for _ in range(40):
+                x, y = at[0] + rng.uniform(-150, 150), at[1] + rng.uniform(-150, 150)
+                stretches = [shadow.on_row(y) for shadow in shadows]
+                inside = any(stretch is not None and stretch[0] < x < stretch[1] for stretch in stretches)
+                assert inside == components_overlap(PlacedShip(shape, Pose(x, y, heading)), part_of, M.epsilon_mm)
+                seen.add(inside)
+    assert seen == {True, False}
+
+
+def test_the_scan_goes_round_obstacles_and_ships_and_faces_the_opponent(cfg, pa, monkeypatch):
+    monkeypatch.setattr(setup_stage, "random_ship_placement", _no_luck)
+    state = _start(cfg, pa, fleets=((LARGE, SMALL, LARGE), (LARGE, SMALL)))
+    while state.to_place is not None:
+        state = auto_place(state, state.to_place, SEED)
+    ships, obstacles = _ships(state), _obstacles(state)
+    for i, ship in enumerate(ships):
+        player = 0 if i < 3 else 1
+        assert in_deployment_zone(ship, pa, player, M)
+        assert not any(components_overlap(ship, other, M.epsilon_mm) for other in [*obstacles, *ships[i + 1:]])
+    assert state.placed[0][0].pose.heading == math.pi / 2 and state.placed[1][0].pose.heading == -math.pi / 2
