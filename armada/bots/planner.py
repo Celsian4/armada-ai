@@ -5,7 +5,8 @@ yaw, the course); the habits answer everything else, as in ``HabitSeat``. For ea
 what it sees, and plays on with the habits answering for both players until the next ship or squadron is to be activated
 or the next dial set, or the game ends. A later maneuver decision of the same activation is searched in the same way, so
 using navigate is judged by the best speed, yaw and course it leads to. (The engine answers a decision with one option
-by itself, so a playout runs on through the activation of a player with one ship left to activate.)
+by itself, so a playout runs on through the activation of a player with one ship left to activate, or one squadron: that
+squadron's activation is played out by the habits, dice included.)
 
 A position is rated by the profile's evaluator, less the drive when it applies: a cost for each ship's distance to the
 nearest enemy beyond its own longest attack range. It only pulls ships into range. Whether it applies is decided once

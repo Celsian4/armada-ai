@@ -63,8 +63,9 @@ has more to decide. A game with only ships takes about as long as before squadro
   That is 9 to 12 squadrons a side. Both sides choose at random. By now squadrons move, attack, are commanded, and are
   placed beside a ship that moves over them.
 - **Ship games against the version before squadrons.** The same nine match-ups with ships only, played by today's
-  version and by the main version, which knows no squadrons. Once both sides chose at random, and once the rule-of-thumb
-  computer player played both. Every game went exactly the same way in both versions, so the times can be compared.
+  version and by the main version just before this build (commit 493ce60), which knows no squadrons. Once both sides
+  chose at random, and once the rule-of-thumb computer player played both. Every game went exactly the same way in both
+  versions, so the times can be compared.
 
 ### The figures
 

@@ -1,5 +1,5 @@
-"""Every bot plays whole games with squadrons, on fleets that hold every squadron card between them, and their records
-replay exactly."""
+"""Every bot plays whole games with squadrons, on fleets that hold every squadron card between them. Squadrons fight in
+each, and its record replays exactly."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from armada.bots.profiles import load_planner_profile, load_profile
 from armada.bots.seats import HabitSeat, SearchSeat
 from armada.data.squadrons import squadron_ids
 from armada.engine.records import GameRecord, replay
+from armada.rules.flow.squadron_activation import ATTACK
 from armada.seats.runner import play
 from tests.bots.conftest import RULESET
 from tests.squadrons import every_card_scenario, squadron_scenario
@@ -43,7 +44,14 @@ def play_and_replay(name, scenario, full=False, seed=0):
     record = play(RULESET, SCENARIOS[scenario], [seat_of(name, seed, full), seat_of(name, seed + 1, full)], seed)
     again = replay(GameRecord.from_json(record.to_json()), SCENARIOS[scenario])
     assert again.is_over() and again.result() == record.result
-    return record
+    return again
+
+
+def assert_squadrons_fought(game):
+    """Some squadron attacked, by the answers of the game, or lost hull."""
+    g = game.state
+    damaged = any(s.hull < game.ctx.squadron_cards[s.card_id].hull for s in g.squadrons)
+    assert (ATTACK,) in g.history or damaged
 
 
 def test_the_fleets_hold_every_squadron_card():
@@ -54,10 +62,10 @@ def test_the_fleets_hold_every_squadron_card():
 @pytest.mark.parametrize("scenario", SCENARIOS)
 @pytest.mark.parametrize("name", ("habit", "beginner", "medium", "hard"))
 def test_a_bot_plays_a_game_with_squadrons_to_its_end(name, scenario):
-    play_and_replay(name, scenario)
+    assert_squadrons_fought(play_and_replay(name, scenario))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", ("beginner", "medium", "hard"))
 def test_a_bot_plays_a_game_with_squadrons_on_its_full_budget(name):
-    play_and_replay(name, "cards-0", full=True)
+    assert_squadrons_fought(play_and_replay(name, "cards-0", full=True))

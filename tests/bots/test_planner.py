@@ -15,6 +15,7 @@ from armada.bots.planner import PlannerSeat, closing_distance, drive_applies, lo
 from armada.bots.profiles import DRIVE_WHEN, load_planner_profile, load_profile
 from armada.bots.seats import HabitSeat, hard_seat, medium_seat
 from armada.bots.table_safety import Grade, grade_ship, options_without_token, safe_options
+from armada.engine.game import Game
 from armada.engine.observation import determinize, observe
 from armada.engine.setup import new_game
 from armada.engine.steps import Chance
@@ -248,7 +249,10 @@ def test_the_value_of_a_course_does_not_depend_on_the_ones_tried_before(ruleset)
     assert values(courses) == values(courses[::-1])
 
 
-def test_a_playout_stops_at_the_next_squadron_to_activate(ruleset, monkeypatch):
+@pytest.mark.parametrize("auto_single", (False, True))
+def test_a_playout_stops_at_the_next_squadron_to_activate(ruleset, monkeypatch, auto_single):
+    """Player 0 has one squadron, which is no choice: the engine activates it by itself if it answers such questions, as
+    in a game, and the playout goes on through that activation to player 1's choice of two. Else it stops at once."""
     seat, scored, asked = PlannerSeat(0, PLAIN), [], []
     habits = habit_choice
 
@@ -260,8 +264,13 @@ def test_a_playout_stops_at_the_next_squadron_to_activate(ruleset, monkeypatch):
     spy_on_scores(seat, scored)
     g, d = over_squadrons(seat)
     g.state.stack.insert(0, SquadronPhase())
+    g = Game.from_state(g.state, g.ctx, auto_single=auto_single)
     seat._value(g, d.options[0].payload, 0, planner_module._Plan(0, False, None), 5)
-    assert scored[0].current().kind == "activate_squadron" and "activate_squadron" not in asked
+    end = scored[0]
+    assert end.current().kind == "activate_squadron" and "activate_squadron" not in asked
+    assert [s.activated for s in end.state.squadrons] == [auto_single, False, False]
+    assert ("squadron_action" in asked) == auto_single
+    assert len(end.current().options) == (2 if auto_single else 1)
 
 
 def test_same_seed_same_game_with_squadrons():

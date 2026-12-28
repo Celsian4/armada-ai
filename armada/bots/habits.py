@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from armada.bots import squadron_habits
-from armada.bots.dice_value import _DIE_DAMAGE, die_expected_damage, expected_damage  # noqa: F401  (re-exported)
+from armada.bots.dice_value import die_expected_damage, expected_damage
 from armada.geometry.ranges import component_distance, distance_band_of
 from armada.geometry.shapes import PlacedShip
 from armada.rules import checks

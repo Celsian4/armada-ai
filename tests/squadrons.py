@@ -137,7 +137,8 @@ def in_attack(game, attacker, defender, *dice, zone=None, kind="squadron", obstr
 def die(game, color, *, hit=0, crit=0, accuracy=0) -> tuple[str, str]:
     """A (color, face) of the ruleset's dice that shows exactly these icons."""
     dice, wanted = game.ctx.ruleset.dice, {"hit": hit, "crit": crit, "accuracy": accuracy}
-    return color, next(f for f in dice.dice[color].faces if all(dice.icons[f].get(i, 0) == n for i, n in wanted.items()))
+    return color, next(f for f in dice.dice[color].faces
+                       if all(dice.icons[f].get(i, 0) == n for i, n in wanted.items()))
 
 
 def every_card_scenario(half: int) -> Scenario:

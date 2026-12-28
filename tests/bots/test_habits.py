@@ -458,7 +458,7 @@ def test_questions_without_preference_take_the_first(kind):
 
 
 def test_die_damage_is_cached_per_ruleset(game_at):
-    from armada.bots.habits import _DIE_DAMAGE, die_expected_damage
+    from armada.bots.dice_value import _DIE_DAMAGE, die_expected_damage
 
     g, _ = game_at("set_dial", 0)
     first = die_expected_damage(g.ctx, "red")

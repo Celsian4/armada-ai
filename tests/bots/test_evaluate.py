@@ -17,7 +17,8 @@ from armada.bots.evaluate import (
     squadron_credit,
     threat,
 )
-from armada.bots.habits import die_expected_damage, habit_choice
+from armada.bots.dice_value import die_expected_damage
+from armada.bots.habits import habit_choice
 from armada.bots.profiles import load_habits, load_profile
 from armada.bots.squadron_habits import attack_in_reach
 from armada.engine.setup import new_game

@@ -8,7 +8,8 @@ from dataclasses import replace
 
 import pytest
 
-from armada.bots.habits import RULES, expected_damage, habit_choice
+from armada.bots.dice_value import expected_damage
+from armada.bots.habits import RULES, habit_choice
 from armada.bots.profiles import load_habits
 from armada.bots.squadron_habits import about_squadrons, attack_in_reach, best_attack_value, short_look, spot_score
 from armada.data.config import load_measurements
@@ -191,22 +192,24 @@ def test_a_squadron_that_attacks_in_the_squadron_phase_does_not_move_instead():
 
 
 def test_no_squadron_stops_where_the_return_fire_is_worth_more_than_its_attack():
-    """A lone fighter, with three a side of it that would all attack it, and one of them alone."""
+    """A lone X-wing goes to attack one JumpMaster, but not where three of them would attack it for more than its own
+    attack is worth. If their fire counted for nothing, it would go there too."""
     enemies = [(500.0, 700.0), (535.0, 700.0), (570.0, 700.0)]
-    spot = (535.0, 620.0)
-    scores = []
-    for count in (1, 3):
-        g = active(SHIPS, [(0, "tie-fighter-squadron", C), *((1, "x-wing-squadron", at) for at in enemies[:count])])
-        with_fire, without = (spot_score(g, 2, spot, replace(CFG, squadrons_return_fire_weight=w,
-                                                             squadrons_hold_bomber_bonus=0.0)) for w in (1.0, 0.0))
-        fire = without - with_fire
-        assert without == pytest.approx(best_attack_value(g, 2, spot))
-        scores.append((with_fire < 0) == (fire > without) and fire)
-    assert 0 < scores[0] < scores[1]
-    d = decision(0, "squadron_move", "move", ("spot", *C), ("spot", *spot), squadron=2)
-    for s, at in zip(g.state.squadrons[1:], enemies):
-        s.centre = at[0], at[1] + 300.0  # now nothing reaches either spot but by a longer way
-    assert ask(g, d) == ("spot", *spot)
+    away, close = ("spot", 450.0, 330.0), ("spot", 535.0, 620.0)
+    cfg = replace(CFG, squadrons_hold_bomber_bonus=0.0)
+    unafraid = replace(cfg, squadrons_return_fire_weight=0.0)
+    d = decision(0, "squadron_move", "move", away, close, squadron=2)
+
+    def attack_and_fire(count):
+        g = active(SHIPS, [(0, "x-wing-squadron", away[1:]), *((1, "jumpmaster-5000", at) for at in enemies[:count])])
+        attack = best_attack_value(g, 2, close[1:])
+        return g, attack, attack - spot_score(g, 2, close[1:], cfg)
+
+    g, attack, fire = attack_and_fire(1)
+    assert 0 < fire < attack and ask(g, d, cfg) == close
+    g, attack, fire = attack_and_fire(3)
+    assert fire > attack and ask(g, d, cfg) == away
+    assert ask(g, d, unafraid) == close
 
 
 def test_a_place_worth_less_than_nothing_is_left():

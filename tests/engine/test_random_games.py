@@ -361,8 +361,9 @@ EVERY_CARD = (("gladiator-i-class-star-destroyer", "assault-frigate-mark-ii-a", 
 
 
 class KeywordTracker(SquadronTracker):
-    """Notes what the keywords did too (``reached``) and which kinds were asked (``asked``), and checks what holds of every question: each suggested spot is
-    legal, and a game made from what a player sees looks the same to that player."""
+    """Notes what the keywords did too (``reached``) and which kinds were asked (``asked``), and checks what holds of
+    every question: each suggested spot is legal, and a game made from what a player sees looks the same to that
+    player."""
 
     def __init__(self):
         super().__init__()

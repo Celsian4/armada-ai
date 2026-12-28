@@ -11,7 +11,8 @@ tool_overlap_entries = 4096    # 2 measured games used 1,340 distinct inputs
 attack_targets_entries = 4096  # 2 measured beginner games used 12,364 and 5,309 distinct inputs, but mostly recent ones:
                                # hit rate 92.16% here against 92.24% at 16384 (first game), for about 5 MB instead of 22
                                # (sizes on the core game; a full 4096 entries on the mixed test set is about 11 MB)
-# The two caches about squadrons, measured 2026-12-27 on one game each of two fleets of 11 squadrons a side: they pay.
+# The two caches about squadrons, measured 2026-12-27 on one game each of two pairs of fleets, one with 11 squadrons a
+# side and one with 10: they pay.
 # Without both, the games of the beginner (15 iterations) and of hard (12 courses) took 7 to 13% longer; the habit bot's
 # took the same. With more entries (65536) the beginner's hit rate was the same.
 squadron_targets_entries = 4096  # hit rate 71 to 73% with the habit bot, 97% with the beginner, 90 to 93% with hard

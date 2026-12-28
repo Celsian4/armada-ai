@@ -54,8 +54,9 @@ fragile_courses = 4               # a ship does not end its move where it takes 
 [squadrons]  # how squadrons are played (armada/bots/squadron_habits.py). First guesses, in fleet points where they are
              # bonuses: a hit on a ship is worth 8 to 25 points, one on a squadron 2 to 5
 dial_min_ready = 2                # set the Squadron dial when it would activate at least this many squadrons that have
-                                  # an enemy in reach. With 1 a ship gives up its own command for a single squadron, which
-                                  # activates in the Squadron phase anyway; no ship activates more than 1 by a token
+                                  # an enemy in reach. With 1 a ship gives up its own command for a single squadron,
+                                  # which activates in the Squadron phase anyway; no ship activates more than 1 by a
+                                  # token
 return_fire_weight = 1.0          # what the enemy's fire at a place counts against the attack from there. At 1 a
                                   # squadron does not stop where it would lose more than it deals; less is bolder
 hold_bomber_bonus = 6.0           # for each enemy squadron with Bomber held at a place: it cannot attack a ship from

@@ -5,7 +5,9 @@ Each player has a tree keyed by what that player saw: ``(decider, payload)`` for
 from the other's equal payloads when a hidden choice changes who decides under the same path. All trees descend in
 step; the deciding player's tree picks the option by UCB1 with availability counts, so the same node serves every
 determinization. A game stops at the next choice of a squadron to activate, wherever it is, and is rated there: a
-Squadron phase in every iteration would cost more than all the rest. Chance is resolved by the game itself and is
+Squadron phase in every iteration would cost more than all the rest. (A choice with one option is never pending: the
+engine answers it by itself, so a player's only squadron left to activate is still played out, dice included.) Chance is
+resolved by the game itself and is
 not a tree level (open loop). Every budget and constant comes from the ``SearchConfig``; its ``expansion`` says in which
 order a node's options are first tried.
 

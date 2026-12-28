@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
-from armada.bots.habits import die_expected_damage
+from armada.bots.dice_value import die_expected_damage
 from armada.bots.squadron_habits import attack_in_reach
 from armada.rules.flow.attack import _battery, _dice_at, targets
 
@@ -63,8 +63,8 @@ def _threats(game: Game, weights: Mapping[str, float], capped: bool = False) -> 
 
 def squadron_credit(game: Game, weights: Mapping[str, float]) -> tuple[float, float] | None:
     """What each player has done to the other side's surviving squadrons, their points times the share of hull lost,
-    plus what its own threaten, each its best target within a move and distance 1 (``attack_in_reach``); both weighted. None
-    in a game without squadrons, whose rating has no such term."""
+    plus what its own threaten, each its best target within a move and distance 1 (``attack_in_reach``); both weighted.
+    None in a game without squadrons, whose rating has no such term."""
     if not game.state.squadrons:
         return None
     out = [0.0, 0.0]
