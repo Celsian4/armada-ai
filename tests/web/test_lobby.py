@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -12,7 +14,7 @@ from armada.data.config import load_measurements
 from armada.rulesets.loader import list_features
 from armada.seats.registry import HUMAN, seat_names
 from armada.web.config import load_web_config
-from armada.web.fleets import auto_fleet, catalog, check_fleet, fleet_rules
+from armada.web.fleets import auto_fleet, auto_squadrons, catalog, check_fleet, fleet_rules
 from armada.web.lobby import (GUEST_SEAT, HOST_SEAT, MM_PER_INCH, Lobby, LobbyError, Settings, Stage,
                               checked_switches, clear_ready, join, new_lobby, normalise_passcode, play_area, rejoin,
                               remove_player, set_bot, set_fleet, set_ready, ship_names)
@@ -460,7 +462,7 @@ def test_only_host_sets_bot(settings, cfg, rng, rules, bot_name):
     set_bot(lobby, host, GUEST_SEAT, bot_name, faction)
     bot = lobby.seats[GUEST_SEAT]
     assert (bot.bot, bot.token, bot.faction, bot.ready) == (bot_name, None, faction, True)
-    assert bot.fleet == auto_fleet(faction, settings.points_limit, rules)
+    assert bot.fleet == auto_fleet(faction, settings.points_limit, rules, squadrons=True)
     assert lobby.stage is Stage.FLEETS
     seat_json = lobby.to_json(host)["seats"][GUEST_SEAT]
     assert seat_json["is_bot"] and seat_json["bot"] == bot_name
@@ -483,7 +485,7 @@ def test_bad_bot_requests_refused(settings, cfg, rng, rules, bot_name):
 
 
 def test_bot_with_no_affordable_ship_refused(settings, cfg, rng, rules, bot_name, monkeypatch):
-    def no_fleet(faction, points_limit, rules):
+    def no_fleet(faction, points_limit, rules, squadrons=False):
         raise ValueError("no legal fleet")
 
     monkeypatch.setattr("armada.web.lobby.auto_fleet", no_fleet)
@@ -770,3 +772,113 @@ def test_ship_names_run_through_both_fleets_as_the_game_numbers_its_ships(settin
     set_fleet(lobby, host, rules.factions[0], pair, cfg, names=["", "Tantive IV"])
     set_fleet(lobby, guest, rules.factions[0], pair, cfg, names=["Home One", ""])
     assert ship_names(lobby) == {1: "Tantive IV", 2: "Home One"}
+
+
+# ---- squadrons ----
+
+TIE, X_WING = "tie-fighter-squadron", "x-wing-squadron"
+VICTORY = "victory-ii-class-star-destroyer"
+SQUADRONS_OFF = "This game is played without squadrons; take the squadrons out of your fleet."
+
+
+def _without_squadrons(settings: Settings) -> Settings:
+    return replace(settings, features={"squadrons": False})
+
+
+def test_set_fleet_with_squadrons(settings, cfg, rng, rules):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, names=["Relentless"], squadrons=[TIE, TIE])
+    seat = lobby.seats[HOST_SEAT]
+    assert (seat.fleet, seat.names, seat.squadrons) == ((VICTORY,), ("Relentless",), (TIE, TIE))
+    mine, theirs = (lobby.to_json(token)["seats"][HOST_SEAT] for token in (host, guest))
+    assert (mine["ships"], mine["squadron_count"], mine["points"]) == (1, 2, 85 + 2 * 8)
+    assert (theirs["ships"], theirs["squadron_count"], theirs["points"]) == (1, 2, 85 + 2 * 8)
+    assert mine["squadrons"] == [TIE, TIE] and "squadrons" not in theirs  # hidden while fleets are built
+    assert lobby.to_json(host)["problems"] == []
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg)  # left out: none
+    assert lobby.seats[HOST_SEAT].squadrons == ()
+
+
+def test_illegal_squadrons_block_ready(settings, cfg, rng, rules):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, squadrons=[TIE] * 8)
+    problem = "The squadrons cost 64 points; at most 60 of a fleet's 180 points may be squadrons."
+    assert lobby.to_json(host)["problems"] == [problem]
+    with pytest.raises(LobbyError) as refusal:
+        set_ready(lobby, host, True)
+    assert str(refusal.value) == f"Your fleet is not ready: {problem}"
+
+
+@pytest.mark.parametrize("bad", [TIE, None, 3, {TIE: 1}, [3], [None], [[TIE]], [True], [math.nan],
+                                 [TIE, "no-such-squadron"], [VICTORY]])
+def test_hostile_squadrons_change_nothing(settings, cfg, rng, rules, bad):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, squadrons=[TIE])
+    before = lobby.to_storage()
+    with pytest.raises(LobbyError) as refusal:
+        set_fleet(lobby, host, rules.factions[1], [], cfg, squadrons=bad)
+    assert is_sentence(str(refusal.value)) and lobby.to_storage() == before
+
+
+def test_too_many_squadrons_refused(settings, cfg, rng, rules):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    most = [TIE] * cfg.fleet_max_squadrons
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, squadrons=most)
+    with pytest.raises(LobbyError) as refusal:
+        set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, squadrons=[*most, TIE])
+    assert str(refusal.value) == f"A fleet can have at most {cfg.fleet_max_squadrons} squadrons."
+    assert lobby.seats[HOST_SEAT].squadrons == tuple(most)
+
+
+def test_squadrons_in_a_game_without_them_block_ready(settings, cfg, rng, rules):
+    """The switch turned off with squadrons in a fleet: one sentence, whatever else is wrong with them; none is lost."""
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, squadrons=[TIE] * 30)
+    lobby.settings = _without_squadrons(lobby.settings)
+    assert lobby.to_json(host)["problems"] == [SQUADRONS_OFF] and is_sentence(SQUADRONS_OFF)
+    with pytest.raises(LobbyError) as refusal:
+        set_ready(lobby, host, True)
+    assert SQUADRONS_OFF in str(refusal.value)
+    assert lobby.seats[HOST_SEAT].squadrons == (TIE,) * 30
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg)
+    set_ready(lobby, host, True)
+    assert lobby.seats[HOST_SEAT].ready
+
+
+def test_a_bot_has_squadrons_when_the_game_has(settings, cfg, rng, rules, bot_name):
+    for faction in rules.factions:
+        lobby, host = new_lobby(settings, "Carter", cfg, rng)
+        set_bot(lobby, host, GUEST_SEAT, bot_name, faction)
+        bot, limit = lobby.seats[GUEST_SEAT], settings.points_limit
+        assert bot.fleet == auto_fleet(faction, limit, rules, squadrons=True)
+        cost = {card.id: card.points for card in catalog()}
+        left = limit - sum(cost[card] for card in bot.fleet)
+        assert bot.squadrons == auto_squadrons(faction, limit, left, rules) != ()
+        assert check_fleet(bot.fleet, faction, limit, rules, bot.squadrons) == []
+
+        lobby, host = new_lobby(_without_squadrons(settings), "Carter", cfg, rng)
+        set_bot(lobby, host, GUEST_SEAT, bot_name, faction)
+        bot = lobby.seats[GUEST_SEAT]
+        assert (bot.fleet, bot.squadrons) == (auto_fleet(faction, limit, rules), ())
+
+
+def test_squadrons_are_stored_and_a_lobby_saved_before_them_has_none(settings, cfg, rng, rules):
+    lobby, host, _guest = _two_players(settings, cfg, rng)
+    set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, names=["Relentless"], squadrons=[TIE, TIE])
+    data = json.loads(json.dumps(lobby.to_storage()))
+    assert Lobby.from_storage(data) == lobby
+    for seat in data["seats"]:
+        del seat["squadrons"]
+    old = Lobby.from_storage(data)
+    assert [seat.squadrons for seat in old.seats] == [(), ()]
+    assert (old.seats[HOST_SEAT].fleet, old.seats[HOST_SEAT].names) == ((VICTORY,), ("Relentless",))
+    set_ready(old, host, True)
+    assert old.seats[HOST_SEAT].ready
+
+
+def test_squadrons_do_not_move_the_ships_names(settings, cfg, rng, rules):
+    lobby, host, guest = _two_players(settings, cfg, rng)
+    for token, faction, card, squadron in ((host, rules.factions[0], VICTORY, TIE),
+                                           (guest, rules.factions[1], "cr90-corvette-a", X_WING)):
+        set_fleet(lobby, token, faction, [card], cfg, names=[f"{faction} One"], squadrons=[squadron])
+    assert ship_names(lobby) == {0: f"{rules.factions[0]} One", 1: f"{rules.factions[1]} One"}

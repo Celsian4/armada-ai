@@ -40,7 +40,8 @@ def pa(cfg) -> PlayArea:
 
 def _by_size() -> list[str]:
     """Card ids from the smallest base to the largest."""
-    return [c.id for c in sorted(catalog(), key=lambda c: c.base_mm[0] * c.base_mm[1])]
+    return [c.id for c in sorted((c for c in catalog() if c.kind == "ship"),
+                                  key=lambda c: c.base_mm[0] * c.base_mm[1])]
 
 
 SMALL, LARGE = _by_size()[0], _by_size()[-1]

@@ -27,7 +27,9 @@ passcode_length = 6
 passcode_alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to mix up when read aloud
 name_max_chars = 24                 # display names are trimmed to this
 ship_name_max_chars = 24            # and so are the names players give their ships
-fleet_max_cards = 40                # a longer fleet list is refused outright
+fleet_max_cards = 40                # a longer list of a fleet's ships is refused outright
+fleet_max_squadrons = 50            # and so is a longer list of its squadrons. It must hold the most that a legal fleet
+                                    # can have at points_max: 47, of 7 points each in a third of 1000.
 join_attempts_per_minute = 10       # per address: joining, asking for a replay, and sockets refused for an unknown
                                     # passcode or seat all count; guards passcode guessing
 create_attempts_per_minute = 6      # new lobbies per address; guards the data dir against being filled

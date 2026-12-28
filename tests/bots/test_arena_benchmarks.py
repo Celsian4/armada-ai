@@ -312,7 +312,7 @@ def test_mixed_set_loads_and_covers():
     for placed, cards in zip([fleet for s in generated for fleet in s.fleets], fleets, strict=True):
         assert check_fleet([p.card_id for p in placed], cards[0].faction, limits["max_fleet_points"], rules) == []
     cards = [c for fleet in fleets for c in fleet]
-    assert {c.size for c in cards} == {"small", "medium", "large"} == {c.size for c in catalog()}
+    assert {c.size for c in cards} == {"small", "medium", "large"} == {c.size for c in catalog() if c.kind == "ship"}
     assert {c.faction for c in cards} == set(rules.factions)
     assert sum(c.flotilla for c in cards) >= 2
     assert all(s.play_area.name == "standard" and not s.features for s in generated)

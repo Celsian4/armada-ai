@@ -75,7 +75,7 @@ class Played:
 FLEETS = {"Galactic Empire": ("victory-ii-class-star-destroyer",) * 2, "Rebel Alliance": ("nebulon-b-escort-frigate",) * 3}
 
 
-def _fleet(faction: str, points_limit: int, rules: FleetRules) -> tuple[str, ...]:
+def _fleet(faction: str, points_limit: int, rules: FleetRules, squadrons: bool = False) -> tuple[str, ...]:
     return FLEETS[faction]
 
 
