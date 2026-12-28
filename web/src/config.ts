@@ -118,10 +118,11 @@ export const MM_PER_INCH = 25.4
 export const TABLE_GRID = { linesPerFoot: 4 } as const
 
 /**
- * Placing a ship during setup: how far one press moves or turns its ghost. The fine steps go with
- * Shift held. (Millimetres of the table and degrees; the server takes any pose and decides.)
+ * Placing a ship or a squadron during setup: how far one press moves or turns its ghost. The fine steps go with
+ * Shift held. `squadronGapMm` is how far beside a ship (or the squadron there before it) a squadron's ghost
+ * starts. (Millimetres of the table and degrees; the server takes any pose and decides.)
  */
-export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1 } as const
+export const SETUP_STEPS = { nudgeMm: 10, nudgeFineMm: 1, rotateDeg: 15, rotateFineDeg: 1, squadronGapMm: 5 } as const
 
 /**
  * The keys that steer the ghost while the table has focus (`KeyboardEvent.key`, letters in lower
@@ -351,6 +352,11 @@ export const TEXT = {
   switchOff: 'Off',
   /** What a game without a move timer has, beside the words "Move timer". */
   moveTimerOff: 'Off',
+  /** Setup: why the tray's squadrons cannot be taken now, whatever the reason (no ship down yet, no room, only one left). */
+  squadronsWait: 'Your squadrons wait for now: place this ship first.',
+  /** Setup: a ship is only ever refused by hand; it is the server's own search that finds the last place, or that there is none. */
+  noPlaceForShip:
+    'If you find no place for a ship, let the server search your whole zone. When there is none, both players go back to their fleets.',
   /** Why a face-up damage card does nothing, said with its text: a switch it needs is off (a card may need several)... */
   damageEffectsOff: 'This card does nothing in this game: a rules option it needs is switched off.',
   /** ...or the rules give it no effect at all, whatever the switches. */

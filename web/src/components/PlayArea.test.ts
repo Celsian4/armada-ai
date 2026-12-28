@@ -651,6 +651,17 @@ describe('squadrons on the table', () => {
     expect(text(tokens(container)[0].querySelector('[data-hull]')!)).toBe(String(first.hull))
   })
 
+  it('keeps a mark without a name on its base, a ship\'s too, so that none covers a squadron beside it', () => {
+    const onRim = (container: Element) => all(container, '[data-ship-label]').map((one) => one.classList.contains('on-rim'))
+    const alone = render(PlayArea, { area: GAME.play_area, ships: GAME.ships, names: 'hover' })
+    expect(onRim(alone.container)).not.toContain(true)
+    const both = render(PlayArea, { area: GAME.play_area, ships: GAME.ships, squadrons: GAME.squadrons, names: 'hover' })
+    expect(onRim(both.container)).not.toContain(false)
+    const named = render(PlayArea, { area: GAME.play_area, ships: GAME.ships, squadrons: GAME.squadrons, names: 'always' })
+    expect(onRim(named.container)).not.toContain(true)
+    expect(all(both.container, '[data-squadron-label]').every((one) => one.classList.contains('on-rim'))).toBe(true)
+  })
+
   it('tells a screen reader whose each is, its hull and whether it has activated; its name is in sight when pointed at or chosen', async () => {
     const [first, second] = GAME.squadrons.map((squadron, index) => ({ ...squadron, activated: index === 0 }))
     const players = [{ name: 'You', tone: 'empire' as const }, { name: 'Grace', tone: 'rebels' as const }]

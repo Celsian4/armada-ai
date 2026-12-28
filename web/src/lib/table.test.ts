@@ -8,8 +8,10 @@ import {
   boundsOf,
   centreOf,
   clientToTable,
+  distanceToPolygon,
   fromSvg,
   gridLines,
+  outlineAround,
   poseAsSeen,
   poseOf,
   screenStepToTable,
@@ -20,7 +22,7 @@ import {
   withinBounds,
   wrapDegrees,
 } from './table'
-import type { Point } from './types'
+import type { Point, Polygon } from './types'
 
 const SETUP = setupMessage.setup
 const SHIP_CARDS = catalog.cards.filter((card) => card.kind === 'ship')
@@ -171,5 +173,26 @@ describe('shapes', () => {
     expect(wrapDegrees(180)).toBe(180)
     expect(wrapDegrees(-180)).toBe(180)
     expect(wrapDegrees(90)).toBe(90)
+  })
+})
+
+describe('distances from a base', () => {
+  const BASE: Polygon = [[0, 0], [100, 0], [100, 40], [0, 40]]
+
+  it('measures from a point to the nearest edge or corner, and nothing from inside', () => {
+    expect(distanceToPolygon([50, 60], BASE)).toBeCloseTo(20)
+    expect(distanceToPolygon([103, 44], BASE)).toBeCloseTo(5)
+    expect(distanceToPolygon([50, 20], BASE)).toBe(0)
+  })
+
+  it('draws the line at a distance around it: straight along the edges, round at the corners, whichever way it runs', () => {
+    const numbers = (path: string) => [...path.matchAll(/-?\d+(?:\.\d+)?/g)].map(Number)
+    for (const base of [BASE, [...BASE].reverse()]) {
+      const path = outlineAround(base, 10)
+      expect(path.match(/A/g)).toHaveLength(4)
+      expect(path.match(/L/g)).toHaveLength(4)
+      const ends = path.split(/(?=[MLA])/).filter((part) => part.trim() && part.trim() !== 'Z').map((part) => numbers(part).slice(-2) as Point)
+      for (const end of ends) expect(distanceToPolygon(end, BASE)).toBeCloseTo(10)
+    }
   })
 })

@@ -202,8 +202,8 @@
   }
 
   /**
-   * Where the label of a ship (or a squadron) goes, by its middle and the outline of its base: on the side of its base that is away from the nearest edge of the
-   * table as the viewer sees it. A ship in the lower half of the screen has its label over its
+   * Where the label of a ship (or a squadron) goes, by its middle and the outline of its base: on the
+   * side of its base that is away from the nearest edge of the table as the viewer sees it. A ship in the lower half of the screen has its label over its
    * base, one in the upper half under it; a ship within `TABLE_LABEL_ROOM` of the left or right
    * edge has its label run from the ship's middle away from that edge. (No more than that: two
    * ships side by side may still write over each other's names.)
@@ -469,7 +469,7 @@
 
     {#each shipNames as { ship, key, at, named, name, number } (key)}
       <span
-        class={['chip', 'ship-name', at.side, `align-${at.align}`, { named }]}
+        class={['chip', 'ship-name', at.side, `align-${at.align}`, { named, 'on-rim': !named && squadrons.length > 0 }]}
         data-ship-label={ship.card_id}
         data-label-side={at.side}
         data-label-align={at.align}
@@ -486,7 +486,7 @@
 
     {#each squadronNames as { squadron, at, named } (squadron.uid)}
       <span
-        class={['chip', 'ship-name', 'squadron-name', at.side, `align-${at.align}`, { named }]}
+        class={['chip', 'ship-name', 'squadron-name', at.side, `align-${at.align}`, { named, 'on-rim': !named }]}
         data-squadron-label={squadron.uid}
         style:left={at.left}
         style:top={at.top}
@@ -731,12 +731,18 @@
     --shift-x: -100%;
   }
 
-  /* A squadron's owner's mark alone lies on its rim: with a ground of its own it would cover the squadrons beside it. */
-  .squadron-name:not(.named) {
+  /* An owner's mark alone, among squadrons, lies on the edge of its base: beside it, it would cover the next squadron. */
+  .ship-name.on-rim {
+    --shift-x: -50%;
     --shift-y: -50%;
     margin-top: 0;
     padding: 0;
     background: none;
+  }
+
+  /* A squadron's base is hardly wider on a phone than a ship's mark: its own is smaller, so the drawing stays in sight. */
+  .squadron-name.on-rim {
+    --side-mark-size: var(--squadron-mark-size);
   }
 
   .name:not(:global(.visually-hidden)) {

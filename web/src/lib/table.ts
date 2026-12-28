@@ -254,6 +254,50 @@ export function inside([x, y]: Point, polygon: Polygon): boolean {
   return within
 }
 
+/** How far a point is from a polygon's outline; 0 inside it. */
+export function distanceToPolygon(point: Point, polygon: Polygon): number {
+  if (inside(point, polygon)) return 0
+  const [x, y] = point
+  return Math.min(
+    ...polygon.map(([ax, ay], index) => {
+      const [bx, by] = polygon[(index + 1) % polygon.length]
+      const [dx, dy] = [bx - ax, by - ay]
+      const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
+      return Math.hypot(x - ax - along * dx, y - ay - along * dy)
+    }),
+  )
+}
+
+/** The sides of a convex polygon, each moved `distance` straight out from it. */
+export function sidesAt(polygon: Polygon, distance: number): [Point, Point][] {
+  const [middleX, middleY] = centreOf(polygon)
+  return polygon.map((start, index) => {
+    const end = polygon[(index + 1) % polygon.length]
+    const [dx, dy] = [end[0] - start[0], end[1] - start[1]]
+    const length = Math.hypot(dx, dy) || 1
+    // Of the two directions across a side, the one that leads away from the middle.
+    const out = dy * (start[0] - middleX) - dx * (start[1] - middleY) < 0 ? -distance : distance
+    const [ox, oy] = [(dy / length) * out, (-dx / length) * out]
+    return [[start[0] + ox, start[1] + oy], [end[0] + ox, end[1] + oy]]
+  })
+}
+
+/** The line `distance` from a convex polygon, all around it, as an SVG path: its sides moved out and an arc at each corner. */
+export function outlineAround(polygon: Polygon, distance: number): string {
+  const sides = sidesAt(polygon, distance)
+  const area = polygon.reduce((sum, [x, y], index) => {
+    const [nextX, nextY] = polygon[(index + 1) % polygon.length]
+    return sum + x * nextY - nextX * y
+  }, 0)
+  const sweep = area > 0 ? 1 : 0
+  const at = ([x, y]: Point) => `${x} ${y}`
+  const parts = sides.map(([, end], index) => {
+    const [next] = sides[(index + 1) % sides.length]
+    return `L${at(end)} A${distance} ${distance} 0 0 ${sweep} ${at(next)}`
+  })
+  return `M${at(sides[0][0])} ${parts.join(' ')} Z`
+}
+
 /** A polygon as the `points` of an SVG `<polygon>`. */
 export function pointsOf(polygon: Polygon): string {
   return polygon.map(([x, y]) => `${x},${y}`).join(' ')

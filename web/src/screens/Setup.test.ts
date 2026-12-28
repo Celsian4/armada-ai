@@ -3,8 +3,11 @@ import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SEND_PENDING_MS, SETUP_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
-import { lobbyWithBot, options as OPTIONS, setup as setupMessage, setupDone, setupNamed } from '../lib/fixtures'
+import {
+  catalog as catalogFixture, lobbyWithBot, options as OPTIONS, setup as setupMessage, setupDone, setupNamed, setupSquadrons,
+} from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
+import { spotFault, startSpot } from '../lib/setupSquadrons'
 import { HEADING_UP_DEG, centreOf, pointsOf, svgTransform, tableView } from '../lib/table'
 import type { Lobby as LobbyState, LobbySeat, SetupView } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
@@ -51,8 +54,8 @@ const refuse = async (message: string) => {
   await settle()
 }
 
-async function setupScreen({ you = 0, table = TABLE as SetupView | null, open = true, lobby = lobbyOf(you) } = {}) {
-  installFakeApi({ '/options': { status: 200, body: OPTIONS } })
+async function setupScreen({ you = 0, table = TABLE as SetupView | null, open = true, lobby = lobbyOf(you), catalog = false } = {}) {
+  installFakeApi({ '/options': { status: 200, body: OPTIONS }, ...(catalog ? { '/catalog': { status: 200, body: catalogFixture } } : {}) })
   enter(SEAT)
   const view = render(Setup, { connection: get(connection)! })
   if (open) FakeSocket.last.open()
@@ -723,6 +726,293 @@ describe('Setup', () => {
     await setupScreen()
     await press('Leave game')
     expect(get(seat)).toBeNull()
+  })
+})
+
+describe('squadrons in setup', () => {
+  const SQUADRONS = setupSquadrons.setup // the real server's: the second player may place a ship or a squadron
+  const you = SQUADRONS.to_place!
+  const TRAY = SQUADRONS.unplaced_squadrons[you]
+  const NAMES: Record<string, string> = Object.fromEntries(catalogFixture.cards.map((card) => [card.id, card.name]))
+  const RADIUS = SQUADRONS.squadron_radius_mm
+  const SHIP = SQUADRONS.next!
+  const begin = (table: SetupView = SQUADRONS) => setupScreen({ you, table, catalog: true })
+  const turnLine = () => screen.getByRole('status', { name: 'Turn' }).textContent
+  const tray = () => within(screen.getByRole('group', { name: 'What to place' }))
+  const choice = (name: string | RegExp) => tray().getByRole<HTMLButtonElement>('button', { name })
+  const chosen = () => tray().getAllByRole('button').filter((one) => one.getAttribute('aria-pressed') === 'true').map(words)
+  const words = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
+  const take = (card: string) => fireEvent.click(choice(new RegExp(NAMES[card])))
+  /** Where the ghost of a squadron is, in the server's coordinates. */
+  function spot(): { x: number; y: number } {
+    const [x, y] = ghost()!.querySelector('.token')!.getAttribute('transform')!.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number)
+    return { x, y }
+  }
+  /** A pointer over a place given in the server's coordinates, for the second seat's view of the table. */
+  const over = (x: number, y: number) => at(SQUADRONS.play_area.width_mm - x, y)
+  /** After the first of a pair: the same table with that squadron down and the turn not over. */
+  const begunPair = (): SetupView => ({
+    ...SQUADRONS,
+    may_place: ['squadron'],
+    next: null,
+    squadrons: [...SQUADRONS.squadrons, { ...SQUADRONS.squadrons[0], card_id: TRAY[0], name: NAMES[TRAY[0]], type: 'x-wing', owner: you, ...startingSpot }],
+    unplaced_squadrons: SQUADRONS.unplaced_squadrons.map((cards, player) => (player === you ? cards.slice(1) : cards)),
+  })
+  const mineOnTable = SQUADRONS.ships.find((ship) => ship.owner === you)!
+  const startingSpot = { x: startSpot(SQUADRONS, you)![0], y: startSpot(SQUADRONS, you)![1] }
+
+  it('lets the player pick the ship or a squadron of the tray when both may be placed', async () => {
+    await begin()
+    expect(turnLine()).toBe(`Your turn: place ${SHIP.name} or two squadrons.`)
+    expect(tray().getAllByRole('button').map(words)).toEqual([SHIP.name, ...TRAY.map((card) => `1 × ${NAMES[card]}`)])
+    expect(chosen()).toEqual([SHIP.name])
+    expect(ghost()!.querySelector('[data-hull-zone]')).not.toBeNull()
+    expect(screen.getByRole('group', { name: 'Speed' })).toBeTruthy()
+    expect(button('Place ship')).toBeTruthy()
+
+    await take(TRAY[1])
+    expect(chosen()).toEqual([`1 × ${NAMES[TRAY[1]]}`])
+    expect(ghost()!.querySelector('circle.base')).not.toBeNull()
+    expect(ghost()!.querySelector('[data-hull-zone]')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Speed' })).toBeNull()
+    expect(off(button('Rotate left'))).toBe(true) // a squadron has no heading
+    expect(highlights()).toEqual([]) // not the ships' zone but the reach round my ships
+    expect(document.querySelectorAll('[data-reach]').length).toBeGreaterThan(0)
+    expect(table().getAttribute('aria-label')).toContain(NAMES[TRAY[1]])
+
+    await fireEvent.click(choice(SHIP.name))
+    expect(ghost()!.querySelector('[data-hull-zone]')).not.toBeNull()
+    expect(document.querySelector('[data-reach]')).toBeNull()
+  })
+
+  it('sends the squadron\'s card and the centre of its base, once the spot is set', async () => {
+    await begin()
+    await take(TRAY[1])
+    expect(off(button('Place squadron'))).toBe(true)
+    await fireEvent.click(table(), over(startingSpot.x, startingSpot.y))
+    await press('Place squadron')
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).toMatchObject({ type: 'place_squadron', card: TRAY[1] })
+    near(sent()[0], startingSpot.x, startingSpot.y)
+  })
+
+  it('moves the ghost with the pointer, a tap, the arrow keys and the Move buttons, and Enter places it', async () => {
+    await begin()
+    await take(TRAY[0])
+    expect(spotFault(SQUADRONS, you, [spot().x, spot().y])).toBeNull() // it starts where it may stand
+    await fireEvent.pointerMove(table(), { ...over(300, 700), pointerType: 'mouse' })
+    near(spot(), 300, 700)
+    await fireEvent.click(table(), over(320, 690)) // a tap comes as a click alone
+    near(spot(), 320, 690)
+    await fireEvent.pointerMove(table(), { ...over(100, 100), pointerType: 'mouse' })
+    near(spot(), 320, 690)
+
+    const step = SETUP_STEPS.nudgeMm // the second seat's right and up are the table's -x and -y
+    await fireEvent.keyDown(table(), { key: 'ArrowRight' })
+    await fireEvent.keyDown(table(), { key: 'ArrowUp' })
+    near(spot(), 320 - step, 690 - step)
+    await press('Move left')
+    await fireEvent.keyDown(table(), { key: 'ArrowDown', shiftKey: true })
+    near(spot(), 320, 690 - step + SETUP_STEPS.nudgeFineMm)
+    await fireEvent.keyDown(table(), { key: 'q' })
+    near(spot(), 320, 690 - step + SETUP_STEPS.nudgeFineMm)
+    await fireEvent.keyDown(table(), { key: 'Enter' })
+    expect(sent().map((message) => message.type)).toEqual(['place_squadron'])
+  })
+
+  it('shows the ghost as outside, in words too, when it is too far, overlaps or is off the setup area; the server still decides', async () => {
+    await begin()
+    await take(TRAY[0])
+    const state = () => ghost()!.getAttribute('data-ghost')
+    expect(state()).toBe('inside')
+    const middle = centreOf(mineOnTable.base)
+    for (const [where, sentence] of [
+      [[middle[0], 200], /too far from your ships/],
+      [middle, new RegExp(`overlaps ${mineOnTable.name}`)],
+      [[middle[0], SQUADRONS.play_area.depth_mm + RADIUS], /outside the setup area/],
+    ] as const) {
+      await fireEvent.click(table(), over(where[0], where[1]))
+      expect(state()).toBe('outside')
+      expect(ghost()!.querySelector('.token.outside')).not.toBeNull()
+      expect(screen.getByText(sentence)).toBeTruthy()
+      expect(off(button('Place squadron'))).toBe(false)
+    }
+    await fireEvent.click(table(), over(startingSpot.x, startingSpot.y))
+    expect(state()).toBe('inside')
+    expect(screen.queryByText(/too far from|overlaps|outside the setup area/)).toBeNull()
+  })
+
+  it('in one column says it under the table too, where the ghost is', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TABLE_ONE_COLUMN_QUERY }))
+    const { container } = await begin()
+    await take(TRAY[0])
+    await fireEvent.click(table(), over(SQUADRONS.play_area.width_mm / 2, 200))
+    expect(container.querySelector('.table-column')!.textContent).toMatch(/too far from your ships/)
+    expect(container.querySelector('.side')!.textContent).toMatch(/too far from your ships/)
+  })
+
+  it('leaves the ships\' names off at first in a game with squadrons, whose places they would cover', async () => {
+    const { container } = await begin()
+    const names = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show ship names' })
+    expect(names.checked).toBe(false)
+    expect(container.querySelector('[data-ship-label].named')).toBeNull()
+    await fireEvent.click(names)
+    expect(names.checked).toBe(true)
+    expect(container.querySelectorAll('[data-ship-label].named')).toHaveLength(SQUADRONS.ships.length)
+    await tell(begunPair())
+    expect(names.checked).toBe(true) // the player's own choice stays
+  })
+
+  it('after the first of a pair turns the ship\'s controls off and says one more', async () => {
+    await begin()
+    await take(TRAY[0])
+    await tell(begunPair())
+    expect(turnLine()).toBe('Your turn: place one more squadron.')
+    expect(off(choice(SHIP.name))).toBe(true)
+    expect(off(button('Rotate left'))).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Speed' })).toBeNull()
+    expect(chosen()).toEqual([`1 × ${NAMES[TRAY[1]]}`]) // the first card is all down: the next one is taken
+    await fireEvent.click(choice(SHIP.name))
+    expect(chosen()).toEqual([`1 × ${NAMES[TRAY[1]]}`])
+    expect(ghost()!.querySelector('circle.base')).not.toBeNull()
+    expect(spot()).not.toEqual(startingSpot) // a new squadron starts at a free place, with its spot still to set
+    expect(off(button('Place squadron'))).toBe(true)
+  })
+
+  it('keeps the card of the tray while it has more of it', async () => {
+    const twice = { ...SQUADRONS, unplaced_squadrons: SQUADRONS.unplaced_squadrons.map((cards, player) => (player === you ? [TRAY[0], TRAY[1], TRAY[1]] : cards)) }
+    await begin(twice)
+    expect(choice(new RegExp(NAMES[TRAY[1]])).textContent).toContain('2')
+    await take(TRAY[1])
+    await tell({ ...begunPair(), unplaced_squadrons: twice.unplaced_squadrons.map((cards, player) => (player === you ? [TRAY[0], TRAY[1]] : cards)) })
+    expect(chosen()).toEqual([`1 × ${NAMES[TRAY[1]]}`])
+  })
+
+  it('with every ship down asks for a squadron and does not guess which of the turn it is', async () => {
+    await begin({ ...SQUADRONS, may_place: ['squadron'], next: null, unplaced: SQUADRONS.unplaced.map(() => []) })
+    expect(turnLine()).toBe('Your turn: place a squadron.')
+    expect(tray().queryByRole('button', { name: SHIP.name })).toBeNull()
+    expect(chosen()).toHaveLength(1)
+  })
+
+  it('says that the squadrons wait when only the ship may go down', async () => {
+    await begin({ ...SQUADRONS, may_place: ['ship'] })
+    expect(turnLine()).toBe(`Your turn: place ${SHIP.name}.`)
+    expect(screen.getByText(TEXT.squadronsWait)).toBeTruthy()
+    for (const card of TRAY) {
+      expect(off(choice(new RegExp(NAMES[card])))).toBe(true)
+      await take(card)
+    }
+    expect(chosen()).toEqual([SHIP.name])
+    expect(ghost()!.querySelector('[data-hull-zone]')).not.toBeNull()
+  })
+
+  it('says what the other player may be placing', async () => {
+    const other = 1 - you
+    await setupScreen({ you: other, table: SQUADRONS, catalog: true })
+    expect(turnLine()).toBe(`Grace is placing ${SHIP.name} or two squadrons.`)
+    await tell(begunPair())
+    expect(turnLine()).toBe('Grace is placing a squadron.')
+    expect(ghost()).toBeNull()
+    for (const one of tray().getAllByRole<HTMLButtonElement>('button')) expect(off(one)).toBe(true)
+  })
+
+  it('draws the squadrons on the table and lists both fleets\' with how far each is', async () => {
+    const { container } = await begin()
+    expect(container.querySelectorAll('[data-squadron]')).toHaveLength(SQUADRONS.squadrons.length)
+    const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
+    expect(rows('Your squadrons')).toEqual(TRAY.map((card) => `1 × ${NAMES[card]} Waiting`))
+    expect(rows("Ada's squadrons")).toEqual([
+      ...SQUADRONS.squadrons.map(({ name }) => `1 × ${name} Placed`),
+      ...SQUADRONS.unplaced_squadrons[1 - you].map((card) => `1 × ${NAMES[card]} Waiting`),
+    ])
+    const mineAll = SQUADRONS.ships.filter((ship) => ship.owner === you).length + SQUADRONS.unplaced[you].length + TRAY.length
+    expect(screen.getByRole('list', { name: 'Fleets' }).textContent).toContain(`1 of ${mineAll} placed`)
+  })
+
+  it('takes several new squadrons of either player and the end of the turn in one message', async () => {
+    const { container } = await begin()
+    await take(TRAY[0])
+    const [one] = SQUADRONS.squadrons
+    const added = [0, 1, 2].map((index) => ({ ...one, owner: index % 2, x: 100 + 60 * index }))
+    await tell({ ...SQUADRONS, to_place: 1 - you, may_place: ['squadron'], next: null, squadrons: [...SQUADRONS.squadrons, ...added] })
+    expect(container.querySelectorAll('[data-squadron]')).toHaveLength(SQUADRONS.squadrons.length + 3)
+    expect(ghost()).toBeNull()
+    expect(turnLine()).toBe('Ada is placing a squadron.')
+  })
+
+  it('says so when the server placed a squadron as near as it fits, and when it left one out', async () => {
+    const [one] = SQUADRONS.squadrons
+    await begin({
+      ...SQUADRONS,
+      squadrons: [{ ...one, owner: you, nearest_free: true }, { ...one, nearest_free: false }],
+      left_out_squadrons: SQUADRONS.left_out_squadrons.map((_, player) => (player === you ? [] : ['tie-bomber-squadron', 'tie-bomber-squadron'])),
+    })
+    const said = screen.getByRole('status', { name: 'Squadrons without room' })
+    expect(words(said)).toBe(
+      `There was no free place left for 2 × ${NAMES['tie-bomber-squadron']} of Ada: they are not in this game. ` +
+        `There was no room left near your ships for ${one.name}, so the server placed it as near as it fits.`,
+    )
+    const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
+    expect(rows('Your squadrons')[0]).toBe(`1 × ${one.name} Placed as near as it fits`)
+    expect(rows("Ada's squadrons")).toContain(`2 × ${NAMES['tie-bomber-squadron']} Not in this game`)
+  })
+
+  it('says nothing about room when there was enough', async () => {
+    await begin()
+    expect(words(screen.getByRole('status', { name: 'Squadrons without room' }))).toBe('')
+  })
+
+  it('auto-place says what it places: the ship while one may go down, squadrons otherwise', async () => {
+    await begin()
+    await take(TRAY[0]) // the server still places the ship first
+    await press('Place the next ship automatically')
+    expect(sent()).toEqual([{ type: 'auto_place' }])
+    await tell(begunPair())
+    await press('Place squadrons automatically')
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('places the whole fleet automatically, through turns with squadrons alone, until nothing is left', async () => {
+    await begin()
+    await press('Place my whole fleet automatically')
+    expect(sent()).toHaveLength(1)
+    const alone = { ...SQUADRONS, may_place: ['squadron' as const], next: null, unplaced: SQUADRONS.unplaced.map(() => []) }
+    await tell({ ...alone, to_place: 1 - you })
+    expect(sent()).toHaveLength(1)
+    await tell(alone)
+    expect(sent()).toHaveLength(2)
+    await tell({ ...alone, to_place: 1 - you, unplaced_squadrons: SQUADRONS.unplaced_squadrons.map((cards, player) => (player === you ? [] : cards)) })
+    expect(screen.queryByRole('button', { name: 'Stop placing automatically' })).toBeNull()
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('names a squadron on the table that is clicked, without sending the ghost there', async () => {
+    const { container } = await begin()
+    await take(TRAY[0])
+    const before = spot()
+    const token = container.querySelector('[data-squadron]')!
+    await fireEvent.click(token, over(500, 500))
+    expect(container.querySelector('[data-squadron-label].named')!.textContent).toContain(SQUADRONS.squadrons[0].name)
+    expect(spot()).toEqual(before)
+    await fireEvent.click(token, over(500, 500))
+    expect(container.querySelector('[data-squadron-label].named')).toBeNull()
+  })
+
+  it('works without the catalog: a squadron is then called by its card\'s id and drawn by its initials', async () => {
+    await setupScreen({ you, table: SQUADRONS })
+    await fireEvent.click(choice(/X-wing-squadron/))
+    expect(ghost()!.querySelector('[data-initials]')!.textContent).toBe('XWS')
+  })
+
+  it('says when every ship and squadron is down', async () => {
+    await begin({ ...SQUADRONS, to_place: null, may_place: [], next: null, done: true, unplaced: [[], []], unplaced_squadrons: [[], []] })
+    expect(turnLine()).toBe('Every ship and squadron is placed. The battle is about to begin.')
+  })
+
+  it('points to the server\'s choice when a ship finds no place', async () => {
+    await begin()
+    expect(screen.getByText(TEXT.noPlaceForShip)).toBeTruthy()
   })
 })
 
