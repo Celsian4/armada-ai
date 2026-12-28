@@ -1,6 +1,6 @@
 /** How the screens word what the server names with identifiers (play areas, bots, sides), and tidy what is typed. */
-import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT } from '../config'
-import type { Options, PlayAreaChoice, PlayAreaPreset } from './types'
+import { INCHES_PER_FOOT, SECONDS_PER_MINUTE, TEXT, TYPE_INITIALS_MAX } from '../config'
+import type { FleetRules, Options, PlayAreaChoice, PlayAreaPreset } from './types'
 
 /** A table's size as players say it: whole feet when it is ("6 × 3 ft"), otherwise inches ("48 × 40.5 in"). */
 export function tableSize(widthIn: number, lengthIn: number): string {
@@ -25,6 +25,18 @@ export function playAreaLabel(area: PlayAreaChoice, options: Options | null): st
 /** An identifier of the server's as a name: first letter upper case. Only for what the server gives no label. */
 export function titled(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/** What stands for a type of squadron nobody has drawn: the first letters of its words (`tie-fighter` is "TF"). */
+export function typeInitials(type: string): string {
+  const words = type.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
+  return words.slice(0, TYPE_INITIALS_MAX).map((word) => word.charAt(0).toUpperCase()).join('')
+}
+
+/** The most points squadrons may cost in a fleet of `limit` points (`squadron_points` in armada/web/fleets.py). */
+export function squadronPoints(limit: number, rules: Pick<FleetRules, 'squadron_share'>): number {
+  const [part, whole] = rules.squadron_share
+  return Math.ceil((limit * part) / whole)
 }
 
 /** A bot seat's two parts as the server labels them: the bot and, when it has one, its style of play. */

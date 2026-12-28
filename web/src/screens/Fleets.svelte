@@ -32,7 +32,7 @@
   import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, titled } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import type { CardInfo, Catalog, LobbySeat, Options } from '../lib/types'
+  import type { ShipCardInfo, Catalog, LobbySeat, Options } from '../lib/types'
   import { Button, ConnectionStatus, Panel } from '../lib/ui'
   import { focusFirst } from '../lib/ui/focus'
   import { classTitles } from '../lib/wording'
@@ -212,18 +212,18 @@
   )
   /** The shown cards by hull, the hulls and their cards in the catalog's order. */
   const hulls = $derived.by(() => {
-    const by = new Map<string, CardInfo[]>()
+    const by = new Map<string, ShipCardInfo[]>()
     for (const card of shown) by.set(card.hull_id, [...(by.get(card.hull_id) ?? []), card])
     return [...by].map(([hull, cards]) => ({ hull, cards }))
   })
   const countOf = (id: string) => fleet.filter((ship) => ship.card === id).length
 
-  function add(card: CardInfo): void {
+  function add(card: ShipCardInfo): void {
     change(side, [...fleet, newShip(card.id, '')])
   }
 
   /** Take the last ship of a card. With none left its Remove is disabled: focus goes to Add, beside it in `row`. */
-  async function removeOne(card: CardInfo, row: HTMLElement | null): Promise<void> {
+  async function removeOne(card: ShipCardInfo, row: HTMLElement | null): Promise<void> {
     const last = fleet.map((ship) => ship.card).lastIndexOf(card.id)
     if (last < 0 || !change(side, fleet.filter((_, index) => index !== last)) || countOf(card.id) > 0) return
     await tick()
@@ -268,7 +268,7 @@
    * off the screen, so it is brought into view and focus goes to its heading; beside the list it
    * is already in sight and focus stays on the ship.
    */
-  async function pick(card: CardInfo): Promise<void> {
+  async function pick(card: ShipCardInfo): Promise<void> {
     picked = card.id
     await tick()
     if (!build || !detail || detail.getBoundingClientRect().top <= build.getBoundingClientRect().top) return

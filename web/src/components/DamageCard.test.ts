@@ -68,18 +68,18 @@ describe('a face-up damage card', () => {
     expect(popup()).not.toBeNull()
   })
 
-  it('says when damage card effects are switched off for this game', async () => {
+  it('says when a switch that the card needs is off in this game, without naming one: it may need several', async () => {
     show(CARD, false)
     await fireEvent.click(chip())
     expect(words()).toBe(`Loose Rivets Your ship rattles. ${TEXT.damageEffectsOff}`)
-    expect(TEXT.damageEffectsOff).toBe('Damage card effects are switched off in this game.')
+    expect(TEXT.damageEffectsOff).toBe('This card does nothing in this game: a rules option it needs is switched off.')
   })
 
-  it('says when the card is about squadrons, whatever the switch', async () => {
+  it('says when the rules give the card no effect, whatever the switches', async () => {
     show({ ...CARD, works: false }, false)
     await fireEvent.click(chip())
     expect(words()).toBe(`Loose Rivets Your ship rattles. ${TEXT.cardNotYet}`)
-    expect(TEXT.cardNotYet).toBe('This card is about squadrons, which are not in the game yet.')
+    expect(TEXT.cardNotYet).toBe('This card has no effect in the game yet.')
   })
 
   it('opens two copies of one card separately', async () => {

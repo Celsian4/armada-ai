@@ -79,6 +79,9 @@ export function sideColour(faction: string): string {
   return `var(${TONE_COLOURS[SIDE_TONES[faction] ?? 'plain']})`
 }
 
+/** How many initials stand for a type of squadron that has no drawing: more would not fit on its base. */
+export const TYPE_INITIALS_MAX = 3
+
 /** The dice colours the theme has a look for (`DiePip`); any other is drawn striped, beside its name. */
 export const DIE_COLOURS: readonly string[] = ['red', 'blue', 'black']
 
@@ -331,9 +334,10 @@ export const TEXT = {
   switchOff: 'Off',
   /** What a game without a move timer has, beside the words "Move timer". */
   moveTimerOff: 'Off',
-  /** Why a face-up damage card does nothing, said with its text. */
-  damageEffectsOff: 'Damage card effects are switched off in this game.',
-  cardNotYet: 'This card is about squadrons, which are not in the game yet.',
+  /** Why a face-up damage card does nothing, said with its text: a switch it needs is off (a card may need several)... */
+  damageEffectsOff: 'This card does nothing in this game: a rules option it needs is switched off.',
+  /** ...or the rules give it no effect at all, whatever the switches. */
+  cardNotYet: 'This card has no effect in the game yet.',
   replayFaceup: 'Face-up damage cards',
   replayNothingHidden: 'No dials set and no face-down damage cards at this step.',
   status: {

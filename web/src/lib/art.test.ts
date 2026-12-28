@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ART, ART_BOX, artFor, squadronArtFor, type ShipArt } from './art'
 import { ellipse } from './art/draw'
 import { SQUADRON_ART } from './art/squadrons'
-import catalog from './fixtures/catalog'
+import CATALOG from './fixtures/catalog'
 
 /** Every hull there is a ship card for, by the name of its drawing. */
 const EXPECTED = [
@@ -15,7 +15,7 @@ const EXPECTED = [
   'munificent', 'hardcell', 'recusant',
 ]
 const HULLS = Object.keys(ART)
-const SHIP_CARDS = catalog.cards.filter((card) => card.kind === 'ship')
+const SHIP_CARDS = CATALOG.cards.filter((card) => card.kind === 'ship')
 /** The hulls whose card is two small ships on one base. */
 const FLOTILLAS = [...new Set(SHIP_CARDS.filter(({ flotilla }) => flotilla).map(({ art }) => art))]
 /** Every type of squadron there is a card for (`type` in armada/data/squadron_cards/). */
@@ -116,10 +116,16 @@ describe('artFor', () => {
     expect(artFor({ art: 'constructor' })).toBeNull()
   })
 
-  it('finds a squadron drawing by its id', () => {
-    expect(squadronArtFor({ id: 'x-wing-squadron' })).not.toBeNull()
-    expect(squadronArtFor({ id: 'tie-fighter-squadron' })).not.toBeNull()
-    expect(squadronArtFor({ id: 'nope' })).toBeNull()
+  it('finds a squadron drawing by its type alone, whatever its card is called', () => {
+    expect(squadronArtFor({ type: 'x-wing' })).toBe(SQUADRON_ART['x-wing'])
+    expect(squadronArtFor({ type: 'x-wing-squadron' })).toBeNull() // a type is not the start of a name
+    expect(squadronArtFor({ type: 'constructor' })).toBeNull()
+  })
+
+  it('has a drawing for the type of every squadron in the catalog', () => {
+    const cards = CATALOG.cards.filter((card) => card.kind === 'squadron')
+    expect(cards).not.toHaveLength(0)
+    expect(cards.filter((card) => squadronArtFor(card) === null).map((card) => card.id)).toEqual([])
   })
 
   it('has a drawing for every art name the catalog uses, and the catalog uses every drawing', () => {

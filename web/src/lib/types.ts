@@ -122,8 +122,8 @@ export interface Options {
   passcode_alphabet: string
 }
 
-/** One ship card a fleet can hold (`CardInfo.to_json`). */
-export interface CardInfo {
+/** One ship card a fleet can hold (`CardInfo.to_json` of the server). */
+export interface ShipCardInfo {
   id: string
   name: string
   kind: 'ship'
@@ -189,6 +189,9 @@ export interface SquadronCardInfo {
   dice_colors: string[]
 }
 
+/** Any card a fleet can hold: `kind` says which. */
+export type CardInfo = ShipCardInfo | SquadronCardInfo
+
 export interface FleetRules {
   one_faction: boolean
   factions: string[]
@@ -205,7 +208,7 @@ export interface FleetRules {
 /** `GET /api/catalog`. */
 export interface Catalog {
   /** The ships, then the squadrons, whatever a game's `squadrons` switch says. */
-  cards: (CardInfo | SquadronCardInfo)[]
+  cards: CardInfo[]
   /** By ruleset id. */
   fleet_rules: Record<string, FleetRules>
   /** By ruleset id, then by the name a scene's `faceup` calls the card. */
@@ -216,7 +219,11 @@ export interface Catalog {
 export interface DamageCardInfo {
   title: string
   text: string
-  /** The rules' switches the effect needs, all of them: with any one off, the card does nothing. */
+  /**
+   * The rules' switches the effect needs, all of them: with any one off, the card does nothing. One for most cards;
+   * more for a card about squadrons (`damage_effects` and `squadrons`), so never read the first alone. Empty for a
+   * card that does not work.
+   */
   switches: string[]
   /** False when the rules give the card no effect even with every switch on. */
   works: boolean

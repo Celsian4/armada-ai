@@ -98,6 +98,8 @@
   /* ---- ship drawings: screen length of one millimetre of a base, the same for every ship ---- */
   --ship-mm-row: 0.85px; /* in a list row */
   --ship-mm-card: min(2px, 0.36vw); /* on the detail card: smaller on a phone, so the hull zones fit beside the base */
+  --squadron-size-row: 2.75rem; /* a squadron's round base in a list row: larger than at the ships' scale, or its drawing could not be made out */
+  --squadron-size-card: 7rem; /* ...and on its detail card */
   --ship-deck-opacity: 0.16; /* how much lighter each deck is than what it lies on */
   --ship-recess-opacity: 0.8;
   --ship-line-opacity: 0.5;

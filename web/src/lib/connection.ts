@@ -12,7 +12,9 @@
  * while playing; when finished `game` and `summary`, or `summary` alone when the rules changed
  * since the game was played (`game` stays null). `ended` is the server's sentence when the game was
  * ended by an update or the host removed this player. When the lobby's stage changes, everything
- * of the old stage is dropped; the server sends the new stage's state right after.
+ * of the old stage is dropped; the server sends the new stage's state right after. One sentence outlasts it: a
+ * setup that cannot be finished goes back to the fleets, and the server says why only in the `error` just before
+ * that `lobby` message, so `lastError` then stays for the fleet screen to show.
  *
  * The battle log. The server sends each connection only the log lines it has not had yet (`view.log`, from
  * line `view.log_from` on); a new connection, and the first view of a new game, start from line 0. The
@@ -66,7 +68,10 @@ export interface Connection {
   readonly thinking: Readable<PlayerIndex | null>
   /** The last `preview` message sent on this socket for this view, and its answer once it has come. */
   readonly preview: Readable<CoursePreview | null>
-  /** The last refusal, as a sentence for the player; stays until `clearError()` or a new stage. */
+  /**
+   * The last refusal, as a sentence for the player; stays until `clearError()` or a new stage (but for the one that
+   * says why setup went back to the fleets).
+   */
   readonly lastError: Readable<string | null>
   readonly status: Readable<ConnectionStatus>
   /** Send a message if the connection is open. False (and nothing sent, now or later) when it is not. */
@@ -122,6 +127,7 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   let failures = 0 // closes since the server last sent anything
   let log: GameView['log'] = [] // the battle log this socket has been sent so far
   let done = false
+  let justRefused = false // the message before this one was an `error`
 
   // The log lines are kept over a change of stage: the server goes on from the lines this socket has had while
   // the game is the same one (playing, then finished), and a new game's first view starts from line 0.
@@ -149,7 +155,12 @@ export function connect(passcode: string, token: string, options: ConnectOptions
   function receive(message: ServerMessage): void {
     switch (message.type) {
       case 'lobby':
-        if (get(lobby) !== null && get(lobby)?.stage !== message.lobby.stage) dropStageState()
+        if (get(lobby) !== null && get(lobby)?.stage !== message.lobby.stage) {
+          const back = get(lobby)?.stage === 'setup' && message.lobby.stage === 'fleets'
+          const reason = back && justRefused ? get(lastError) : null
+          dropStageState()
+          lastError.set(reason)
+        }
         lobby.set(message.lobby)
         break
       case 'setup':
@@ -188,12 +199,14 @@ export function connect(passcode: string, token: string, options: ConnectOptions
       }
       // Any other type is from a newer server than this page: ignored.
     }
+    justRefused = message.type === 'error'
   }
 
   function open(): void {
     const mine = new WebSocket(address)
     socket = mine
     log = [] // a new socket is sent the whole log again
+    justRefused = false
     // Events of a socket that is no longer the current one (closed by the page) are ignored.
     const current = () => socket === mine && !done
     mine.onopen = () => {

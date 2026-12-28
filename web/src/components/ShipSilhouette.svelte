@@ -1,18 +1,23 @@
 <!--
-  A ship (or squadron) drawn from above on its base. The base is the card's `base_mm` at the
+  A ship or a squadron drawn from above on its base. A ship's base is the card's `base_mm` at the
   theme's scale for `size` (one length per millimetre for every ship, so a larger base is drawn
-  larger), and the drawing from lib/art.ts is laid over it. A card nobody has drawn yet shows its
-  base outline and its name (HTML over the SVG, never SVG text).
+  larger); a squadron's is round and has a size of its own in the theme (every one has the same base,
+  which its card does not give; at the ships' scale nothing could be made out on it). The drawing
+  from lib/art.ts is laid over it. What nobody has drawn yet is its base outline with, in HTML over
+  the SVG and never SVG text, a ship's name or the initials of a squadron's type.
 
   The drawing is decoration: whoever uses it names the ship in text beside it.
 -->
 <script lang="ts">
   import { sideColour } from '../config'
   import { ART_BOX, artFor, squadronArtFor } from '../lib/art'
-  import type { CardInfo } from '../lib/types'
+  import { typeInitials } from '../lib/format'
+  import type { ShipCardInfo, SquadronCardInfo } from '../lib/types'
 
   interface Props {
-    card: Pick<CardInfo, 'id' | 'name' | 'faction' | 'base_mm' | 'art'> & { kind: 'ship' | 'squadron' }
+    card:
+      | Pick<ShipCardInfo, 'kind' | 'name' | 'faction' | 'base_mm' | 'art'>
+      | Pick<SquadronCardInfo, 'kind' | 'faction' | 'type'>
     /** Which of the theme's scales to draw at. */
     size?: 'row' | 'card'
   }
@@ -20,18 +25,19 @@
   let { card, size = 'row' }: Props = $props()
 
   const round = $derived(card.kind === 'squadron')
-  const art = $derived(round ? squadronArtFor(card) : artFor(card))
-  const width = $derived(card.base_mm[0])
-  const length = $derived(round ? card.base_mm[0] : card.base_mm[1])
-  // The art's box onto the base, in millimetres.
+  const art = $derived(card.kind === 'squadron' ? squadronArtFor(card) : artFor(card))
+  const standsIn = $derived(card.kind === 'squadron' ? typeInitials(card.type) : card.name)
+  /** The base: a ship's in millimetres, a squadron's in the units of its drawing. */
+  const [width, length] = $derived(
+    card.kind === 'squadron' ? [2 * ART_BOX.squadron.radius, 2 * ART_BOX.squadron.radius] : card.base_mm,
+  )
+  /** The drawing's box onto the base. */
   const fit = $derived(
-    round
-      ? `scale(${width / 2 / ART_BOX.squadron.radius})`
-      : `scale(${width / 2 / ART_BOX.ship.halfWidth} ${length / 2 / ART_BOX.ship.halfLength})`,
+    round ? undefined : `scale(${width / 2 / ART_BOX.ship.halfWidth} ${length / 2 / ART_BOX.ship.halfLength})`,
   )
 </script>
 
-<span class="silhouette {size}" style:--tone={sideColour(card.faction)} style:--base-width={width} style:--base-length={length}>
+<span class={['silhouette', size, { round }]} style:--tone={sideColour(card.faction)} style:--base-width={width} style:--base-length={length}>
   <svg viewBox="{-width / 2} {-length / 2} {width} {length}" aria-hidden="true" focusable="false">
     {#if round}
       <circle class="base" r={width / 2} />
@@ -48,7 +54,7 @@
       </g>
     {/if}
   </svg>
-  {#if !art}<span class="name">{card.name}</span>{/if}
+  {#if !art}<span class="name">{standsIn}</span>{/if}
 </span>
 
 <style>
@@ -63,6 +69,16 @@
 
   .card {
     --mm: var(--ship-mm-card);
+  }
+
+  .round {
+    width: var(--squadron-size-row);
+    height: var(--squadron-size-row);
+  }
+
+  .round.card {
+    width: var(--squadron-size-card);
+    height: var(--squadron-size-card);
   }
 
   svg {

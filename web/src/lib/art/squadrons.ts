@@ -1,4 +1,4 @@
-/** The squadrons, by the start of the squadron's id. How a drawing is made: ../art.ts. */
+/** The squadrons, by the type their cards name. How a drawing is made: ../art.ts. */
 import {
   each, ellipse, ellipsePair, line, linePair, nozzle, pair, pairCurve, path, sym, symCurve, type ShipArt,
 } from './draw'

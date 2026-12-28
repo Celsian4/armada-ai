@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SEND_PENDING_MS, SIDE_TONES, sideColour } from '../config'
 import { catalog as CATALOG, lobbyFleets, options as OPTIONS } from '../lib/fixtures'
 import { connection, enter, leave, seat } from '../lib/session'
-import type { CardInfo, Catalog, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
+import type { ShipCardInfo, Catalog, Lobby as LobbyState, LobbySeat, Options } from '../lib/types'
 import { FakeSocket, installFakeApi, installFakeSocket, removeFakeSocket, settle } from '../testing/fakes'
 import Fleets from './Fleets.svelte'
 
@@ -13,7 +13,7 @@ const SEAT = { passcode: 'ABC234', token: 'secret-token' }
 const RULESET = OPTIONS.default_ruleset
 const [EMPIRE, REBELS] = CATALOG.fleet_rules[RULESET].factions
 const SHIP_CARDS = CATALOG.cards.filter((card) => card.kind === 'ship')
-const of = (faction: string): CardInfo[] => SHIP_CARDS.filter((card) => card.faction === faction)
+const of = (faction: string): ShipCardInfo[] => SHIP_CARDS.filter((card) => card.faction === faction)
 const DESTROYER = of(EMPIRE)[0]
 const CORVETTE = of(REBELS)[0]
 const LIMIT = DESTROYER.points * 2 + 1
@@ -25,7 +25,7 @@ const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): Lo
   ...(isYou ? { fleet: [], squadrons: [] } : {}),
   ...more,
 })
-const mine = (faction: string, fleet: CardInfo[], more: Partial<LobbySeat> = {}): LobbySeat =>
+const mine = (faction: string, fleet: ShipCardInfo[], more: Partial<LobbySeat> = {}): LobbySeat =>
   person('Ada', true, {
     faction, fleet: fleet.map((card) => card.id), names: fleet.map(() => ''), ships: fleet.length, points: fleet.reduce((sum, card) => sum + card.points, 0), ...more,
   })
@@ -77,7 +77,7 @@ const fleetList = () =>
     return `${ship}, ${points} points: ${field.value}`
   })
 /** The lines of a fleet of one card's ships, by their names. */
-const rows = (card: CardInfo, ...names: string[]) =>
+const rows = (card: ShipCardInfo, ...names: string[]) =>
   names.map((name, index) => `${card.name}${names.length > 1 ? ` ${index + 1}` : ''}, ${card.points} points: ${name}`)
 const field = (ship: string) => screen.getByRole<HTMLInputElement>('textbox', { name: `Name for ${ship}` })
 /** Type a name and leave the field (or press Enter): a browser says `change` for both. */
@@ -85,8 +85,8 @@ async function type(ship: string, name: string): Promise<void> {
   await fireEvent.input(field(ship), { target: { value: name } })
   await fireEvent.change(field(ship))
 }
-const add = (card: CardInfo) => press(`Add ${card.name} to fleet`)
-const remove = (card: CardInfo) => press(`Remove one ${card.name}`)
+const add = (card: ShipCardInfo) => press(`Add ${card.name} to fleet`)
+const remove = (card: ShipCardInfo) => press(`Remove one ${card.name}`)
 
 beforeEach(installFakeSocket)
 afterEach(() => {
@@ -142,7 +142,7 @@ describe('Fleets', () => {
     for (const card of of(EMPIRE)) expect(screen.queryByText(card.name)).toBeNull()
   })
 
-  const card = (id: string, faction: string, hull: string, more: Partial<CardInfo> = {}): CardInfo =>
+  const card = (id: string, faction: string, hull: string, more: Partial<ShipCardInfo> = {}): ShipCardInfo =>
     ({ ...CORVETTE, id, name: id, faction, hull_id: hull, art: hull, ...more })
   const REPUBLIC = 'Galactic Republic'
   const HULLS = [
@@ -236,7 +236,7 @@ describe('Fleets', () => {
   })
 
   it('an answer to an older change is told from news of the opponent by the order of what was sent', async () => {
-    const withOpponent = (fleet: CardInfo[], ships: number) =>
+    const withOpponent = (fleet: ShipCardInfo[], ships: number) =>
       lobbyOf([mine(EMPIRE, fleet), person('Grace', false, { faction: REBELS, ships, points: CORVETTE.points * ships })])
     const one = rows(DESTROYER, '')
     await fleets(withOpponent([DESTROYER], 0))
@@ -561,9 +561,9 @@ describe('Fleets', () => {
     const ONE = `${DESTROYER.name} 1`
     const TWO = `${DESTROYER.name} 2`
     const [CRUISER] = of(EMPIRE).filter((card) => card.id !== DESTROYER.id)
-    const named = (cards: CardInfo[], names: string[], more: Partial<LobbyState> = {}) =>
+    const named = (cards: ShipCardInfo[], names: string[], more: Partial<LobbyState> = {}) =>
       asHost(mine(EMPIRE, cards, { names }), more)
-    const fleet = (cards: CardInfo[], names: string[]) =>
+    const fleet = (cards: ShipCardInfo[], names: string[]) =>
       ({ type: 'fleet', faction: EMPIRE, cards: cards.map((card) => card.id), names })
 
     it('each ship has a line of its own with a field for its name, which the server\'s length limits', async () => {
@@ -599,7 +599,7 @@ describe('Fleets', () => {
       await type(`${DESTROYER.name} 3`, 'Third')
       await press('Remove First from your fleet')
       await type(CRUISER.name, 'Cruiser')
-      const states: [CardInfo[], string[]][] = [
+      const states: [ShipCardInfo[], string[]][] = [
         [[DESTROYER, CRUISER, DESTROYER], ['First', '', 'Second']],
         [[DESTROYER, CRUISER, DESTROYER, DESTROYER], ['First', '', 'Second', '']],
         [[DESTROYER, CRUISER, DESTROYER, DESTROYER], ['First', '', 'Second', 'Third']],

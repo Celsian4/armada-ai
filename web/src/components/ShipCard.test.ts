@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { artFor } from '../lib/art'
 import { catalog } from '../lib/fixtures'
-import type { CardInfo } from '../lib/types'
+import type { ShipCardInfo } from '../lib/types'
 import Dice from './Dice.svelte'
 import DiePip from './DiePip.svelte'
 import PointsBar from './PointsBar.svelte'
@@ -11,7 +11,7 @@ import ShipCard from './ShipCard.svelte'
 import ShipSilhouette from './ShipSilhouette.svelte'
 
 const CARDS = catalog.cards.filter((card) => card.kind === 'ship')
-const card = (id: string): CardInfo => {
+const card = (id: string): ShipCardInfo => {
   const found = CARDS.find((c) => c.id === id)
   if (!found) throw new Error(`the catalog fixture has no ${id}`)
   return found
@@ -106,7 +106,7 @@ describe('ShipCard', () => {
   })
 
   it('a hull zone the page has no place for goes in a row of its own below the others', () => {
-    const odd: CardInfo = {
+    const odd: ShipCardInfo = {
       ...VICTORY,
       shields: { ...VICTORY.shields, dorsal: 2, keel: 1 },
       battery: { ...VICTORY.battery, dorsal: [1, 0, 0], keel: [0, 1, 0] },
@@ -149,7 +149,7 @@ describe('Dice', () => {
 
 describe('ShipSilhouette', () => {
   it('takes its colour from its side, and the interface\'s colour for a side the page does not know', () => {
-    const tone = (shown: CardInfo) =>
+    const tone = (shown: ShipCardInfo) =>
       render(ShipSilhouette, { card: shown }).container.querySelector<HTMLElement>('.silhouette')!.style.getPropertyValue('--tone')
     expect(tone(VICTORY)).toBe('var(--color-empire)')
     expect(tone(CORVETTE)).toBe('var(--color-rebels)')
@@ -166,7 +166,7 @@ describe('ShipSilhouette', () => {
   })
 
   it('a larger base is drawn larger by the same scale', () => {
-    const width = (shown: CardInfo) =>
+    const width = (shown: ShipCardInfo) =>
       Number(render(ShipSilhouette, { card: shown }).container.querySelector<HTMLElement>('.silhouette')!.style.getPropertyValue('--base-width'))
     expect(VICTORY.base_mm[0]).toBeGreaterThan(CORVETTE.base_mm[0])
     expect(width(VICTORY) / width(CORVETTE)).toBe(VICTORY.base_mm[0] / CORVETTE.base_mm[0])
@@ -177,7 +177,7 @@ describe('ShipSilhouette', () => {
   })
 
   it('test_missing_art_falls_back', () => {
-    const unknown: CardInfo = { ...CORVETTE, id: 'a-hull-nobody-drew', art: 'a-hull-nobody-drew', name: 'Mystery Freighter' }
+    const unknown: ShipCardInfo = { ...CORVETTE, id: 'a-hull-nobody-drew', art: 'a-hull-nobody-drew', name: 'Mystery Freighter' }
     expect(artFor(unknown)).toBeNull()
     const { container } = render(ShipSilhouette, { card: unknown })
     expect(container.querySelector('.hull')).toBeNull()

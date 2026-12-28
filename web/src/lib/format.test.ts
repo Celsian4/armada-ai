@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { OPTIONS as FAKES } from '../testing/fakes'
 import { options as OPTIONS } from './fixtures'
-import { botLabel, botName, durationText, moveTimerText, tidyShipName } from './format'
+import { botLabel, botName, durationText, moveTimerText, squadronPoints, tidyShipName, typeInitials } from './format'
 
 describe('a bot seat in words', () => {
   it('uses the label of a bot the lobby does not offer', () => {
@@ -64,4 +64,15 @@ describe('moveTimerText', () => {
     expect(moveTimerText(120)).toBe('2 minutes')
     expect(moveTimerText(null)).toBe('Off')
   })
+})
+
+describe('squadrons', () => {
+  // The server's own figures (`squadron_points` in armada/web/fleets.py).
+  it.each([[180, 60], [400, 134], [1000, 334], [300, 100]])('of %i points may cost %i, a third rounded up', (limit, most) => {
+    expect(squadronPoints(limit, { squadron_share: [1, 3] })).toBe(most)
+  })
+
+  it.each([['tie-fighter', 'TF'], ['x-wing', 'XW'], ['a-made-up-long-type', 'AMU'], ['nova', 'N']])(
+    'the type %s has the initials %s', (type, initials) => expect(typeInitials(type)).toBe(initials),
+  )
 })
