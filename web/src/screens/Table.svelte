@@ -47,6 +47,15 @@
   bands of the attacking hull zone (or of each zone offered, or of the one pointed at), named in
   words; the firing arcs on request; the ship and zone an option points at.
 
+  Squadrons. In a game with squadrons they stand on the table and are listed under the ships (`SquadronPanel`): a click
+  on one, or its row, chooses it as a tab chooses a ship, and its card then takes the ship's place; a click also
+  answers as one on a ship does. The squadrons offered are ringed, and while a ship's Squadron command is resolved its
+  range is drawn. A decision for a squadron's spot (`decision.spot`) is set with one tool, lib/spotTool.svelte.ts: the
+  table then takes clicks and the arrow keys for its ghost (`SpotOverlay`), as does the control, and neither the
+  squadron nor the ship it is put down beside has its name on the table, which would lie over the spots (the control
+  names them); a click on another squadron's base or on a ship still only chooses what to look at. A game without
+  squadrons shows none of this.
+
   Layout slots: `TableTopBar`; `.board` (overlay switches, the `PlayArea` with its `overlays`
   snippet for anything drawn on the table); `.side` (ship tabs; `.turn`: the attack's dice tray
   and the decision's control; the ship panel); `.log`.
@@ -62,10 +71,12 @@
   import RangeBands, { rangeSpots } from '../components/RangeBands.svelte'
   import ShipPanel from '../components/ShipPanel.svelte'
   import ShipTabs from '../components/ShipTabs.svelte'
+  import SpotOverlay from '../components/SpotOverlay.svelte'
+  import SquadronPanel from '../components/SquadronPanel.svelte'
   import TableTopBar from '../components/TableTopBar.svelte'
   import TargetOutline from '../components/TargetOutline.svelte'
   import ZoomButtons from '../components/ZoomButtons.svelte'
-  import { DECISION_LOCKOUT_MS, SIDE_TONES, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
+  import { DECISION_LOCKOUT_MS, SIDE_TONES, SPOT_STEPS, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
@@ -75,13 +86,18 @@
   import { mediaQuery } from '../lib/media.svelte'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
-  import { type TablePlayer, type TableView, type Tone, toPercent } from '../lib/table'
-  import type { Catalog, ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip } from '../lib/types'
+  import { spotTool } from '../lib/spotTool.svelte'
+  import {
+    type TablePlayer, type TableView, type Tone, distanceToPolygon, outlineAround, tableView, toPercent,
+  } from '../lib/table'
+  import type {
+    Catalog, ClientMessage, LobbySeat, Options, PendingDecision, Point, SceneShip, SceneSquadron, SquadronCardInfo,
+  } from '../lib/types'
   import { type Zoom, WHOLE_TABLE } from '../lib/zoom'
   import { type Speaker, logSentence, owned, plain, playerName, sentence, shipOf, shipTitle, waitingLine } from '../lib/wording'
 
   let { connection }: { connection: Connection } = $props()
-  const { lobby, game, clock, thinking, lastError, status, preview: previewed } = $derived(connection)
+  const { lobby, game, clock, thinking, lastError, status, preview: previewed, spotPreview } = $derived(connection)
   const connected = $derived($status === 'open')
 
   // ---- what the game's messages do not say: how the server labels its bots, when a clock warns, the cards' text ----
@@ -186,6 +202,20 @@
   /** The server's answer to it, drawn on the table. */
   const coursePreview = $derived(asked?.result ?? null)
 
+  /** The spot being set for a squadron, when that is what the reader decides. */
+  const spots = spotTool({
+    view: () => view,
+    decision: () => mine,
+    table: () => (scene ? tableView(scene.play_area, you) : null),
+    busy: () => busy,
+    previewed: () => $spotPreview,
+    ask: ([x, y]) => connected && connection.send({ type: 'preview_spot', x, y }),
+    answer: ([x, y]) => {
+      if (view && !settling && !outOfTime) sendAnswer({ type: 'spot', x, y, answered: view.answered })
+    },
+  })
+  const spot = $derived(spots.active)
+
   // A refusal is about the view it came to: the next view is the truth, and the old words go.
   let answeredSeen: number | null = null
   $effect(() => {
@@ -222,17 +252,24 @@
     return [...all.filter((ship) => ship.owner === you), ...all.filter((ship) => ship.owner !== you)]
   })
   const shipBy = (uid: number | null | undefined) => (uid == null ? null : (scene?.ships.find((ship) => ship.uid === uid) ?? null))
+  const squadrons = $derived(scene?.squadrons ?? [])
+  const squadronBy = (uid: number | null | undefined) =>
+    (uid == null ? null : (squadrons.find((one) => one.uid === uid) ?? null))
+  /** The ship or squadron chosen, by its uid (no two have the same). */
   let picked = $state<number | null>(null)
-  const chosen = $derived<SceneShip | null>(ships.find((ship) => ship.uid === picked) ?? ships[0] ?? null)
-  const selected = $derived(chosen?.uid ?? null)
+  const chosenSquadron = $derived<SceneSquadron | null>(squadronBy(picked))
+  const chosen = $derived<SceneShip | null>(
+    chosenSquadron ? null : (ships.find((ship) => ship.uid === picked) ?? ships[0] ?? null),
+  )
+  const selected = $derived(chosenSquadron?.uid ?? chosen?.uid ?? null)
 
-  /** The ship the reader's pending decision is about (an attack's defender, the ship that acts), and what it is to it. */
-  const about = $derived(mine ? decisionShip(mine) : null)
+  /** What the reader's pending decision is about (an attack's defender, the one that acts), and as what. */
+  const about = $derived(mine ? decisionShip(mine, squadrons) : null)
   // The ship a decision is about comes to the front when it is another one than last time; until
   // then the reader looks where they like, and a new view does not take that away.
   let aboutSeen: number | null = null
   $effect(() => {
-    const uid = about?.ship ?? null
+    const uid = about?.ship ?? about?.squadron ?? null
     if (uid === null || uid === aboutSeen) return
     aboutSeen = uid
     untrack(() => (picked = uid))
@@ -273,12 +310,25 @@
     untrack(() => (hinted = null))
   })
   const hintedShip = $derived(shipBy(hinted?.ship))
+  const hintedSquadron = $derived(squadronBy(hinted?.squadron))
   /** The ships the reader's options refer to: named on the table without being pointed at. */
   const offered = $derived(
     new Set(mine && scene ? (mine.options ?? []).flatMap((option) => optionTarget(mine, option, scene)?.ship ?? []) : []),
   )
-  /** Whether a click on the table can answer: options that are ships or hull zones (lib/decisions.ts `optionAt`). */
-  const pickable = $derived((mine?.options ?? []).some((option) => option.kind === 'ship' || option.kind === 'zone'))
+  /** The squadrons they refer to, ringed on the table. */
+  const offeredSquadrons = $derived.by(() => {
+    if (!mine || !scene) return []
+    const uids = (mine.options ?? []).map((option) => optionTarget(mine, option, scene)?.squadron)
+    return squadrons.filter((one) => !one.destroyed && uids.includes(one.uid))
+  })
+  /** What a click on the table can answer: ships, hull zones, squadrons (lib/decisions.ts `optionAt`). */
+  const pickHint = $derived.by(() => {
+    const kinds = new Set((mine?.options ?? []).map((option) => option.kind))
+    const onShips = kinds.has('ship') || kinds.has('zone')
+    if (kinds.has('squadron')) return onShips ? TEXT.pickPieceOnTable : TEXT.pickSquadronOnTable
+    if (kinds.has('move')) return TEXT.pickToMove
+    return onShips ? TEXT.pickOnTable : null
+  })
   /** The hull zones of the attack being resolved, marked while no option points elsewhere. */
   const attackMarks = $derived.by(() => {
     const attack = scene?.attack
@@ -289,15 +339,27 @@
     ].flatMap((mark) => (mark.ship && !mark.ship.destroyed ? [{ ship: mark.ship, zone: mark.zone }] : []))
   })
 
+  /** The squadrons of the attack being resolved, ringed as the ships' hull zones are marked. */
+  const attackSquadrons = $derived(
+    squadrons.filter((one) => !one.destroyed && [scene?.attack?.attacker, scene?.attack?.defender].includes(one.uid)),
+  )
+
   /** The ship in the panel: the one an option points at while it does, otherwise the chosen one. */
-  const shown = $derived<SceneShip | null>(hintedShip ?? chosen)
+  const shown = $derived<SceneShip | null>(hintedShip ?? (hintedSquadron ? null : chosen))
+  /** The squadron shown in its place, likewise. */
+  const shownSquadron = $derived<SceneSquadron | null>(hintedSquadron ?? (hintedShip ? null : chosenSquadron))
   /** Why the panel shows this ship, when it is not simply the reader's choice. */
   const showing = $derived.by(() => {
-    if (!wording || !shown) return null
-    if (hintedShip && hintedShip.uid !== chosen?.uid) return `Preview of the option: ${shipOf(wording, shown.uid)}.`
-    if (about?.ship !== shown.uid) return null
-    if (about.role === 'defender') return `Showing the defender: ${shipOf(wording, shown.uid)}.`
-    if (about.role === 'target') return `Showing a possible target: ${shipOf(wording, shown.uid)}. Point at an option to see its ship.`
+    const uid = (shown ?? shownSquadron)?.uid
+    if (!wording || uid === undefined) return null
+    if ((hintedShip || hintedSquadron) && uid !== selected) return `Preview of the option: ${shipOf(wording, uid)}.`
+    if ((about?.ship ?? about?.squadron) !== uid) return null
+    if (about?.role === 'defender') return `Showing the defender: ${shipOf(wording, uid)}.`
+    if (about?.role === 'target')
+      return (
+        `Showing a possible target: ${shipOf(wording, uid)}. ` +
+        `Point at an option to see its ${shown ? 'ship' : 'squadron'}.`
+      )
     return null
   })
 
@@ -314,11 +376,53 @@
   function select(uid: number): void {
     picked = uid
   }
+  /** A row of the squadrons' list pressed: what it shows stands above the list, which can be longer than the window. */
+  let squadronBox = $state<HTMLElement>()
+  function selectRow(uid: number): void {
+    select(uid)
+    void tick().then(() => bringUp(squadronBox))
+  }
+  /** Scroll to a part of the side column: the column itself, or, where it does not scroll by itself, the page. */
+  let sideBox = $state<HTMLElement>()
+  function bringUp(part: HTMLElement | undefined): void {
+    if (!part || !sideBox) return
+    if (stacked) part.scrollIntoView?.({ block: 'start' })
+    else sideBox.scrollTop += part.getBoundingClientRect().top - sideBox.getBoundingClientRect().top
+  }
+  // The side column scrolls by itself. With the squadrons under it a new decision would come up out of sight.
+  $effect(() => {
+    if (controlKey === null || stacked || !untrack(() => squadrons.length)) return
+    void tick().then(() => {
+      if (!turnBox || !sideBox) return
+      const [turn, side] = [turnBox.getBoundingClientRect(), sideBox.getBoundingClientRect()]
+      if (turn.top < side.top || turn.bottom > side.bottom) bringUp(turnBox)
+    })
+  })
   /** A click on a ship of the table: it is chosen, and it answers the decision when it is one of its options. */
-  function clickedShip(uid: number, point: Point | null): void {
+  function clickedShip(uid: number, point: Point | null, event: MouseEvent): void {
+    if (spot && spot.ship?.uid === uid) return setSpot(point, event) // it is among the spots now
     select(uid)
     if (!mine || !scene || busy) return
     const option = optionAt(mine, scene, uid, point)
+    if (option !== null) answer(option)
+  }
+  /** While a spot is set, a click on the table moves the ghost there, or onto a suggested spot close by. */
+  function setSpot(point: Point | null, event: MouseEvent): void {
+    if (point) spot?.tap(point, playArea?.clickReach(event, SPOT_STEPS.snapPx) ?? 0)
+  }
+  /**
+   * A click on a squadron: as on a ship. While a spot is set, the bases that are only still where they were (the one
+   * that moves; those under the ship that moved onto them) are in nobody's way: a click there is one on the table.
+   */
+  function clickedSquadron(uid: number, point: Point | null, event: MouseEvent): void {
+    const squadron = squadronBy(uid)
+    const lifted =
+      spot && squadron &&
+      (uid === spot.squadron.uid || (spot.ship && distanceToPolygon(squadron.centre, spot.ship.base) < squadron.radius))
+    if (lifted) return setSpot(point, event)
+    select(uid)
+    if (!mine || !scene || busy) return
+    const option = optionAt(mine, scene, uid, null)
     if (option !== null) answer(option)
   }
   function find(ship: SceneShip): void {
@@ -358,10 +462,19 @@
       ? ranges.zones.flatMap((zone) => rangeSpots(ranges.ship, zone, scene.measures.range_ruler).map((spot) => ({ ...spot, zone })))
       : [],
   )
+  /** While the reader resolves a Squadron command: the ship whose command it is, for its range. */
+  const commander = $derived(mine?.kind === 'command_squadron' ? shipBy(about?.ship) : null)
+
   /** Ships still in play, with or without their hull zone lines. */
   const onTable = $derived(
     (scene?.ships ?? []).filter((ship) => !ship.destroyed).map((ship) => (showZones ? ship : { ...ship, zones: [] })),
   )
+
+  // ---- the squadrons' cards ----
+  const squadronCard = $derived.by(() => {
+    const card = catalog?.cards.find((one) => one.kind === 'squadron' && one.id === shownSquadron?.card_id)
+    return (card as SquadronCardInfo | undefined) ?? null
+  })
 
   // ---- the log ----
   const logLines = $derived(view && wording ? (view.log ?? []).map((entry) => logSentence(entry, wording)) : [])
@@ -370,7 +483,11 @@
   const tabId = (uid: number) => `ship-tab-${uid}`
 </script>
 
-<div class={['game', { stacked }]} style:--table-width={scene?.play_area.width} style:--table-depth={scene?.play_area.depth}>
+<div
+  class={['game', { stacked, 'sets-spot': spot }]}
+  style:--table-width={scene?.play_area.width}
+  style:--table-depth={scene?.play_area.depth}
+>
   <div class="top"><TableTopBar {scene} {players} {turnOf} {clocks} {status} {stacked} onleave={leave} /></div>
 
   <section class="board" aria-label="Table">
@@ -379,7 +496,7 @@
         <span class="label">Show</span>
         <button type="button" class="switch" aria-pressed={showZones} onclick={() => (showZones = !showZones)}>Hull zones</button>
         <button type="button" class="switch" aria-pressed={showArcs} onclick={() => (showArcs = !showArcs)}>Firing arcs</button>
-        {#if ranges}
+        {#if ranges || commander}
           <button type="button" class="switch" aria-pressed={showRange} onclick={() => (showRange = !showRange)}>Range</button>
         {:else if scene.trace && !coursePreview}
           <button type="button" class="switch" aria-pressed={showTrace} onclick={() => (showTrace = !showTrace)}>Last move</button>
@@ -391,6 +508,11 @@
         {:else if ranges && showRange}
           <span class="muted small" data-range-words>
             Range from {shipTitle(scene, ranges.ship.uid)}, {ranges.zones.map(plain).join(', ')}: close, medium and long, in its firing arc.
+          </span>
+        {:else if commander && showRange}
+          <span class="muted small" data-range-words>
+            The line around {shipTitle(scene, commander.uid)}: its Squadron command reaches a squadron whose base is
+            within it.
           </span>
         {:else if trace && traceShip && showTrace}
           <span class="muted small" data-trace-words>
@@ -407,19 +529,35 @@
         viewer={you}
         obstacles={scene.obstacles}
         ships={onTable}
+        squadrons={squadrons.filter((one) => !one.destroyed)}
         {players}
-        label="Play area. Choose a ship here or in the list of ships; plus and minus zoom, the arrow keys move a zoomed view."
+        label={spot
+          ? 'Play area. The arrow keys move the ghost, with Shift by a small step; Enter confirms, Escape puts it back.'
+          : 'Play area. Choose a ship here or in the list of ships; plus and minus zoom, ' +
+            'the arrow keys move a zoomed view.'}
+        pointer={spot !== null}
+        application={spot !== null}
+        onpoint={spot ? setSpot : undefined}
+        onkeydown={spot ? (event) => spot.keyed(event, true) : undefined}
         zoomable
         bind:zoom
         zoomButtons={false}
         wheel={stacked ? 'modifier' : 'plain'}
-        {selected}
+        selected={[spot?.squadron.uid, spot?.ship?.uid].includes(selected ?? undefined) ? null : selected}
         nameAlways={(ship) => !artFor(ship) || ('uid' in ship && (offered.has(ship.uid) || ship.uid === hinted?.ship))}
-        onship={(ship, _key, point) => 'uid' in ship && clickedShip(ship.uid, point)}
+        onship={(ship, _key, point, event) => 'uid' in ship && clickedShip(ship.uid, point, event)}
+        onsquadron={squadrons.length ? clickedSquadron : undefined}
       >
         {#snippet overlays(table: TableView)}
           {#if ranges && showRange}
             <RangeBands ship={ranges.ship} zones={ranges.zones} ruler={scene.measures.range_ruler} {table} />
+          {/if}
+          {#if commander && showRange}
+            <path
+              class="command-range"
+              data-command-range={commander.uid}
+              d={outlineAround(commander.base, scene.measures.range_ruler.medium_mm)}
+            />
           {/if}
           {#if showArcs && chosen && !chosen.destroyed}
             <ArcsOverlay ship={chosen} tone={players[chosen.owner]?.tone ?? 'plain'} {table} />
@@ -436,10 +574,14 @@
             <CoursePath ship={traceShip} tool={trace.tool} planned={trace.differs ? trace.planned : null} start={trace.start} variant="trace" />
           {/if}
           {#if hinted}
-            {#if hintedShip && !hintedShip.destroyed}<TargetOutline ship={hintedShip} zone={hinted.zone} />{/if}
+            {#if hintedShip && !hintedShip.destroyed}<TargetOutline ship={hintedShip} zone={hinted.zone ?? null} />{/if}
+            {#if hintedSquadron && !hintedSquadron.destroyed}<TargetOutline squadron={hintedSquadron} />{/if}
           {:else}
             {#each attackMarks as mark (mark.ship.uid)}<TargetOutline ship={mark.ship} zone={mark.zone} base={false} />{/each}
+            {#each attackSquadrons as squadron (squadron.uid)}<TargetOutline {squadron} />{/each}
+            {#each offeredSquadrons as squadron (squadron.uid)}<TargetOutline {squadron} offered />{/each}
           {/if}
+          {#if spot}<SpotOverlay tool={spot} {scene} {table} />{/if}
         {/snippet}
         {#snippet over(table: TableView)}
           {#each rangeLabels as spot (`${spot.zone}-${spot.band}`)}
@@ -454,12 +596,12 @@
     {/if}
   </section>
 
-  <aside class="side" aria-label="Ships and decisions">
-    {#if scene && chosen}
+  <aside class="side" bind:this={sideBox} aria-label="Ships and decisions">
+    {#if scene && ships.length}
       <ShipTabs
         {ships}
         {players}
-        {selected}
+        selected={chosen?.uid ?? null}
         onselect={select}
         {notes}
         panelId={PANEL_ID}
@@ -492,8 +634,9 @@
               {course}
               {preview}
               previewed={asked}
+              {spot}
             />
-            {#if pickable}<p class="small muted pick-hint">{TEXT.pickOnTable}</p>{/if}
+            {#if pickHint}<p class="small muted pick-hint">{pickHint}</p>{/if}
           {/key}
         </section>
       {:else}
@@ -517,6 +660,22 @@
           id={PANEL_ID}
           labelledby={tabId(shown.uid)}
           onfind={() => find(shown)}
+        />
+      </div>
+    {/if}
+    {#if squadrons.length}
+      <div class="card chamfer" bind:this={squadronBox}>
+        <SquadronPanel
+          {squadrons}
+          {players}
+          factions={seats.map((seat) => seat.faction)}
+          {you}
+          shown={shownSquadron}
+          selected={chosenSquadron?.uid ?? null}
+          onselect={selectRow}
+          card={squadronCard}
+          showing={shownSquadron ? showing : null}
+          onfind={() => shownSquadron && playArea?.showSpot(shownSquadron.centre)}
         />
       </div>
     {/if}
@@ -687,6 +846,16 @@
     font-size: var(--text-sm);
   }
 
+  /* How far a ship's Squadron command reaches: the same line for either side, named in words over the table. */
+  .command-range {
+    fill: none;
+    stroke: var(--color-table-target);
+    stroke-width: var(--table-line-width);
+    stroke-dasharray: var(--command-range-dash);
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
   /* A range band's name over the table, on a chip like a ship's name. */
   .range-name {
     position: absolute;
@@ -725,6 +894,11 @@
     border-left: 0;
     overflow-y: visible;
     contain: none;
+  }
+
+  /* While a spot is set, its control comes right under the table it is set on. */
+  .stacked.sets-spot .turn {
+    order: -1;
   }
 
   .stacked .log {

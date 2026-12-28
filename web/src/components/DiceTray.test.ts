@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/svelte'
 import { describe, expect, it } from 'vitest'
 
-import { gameAttack, gameAttackDamage, gameDefenseToken } from '../lib/fixtures'
+import { gameAttack, gameAttackDamage, gameDefenseToken, gameSquadronAttack } from '../lib/fixtures'
 import type { GameView } from '../lib/types'
 import { speakerOf } from '../testing/decisions'
 import DiceTray from './DiceTray.svelte'
@@ -96,5 +96,39 @@ describe('DiceTray', () => {
     trayOf({ ...view, scene: { ...view.scene, attack: { ...view.scene.attack!, kind: 'salvo' } } })
     expect(text(within(tray()).getByRole('heading'))).toBe('Salvo attack')
     expect(text(tray())).toContain('front hull zone fires back at Ada')
+  })
+})
+
+describe('an attack with squadrons in it', () => {
+  const { view } = gameSquadronAttack
+  const as = (attack: Partial<NonNullable<GameView['scene']['attack']>>): GameView => ({
+    ...view, scene: { ...view.scene, attack: { ...view.scene.attack!, ...attack } },
+  })
+  const heading = () => text(screen.getByRole('heading', { level: 2 }))
+
+  it('names the squadrons, and no hull zone or range that they do not have', () => {
+    trayOf(view)
+    expect(text(tray().querySelector<HTMLElement>('.who')!)).toBe(
+      "Ada's Mandalorian Gauntlet Fighter 2 attacks your Corran Horn",
+    )
+    expect(text(tray())).not.toMatch(/hull zone|range|null/)
+  })
+
+  it('names the zone and the range of the ship where one takes part, and the squadron\'s tokens', () => {
+    const ship = { attacker: 2, attacking_zone: 'left', kind: 'ship', range: 'medium' }
+    trayOf(as({ ...ship, obstructed: true, locked_tokens: [0] }))
+    expect(text(tray())).toContain(
+      'Your Nebulon-B Escort Frigate 2, left hull zone attacks your Corran Horn At medium range, obstructed.',
+    )
+    expect(text(tray())).toContain('Defense tokens locked by accuracy: brace.')
+  })
+
+  it('says that a squadron strikes back, and that one attacks from farther away', () => {
+    const { unmount } = trayOf(as({ kind: 'counter' }))
+    expect(heading()).toBe('Counter attack')
+    expect(text(tray())).toContain('strikes back at')
+    unmount()
+    trayOf(as({ kind: 'snipe' }))
+    expect(text(tray())).toContain('From farther away (snipe).')
   })
 })

@@ -5,11 +5,17 @@ import CommandDial from '../components/CommandDial.svelte'
 import DecisionPanel from '../components/DecisionPanel.svelte'
 import DefenseTokens from '../components/DefenseTokens.svelte'
 import ManeuverTool from '../components/ManeuverTool.svelte'
+import PickSquadron from '../components/PickSquadron.svelte'
 import SpeedDial from '../components/SpeedDial.svelte'
+import SquadronAction from '../components/SquadronAction.svelte'
+import SquadronMove from '../components/SquadronMove.svelte'
 import YawControl from '../components/YawControl.svelte'
 import { option } from '../testing/decisions'
 import { controlFor, decisionShip, hasOwnControl, optionAt, optionTarget } from './decisions'
-import { gameAttack, gameAttackDamage, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision } from './fixtures'
+import {
+  gameAttack, gameAttackDamage, gameAttackTarget, gameDecision, gameDefenseToken, gameFleetDecision, gameSquadronAction,
+  gameSquadronAttack, gameSquadronChoice, gameSquadronMove, gameSquadronPlace,
+} from './fixtures'
 import type { Point, PendingDecision, Polygon } from './types'
 
 describe('controlFor', () => {
@@ -29,6 +35,12 @@ describe('controlFor', () => {
     expect(controlFor('add_yaw')).toBe(YawControl)
     expect(controlFor('spend_accuracy')).toBe(DefenseTokens)
     expect(controlFor('spend_defense_token')).toBe(DefenseTokens)
+    for (const kind of ['activate_squadron', 'command_squadron', 'overlapped_squadron'])
+      expect(controlFor(kind)).toBe(PickSquadron)
+    expect(controlFor('squadron_action')).toBe(SquadronAction)
+    for (const kind of ['squadron_move', 'place_squadron']) expect(controlFor(kind)).toBe(SquadronMove)
+    for (const kind of ['reroll_dice', 'clear_raid_tokens', 'raid_command'])
+      expect(controlFor(kind)).toBe(DecisionPanel)
   })
 
   it('is not fooled by a kind named like something every object has', () => {
@@ -126,5 +138,50 @@ describe('a click on the table', () => {
     const scene = gameAttackTarget.view.scene
     const twice = { ...pendingOf(gameAttackTarget.view), options: [option(0, 'a', { kind: 'ship', ship: 2 }), option(1, 'b', { kind: 'ship', ship: 2 })] }
     expect(optionAt(twice, scene, 2, null)).toBeNull()
+  })
+})
+
+describe('squadrons on the table', () => {
+  const pendingOf = (view: { scene: { pending: unknown } }) => view.scene.pending as PendingDecision
+  const FIGHT = gameSquadronAttack.view.scene // squadron 4 attacks squadron 7
+
+  it('an option that is a squadron points at it, and a click on it chooses that option', () => {
+    const { view } = gameSquadronChoice
+    const choice = pendingOf(view)
+    expect(optionTarget(choice, choice.options![0], view.scene)).toEqual({ squadron: 7 })
+    expect(optionAt(choice, view.scene, 8, null)).toBe(1)
+    expect(optionAt(choice, view.scene, 4, null)).toBeNull() // the opponent's
+  })
+
+  it('a defense token of a squadron points at the squadron', () => {
+    const token = pendingOf(gameSquadronAttack.view)
+    expect(optionTarget(token, token.options![0], FIGHT)).toEqual({ squadron: 7 })
+  })
+
+  it('"move" points at the squadron that moves, so that a click on it takes it up; no other does anything', () => {
+    const { view } = gameSquadronAction
+    const action = pendingOf(view)
+    expect(optionTarget(action, action.options![0], view.scene)).toEqual({ squadron: 8 })
+    expect(optionAt(action, view.scene, 8, null)).toBe(0)
+    expect(optionAt(action, view.scene, 4, null)).toBeNull()
+  })
+
+  it('a decision is about the squadron that is attacked, acts or is placed, or the ship that commands', () => {
+    const { squadrons } = FIGHT
+    expect(decisionShip(pendingOf(gameSquadronAttack.view), squadrons)).toEqual({ squadron: 7, role: 'defender' })
+    expect(decisionShip(pendingOf(gameSquadronAction.view), squadrons)).toEqual({ squadron: 8, role: 'subject' })
+    expect(decisionShip(pendingOf(gameSquadronMove.view), squadrons)).toEqual({ squadron: 8, role: 'subject' })
+    expect(decisionShip(pendingOf(gameSquadronPlace.view), squadrons)).toEqual({ squadron: 3, role: 'subject' })
+    expect(decisionShip(pendingOf(gameSquadronChoice.view), squadrons)).toBeNull()
+    const about = (kind: string, context: [string, unknown][], ...uids: number[]): PendingDecision => ({
+      ...pendingOf(gameSquadronChoice.view), kind, context,
+      options: uids.map((uid, at) => option(at, 'x', { kind: 'squadron', squadron: uid })),
+    })
+    const command = about('command_squadron', [['ship', 2], ['left', 1]], 8)
+    expect(decisionShip(command, squadrons)).toEqual({ ship: 2, role: 'subject' })
+    for (const attacker of [8, 2])
+      expect(decisionShip(about('attack_target', [['attacker', attacker]], 5, 6), squadrons)).toEqual({
+        squadron: 5, role: 'target',
+      })
   })
 })

@@ -37,7 +37,8 @@
   itself scrolls, pass `wheel="modifier"`: the wheel then zooms only with Ctrl or Cmd held. The table is drawn on a "sheet" laid out `scale` times the
   size of the play area and shifted (lib/zoom.ts); the SVG and the HTML over it are both the
   sheet, so `toPercent` and the browser's own pointer conversion hold at every zoom. A parent can
-  call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle.
+  call `showSpot(point)` (through `bind:this`) to bring a spot of the table into the middle, and `clickReach(event)` to
+  know how much of the table a click may miss by.
 
   `onship` makes the ships clickable (a pointer's shortcut: a screen offers the same choice as real
   controls elsewhere); a click on a ship is then the ship's and is not reported by `onpoint` too.
@@ -69,6 +70,7 @@
     centreOf,
     clientToTable,
     gridLines,
+    mmPerPixel,
     pointsOf,
     poseOf,
     svgTransform,
@@ -144,9 +146,9 @@
      * on the table it was (null where the page cannot tell: no layout), so a screen can tell which
      * hull zone was clicked.
      */
-    onship?: (ship: SetupShip | SceneShip, key: number, point: Point | null) => void
-    /** A click or tap on a squadron, or near it: the squadron's alone, not also the table's. */
-    onsquadron?: (uid: number) => void
+    onship?: (ship: SetupShip | SceneShip, key: number, point: Point | null, event: MouseEvent) => void
+    /** A click or tap on a squadron, or near it: the squadron's alone, not also the table's. `point` as for a ship. */
+    onsquadron?: (uid: number, point: Point | null, event: MouseEvent) => void
   }
 
   let {
@@ -296,13 +298,13 @@
   function shipClicked(event: MouseEvent, ship: SetupShip | SceneShip, key: number): void {
     if (!onship) return
     event.stopPropagation()
-    onship(ship, key, pointOf(event))
+    onship(ship, key, pointOf(event), event)
   }
 
   function squadronClicked(event: MouseEvent, uid: number): void {
     if (!onsquadron) return
     event.stopPropagation()
-    onsquadron(uid)
+    onsquadron(uid, pointOf(event), event)
   }
 
   /** Whether the ground around a squadron's base is its own to tap: not while a click there sets a spot. */
@@ -344,6 +346,15 @@
   export function showSpot(point: Point): void {
     const [x, y] = toSvg(view, point)
     zoom = centredOn(Math.max(zoom.scale, TABLE_ZOOM.find), x / view.width, y / view.depth, TABLE_ZOOM)
+  }
+
+  /**
+   * How near a click must be to a spot of the table to mean it, in millimetres: `mousePx` pixels for a mouse, and half
+   * the least touch area for a finger (or where the browser does not tell what clicked).
+   */
+  export function clickReach(event: MouseEvent, mousePx: number): number {
+    const mouse = 'pointerType' in event && event.pointerType === 'mouse'
+    return (mouse ? mousePx : TOUCH_TARGET_PX / 2) * (mmPerPixel(svg?.getScreenCTM?.()) ?? 0)
   }
 
   // A table of another size (another game) starts from the whole table again; news of the same

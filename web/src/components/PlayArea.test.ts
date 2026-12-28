@@ -594,7 +594,7 @@ describe('PlayArea', () => {
       expect(all(container, '[data-ship-label]')[1].classList.contains('named')).toBe(true)
       await fireEvent.click(tokens[3])
       // Where on the table: jsdom lays nothing out, so the page cannot tell (null).
-      expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid, null)
+      expect(onship).toHaveBeenCalledExactlyOnceWith(SCENE.ships[3], SCENE.ships[3].uid, null, expect.any(Event))
     })
 
     it('a click on a ship is the ship\'s: it is not also a click on the table under it', async () => {
@@ -728,7 +728,7 @@ describe('squadrons on the table', () => {
     const onpoint = vi.fn()
     const { container } = render(PlayArea, { area: AREA, squadrons, onsquadron, onpoint, pointer: true })
     await fireEvent.click(tokens(container)[1])
-    expect(onsquadron.mock.calls).toEqual([[squadrons[1].uid]])
+    expect(onsquadron.mock.calls).toEqual([[squadrons[1].uid, null, expect.any(Event)]])
     expect(onpoint).not.toHaveBeenCalled()
   })
 
@@ -752,7 +752,7 @@ describe('squadrons on the table', () => {
     const clientY = SCREEN.f + (AREA.depth_mm - y) * SCREEN.d
     expect(clientToTable(tableView(AREA), SCREEN, clientX, clientY)![1]).toBeCloseTo(y, 6)
     await fireEvent.click(areas[1], { clientX, clientY })
-    expect(onsquadron.mock.calls).toEqual([[squadrons[0].uid]])
+    expect(onsquadron.mock.calls.map(([uid]) => uid)).toEqual([squadrons[0].uid])
   })
 
   it('leaves the ground beside a base to the table while the table takes spots: a squadron may be set down there', () => {
