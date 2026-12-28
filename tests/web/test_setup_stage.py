@@ -4,23 +4,29 @@ from __future__ import annotations
 
 import json
 import math
+import random
+import re
 from dataclasses import replace
 
 import pytest
 
 from armada.data.cards import load_ship_card
 from armada.data.config import PlayArea, load_measurements, load_obstacles, load_ship_geometry
+from armada.data.squadrons import load_squadron_card, squadron_spots
 from armada.engine.setup import new_game
 from armada.geometry.overlap import components_overlap, in_deployment_zone, in_setup_area, inside_play_area
 from armada.geometry.primitives import Pose
-from armada.geometry.shapes import Obstacle, PlacedShip, ShipShape
-from armada.scenarios.scenario import PLAYERS, Scenario, ShipPlacement, scenario_from_text, scenario_to_toml
+from armada.geometry.ranges import distance_band
+from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron, ShipShape
+from armada.scenarios.random_scenario import random_ship_placement
+from armada.scenarios.scenario import (PLAYERS, Scenario, ShipPlacement, SquadronPlacement, scenario_from_text,
+                                       scenario_to_toml)
 from armada.view.scene import game_scene, ship_geometry
 from armada.web.config import load_web_config
 from armada.web.fleets import catalog
 from armada.web.lobby import LobbyError
 from armada.web import setup_stage
-from armada.web.setup_stage import SetupState, auto_place, place, start_setup, to_scenario
+from armada.web.setup_stage import SetupState, auto_place, place, place_squadron, start_setup, to_scenario
 from tests.web.sentences import is_sentence
 
 M = load_measurements()
@@ -47,8 +53,8 @@ def _by_size() -> list[str]:
 SMALL, LARGE = _by_size()[0], _by_size()[-1]
 
 
-def _start(cfg, pa, fleets=((SMALL, LARGE), (LARGE, SMALL)), seed=SEED) -> SetupState:
-    return start_setup(cfg.default_ruleset, pa, fleets, seed, cfg)
+def _start(cfg, pa, fleets=((SMALL, LARGE), (LARGE, SMALL)), seed=SEED, squadrons=((), ())) -> SetupState:
+    return start_setup(cfg.default_ruleset, pa, fleets, seed, cfg, squadrons)
 
 
 def _obstacles(state: SetupState) -> list[Obstacle]:
@@ -73,7 +79,7 @@ def _free_spot(state: SetupState, player: int) -> tuple[float, float]:
     """A legal centre for ``player``'s next ship, facing the opponent: found by scanning the zone."""
     card_id = state.fleets[player][len(state.placed[player])]
     shape = ShipShape.build(load_ship_geometry(card_id), M)
-    taken = [*_obstacles(state), *_ships(state)]
+    taken = [*_obstacles(state), *_ships(state), *_bases(state)]
     near = shape.length_mm / 2 + state.play_area.setup_y0 + M.epsilon_mm
     y = near if player == 0 else state.play_area.depth_mm - near
     x = state.play_area.setup_x0 + shape.width_mm
@@ -355,7 +361,7 @@ def test_storage_round_trip(cfg, pa):
 
 def test_to_scenario_round_trips_through_text(cfg, pa):
     state = _start(cfg, pa)
-    with pytest.raises(ValueError, match="not every ship is placed"):
+    with pytest.raises(ValueError, match="not every ship and squadron is placed"):
         to_scenario(state)
     while state.to_place is not None:
         state = auto_place(state, state.to_place, SEED)
@@ -379,8 +385,10 @@ def test_new_game_starts(cfg, pa):
 
 def test_every_refusal_is_a_whole_sentence(cfg, pa):
     """The page shows a refusal as it is: no capital or full stop is added there."""
-    templates = {name: value for name, value in vars(setup_stage).items() if name.isupper() and isinstance(value, str)}
-    filled = {name: text.format(what="x position", card="a-card", name="A Ship") for name, text in templates.items()}
+    templates = {name: value for name, value in vars(setup_stage).items() if name.isupper() and isinstance(value, str)
+                 and value not in (setup_stage.SHIP, setup_stage.SQUADRON)}
+    filled = {name: text.format(what="x position", card="a-card", name="A Ship", piece="ship", distance=2, count=2)
+              for name, text in templates.items()}
     assert len(filled) >= 10 and all(is_sentence(text) for text in filled.values()), filled
     state = _start(cfg, pa)
     player = state.to_place
@@ -451,3 +459,324 @@ def test_next_ship_comes_with_its_shapes_in_its_own_frame(cfg, pa):
         assert [_moved(p, pose) for p in outline] == [pytest.approx(p) for p in placed_outline]
     for (zone, point), (placed_zone, placed_point) in zip(local["targeting"], placed["targeting"], strict=True):
         assert zone == placed_zone and _moved(point, pose) == pytest.approx(placed_point)
+
+
+# ---- squadrons ----
+
+TIE, INTERCEPTOR, X_WING, Y_WING = ("tie-fighter-squadron", "tie-interceptor-squadron", "x-wing-squadron",
+                                    "y-wing-squadron")
+RADIUS = M.squadron_base.radius_mm
+REACH = M.distance.band_end_mm[squadron_spots().deployment_distance - 1]
+
+
+def _bases(state: SetupState) -> list[PlacedSquadron]:
+    return [PlacedSquadron.at((p.x, p.y), M) for fleet in state.placed_squadrons for p in fleet]
+
+
+def _squadron_spot(state: SetupState, player: int) -> tuple[float, float]:
+    """A legal centre for a squadron of ``player``: found by scanning round their first ship."""
+    ship = PlacedShip(ShipShape.build(load_ship_geometry(state.placed[player][0].card_id), M),
+                      state.placed[player][0].pose)
+    taken = [*_obstacles(state), *_ships(state), *_bases(state)]
+    for ring in range(3):
+        for degrees in range(0, 360, 5):
+            away, turn = ship.bounding_radius + RADIUS + 1 + ring * 2 * RADIUS, math.radians(degrees)
+            x, y = ship.pose.x + away * math.cos(turn), ship.pose.y + away * math.sin(turn)
+            base = PlacedSquadron.at((x, y), M)
+            if (in_setup_area(base, state.play_area, M.epsilon_mm)
+                    and distance_band(base, ship, M) in range(1, squadron_spots().deployment_distance + 1)
+                    and not any(components_overlap(base, other, M.epsilon_mm) for other in taken)):
+                return x, y
+    raise AssertionError("no free spot round the ship")
+
+
+def _put_squadron(state: SetupState) -> SetupState:
+    player = state.to_place
+    return place_squadron(state, player, state.unplaced_squadrons(player)[0], *_squadron_spot(state, player))
+
+
+def _with_first(state: SetupState, first: int) -> SetupState:
+    return replace(state, first_player=first, turn=first)
+
+
+def _refused(state: SetupState, act) -> str:
+    """The sentence ``act`` is refused with; the state has not changed."""
+    before = json.dumps(state.to_storage())
+    with pytest.raises(LobbyError) as refusal:
+        act()
+    assert is_sentence(str(refusal.value)) and json.dumps(state.to_storage()) == before
+    return str(refusal.value)
+
+
+def _sequence(cfg, pa, ships, squadrons, script) -> SetupState:
+    """Play a setup in which player 0 is first and has ``ships[0]`` ships and ``squadrons[0]`` squadrons, against the
+    other's. ``script`` is one word for each piece put down: whose (A or B), what (S a ship, q a squadron), and after a
+    slash what they might have put down instead (``AS/S``, ``Bq/Sq``)."""
+    state = _with_first(_start(cfg, pa, fleets=((SMALL,) * ships[0], (SMALL,) * ships[1]),
+                               squadrons=((TIE,) * squadrons[0], (X_WING,) * squadrons[1])), 0)
+    for step, word in enumerate(script.split()):
+        put, allowed = word.split("/")
+        assert "AB"[state.to_place] == put[0], (step, word)
+        assert state.may_place == tuple({"S": "ship", "q": "squadron"}[letter] for letter in allowed), (step, word)
+        assert (state.next_card is None) == ("S" not in allowed)
+        player = state.to_place
+        if "S" not in allowed:
+            assert _refused(state, lambda: place(state, player, 0, 0, 0, 1))
+        if "q" not in allowed and state.unplaced_squadrons(player):
+            assert _refused(state, lambda: _put_squadron(state) if state.placed[player] else place_squadron(
+                state, player, state.unplaced_squadrons(player)[0], 100, 100))
+        assert _refused(state, lambda: auto_place(state, 1 - player, SEED))
+        state = _place_next(state) if put[1] == "S" else _put_squadron(state)
+        assert SetupState.from_storage(json.loads(json.dumps(state.to_storage()))) == state
+    assert state.to_place is None and state.may_place == () and state.next_card is None
+    return state
+
+
+@pytest.mark.parametrize("ships,squadrons,script", [
+    # A ship, B ship, A two squadrons, B ship, A two squadrons, B ship, B its one squadron.
+    ((1, 3), (4, 1), "AS/S BS/S Aq/q Aq/q BS/S Aq/q Aq/q BS/S Bq/q"),
+    # No squadrons against five, the fifth alone at the end.
+    ((2, 1), (0, 5), "AS/S BS/S AS/S Bq/q Bq/q Bq/q Bq/q Bq/q"),
+    # Two ships and three squadrons against two and two: squadrons when a player likes, once a ship is down.
+    ((2, 2), (3, 2), "AS/S BS/S Aq/Sq Aq/q BS/Sq AS/S Bq/q Bq/q Aq/q"),
+    ((2, 2), (3, 2), "AS/S BS/S AS/Sq Bq/Sq Bq/q Aq/q Aq/q BS/S Aq/q"),
+    # One squadron waits for the last ship.
+    ((3, 1), (1, 0), "AS/S BS/S AS/S AS/S Aq/q"),
+    # Ships only: the turns there were before there were squadrons.
+    ((1, 3), (0, 0), "AS/S BS/S BS/S BS/S"),
+])
+def test_setup_turn_by_turn(cfg, pa, ships, squadrons, script):
+    state = _sequence(cfg, pa, ships, squadrons, script)
+    assert tuple(map(len, state.placed)) == ships and tuple(map(len, state.placed_squadrons)) == squadrons
+
+
+def _turn_before(state: SetupState) -> int | None:
+    """Whose turn it was before there were squadrons, worked out from the counts of ships alone."""
+    first = state.first_player
+    left = [len(fleet) - len(done) for fleet, done in zip(state.fleets, state.placed)]
+    if left[first] and (len(state.placed[first]) <= len(state.placed[1 - first]) or not left[1 - first]):
+        return first
+    return 1 - first if left[1 - first] else None
+
+
+@pytest.mark.parametrize("first", range(PLAYERS))
+@pytest.mark.parametrize("ships", [(1, 1), (2, 1), (1, 3), (3, 2)])
+def test_ships_alone_take_the_turns_they_took_before(cfg, pa, first, ships):
+    """And a table stored before there were squadrons goes on from where it was, whatever is on it."""
+    state = _with_first(_start(cfg, pa, fleets=((SMALL,) * ships[0], (SMALL,) * ships[1])), first)
+    for _ in range(sum(ships)):
+        assert state.to_place == _turn_before(state)
+        state = _place_next(state)
+        old = json.loads(json.dumps(state.to_storage()))
+        for key in ("squadrons", "placed_squadrons", "turn", "turn_squadrons"):
+            del old[key]
+        assert SetupState.from_storage(old) == state
+    assert state.to_place is None and _turn_before(state) is None
+
+
+def test_ships_alone_are_placed_where_they_were(cfg, pa):
+    """``auto_place`` draws the same places for ships as before there were squadrons."""
+    state = _start(cfg, pa)
+    first = state.to_place
+    placed = auto_place(state, first, SEED)
+    rng = random.Random(f"{SEED}:auto:0")
+    assert placed.placed[first][0] == random_ship_placement(state.fleets[first][0], first, pa, rng, M,
+                                                            _obstacles(state))[0]
+
+
+def _one_ship_each(cfg, pa, squadrons=((TIE, TIE, INTERCEPTOR), (X_WING, Y_WING))) -> SetupState:
+    """One ship of each player is down and player 0, who has none left, is to place."""
+    state = _with_first(_start(cfg, pa, fleets=((SMALL,), (SMALL,)), squadrons=squadrons), 0)
+    return _place_next(_place_next(state))
+
+
+def test_place_squadron(cfg, pa):
+    state = _one_ship_each(cfg, pa)
+    x, y = _squadron_spot(state, 0)
+    after = place_squadron(state, 0, INTERCEPTOR, x, y)  # any of them, not the first of the list
+    assert after.placed_squadrons == ((SquadronPlacement(INTERCEPTOR, x, y),), ())
+    assert after.unplaced_squadrons(0) == [TIE, TIE] and after.unplaced_squadrons(1) == [X_WING, Y_WING]
+    assert (after.to_place, after.turn_squadrons) == (0, 1)
+    after = place_squadron(after, 0, TIE, *_squadron_spot(after, 0))
+    assert (after.to_place, after.turn_squadrons) == (1, 0)
+    assert type(place_squadron(state, 0, TIE, round(x), round(y)).placed_squadrons[0][0].x) is float
+
+
+def test_squadron_refusals(cfg, pa):
+    state = _one_ship_each(cfg, pa)
+    x, y = _squadron_spot(state, 0)
+    ship = state.placed[0][0].pose
+    say = lambda *args: _refused(state, lambda: place_squadron(state, *args))  # noqa: E731
+    assert say(1, X_WING, x, y) == "It is not your turn to place a squadron."
+    assert say(0, X_WING, x, y) == "'x-wing-squadron' is not one of your squadrons still to be placed."
+    assert say(0, "no-such-card", x, y) == "'no-such-card' is not one of your squadrons still to be placed."
+    assert say(0, TIE, pa.setup_x0 + RADIUS - 1, y) == "That is outside the setup area."
+    assert say(0, TIE, -500.0, y) == "That is outside the setup area."
+    assert say(0, TIE, ship.x, pa.depth_mm / 2 + 50) == "That is not within distance 1 to 2 of one of your ships."
+    theirs = _squadron_spot(state, 1)  # near a ship, but not one's own
+    assert say(0, TIE, *theirs) == "That is not within distance 1 to 2 of one of your ships."
+    assert say(0, TIE, ship.x, ship.y) == f"That overlaps {load_ship_card(SMALL).name}."
+    state = place_squadron(state, 0, TIE, x, y)
+    say = lambda *args: _refused(state, lambda: place_squadron(state, *args))  # noqa: E731
+    assert say(0, TIE, x, y) == "That overlaps TIE Fighter Squadron."  # the same message twice
+    done = place_squadron(state, 0, TIE, *_squadron_spot(state, 0))
+    assert _refused(done, lambda: place_squadron(done, 0, TIE, x, y)) == "It is not your turn to place a squadron."
+
+
+def test_a_squadron_reaches_to_the_end_of_the_deployment_distance(cfg, pa):
+    """``squadron_reach_mm`` is from edge to edge, as the random scenarios measure it."""
+    state = _one_ship_each(cfg, pa)
+    front = max(y for _, y in _ships(state)[0].base)
+    x = state.placed[0][0].pose.x
+    clear = replace(state, obstacles=())
+    assert place_squadron(clear, 0, TIE, x, front + REACH + RADIUS - 0.5).turn_squadrons == 1
+    assert _refused(clear, lambda: place_squadron(clear, 0, TIE, x, front + REACH + RADIUS + 0.5)) == (
+        "That is not within distance 1 to 2 of one of your ships.")
+    assert place_squadron(clear, 0, TIE, x, front + RADIUS).turn_squadrons == 1  # touching is not overlapping
+
+
+def test_a_squadron_on_an_obstacle_is_refused(cfg, pa):
+    state = _one_ship_each(cfg, pa)
+    x, y = _squadron_spot(state, 0)
+    kind = cfg.obstacle_kinds[0]
+    blocked = replace(state, obstacles=((kind, Pose(x, y, 0.0)),))
+    assert _refused(blocked, lambda: place_squadron(blocked, 0, TIE, x, y)) == f"That overlaps the {kind}."
+
+
+def test_a_ship_may_not_be_put_on_a_squadron(cfg, pa):
+    state = _with_first(_start(cfg, pa, fleets=((SMALL, SMALL), (SMALL,)), squadrons=((TIE, TIE), ())), 0)
+    x, y = _free_spot(state, 0)
+    state = _place_next(_place_next(state))
+    ship_x, _ = _free_spot(state, 0)
+    state = replace(state, placed_squadrons=((SquadronPlacement(TIE, ship_x, y),), ()))
+    assert _refused(state, lambda: place(state, 0, ship_x, y, 90.0, _speed(SMALL))) == (
+        "That overlaps TIE Fighter Squadron.")
+
+
+def test_what_waits_for_what(cfg, pa):
+    state = _with_first(_start(cfg, pa, fleets=((SMALL, SMALL), (SMALL,)), squadrons=((TIE, TIE, TIE), ())), 0)
+    assert _refused(state, lambda: place_squadron(state, 0, TIE, 400, 100)) == (
+        "Place a ship first: a squadron starts near one of your ships.")
+    state = _place_next(_place_next(state))
+    begun = _put_squadron(state)
+    x, y = _free_spot(begun, 0)
+    assert _refused(begun, lambda: place(begun, 0, x, y, 90.0, _speed(SMALL))) == (
+        "Place your next squadron first: a turn is one ship or 2 squadrons.")
+    last = _put_squadron(begun)  # the other player has nothing left, so it is player 0's turn again
+    assert (last.to_place, last.may_place) == (0, ("ship",))
+    spot = _squadron_spot(last, 0)
+    assert _refused(last, lambda: place_squadron(last, 0, TIE, *spot)) == (
+        "Your last squadron waits until all your ships are placed.")
+    alone = _place_next(last)
+    assert _refused(alone, lambda: place(alone, 0, x, y, 90.0, _speed(SMALL))) == "Your ships are all placed."
+    done = _put_squadron(alone)
+    assert done.to_place is None
+    assert _refused(done, lambda: place_squadron(done, 0, TIE, x, y)) == "Every squadron is already placed."
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, pytest.param(10**400, id="huge"), "12", None, True,
+                                 [1.0], {}])
+def test_hostile_squadron_places_change_nothing(cfg, pa, bad):
+    state = _one_ship_each(cfg, pa)
+    x, y = _squadron_spot(state, 0)
+    for at in ((bad, y), (x, bad)):
+        assert re.fullmatch("The squadron's . position must be a number\\.",
+                            _refused(state, lambda: place_squadron(state, 0, TIE, *at)))
+    assert _refused(state, lambda: place_squadron(state, 0, bad, x, y)) == (
+        "'12' is not one of your squadrons still to be placed." if bad == "12"
+        else "A squadron is chosen by the name of its card.")
+    for far in (1e308, -1e308, 10**300):
+        assert _refused(state, lambda: place_squadron(state, 0, TIE, far, y)) == "That is outside the setup area."
+
+
+def test_auto_place_with_squadrons(cfg, pa):
+    """Ships first, then two squadrons at a time; every place is one the rules allow, and the same every time."""
+    state = _with_first(_start(cfg, pa, fleets=((SMALL,), (SMALL, SMALL)),
+                               squadrons=((TIE, TIE, INTERCEPTOR), (X_WING, Y_WING))), 0)
+    put = []
+    while state.to_place is not None:
+        player, before = state.to_place, state
+        state = auto_place(state, player, SEED)
+        assert auto_place(before, player, SEED) == state
+        put.append((player, len(state.placed[player]) - len(before.placed[player]),
+                    len(state.placed_squadrons[player]) - len(before.placed_squadrons[player])))
+    assert put == [(0, 1, 0), (1, 1, 0), (0, 0, 2), (1, 1, 0), (0, 0, 1), (1, 0, 2)]
+    assert [[p.card_id for p in fleet] for fleet in state.placed_squadrons] == [list(cards) for cards in state.squadrons]
+    bases, others = _bases(state), [*_obstacles(state), *_ships(state)]
+    for i, base in enumerate(bases):
+        assert in_setup_area(base, pa, M.epsilon_mm)
+        assert not any(components_overlap(base, other, M.epsilon_mm) for other in [*others, *bases[i + 1:]])
+    game = new_game(cfg.default_ruleset, to_scenario(state), SEED)
+    assert [squadron.card_id for squadron in game.state.squadrons] == [TIE, TIE, INTERCEPTOR, X_WING, Y_WING]
+
+
+def test_auto_place_finishes_a_begun_pair(cfg, pa):
+    state = _with_first(_start(cfg, pa, fleets=((SMALL, SMALL), (SMALL,)), squadrons=((TIE,) * 4, ())), 0)
+    begun = _put_squadron(_place_next(_place_next(state)))
+    after = auto_place(begun, 0, SEED)
+    assert (len(after.placed[0]), len(after.placed_squadrons[0]), after.turn_squadrons) == (1, 2, 0)
+
+
+def _near(state: SetupState, player: int) -> set[int]:
+    """Which of ``player``'s ships have one of their squadrons within the deployment distance."""
+    ships = [PlacedShip(ShipShape.build(load_ship_geometry(p.card_id), M), p.pose) for p in state.placed[player]]
+    bases = [PlacedSquadron.at((p.x, p.y), M) for p in state.placed_squadrons[player]]
+    return {i for i, ship in enumerate(ships) for base in bases
+            if (distance_band(base, ship, M) or 9) <= squadron_spots().deployment_distance}
+
+
+def test_auto_place_prefers_ships_with_a_squadron_value(cfg, pa, monkeypatch):
+    plain, carrier = SMALL, LARGE
+    cards = {plain: replace(load_ship_card(plain), squadron=0), carrier: load_ship_card(carrier)}
+    assert cards[carrier].squadron > 0
+    monkeypatch.setattr(setup_stage, "load_ship_card", cards.__getitem__)
+    apart = (ShipPlacement(plain, Pose(pa.setup_x0 + 60, 80, math.pi / 2), 1),
+             ShipPlacement(carrier, Pose(pa.setup_x1 - 80, 80, math.pi / 2), 1))
+    start = _start(cfg, pa, fleets=((plain, carrier), (plain,)), squadrons=((TIE,) * 4, ()))
+    state = replace(start, placed=(apart, ()), first_player=0, turn=0)
+    for seed in range(5):
+        assert 1 in _near(auto_place(state, 0, seed), 0)
+    only_plain = replace(state, fleets=((plain,), (plain,)), placed=(apart[:1], ()))
+    assert _near(auto_place(only_plain, 0, SEED), 0) == {0}  # with no such ship, any
+
+
+def test_auto_place_with_no_room_for_a_squadron(cfg, pa, monkeypatch):
+    state = _one_ship_each(cfg, pa)
+
+    def no_room(*args):
+        raise ValueError("no legal place")
+
+    monkeypatch.setattr(setup_stage, "random_squadron_placements", no_room)
+    assert _refused(state, lambda: auto_place(state, 0, SEED)) == (
+        "There is no room left near your ships for TIE Fighter Squadron.")
+
+
+def test_to_json_with_squadrons(cfg, pa):
+    state = _one_ship_each(cfg, pa)
+    data = json.loads(json.dumps(state.to_json()))
+    assert (data["squadrons"], data["unplaced_squadrons"]) == ([], [[TIE, TIE, INTERCEPTOR], [X_WING, Y_WING]])
+    assert (data["to_place"], data["may_place"], data["next"], data["done"]) == (0, ["squadron"], None, False)
+    assert data["squadron_reach_mm"] == REACH and data["squadron_radius_mm"] == RADIUS
+    x, y = _squadron_spot(state, 0)
+    data = json.loads(json.dumps(place_squadron(state, 0, INTERCEPTOR, x, y).to_json()))
+    card = load_squadron_card(INTERCEPTOR)
+    assert data["squadrons"] == [{"card_id": INTERCEPTOR, "name": card.name, "type": card.type, "owner": 0,
+                                  "x": x, "y": y}]
+    assert data["unplaced_squadrons"][0] == [TIE, TIE]
+
+
+def test_an_unknown_squadron_is_refused_at_the_start(cfg, pa):
+    for card in ("no-such-squadron", SMALL):
+        with pytest.raises(LobbyError, match=f"^'{card}' is not a squadron that can be placed\\.$"):
+            _start(cfg, pa, squadrons=((card,), ()))
+
+
+def test_the_scenario_holds_the_squadrons(cfg, pa):
+    state = _with_first(_start(cfg, pa, squadrons=((TIE, TIE, TIE), (X_WING,))), 0)
+    while state.to_place is not None:
+        with pytest.raises(ValueError):
+            to_scenario(state)
+        state = auto_place(state, state.to_place, SEED)
+    scenario = to_scenario(state)
+    assert scenario.squadrons == state.placed_squadrons
+    assert scenario_from_text(scenario_to_toml(scenario), "setup") == scenario

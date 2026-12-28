@@ -9,12 +9,13 @@ message is ``room.view(player)`` and every ``lobby`` message is ``Lobby.to_json(
 
 Client messages (``type`` and its fields)::
 
-    set_bot {seat, bot, faction}   fleet {faction, cards, names?}   ready {ready}   remove_player {seat}
-    place {x, y, heading_deg, speed}   auto_place {}
+    set_bot {seat, bot, faction}   fleet {faction, cards, names?, squadrons?}   ready {ready}
+    remove_player {seat}   place {x, y, heading_deg, speed}   place_squadron {card, x, y}   auto_place {}
     answer {option, answered}   course {clicks, side, answered}   preview {clicks, side}
     rematch {}
 
-``names`` is one name for each card of the fleet ("" for an unnamed ship); left out, no ship has one. The names are
+``cards`` are the fleet's ships and ``squadrons`` its squadrons; left out, it has none.
+``names`` is one name for each of ``cards`` ("" for an unnamed ship); left out, no ship has one. The names are
 the lobby's: the setup table, the game's room, its summary and its replay are given them.
 
 Server messages::
@@ -107,7 +108,7 @@ import logging
 import random
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from typing import Any
@@ -150,7 +151,7 @@ TIMEOUT_FAULT = "Something went wrong on the server when a player's time ran out
 TIMEOUT_END_FAULT = ("Something went wrong on the server when a player's time ran out and the game ended; if its "
                      "summary does not show, reload the page.")
 BAD_SETTINGS = "A game's settings are its rules, fleet points and table."
-NOT_IN_SETUP = "No ships are being placed right now."
+NOT_IN_SETUP = "No fleets are being placed right now."
 NOT_PLAYING = "No game is being played right now."
 NO_REMATCH_YET = "A rematch can start once this game is over."
 REPLAY_NOT_OVER = "The replay can be watched once the game is over."
@@ -205,10 +206,12 @@ def _is_side(value: object) -> bool:
 _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "set_bot": {"seat": (_is_whole, "a whole number"), "bot": (_is_text, "text"), "faction": (_is_text, "text")},
     "remove_player": {"seat": (_is_whole, "a whole number")},
-    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list"), "names": (_is_list, "a list")},
+    "fleet": {"faction": (_is_text, "text"), "cards": (_is_list, "a list"), "names": (_is_list, "a list"),
+              "squadrons": (_is_list, "a list")},
     "ready": {"ready": (_is_yes_no, "true or false")},
     "place": {"x": (_is_number, "a number"), "y": (_is_number, "a number"), "heading_deg": (_is_number, "a number"),
               "speed": (_is_whole, "a whole number")},
+    "place_squadron": {"card": (_is_text, "text"), "x": (_is_number, "a number"), "y": (_is_number, "a number")},
     "auto_place": {},
     "answer": {"option": (_is_whole, "a whole number"), "answered": (_is_whole, "a whole number")},
     "course": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing"),
@@ -216,7 +219,8 @@ _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "preview": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing")},
     "rematch": {},
 }
-_OPTIONAL = {("fleet", "names")}  # (type, field): what a message may leave out; every other field must be there
+# (type, field): what a message may leave out; every other field must be there.
+_OPTIONAL = {("fleet", "names"), ("fleet", "squadrons")}
 _GAME_ANSWERS = ("answer", "course")  # they change the game, not the lobby
 _READ_ONLY = ("preview",)
 
@@ -707,8 +711,8 @@ class Hub:
         entry.removed = [c for c, held in entry.connections.items() if held.seat == seat]
 
     def _on_fleet(self, entry: _Entry, player: int, token: str, *, faction: str, cards: list[Any],
-                  names: list[Any] | None = None) -> None:
-        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg, names=names)
+                  names: list[Any] | None = None, squadrons: Sequence[Any] = ()) -> None:
+        lobbies.set_fleet(entry.lobby, token, faction, cards, self._cfg, names=names, squadrons=squadrons)
 
     def _on_ready(self, entry: _Entry, player: int, token: str, *, ready: bool) -> None:
         lobbies.set_ready(entry.lobby, token, ready)
@@ -717,6 +721,10 @@ class Hub:
                   speed: Any) -> None:
         entry.setup = setup_stage.place(self._table(entry), player, x, y, heading_deg, speed,
                                         names=_fleet_names(entry.lobby))
+
+    def _on_place_squadron(self, entry: _Entry, player: int, token: str, *, card: Any, x: Any, y: Any) -> None:
+        entry.setup = setup_stage.place_squadron(self._table(entry), player, card, x, y,
+                                                 names=_fleet_names(entry.lobby))
 
     def _on_auto_place(self, entry: _Entry, player: int, token: str) -> None:
         entry.setup = setup_stage.auto_place(self._table(entry), player, entry.lobby.seed,
@@ -734,8 +742,8 @@ class Hub:
         return {"type": "preview", "clicks": clicks, "side": side, "result": result}
 
     def _on_rematch(self, entry: _Entry, player: int, token: str) -> None:
-        """Back to fleet building with the same settings, seats, fleets and ship names, and a new seed for the
-        next game."""
+        """Back to fleet building with the same settings, seats, fleets (squadrons too) and ship names, and a new seed
+        for the next game."""
         lobby = entry.lobby
         if lobby.stage not in _OVER:
             raise LobbyError(NO_REMATCH_YET)
@@ -773,10 +781,10 @@ class Hub:
 
     def _advance(self, entry: _Entry) -> None:
         """Do what follows from the lobby's stage without anyone asking: lay the table when setup begins (a bot
-        added to a ready host begins it as well as a ``ready``), place a bot's ship when it is its turn, and
-        start the game when every ship is placed.
+        added to a ready host begins it as well as a ``ready``), place a bot's fleet when it is its turn, and
+        start the game when everything is placed.
 
-        If the table cannot be laid or a bot's ship cannot be placed, the lobby goes back to fleet building
+        If the table cannot be laid or a bot finds no place, the lobby goes back to fleet building
         (people are no longer ready, and the seed is drawn again), which is saved, and ``_BackToFleets`` says
         why; a fault of the server's is logged.
         """
@@ -787,7 +795,8 @@ class Hub:
             if entry.setup is None:
                 area = lobbies.play_area(lobby.settings, load_measurements())
                 entry.setup = setup_stage.start_setup(lobby.settings.ruleset, area,
-                                                      [seat.fleet for seat in lobby.seats], lobby.seed, self._cfg)
+                                                      [seat.fleet for seat in lobby.seats], lobby.seed, self._cfg,
+                                                      [seat.squadrons for seat in lobby.seats])
             while (player := entry.setup.to_place) is not None and lobby.seats[player].bot is not None:
                 entry.setup = setup_stage.auto_place(entry.setup, player, lobby.seed)
         except Exception as error:

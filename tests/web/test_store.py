@@ -21,7 +21,7 @@ from armada.web.fleets import auto_fleet, fleet_rules
 from armada.web.lobby import (GUEST_SEAT, Lobby, Settings, Stage, join, new_lobby, play_area, set_bot, set_fleet,
                               set_ready, ship_names)
 from armada.web.room import GameRoom
-from armada.web.setup_stage import SetupState, auto_place, start_setup, to_scenario
+from armada.web.setup_stage import SetupState, auto_place, place_squadron, start_setup, to_scenario
 from armada.web.store import (FILE_MODE, FOLDER_MODE, LOBBY_FILE, RECORD_FILE, SCENARIO_FILE, SETUP_FILE,
                               SUMMARY_FILE, TEMP_SUFFIX, TIMEOUTS_FILE, Loaded, Store)
 
@@ -925,3 +925,39 @@ def test_a_game_saved_before_ships_had_names_loads_and_plays_on(cfg, store):
     assert back.problem is None and back.room.names == {}
     _step(back.room, random.Random(SEED))
     assert back.room.answered > room.answered
+
+
+# ---- squadrons ----
+
+def test_a_table_in_the_middle_of_a_pair_of_squadrons_is_read_back(cfg, store):
+    lobby, _ = _setup_lobby(cfg)
+    squadrons = (("tie-fighter-squadron",) * 3, ("x-wing-squadron",) * 2)
+    for seat, cards in zip(lobby.seats, squadrons):
+        seat.squadrons = cards
+    setup = start_setup(lobby.settings.ruleset, play_area(lobby.settings, load_measurements()),
+                        [(seat.fleet[0],) for seat in lobby.seats], lobby.seed, cfg, squadrons)
+    setup = auto_place(auto_place(setup, setup.to_place, lobby.seed), 1 - setup.to_place, lobby.seed)
+    player = setup.to_place
+    pair = auto_place(setup, player, lobby.seed).placed_squadrons[player]
+    setup = place_squadron(setup, player, pair[0].card_id, pair[0].x, pair[0].y)
+    assert (setup.to_place, setup.turn_squadrons) == (player, 1)
+    _save(store, lobby, setup)
+    loaded = _only(store)
+    assert loaded.problem is None and (loaded.lobby, loaded.setup) == (lobby, setup)
+    assert place_squadron(loaded.setup, player, pair[1].card_id, pair[1].x, pair[1].y).to_place == 1 - player
+
+
+def test_a_lobby_and_a_table_saved_before_there_were_squadrons_load(cfg, store):
+    lobby, setup = _setup_lobby(cfg)
+    _save(store, lobby, setup)
+    folder = _folder(store, lobby)
+    saved = json.loads((folder / LOBBY_FILE).read_text())
+    for seat in saved["seats"]:
+        del seat["squadrons"]
+    (folder / LOBBY_FILE).write_text(json.dumps(saved))
+    table = json.loads((folder / SETUP_FILE).read_text())
+    for key in ("squadrons", "placed_squadrons", "turn", "turn_squadrons"):
+        del table[key]
+    (folder / SETUP_FILE).write_text(json.dumps(table))
+    loaded = _only(store)
+    assert loaded.problem is None and (loaded.lobby, loaded.setup) == (lobby, setup)

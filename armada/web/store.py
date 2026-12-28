@@ -22,7 +22,8 @@ them. Those beside a game without a move timer are not its own and are not read.
 folder or saving a corrected stage is reported too.
 A game's ships take their names from its lobby; a lobby saved before ships could be named has none. A lobby saved
 before its settings held the rules' feature switches takes those of its game's record when it has a game that can be
-rebuilt, and the rules' defaults otherwise. One saved before games could have a move timer has none.
+rebuilt, and the rules' defaults otherwise. One saved before games could have a move timer has none. A lobby or a setup
+table saved before there were squadrons has none, and the table goes on with the turn its ships are at.
 
 Old games. ``prune_finished`` keeps the most recently saved ended games and deletes the rest; ``prune_idle``
 deletes unfinished games in which nothing has been saved for a while. Both say which passcodes they deleted, and
