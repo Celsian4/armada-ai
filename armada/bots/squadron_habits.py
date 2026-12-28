@@ -121,15 +121,23 @@ def _own_kind(ctx: EngineContext) -> tuple[str, float]:
 Prey = tuple[PlacedShip | PlacedSquadron, float]  # an enemy, and what an attack on it is worth
 
 
-def _prey(game: Game, me: SquadronState, within: float = math.inf) -> list[Prey]:
-    """Every enemy whose base is at most ``within`` (mm) from that of ``me``, and that ``me`` would hurt with its own
-    attack from beside it."""
+Enemies = tuple[list[tuple["ShipState", PlacedShip]], list[tuple[SquadronState, PlacedSquadron]]]
+
+
+def _enemies(game: Game, me: SquadronState, within: float = math.inf) -> Enemies:
+    """The enemy ships and squadrons whose base is at most ``within`` (mm) from that of ``me``, each with its base."""
     g, ctx = game.state, game.ctx
     radius = ctx.measurements.squadron_base.radius_mm
-    ships = [(s, base) for s in g.ships if s.owner != me.owner and not s.destroyed
-             if _apart(me.centre, base := s.placed(ctx.shapes), radius) <= within]
-    squadrons = [(s, base) for s in g.squadrons if s.owner != me.owner and not s.destroyed
-                 if _apart(me.centre, base := s.placed(ctx.measurements), radius) <= within]
+    return ([(s, base) for s in g.ships if s.owner != me.owner and not s.destroyed
+             if _apart(me.centre, base := s.placed(ctx.shapes), radius) <= within],
+            [(s, base) for s in g.squadrons if s.owner != me.owner and not s.destroyed
+             if _apart(me.centre, base := s.placed(ctx.measurements), radius) <= within])
+
+
+def _prey(game: Game, me: SquadronState, enemies: Enemies) -> list[Prey]:
+    """Those of ``enemies`` that ``me`` would hurt with its own attack from beside them."""
+    g, ctx = game.state, game.ctx
+    ships, squadrons = enemies
     kind, _ = _own_kind(ctx)
     out: list[Prey] = []
     if ships:
@@ -147,10 +155,13 @@ def attack_in_reach(game: Game, uid: int) -> float:
     distance of its attack, by the bases alone. What it would be engaged with there and what blocks its sight are left
     out. One that is held attacks from where it is."""
     g, ctx = game.state, game.ctx
-    if held(g, ctx, uid):
+    me, m = _squadron(g, uid), ctx.measurements
+    enemies = _enemies(game, me, _speed_reach(ctx, me) + _own_kind(ctx)[1])
+    # Only a squadron at distance 1 can hold it, and most have none there: that is quicker to see than who holds it.
+    touch = m.distance.band_end_mm[0] + 2 * m.epsilon_mm  # past the tolerance of the rules
+    if any(_apart(me.centre, base, base.radius) <= touch for _, base in enemies[1]) and held(g, ctx, uid):
         return best_attack_value(game, uid)
-    me = _squadron(g, uid)
-    return max((value for _, value in _prey(game, me, _speed_reach(ctx, me) + _own_kind(ctx)[1])), default=0.0)
+    return max((value for _, value in _prey(game, me, enemies)), default=0.0)
 
 
 # ---- what a place is worth ----
@@ -170,7 +181,7 @@ class _Outlook:
         self.speed_reach = _speed_reach(ctx, me)
         self.obstacles = g.obstacles
         self.ships = tuple([s.placed(ctx.shapes) for s in g.ships if not s.destroyed])
-        self.prey = _prey(game, me)
+        self.prey = _prey(game, me, _enemies(game, me))
         card = ctx.squadron_cards[me.card_id]
         self.per_hull, self.worth = card.points / card.hull, me.hull * card.points / card.hull
         enemies = [s for s in g.squadrons if s.owner != me.owner and not s.destroyed]

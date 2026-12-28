@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from armada.geometry.maneuver import final_pose, legal_clicks, tool_overlaps_final
 from armada.geometry.overlap import components_overlap, inside_play_area
-from armada.geometry.primitives import Pose
+from armada.geometry.primitives import Pose, point_segment_distance
 from armada.geometry.shapes import PlacedShip
 from armada.rules.blocks import (
     BLOCK_CHOICE,
@@ -150,6 +150,14 @@ def _courses(shape: ShipShape, chart: tuple[int, ...], tool: ManeuverTool, eps: 
     return tuple(c for c in every if not tool_overlaps_final(origin, speed, c.clicks, c.side, tool, eps)) or every
 
 
+@lru_cache(maxsize=None)  # one entry per ship shape met
+def _extent(shape: ShipShape) -> tuple[float, float]:
+    """How far (mm) the base reaches from the ship's middle: at least, over all directions, and at most."""
+    base, middle = shape.base, (0.0, 0.0)
+    sides = zip(base, (*base[1:], base[0]), strict=True)
+    return min(point_segment_distance(middle, a, b) for a, b in sides), max(math.dist(middle, c) for c in base)
+
+
 def _on_stack(game: Game, uid: int, *steps: type) -> bool:
     return any(isinstance(s, steps) and s.ship == uid for s in game.state.stack)
 
@@ -198,6 +206,7 @@ class _Planner:
         self.nodes = 0  # positions looked at so far
         self.shape = self.ctx.shapes[ship.card_id]
         self.eps = self.ctx.measurements.epsilon_mm
+        self.inner, self.outer = _extent(self.shape)
         self.top = max(self.ctx.cards[ship.card_id].speed_chart)
         entry = self.ctx.ruleset.entries.get(NAVIGATE_ENTRY)
         # (speed change, added yaw) of each half of navigate
@@ -266,6 +275,14 @@ class _Planner:
     # ---- moves ----
 
     def on_table(self, pose: Pose) -> bool:
+        """``inside_play_area``, which is only asked when the distance from the ship's middle to the nearest edge does
+        not settle it: a base reaches at least ``inner`` every way and at most ``outer``."""
+        area = self.ctx.play_area
+        margin = min(pose.x, pose.y, area.width_mm - pose.x, area.depth_mm - pose.y)
+        if margin >= self.outer:
+            return True
+        if margin < self.inner - 2 * self.eps:  # past the tolerance of the engine, rounding included
+            return False
         return inside_play_area(PlacedShip(self.shape, pose), self.ctx.play_area, self.eps)
 
     def courses(self, turn: Turn) -> tuple[Course, ...]:

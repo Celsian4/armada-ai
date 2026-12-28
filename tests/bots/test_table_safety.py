@@ -141,6 +141,25 @@ def test_a_stopped_ship_is_safe_and_a_finished_one_is_safe(game):
     assert grade(game, moved=False, dials=(OTHER,)) == Grade.DOOMED
 
 
+def test_on_the_table_is_what_the_engine_says_at_every_distance_from_the_edge(game):
+    """``on_table`` settles most poses by their distance to the edges alone; it must never differ from the engine."""
+    planner, area, rng = _Planner(game, ship_of(game), BUDGET), game.ctx.play_area, random.Random(0)
+    base, eps = planner.shape.base, planner.eps
+    inner, outer = min(abs(y) for _, y in base), max(math.hypot(*corner) for corner in base)
+    margins = [d + nudge for d in (0.0, inner, outer) for nudge in (-1.0, -eps, -eps / 2, 0.0, eps / 2, eps, 1.0)]
+    margins += [rng.uniform(-5.0, outer + 5.0) for _ in range(300)]
+    seen = set()
+    for margin in margins:
+        for x, y in ((margin, area.depth_mm / 2), (area.width_mm - margin, area.depth_mm / 2),
+                     (area.width_mm / 2, margin), (area.width_mm / 2, area.depth_mm - margin), (margin, margin)):
+            for heading in (0.0, math.pi / 2, math.atan2(base[2][1], base[2][0]), rng.uniform(-math.pi, math.pi)):
+                pose = Pose(x, y, heading)
+                expected = inside_play_area(PlacedShip(planner.shape, pose), area, eps)
+                assert planner.on_table(pose) == expected, pose
+                seen.add(expected)
+    assert seen == {True, False}
+
+
 def test_running_out_of_budget_is_unknown_never_safe(game):
     last_rounds(game, 2)
     face_edge(game, travel(game, 1), 1)
