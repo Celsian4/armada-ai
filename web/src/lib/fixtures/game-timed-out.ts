@@ -168,6 +168,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 1,
           "hull": 8,
           "command": 3,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
@@ -282,6 +283,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 2,
           "hull": 8,
           "command": 3,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
@@ -396,6 +398,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 1,
           "hull": 8,
           "command": 3,
+          "raid_tokens": [],
           "max_shields": [["front", 4], ["left", 4], ["right", 4], ["rear", 3]]
         },
         {
@@ -510,6 +513,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 2,
           "hull": 3,
           "command": 1,
+          "raid_tokens": [],
           "max_shields": [["front", 1], ["left", 1], ["right", 1], ["rear", 1]]
         }
       ],
@@ -522,7 +526,9 @@ const fixture: ServerMessageOf<'game'> = {
         "options": null,
         "hidden": true,
         "is_course": false,
-        "ship": 2
+        "ship": 2,
+        "open": false,
+        "spot": null
       },
       "events": [
         {"kind": "dial_set", "data": [0, "squadron"]},
@@ -550,7 +556,77 @@ const fixture: ServerMessageOf<'game'> = {
           "final_heading": "after_joint"
         }
       },
-      "attack": null
+      "attack": null,
+      "squadrons": [
+        {
+          "uid": 4,
+          "owner": 1,
+          "card_id": "x-wing-squadron",
+          "type": "x-wing",
+          "name": "X-wing Squadron",
+          "number": 1,
+          "title": "X-wing Squadron",
+          "centre": [554.8712025391875, 672.7620997175254],
+          "radius": 17.3,
+          "hull": 5,
+          "max_hull": 5,
+          "tokens": [],
+          "activated": false,
+          "destroyed": false,
+          "engaged": []
+        },
+        {
+          "uid": 5,
+          "owner": 1,
+          "card_id": "y-wing-squadron",
+          "type": "y-wing",
+          "name": "Y-wing Squadron",
+          "number": 2,
+          "title": "Y-wing Squadron",
+          "centre": [414.4617366826174, 834.3301536016006],
+          "radius": 17.3,
+          "hull": 6,
+          "max_hull": 6,
+          "tokens": [],
+          "activated": false,
+          "destroyed": false,
+          "engaged": []
+        },
+        {
+          "uid": 6,
+          "owner": 1,
+          "card_id": "a-wing-squadron",
+          "type": "a-wing",
+          "name": "A-wing Squadron",
+          "number": 3,
+          "title": "A-wing Squadron",
+          "centre": [504.6074482930448, 684.7130028983775],
+          "radius": 17.3,
+          "hull": 4,
+          "max_hull": 4,
+          "tokens": [],
+          "activated": false,
+          "destroyed": false,
+          "engaged": []
+        },
+        {
+          "uid": 7,
+          "owner": 1,
+          "card_id": "b-wing-squadron",
+          "type": "b-wing",
+          "name": "B-wing Squadron",
+          "number": 4,
+          "title": "B-wing Squadron",
+          "centre": [625.046443955035, 830.1507017204283],
+          "radius": 17.3,
+          "hull": 5,
+          "max_hull": 5,
+          "tokens": [],
+          "activated": false,
+          "destroyed": false,
+          "engaged": []
+        }
+      ]
     },
     "log": [
       {"kind": "time_ran_out", "round": 1, "phase": "command", "player": 0},

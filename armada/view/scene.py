@@ -10,9 +10,13 @@ Asked for ``table``, the scene also says what the website's game table needs to 
 catalog of its own: the ruleset's rounds, phases and hull zones (``rules``), the range ruler, distance bands and
 maneuver tool (``measures``: millimetres and degrees, as ``armada/data/measurements.toml`` names them), what each
 ship is called (``title``: the name its player gave it, ``given_name``, or else its ``class_title``, the card's name
-with a number where the fleet needs one) and its card values, the attack being resolved (``attack``: the engine's
-``AttackState``, which is public to both players) and, for every option of a decision the viewer may see, the
-engine's payload and what it refers to.
+with a number where the fleet needs one), its card values and its raid tokens, the squadrons (``squadrons``: all about
+them is public; ``engaged`` are the enemy squadrons each is engaged with now), the attack being resolved (``attack``:
+the engine's ``AttackState``, which is public to both players), whether the pending decision takes a free spot too
+(``open``, and ``spot``: for which squadron, how far its centre may go or beside which ship it is placed) and, for
+every option of a decision the viewer may see, the engine's payload and what it refers to.
+
+A squadron with 0 ``hull`` need not be ``destroyed``: one that a squadron attacked may answer with a counter first.
 
 Coordinates are millimetres in the world frame (y up, headings in radians anticlockwise from +x); polygons are
 lists of ``[x, y]``. Tuples become lists (the records' encoding), so the result goes straight to ``json.dumps``.
@@ -20,24 +24,28 @@ lists of ``[x, y]``. Tuples become lists (the records' encoding), so the result 
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from armada.data.config import load_ship_geometry
 from armada.engine.game import EngineContext, Game
-from armada.engine.observation import Observation, ShipView, observe
+from armada.engine.observation import Observation, ShipView, SquadronView, observe
 from armada.engine.records import _encode
-from armada.engine.state import GameState, ShipState
+from armada.engine.state import GameState, ShipState, SquadronState
 from armada.engine.steps import Chance, Decision
 from armada.geometry.maneuver import Side, final_pose, tool_footprint
 from armada.geometry.primitives import Polygon, Pose
 from armada.geometry.shapes import Obstacle, PlacedShip
 from armada.rules.attack import ATTACK, AttackState
+from armada.rules.engagement import engaged_with
 from armada.rules.flow.attack import pool_damage
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.round import phases
+from armada.rules.flow.squadron_activation import MoveSquadron
 from armada.view.options import option_fields
+from armada.view.spots import waiting
+
 
 @dataclass(frozen=True)
 class CourseEntry:
@@ -59,7 +67,8 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
     """``game``'s position as ``view`` sees it; ``course`` is the last course answered, drawn as the trace.
 
     With ``table`` the scene also holds what the website's game table reads (see the module docstring): ``rules``,
-    ``measures``, ``attack``, each ship's titles and card values, and each option's payload and fields; ``names``
+    ``measures``, ``attack``, ``squadrons``, each ship's titles, card values and raid tokens, whether the decision is
+    ``open`` and its ``spot``, and each option's payload and fields; ``names``
     are the names players gave their ships, by uid (public, like the ships). Without ``table`` the scene is exactly
     what the dev display has always been sent, and ``names`` are not in it."""
     players = len(game.state.players)
@@ -87,7 +96,7 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
     over = game.is_over()
     result = game.result() if over else None
     by_uid = {v.uid: v for v, _ in ships}
-    numbers = _numbers(ctx, [v for v, _ in ships]) if table else None
+    numbers = _numbers(ctx.cards, [v for v, _ in ships]) if table else None
     out = {
         "game_over": over,
         "result": None if result is None else {"scores": list(result.scores), "winner": result.winner,
@@ -98,13 +107,13 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
         "turn_player": facts.turn_player,
         "players": [{"index": i, "score": score, "pass_tokens": tokens} for i, score, tokens in player_rows],
         "ships": [_ship(ctx, v, facedown, numbers, names or {}) for v, facedown in ships],
-        "pending": _pending(ctx, pending, view, table),
+        "pending": _pending(ctx, facts, pending, view, table),
         "events": [{"kind": e.kind, "data": _encode(e.data)} for e in events],
         "trace": None if course is None else _trace(ctx, course, by_uid[course.ship]),
     }
     if table:
         out.update(rules=_rules(ctx), measures=_measures(ctx),
-                   attack=None if attack is None else _attack(facts, ctx, attack))
+                   attack=None if attack is None else _attack(facts, ctx, attack), squadrons=_squadrons(facts, ctx))
     return out
 
 
@@ -138,15 +147,34 @@ def _measures(ctx: EngineContext) -> dict[str, Any]:
             "maneuver_tool": tool}
 
 
-def _numbers(ctx: EngineContext, ships: list[ShipView]) -> dict[int, tuple[int, str]]:
-    """Each ship's number within its owner's fleet (from 1, in uid order) and its class title: its card's name, with
-    a number when the fleet holds several ships of that card (counted among those, from 1)."""
+def _numbers(cards: Mapping[str, Any],
+             units: Sequence[ShipView | SquadronView | SquadronState]) -> dict[int, tuple[int, str]]:
+    """Each ship's number among its owner's (from 1, in uid order) and its class title: the name of its card in
+    ``cards``, with a number when its owner has several of that card (counted among those, from 1). The same for each
+    squadron, when ``units`` are the squadrons."""
     out = {}
-    for v in ships:
-        fleet = [x for x in ships if x.owner == v.owner]
+    for v in units:
+        fleet = [x for x in units if x.owner == v.owner]
         alike = [x for x in fleet if x.card_id == v.card_id]
-        name = ctx.cards[v.card_id].name
+        name = cards[v.card_id].name
         out[v.uid] = (fleet.index(v) + 1, name if len(alike) == 1 else f"{name} {alike.index(v) + 1}")
+    return out
+
+
+def _squadrons(facts: GameState | Observation, ctx: EngineContext) -> list[dict[str, Any]]:
+    """Every squadron of the game, those destroyed too. A squadron a ship moved over, which waits to be placed, is off
+    the table: it engages nobody."""
+    numbers, off_table = _numbers(ctx.squadron_cards, facts.squadrons), waiting(facts.stack)
+    out = []
+    for v in facts.squadrons:
+        card, (number, title) = ctx.squadron_cards[v.card_id], numbers[v.uid]
+        engaged = () if v.uid in off_table else engaged_with(facts, ctx, v.uid)
+        out.append({
+            "uid": v.uid, "owner": v.owner, "card_id": v.card_id, "type": card.type, "name": card.name,
+            "number": number, "title": title, "centre": list(v.centre),
+            "radius": ctx.measurements.squadron_base.radius_mm, "hull": v.hull, "max_hull": card.hull,
+            "tokens": _encode(tuple(v.tokens)), "activated": v.activated, "destroyed": v.destroyed,
+            "engaged": [uid for uid in engaged if uid not in off_table]})
     return out
 
 
@@ -188,7 +216,7 @@ def _ship(ctx: EngineContext, v: ShipView, facedown: list[str] | None,
         number, class_title = numbers[v.uid]
         given = names.get(v.uid)
         out.update(title=given or class_title, class_title=class_title, given_name=given, number=number,
-                   hull=card.hull, command=card.command,
+                   hull=card.hull, command=card.command, raid_tokens=list(v.raid_tokens),
                    max_shields=[[zone, card.shields[zone]] for zone, _ in v.shields])
     return out
 
@@ -209,7 +237,18 @@ def obstacle_shape(o: Obstacle) -> dict[str, Any]:
             "circle": None if o.circle is None else [list(o.circle[0]), o.circle[1]]}
 
 
-def _pending(ctx: EngineContext, p: Decision | Chance | None, view: View, table: bool) -> dict[str, Any] | None:
+def _spot(facts: GameState | Observation, ctx: EngineContext, p: Decision) -> dict[str, Any] | None:
+    """What an open decision asks a spot for: the squadron, and either how far its centre may go from where it is or
+    the ship it is placed beside. None for any other decision."""
+    if not p.open:
+        return None
+    context, step = dict(p.context), facts.stack[-1]
+    return {"squadron": context["squadron"], "ship": context.get("ship"),
+            "reach_mm": step._reach(facts, ctx) if isinstance(step, MoveSquadron) else None}
+
+
+def _pending(ctx: EngineContext, facts: GameState | Observation, p: Decision | Chance | None, view: View,
+             table: bool) -> dict[str, Any] | None:
     if p is None:
         return None
     if isinstance(p, Chance):
@@ -223,6 +262,7 @@ def _pending(ctx: EngineContext, p: Decision | Chance | None, view: View, table:
         "options": None if concealed else [
             {"index": i, "label": o.label, **more(o)} for i, o in enumerate(p.options)],
         "hidden": p.hidden_from_opponent, "is_course": p.kind == COURSE, "ship": context.get("ship"),
+        **({"open": p.open, "spot": _spot(facts, ctx, p)} if table else {}),
     }
 
 

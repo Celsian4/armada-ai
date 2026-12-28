@@ -51,6 +51,12 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['gameOpponent', fixtures.gameOpponent, (c) => c.game, held(fixtures.gameOpponent)],
   ['gameTimed', fixtures.gameTimed, (c) => c.game, held(fixtures.gameTimed)],
   ['gameTimedOut', fixtures.gameTimedOut, (c) => c.game, held(fixtures.gameTimedOut)],
+  ['gameSquadronChoice', fixtures.gameSquadronChoice, (c) => c.game, held(fixtures.gameSquadronChoice)],
+  ['gameSquadronAction', fixtures.gameSquadronAction, (c) => c.game, held(fixtures.gameSquadronAction)],
+  ['gameSquadronMove', fixtures.gameSquadronMove, (c) => c.game, held(fixtures.gameSquadronMove)],
+  ['gameSquadronPlace', fixtures.gameSquadronPlace, (c) => c.game, held(fixtures.gameSquadronPlace)],
+  ['gameSquadronAttack', fixtures.gameSquadronAttack, (c) => c.game, held(fixtures.gameSquadronAttack)],
+  ['gameRaidTokens', fixtures.gameRaidTokens, (c) => c.game, held(fixtures.gameRaidTokens)],
   ['gameOver', fixtures.gameOver, (c) => c.game, held(fixtures.gameOver)],
   ['gameOverWhole', fixtures.gameOverWhole, (c) => c.game, held(fixtures.gameOverWhole)],
   ['previewLegal', fixtures.previewLegal, (c) => c.preview, { clicks: fixtures.previewLegal.clicks, side: fixtures.previewLegal.side, result: fixtures.previewLegal.result, refused: false }],
@@ -61,6 +67,7 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['ended', fixtures.ended, (c) => c.ended, fixtures.ended.message],
   ['endedByUpdate', fixtures.endedByUpdate, (c) => c.ended, fixtures.endedByUpdate.message],
   ['summary', fixtures.summary, (c) => c.summary, fixtures.summary.summary],
+  ['summarySquadrons', fixtures.summarySquadrons, (c) => c.summary, fixtures.summarySquadrons.summary],
 ]
 const HTTP: { options: Options; optionsPlainBot: Options; catalog: Catalog } = {
   options: fixtures.options,

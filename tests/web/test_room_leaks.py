@@ -24,6 +24,8 @@ import dataclasses
 import json
 import random
 
+import pytest
+
 from armada.engine.game import Game
 from armada.engine.observation import observe
 from armada.engine.steps import Decision
@@ -33,7 +35,9 @@ from armada.rules.flow.command_phase import DIAL_SET
 from armada.rules.flow.maneuver import COURSE
 from armada.scenarios.scenario import load_scenario, scenario_to_toml
 from armada.view.log import attack_damage, changes
+from armada.view.spots import preview_spot
 from armada.web.room import GameRoom
+from tests.squadrons import every_card_scenario
 
 RS = "amg-1.6.0"
 BOT = "random"
@@ -41,7 +45,6 @@ SEEDS = (1, 2, 3)
 PLAYERS = (0, 1)
 COMPILED = load_ruleset(RS)
 SCENARIO = load_scenario("core_learn")
-TEXT = scenario_to_toml(SCENARIO)
 NAMES = {0: "Relentless", 1: "Tantive IV"}  # one ship of each side: names are public once the game is on
 
 
@@ -207,10 +210,31 @@ def check_views(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> Non
         seen["sensitive"] += 1
 
 
-def test_views_never_hold_hidden_info():
-    seen = dict.fromkeys(("opponent_dials", "facedown", "hidden_decision", "course", "sensitive", *TABLE), 0)
-    for seed in SEEDS:
-        room = GameRoom(COMPILED, SCENARIO, TEXT, seed, (BOT, BOT), names=NAMES)
+def check_squadrons(room: GameRoom, rng: random.Random, seen: dict[str, int]) -> None:
+    """Squadrons hide nothing: both players are told the same of them, and of the spot asked for. What a spot of the
+    player asked would do depends on nothing hidden from them."""
+    shown = [room.view(player)["scene"] for player in PLAYERS]
+    assert shown[0]["squadrons"] == shown[1]["squadrons"]
+    asked = shown[0]["pending"]
+    if asked is None:
+        return
+    assert (asked["open"], asked["spot"]) == (shown[1]["pending"]["open"], shown[1]["pending"]["spot"])
+    seen["engaged"] += any(s["engaged"] for s in shown[0]["squadrons"])
+    if asked["open"]:
+        spot = rng.choice(asked["options"])
+        game = perturbed(room.game, asked["player"], rng)
+        assert preview_spot(room.game, spot["x"], spot["y"]) == preview_spot(game, spot["x"], spot["y"])
+        seen["spots"] += 1
+
+
+@pytest.mark.parametrize("scenario, seeds", [(SCENARIO, SEEDS), (every_card_scenario(0), SEEDS[:1])],
+                         ids=["ships", "squadrons"])
+def test_views_never_hold_hidden_info(scenario, seeds):
+    squadrons = ("engaged", "spots") if any(scenario.squadrons) else ()
+    seen = dict.fromkeys(("opponent_dials", "facedown", "hidden_decision", "course", "sensitive", *TABLE, *squadrons),
+                         0)
+    for seed in seeds:
+        room = GameRoom(COMPILED, scenario, scenario_to_toml(scenario), seed, (BOT, BOT), names=NAMES)
         rng = random.Random(seed)
         check_views(room, rng, seen)
         logs = [changes(room.game.ctx, None, observe(room.game, player)) for player in PLAYERS]
@@ -219,6 +243,8 @@ def test_views_never_hold_hidden_info():
             taken = len(before.state.history)
             room.bot_move()
             check_views(room, rng, seen)
+            if squadrons:
+                check_squadrons(room, rng, seen)
             # the room took the bot's answer and then every step nobody chooses: the log's steps, one by one
             for answer in room.game.state.history[taken:]:
                 step = before.clone()

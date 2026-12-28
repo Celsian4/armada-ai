@@ -168,6 +168,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 1,
           "hull": 8,
           "command": 3,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
@@ -282,6 +283,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 2,
           "hull": 8,
           "command": 3,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 3], ["right", 3], ["rear", 1]]
         },
         {
@@ -396,6 +398,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 1,
           "hull": 5,
           "command": 2,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
@@ -510,6 +513,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 2,
           "hull": 5,
           "command": 2,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         },
         {
@@ -624,6 +628,7 @@ const fixture: ServerMessageOf<'game'> = {
           "number": 3,
           "hull": 5,
           "command": 2,
+          "raid_tokens": [],
           "max_shields": [["front", 3], ["left", 1], ["right", 1], ["rear", 2]]
         }
       ],
@@ -647,7 +652,9 @@ const fixture: ServerMessageOf<'game'> = {
         ],
         "hidden": false,
         "is_course": false,
-        "ship": null
+        "ship": null,
+        "open": false,
+        "spot": null
       },
       "events": [
         {"kind": "dial_set", "data": [2]},
@@ -787,7 +794,8 @@ const fixture: ServerMessageOf<'game'> = {
         "damage": 1,
         "pool_damage": 2,
         "redirects": []
-      }
+      },
+      "squadrons": []
     },
     "log": [{"kind": "damage_totaled", "round": 5, "phase": "ship", "attacker": 2, "defender": 1, "damage": 1}],
     "log_from": 189,

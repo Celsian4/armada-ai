@@ -74,9 +74,9 @@
 <section class="tray chamfer" aria-label="Attack being resolved" data-attack>
   <h2 class="label">{attack.kind === SALVO ? 'Salvo attack' : 'Attack'}</h2>
   <p class="who">
-    <span data-attacker={attack.attacker}>{sentence(shipOf(wording, attack.attacker))}, {plain(attack.attacking_zone)} hull zone</span>
+    <span data-attacker={attack.attacker}>{sentence(shipOf(wording, attack.attacker))}, {plain(attack.attacking_zone ?? '')} hull zone</span>
     <span class="muted">{attack.kind === SALVO ? 'fires back at' : 'attacks'}</span>
-    <span data-defender={attack.defender}>{shipOf(wording, attack.defender)}, {plain(attack.defending_zone)} hull zone</span>
+    <span data-defender={attack.defender}>{shipOf(wording, attack.defender)}, {plain(attack.defending_zone ?? '')} hull zone</span>
   </p>
   <p class="small muted">At {plain(attack.range)} range{attack.obstructed ? ', obstructed' : ''}.</p>
 

@@ -39,6 +39,7 @@ import json
 import os
 import random
 import re
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -48,7 +49,11 @@ import pytest
 from starlette.testclient import TestClient
 
 from armada.rules.blocks import BLOCK_CHOICE, LOSE_MOST_SHIELDED_ZONE, REDIRECT_AMOUNT, REMOVE_DIE_TO_ROLL
+from armada.rules.flow.activation import CLEAR_RAID_TOKENS
 from armada.rules.flow.attack import SPEND_ACCURACY, SPEND_DEFENSE_TOKEN, STANDARD
+from armada.rules.flow.squadron_activation import ATTACK, SQUADRON_ACTION, SQUADRON_MOVE
+from armada.rules.flow.squadron_overlap import PLACE_SQUADRON
+from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
 from armada.rules.windows import DONE, USE_EFFECT
 from armada.view.log import TIME_RAN_OUT
 from armada.web.app import make_app
@@ -111,6 +116,12 @@ TYPES = {
     "game-damage-choice": "ServerMessageOf<'game'>",  # your own: a choice a face-up damage card asks of you
     "game-timed": "ServerMessageOf<'game'>",  # with a move timer, against a bot: your clock runs
     "game-timed-out": "ServerMessageOf<'game'>",  # your time ran out (the log says so); the bot is to move
+    "game-squadron-choice": "ServerMessageOf<'game'>",  # your own: which squadron to activate in the squadron phase
+    "game-squadron-action": "ServerMessageOf<'game'>",  # your own: what the activated squadron does
+    "game-squadron-move": "ServerMessageOf<'game'>",  # your own: where a squadron goes, a free spot
+    "game-squadron-place": "ServerMessageOf<'game'>",  # your own: where to put a squadron the other's ship moved over
+    "game-squadron-attack": "ServerMessageOf<'game'>",  # mid-attack, squadron on squadron: you defend with a token
+    "game-raid-tokens": "ServerMessageOf<'game'>",  # your own: whether to be rid of a raid token, and how
     "game-over": "ServerMessageOf<'game'>",
     "game-over-whole": "ServerMessageOf<'game'>",  # the same seat connecting again: the whole log, from line 0
     "preview-legal": "ServerMessageOf<'preview'>",
@@ -121,6 +132,7 @@ TYPES = {
     "ended": "ServerMessageOf<'ended'>",  # removed by the host
     "ended-by-update": "ServerMessageOf<'ended'>",
     "summary": "ServerMessageOf<'summary'>",
+    "summary-squadrons": "ServerMessageOf<'summary'>",  # of a game with squadrons, some of which were lost
     # Everything a connection is sent for a finished game that can no longer be replayed: no ``game`` message.
     "finished-unreplayable": "ServerMessage[]",
 }
@@ -150,8 +162,15 @@ NULLABLE = {
     "game: view.scene.pending",
     "game: view.scene.pending.options",
     "game: view.scene.pending.ship",
+    "game: view.scene.pending.spot",
+    "game: view.scene.pending.spot.reach_mm",
+    "game: view.scene.pending.spot.ship",
     "game: view.scene.trace",
     "game: view.scene.attack",
+    "game: view.scene.attack.attacking_zone",
+    "game: view.scene.attack.defending_zone",
+    "game: view.log[].attacking_zone",
+    "game: view.log[].defending_zone",
     "game: view.scene.attack.damage",
     "game: view.scene.attack.critical",
     "preview: side",
@@ -486,9 +505,11 @@ async def _removed(play: Play) -> None:
     play.made["ended"] = guest.last("ended")
 
 
-async def _two_people_ready(play: Play, *, named: bool = False) -> tuple[str, list[str], list[Browser]]:
+async def _two_people_ready(play: Play, *, named: bool = False,
+                            fleets: Sequence[tuple[list[str], list[str]]] | None = None,
+                            ) -> tuple[str, list[str], list[Browser]]:
     """Two people with legal fleets, both ready: the table is laid and no ship is placed. With ``named`` the ships
-    have their ``SHIP_NAMES``."""
+    have their ``SHIP_NAMES``; ``fleets`` are the ships and squadrons by seat, in place of ``FLEETS``."""
     hub, cfg = play.hub, play.cfg
     seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
     passcode = seat["passcode"]
@@ -496,8 +517,10 @@ async def _two_people_ready(play: Play, *, named: bool = False) -> tuple[str, li
     play.tokens.update(held)
     browsers = [await play.connected(passcode, token) for token in held]
     for player in PLAYERS:
-        names = {"names": list(SHIP_NAMES[player])} if named else {}
-        await hub.handle(passcode, held[player], {**_fleet(cfg, player), **names})
+        more: dict[str, Any] = {"names": list(SHIP_NAMES[player])} if named else {}
+        if fleets is not None:
+            more = {"cards": fleets[player][0], "squadrons": fleets[player][1]}
+        await hub.handle(passcode, held[player], {**_fleet(cfg, player), **more})
         await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
     return passcode, held, browsers
 
@@ -606,6 +629,60 @@ async def _damage_choice(play: Play) -> None:
             await hub.handle(passcode, held[player], {"type": "answer", "option": _keen(decision, pick),
                                                       "answered": room.answered})
     raise AssertionError(f"no game had a damage card that asks for one of {DAMAGE_CHOICES}")
+
+
+# The ships and squadrons, by seat, of the games with squadrons that are played: between them a squadron with defense
+# tokens and one that gives raid tokens.
+FLYING_FLEETS = ((["victory-ii-class-star-destroyer"],
+                  ["mandalorian-gauntlet-fighter"] * 2 + ["tie-interceptor-squadron", "tie-fighter-squadron"]),
+                 (["nebulon-b-escort-frigate"] * 2, ["corran-horn", "x-wing-squadron", "y-wing-squadron"]))
+FLYING_SEED = SEED + 2  # of the hub of those games and of the answers in them
+FLYING_GAMES = 8  # games played, at most, until every example of ``FLYING_DECISIONS`` has come up
+FLYING_DECISIONS = {ACTIVATE_SQUADRON: "game-squadron-choice", SQUADRON_ACTION: "game-squadron-action",
+                    SQUADRON_MOVE: "game-squadron-move", PLACE_SQUADRON: "game-squadron-place",
+                    CLEAR_RAID_TOKENS: "game-raid-tokens"}
+
+
+def _eager(decision: Any, pick: random.Random) -> int:
+    """The option of someone who fights with squadrons: they attack when they can, ships first, use every keyword and
+    fly somewhere when they move; any other decision is answered at random."""
+    payloads = [option.payload for option in decision.options]
+    if decision.kind == SQUADRON_ACTION:
+        return payloads.index((ATTACK,)) if (ATTACK,) in payloads else 0
+    if decision.kind == USE_EFFECT:
+        return 0
+    if decision.kind == SQUADRON_MOVE:
+        return pick.randrange(min(1, len(payloads) - 1), len(payloads))  # the first is to stay
+    return pick.randrange(len(payloads))
+
+
+async def _flying(play: Play) -> None:
+    """Whole games with squadrons, played until each decision of ``FLYING_DECISIONS`` has come up, a squadron has been
+    attacked by another with a defense token to spend, and a game in which squadrons were lost has ended: the view of the
+    player deciding each time, and the summary. ``play.hub`` is a hub of its own, seeded with ``FLYING_SEED``."""
+    hub, made = play.hub, play.made
+    pick = random.Random(FLYING_SEED)
+    wanted = {*FLYING_DECISIONS.values(), "game-squadron-attack", "summary-squadrons"}
+    for _ in range(FLYING_GAMES):
+        passcode, held, browsers = await _two_people_ready(play, fleets=FLYING_FLEETS)
+        while (room := hub.room(passcode)) is None:
+            await hub.handle(passcode, held[browsers[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+        while not room.over:
+            decision, player = room.game.current(), room.waiting_on
+            mine = browsers[player].last("game")
+            if decision.kind in FLYING_DECISIONS:
+                made.setdefault(FLYING_DECISIONS[decision.kind], mine)
+            attack = mine["view"]["scene"]["attack"]
+            if decision.kind == SPEND_DEFENSE_TOKEN and attack["attacking_zone"] is attack["defending_zone"] is None:
+                made.setdefault("game-squadron-attack", mine)
+            await hub.handle(passcode, held[player], {"type": "answer", "option": _eager(decision, pick),
+                                                      "answered": room.answered})
+        summary = browsers[HOST_SEAT].last("summary")
+        if any(summary["summary"]["squadrons_lost"]):
+            made.setdefault("summary-squadrons", summary)
+        if wanted <= set(made):
+            return
+    raise AssertionError(f"no game showed {sorted(wanted - set(made))}")
 
 
 TIMER_SEED = SEED + 1  # of the hub of the game with a move timer
@@ -737,6 +814,11 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             play.hub = Hub(cfg, Store(folder / "hub-damage"), executor, rng=random.Random(DAMAGE_CHOICE_SEED))
             await play.hub.start()
             await _damage_choice(play)
+            await play.hub.shutdown()
+
+            play.hub = Hub(cfg, Store(folder / "hub-flying"), executor, rng=random.Random(FLYING_SEED))
+            await play.hub.start()
+            await _flying(play)
             await play.hub.shutdown()
 
             now = [0.0]

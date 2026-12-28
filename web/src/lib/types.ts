@@ -443,6 +443,8 @@ export interface SceneShip extends ShipGeometry {
   /** The command of the dial the ship revealed when it was activated; null when none is showing. */
   revealed_dial: string | null
   command_tokens: string[]
+  /** The commands the ship cannot resolve until it is rid of the raid token of each. */
+  raid_tokens: string[]
   /** The names of its face-up damage cards, as the damage deck spells them (`structural_damage`). */
   faceup: string[]
   facedown_count: number
@@ -450,14 +452,59 @@ export interface SceneShip extends ShipGeometry {
   activated: boolean
 }
 
+/** A squadron of the game, a destroyed one too. Everything about it is public. */
+export interface SceneSquadron {
+  /** No ship has the same. */
+  uid: number
+  owner: PlayerIndex
+  card_id: string
+  /** The type of squadron, which its drawing goes by. */
+  type: string
+  /** The card's name. */
+  name: string
+  /** Its place among its owner's squadrons, from 1. */
+  number: number
+  /** What to call it: its card's name, numbered when its owner has several of that card. */
+  title: string
+  /** The centre of its base, a circle of `radius`; all in millimetres. */
+  centre: Point
+  radius: number
+  /**
+   * The hull points it has left. 0 while `destroyed` is false is a real state: a squadron attacked it and it may
+   * still answer with a counter; it is destroyed once that is over.
+   */
+  hull: number
+  max_hull: number
+  /** Defense tokens: `[name, state]`. */
+  tokens: [string, string][]
+  activated: boolean
+  destroyed: boolean
+  /** The enemy squadrons it is engaged with now, by uid. */
+  engaged: number[]
+}
+
+/** What an open decision asks a spot for. */
+export interface PendingSpot {
+  squadron: number
+  /** A move: how far its centre may go from where it is. Null for a placement. */
+  reach_mm: number | null
+  /** A placement: the ship that moved over it, which it is put down beside. Null for a move. */
+  ship: number | null
+}
+
 /**
- * What an option is about (`armada/view/options.py`): never read it out of the label. Ships are uids, hull
- * zones their names; `token_index` is an index into the defender's `tokens`, `die_index` into the attack's
+ * What an option is about (`armada/view/options.py`): never read it out of the label. Ships and squadrons are uids,
+ * hull zones their names; `token_index` is an index into the defender's `tokens`, `die_index` into the attack's
  * `pool`, `card_index` into the ship's `faceup` (or its face-down cards), `obstacle` into the scene's
  * `obstacles`, `joint` counts the tool's joints from 0.
  */
 export type OptionFields =
   | { kind: 'ship'; ship: number }
+  | { kind: 'squadron'; squadron: number }
+  /** A suggested spot for the centre of the squadron of `pending.spot`; the decision takes others too. */
+  | { kind: 'spot'; x: number; y: number }
+  /** What an activated squadron does next. */
+  | { kind: 'move' | 'attack' }
   /** `range` (`close`, `medium`, `long`) only on the options of a `defending_zone` decision: how far that zone is. */
   | { kind: 'zone'; zone: string; range?: string }
   | { kind: 'token'; token_index: number }
@@ -472,6 +519,8 @@ export type OptionFields =
   | { kind: 'faceup'; card_index: number; card: string }
   | { kind: 'facedown'; card_index: number }
   | { kind: 'command'; command: string }
+  /** The command token to discard for the raid token of that command. */
+  | { kind: 'command_token'; command: string }
   /** `dial`, `token`, `both`, `not_now`: which half of a command to spend. */
   | { kind: 'choice'; choice: string }
   /** `standard` or `none`: the critical effect. */
@@ -508,18 +557,23 @@ export interface PoolDie {
 
 /**
  * The attack being resolved, under the engine's names (`armada.rules.attack.AttackState`). Public: both players
- * are sent the same. Ships are uids; `spent_dice` and `locked` are indexes into `pool`, `locked_tokens` and
+ * are sent the same. Ships and squadrons are uids; `spent_dice` and `locked` are indexes into `pool`, `locked_tokens` and
  * `spent_tokens` into the defender's `tokens`.
  */
 export interface Attack {
   attacker: number
-  attacking_zone: string
+  /** Null when a squadron attacks. */
+  attacking_zone: string | null
   defender: number
-  defending_zone: string
+  /** Null when a squadron is attacked. */
+  defending_zone: string | null
   /** The attack range band: `close`, `medium`, `long`. */
   range: string
   obstructed: boolean
-  /** `ship`, or `salvo`: the defender of the attack before it shoots back. */
+  /**
+   * `ship` (by a ship, on a ship or a squadron), `squadron` (by one), `snipe` (by one from farther away), and what the
+   * defender of the attack before answers with: `salvo` (a ship), `counter` (a squadron).
+   */
   kind: string
   /** Empty until the dice are rolled. */
   pool: PoolDie[]
@@ -556,6 +610,10 @@ export interface PendingDecision {
   is_course: boolean
   /** The uid of the ship it concerns; null for a decision about no ship in particular (which ship to activate). */
   ship: number | null
+  /** True when its options are only suggestions: any legal spot (`spot {x, y}`) answers it too. */
+  open: boolean
+  /** Of an open decision; null for any other. */
+  spot: PendingSpot | null
 }
 
 /**
@@ -631,9 +689,9 @@ export type LogEntry = LogStamp &
     | {
         kind: 'attack_declared'
         attacker: number
-        attacking_zone: string
+        attacking_zone: string | null
         defender: number
-        defending_zone: string
+        defending_zone: string | null
         range: string
         obstructed: boolean
         /** As an attack's `kind`: `ship`, `squadron`, `snipe`, `salvo`, `counter`. */
@@ -679,9 +737,9 @@ export type LogEntry = LogStamp &
     | {
         kind: 'attack_ended'
         attacker: number
-        attacking_zone: string
+        attacking_zone: string | null
         defender: number
-        defending_zone: string
+        defending_zone: string | null
         damage: number
         destroyed: boolean
       }
@@ -738,6 +796,8 @@ export interface Scene {
   turn_player: PlayerIndex
   players: { index: PlayerIndex; score: number; pass_tokens: number }[]
   ships: SceneShip[]
+  /** Empty in a game without squadrons. */
+  squadrons: SceneSquadron[]
   /** The attack being resolved; null when there is none. */
   attack: Attack | null
   pending: Pending | null

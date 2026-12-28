@@ -25,7 +25,7 @@ export function option(index: number, label: string, fields: OptionFields = { ki
 export function withDecision(view: GameView, decision: Partial<PendingDecision> & { kind: string }): GameView {
   const pending: PendingDecision = {
     type: 'decision', player: view.you, prompt: decision.kind, context: [], options: [], hidden: false,
-    is_course: false, ship: null, ...decision,
+    is_course: false, ship: null, open: false, spot: null, ...decision,
   }
   return { ...view, you: pending.player, scene: { ...view.scene, pending } }
 }

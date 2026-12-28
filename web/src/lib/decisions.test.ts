@@ -39,7 +39,7 @@ describe('controlFor', () => {
 describe('what a decision points at on the table', () => {
   const pendingOf = (view: { scene: { pending: unknown } }) => view.scene.pending as PendingDecision
   const asked = (kind: string, context: [string, unknown][], ship: number | null = null): PendingDecision => ({
-    type: 'decision', player: 0, kind, prompt: kind, context, options: [], hidden: false, is_course: false, ship,
+    type: 'decision', player: 0, kind, prompt: kind, context, options: [], hidden: false, is_course: false, ship, open: false, spot: null,
   })
   const NO_ATTACK = { attack: null }
   const ATTACK = gameAttack.view.scene // ship 4 attacks ship 1's front
@@ -111,7 +111,7 @@ describe('a click on the table', () => {
     const [front, rear] = ['front', 'rear'].map((zone) => defender.zones.find(([name]) => name === zone)![1])
     const left = defender.zones.find(([name]) => name === 'left')![1]
     const zone = {
-      type: 'decision', player: 0, kind: 'defending_zone', prompt: 'defending hull zone', hidden: false, is_course: false, ship: null,
+      type: 'decision', player: 0, kind: 'defending_zone', prompt: 'defending hull zone', hidden: false, is_course: false, ship: null, open: false, spot: null,
       context: [['attacker', 0], ['attacking_zone', 'front'], ['defender', 2]],
       options: [option(4, 'front (long)', { kind: 'zone', zone: 'front' }), option(7, 'rear (long)', { kind: 'zone', zone: 'rear' })],
     } satisfies PendingDecision
