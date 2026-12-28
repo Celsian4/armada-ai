@@ -558,6 +558,7 @@ const fixture: ServerMessageOf<'setup'> = {
     "unplaced": [[], []],
     "unplaced_names": [[], []],
     "unplaced_squadrons": [[], []],
+    "left_out_squadrons": [[], []],
     "done": true
   }
 }

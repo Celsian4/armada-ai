@@ -9,6 +9,15 @@ player; one with nothing left is skipped. A player's ships go down in fleet orde
 squadron starts near a friendly ship on the table, so none comes before its player's first ship, and one left over (a
 turn needs two) waits until all their ships are down.
 
+Setup never stops for lack of room. Whether a squadron has a legal place is decided by a scan of the setup area
+(``_legal_places``), every time a turn goes on (``_settled``). When the player to place has none for their next
+squadron:
+
+- with a ship still to place, their turn offers only the ship, and a begun pair ends with its first squadron;
+- with no ship left, the server puts the squadron itself at the free place nearest to one of their ships
+  (``nearest_free``), or, when nothing in the setup area is free, leaves it out of the game (``left_out``). It counts
+  as placed in their turn. The same table always gives the same places.
+
 The state knows nothing of the names players give their ships: ``to_json``, ``place``, ``place_squadron`` and
 ``auto_place`` are given them (``Names``). Every refusal is a ``LobbyError`` whose text is a whole
 sentence a player can read: the page shows it as it is.
@@ -18,8 +27,9 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 from armada.data.cards import load_ship_card
@@ -27,7 +37,7 @@ from armada.data.config import Measurements, PlayArea, load_measurements, load_o
 from armada.data.squadrons import load_squadron_card, squadron_spots
 from armada.geometry.overlap import components_overlap, in_deployment_zone, in_setup_area, inside_play_area
 from armada.geometry.primitives import Polygon, Pose
-from armada.geometry.ranges import distance_band
+from armada.geometry.ranges import component_distance, distance_band
 from armada.geometry.shapes import Component, Obstacle, PlacedShip, PlacedSquadron, ShipShape
 from armada.scenarios.random_scenario import place_obstacles, random_ship_placement, random_squadron_placements
 from armada.scenarios.scenario import PLAYERS, Scenario, ShipPlacement, SquadronPlacement
@@ -49,6 +59,7 @@ OUTSIDE_ZONE = "That is outside your deployment zone."
 OVERLAPS = "That overlaps {what}."
 NO_ROOM_LEFT = "There is no room left in your deployment zone for {name}."
 YOUR_SHIPS_PLACED = "Your ships are all placed."
+YOUR_SQUADRONS_PLACED = "Your squadrons are all placed."
 FINISH_THE_TURN = "Place your next squadron first: a turn is one ship or {count} squadrons."
 SHIP_FIRST = "Place a ship first: a squadron starts near one of your ships."
 LAST_SQUADRON_WAITS = "Your last squadron waits until all your ships are placed."
@@ -56,7 +67,7 @@ NOT_A_SQUADRON = "A squadron is chosen by the name of its card."
 NOT_WAITING = "{card!r} is not one of your squadrons still to be placed."
 OUTSIDE_SETUP_AREA = "That is outside the setup area."
 TOO_FAR = "That is not within distance 1 to {distance} of one of your ships."
-NO_ROOM_NEAR_SHIPS = "There is no room left near your ships for {name}."
+NO_ROOM_NEAR_SHIPS = "There is no room for a squadron near your ships: place your next ship first."
 
 SHIP, SQUADRON = "ship", "squadron"  # what a turn may put down: ``SetupState.may_place`` and the refusals' ``piece``
 OWN_FRAME = Pose(0.0, 0.0, 0.0)  # the pose at which a ship's shapes on the table are its shapes in its own frame
@@ -65,12 +76,15 @@ Fleets = tuple[tuple[str, ...], tuple[str, ...]]  # each player's card ids; ship
 Names = Sequence[Sequence[str]]  # each player's ship names, one for each card of their fleet; "" for an unnamed ship
 Placed = tuple[tuple[ShipPlacement, ...], tuple[ShipPlacement, ...]]  # each player's ships on the table so far
 PlacedSquadrons = tuple[tuple[SquadronPlacement, ...], tuple[SquadronPlacement, ...]]  # and squadrons, as they came
+NearestFree = tuple[tuple[int, ...], tuple[int, ...]]  # each player's, as indexes into their ``PlacedSquadrons``
+Place = tuple[float, float, float]  # for a squadron: how far its base is from a ship's, and the x and y of its centre
 
 
 @dataclass(frozen=True)
 class SetupState:
     """The table during setup. A player's ``placed`` ships are the first cards of their fleet, in order; their
-    ``placed_squadrons`` are any of their ``squadrons``, in the order they were placed."""
+    ``placed_squadrons`` are any of their ``squadrons``, in the order they were placed. A state is settled: the player
+    to place can place something, squadrons without room being dealt with (see the module's docstring)."""
 
     ruleset: str
     play_area: PlayArea
@@ -82,6 +96,8 @@ class SetupState:
     placed_squadrons: PlacedSquadrons
     turn: int | None  # the player who places now; None when everything is placed
     turn_squadrons: int  # squadrons already placed in this turn: the turn goes on until it has its number of them
+    nearest_free: NearestFree = ((), ())  # those the server put as near as they fit, for want of a legal place
+    left_out: Fleets = ((), ())  # squadrons that are not in the game, as the setup area had no free place for them
 
     @property
     def to_place(self) -> int | None:
@@ -102,24 +118,37 @@ class SetupState:
         return (self.turn, len(self.placed[self.turn])) if self.turn is not None and SHIP in self.may_place else None
 
     def unplaced_squadrons(self, player: int) -> list[str]:
-        """The cards of ``player``'s squadrons that are not on the table yet, in fleet order."""
+        """The cards of ``player``'s squadrons that are still to be placed, in fleet order."""
         left = list(self.squadrons[player])
-        for placed in self.placed_squadrons[player]:
-            left.remove(placed.card_id)
+        for card_id in (*(placed.card_id for placed in self.placed_squadrons[player]), *self.left_out[player]):
+            left.remove(card_id)
         return left
+
+    @cached_property
+    def _has_room(self) -> bool:
+        """Whether a squadron of the player to place has a legal place; worked out once for a state."""
+        assert self.turn is not None
+        m = load_measurements()
+        ships = [_placed_ship(p, m) for p in self.placed[self.turn]]
+        return next(_legal_places(self, m, ships), None) is not None
 
     def _ships_left(self, player: int) -> int:
         return len(self.fleets[player]) - len(self.placed[player])
 
+    def _squadrons_left(self, player: int) -> int:
+        return len(self.squadrons[player]) - len(self.placed_squadrons[player]) - len(self.left_out[player])
+
     def _squadron_waits_for(self, player: int) -> str | None:
         """Why ``player``, whose turn it is, cannot place a squadron now, as a sentence; None when they can."""
-        left = len(self.squadrons[player]) - len(self.placed_squadrons[player])
+        left = self._squadrons_left(player)
         if not left:
-            return EVERY_ONE_PLACED.format(piece=SQUADRON)
+            return YOUR_SQUADRONS_PLACED
         if not self.placed[player]:
             return SHIP_FIRST
         if self._ships_left(player) and self.turn_squadrons + left < _squadrons_in_a_turn(self):
             return LAST_SQUADRON_WAITS
+        if not self._has_room:
+            return NO_ROOM_NEAR_SHIPS
         return None
 
     def to_json(self, names: Names | None = None) -> dict[str, Any]:
@@ -128,7 +157,9 @@ class SetupState:
         ``may_place`` says what the player to place may put down; ``next`` is their next ship, or None when they may
         not place a ship now. ``squadrons`` are those on the table, by the centres of their bases, of
         ``squadron_radius_mm``; a squadron may start where its base is within ``squadron_reach_mm`` of one of its
-        player's ships' bases, from edge to edge.
+        player's ships' bases, from edge to edge. One with ``nearest_free`` was put down by the server, where it fits
+        nearest to its player's ships, since there was no such place left; ``left_out_squadrons`` are each player's
+        cards that had no free place at all and are not in the game.
 
         ``names`` is None when no ship has one. A ship's ``given_name`` is its name or None, its ``name`` always
         its card's; ``unplaced_names`` goes with ``unplaced``, as ``names`` spells them.
@@ -158,14 +189,16 @@ class SetupState:
             "next": None if nxt is None else {**_next_json(self.fleets[nxt[0]][nxt[1]], nxt, m),
                                               "given_name": names[nxt[0]][nxt[1]] or None},
             "squadrons": [{"card_id": p.card_id, "name": load_squadron_card(p.card_id).name,
-                           "type": load_squadron_card(p.card_id).type, "owner": owner, "x": p.x, "y": p.y}
-                          for owner, fleet in enumerate(self.placed_squadrons) for p in fleet],
+                           "type": load_squadron_card(p.card_id).type, "owner": owner, "x": p.x, "y": p.y,
+                           "nearest_free": index in self.nearest_free[owner]}
+                          for owner, fleet in enumerate(self.placed_squadrons) for index, p in enumerate(fleet)],
             "may_place": list(self.may_place),
-            "squadron_reach_mm": m.distance.band_end_mm[squadron_spots().deployment_distance - 1],
+            "squadron_reach_mm": _deployment_reach(m),
             "squadron_radius_mm": m.squadron_base.radius_mm,
             "unplaced": [list(fleet[len(done):]) for fleet, done in zip(self.fleets, self.placed)],
             "unplaced_names": [list(called[len(done):]) for called, done in zip(names, self.placed)],
             "unplaced_squadrons": [self.unplaced_squadrons(player) for player in range(PLAYERS)],
+            "left_out_squadrons": [list(cards) for cards in self.left_out],
             "done": self.turn is None,
         }
 
@@ -186,6 +219,8 @@ class SetupState:
                                  for fleet in self.placed_squadrons],
             "turn": self.turn,
             "turn_squadrons": self.turn_squadrons,
+            "nearest_free": [list(indexes) for indexes in self.nearest_free],
+            "left_out": [list(cards) for cards in self.left_out],
         }
 
     @classmethod
@@ -200,11 +235,16 @@ class SetupState:
         squadrons = [tuple(cards) for cards in data.get("squadrons", ((), ()))]
         flown = [tuple(SquadronPlacement(p["card"], p["x"], p["y"]) for p in fleet)
                  for fleet in data.get("placed_squadrons", ((), ()))]
-        return cls(ruleset=data["ruleset"], play_area=PlayArea(**data["play_area"]),
-                   obstacles=tuple((o["name"], Pose(*o["pose"])) for o in data["obstacles"]),
-                   fleets=(fleets[0], fleets[1]), placed=(placed[0], placed[1]), first_player=first,
-                   squadrons=(squadrons[0], squadrons[1]), placed_squadrons=(flown[0], flown[1]), turn=turn,
-                   turn_squadrons=data.get("turn_squadrons", 0))
+        nearest = [tuple(indexes) for indexes in data.get("nearest_free", ((), ()))]
+        left_out = [tuple(cards) for cards in data.get("left_out", ((), ()))]
+        # Settled again, in case it was stored by a server whose scan was another.
+        return _settled(cls(
+            ruleset=data["ruleset"], play_area=PlayArea(**data["play_area"]),
+            obstacles=tuple((o["name"], Pose(*o["pose"])) for o in data["obstacles"]),
+            fleets=(fleets[0], fleets[1]), placed=(placed[0], placed[1]), first_player=first,
+            squadrons=(squadrons[0], squadrons[1]), placed_squadrons=(flown[0], flown[1]), turn=turn,
+            turn_squadrons=data.get("turn_squadrons", 0), nearest_free=(nearest[0], nearest[1]),
+            left_out=(left_out[0], left_out[1])))
 
 
 def _squadrons_in_a_turn(state: SetupState) -> int:
@@ -277,23 +317,130 @@ def _turn_over(state: SetupState) -> SetupState:
     assert state.turn is not None
     other = (state.turn + 1) % PLAYERS
     left = [player for player in (other, state.turn)
-            if state._ships_left(player) or len(state.placed_squadrons[player]) < len(state.squadrons[player])]
+            if state._ships_left(player) or state._squadrons_left(player)]
     return replace(state, turn=left[0] if left else None, turn_squadrons=0)
 
 
 def _with_ship(state: SetupState, player: int, placement: ShipPlacement) -> SetupState:
     placed = [*state.placed]
     placed[player] = (*placed[player], placement)
-    return _turn_over(replace(state, placed=(placed[0], placed[1])))
+    return _settled(_turn_over(replace(state, placed=(placed[0], placed[1]))))
 
 
 def _with_squadron(state: SetupState, player: int, placement: SquadronPlacement) -> SetupState:
-    """The turn goes on after the first squadron, unless it was the player's last."""
+    return _settled(_after_squadron(_put_down(state, player, placement), player))
+
+
+def _put_down(state: SetupState, player: int, placement: SquadronPlacement) -> SetupState:
     flown = [*state.placed_squadrons]
     flown[player] = (*flown[player], placement)
-    state = replace(state, placed_squadrons=(flown[0], flown[1]), turn_squadrons=state.turn_squadrons + 1)
-    more = state.turn_squadrons < _squadrons_in_a_turn(state) and len(flown[player]) < len(state.squadrons[player])
+    return replace(state, placed_squadrons=(flown[0], flown[1]))
+
+
+def _after_squadron(state: SetupState, player: int) -> SetupState:
+    """The turn goes on after the first squadron, unless it was the player's last."""
+    state = replace(state, turn_squadrons=state.turn_squadrons + 1)
+    more = state.turn_squadrons < _squadrons_in_a_turn(state) and state._squadrons_left(player)
     return state if more else _turn_over(state)
+
+
+def _settled(state: SetupState) -> SetupState:
+    """``state`` with everything done that follows when the player to place has no legal place for their next squadron
+    (see the module's docstring), so that whoever is to place then can. It ends: each step puts a squadron down,
+    leaves one out, or ends a turn in which a squadron was placed."""
+    m = load_measurements()
+    # What is left to try for each player whose squadrons the server puts down. Only squadrons come to the table while
+    # this goes on, so a place that was not free stays so, and a player without a legal place gets none.
+    nearest: dict[int, Iterator[Place]] = {}
+    while (player := state.turn) is not None:
+        if not state._squadrons_left(player) or not state.placed[player]:
+            break
+        if player not in nearest and state._has_room:
+            break
+        if state._ships_left(player):
+            if not state.turn_squadrons:
+                break  # they place a ship
+            state = _turn_over(state)
+            continue
+        if player not in nearest:
+            nearest[player] = _places_by_distance(state, m, [_placed_ship(p, m) for p in state.placed[player]])
+        state = _after_squadron(_at_nearest_place(state, player, nearest[player], m), player)
+    return state
+
+
+def _at_nearest_place(state: SetupState, player: int, places: Iterator[Place], m: Measurements) -> SetupState:
+    """``player``'s next squadron in fleet order at the first of ``places`` that is free, or left out when none is."""
+    card_id = state.unplaced_squadrons(player)[0]
+    spot = next(_free(places, state, m), None)
+    if spot is None:
+        out = [*state.left_out]
+        out[player] = (*out[player], card_id)
+        return replace(state, left_out=(out[0], out[1]))
+    marked = [*state.nearest_free]
+    marked[player] = (*marked[player], len(state.placed_squadrons[player]))
+    return replace(_put_down(state, player, SquadronPlacement(card_id, *spot[1:])),
+                   nearest_free=(marked[0], marked[1]))
+
+
+def _deployment_reach(m: Measurements) -> float:
+    """How far a squadron may start from a ship of its player, from edge to edge."""
+    return m.distance.band_end_mm[squadron_spots().deployment_distance - 1]
+
+
+def _legal_places(state: SetupState, m: Measurements, ships: Sequence[PlacedShip]) -> Iterator[Place]:
+    """The scan: the places of the grid where ``place_squadron`` takes a squadron of the player with ``ships``."""
+    reach = _deployment_reach(m)
+    return _free((spot for ship in ships for spot in _places(state, m, ship, 0.0, reach)), state, m)
+
+
+def _places_by_distance(state: SetupState, m: Measurements, ships: Sequence[PlacedShip]) -> Iterator[Place]:
+    """Every place of the grid farther than the deployment distance from one of ``ships``, those nearest to a ship
+    first, whatever is on them. A place comes once for each ship, so first by its distance to the nearest."""
+    step, widest = _deployment_reach(m), math.hypot(state.play_area.width_mm, state.play_area.depth_mm)
+    reach = step
+    while reach < widest:  # wider and wider, so that the whole area is only searched when it must be
+        yield from sorted(spot for ship in ships for spot in _places(state, m, ship, reach, reach + step))
+        reach += step
+
+
+def _free(places: Iterable[Place], state: SetupState, m: Measurements) -> Iterator[Place]:
+    """Those of ``places`` where a squadron's base is clear of everything on the table."""
+    taken = [component for _, component in _taken(state, m, None)]
+    blocker: Component | None = None  # what the last place overlapped: the next one is likely to as well
+    for spot in places:
+        base = PlacedSquadron.at(spot[1:], m)
+        if blocker is not None and components_overlap(base, blocker, m.epsilon_mm):
+            continue
+        blocker = next((other for other in taken if components_overlap(base, other, m.epsilon_mm)), None)
+        if blocker is None:
+            yield spot
+
+
+def _places(state: SetupState, m: Measurements, ship: PlacedShip, beyond: float, reach: float) -> Iterator[Place]:
+    """The places for a squadron from ``beyond`` to ``reach`` from ``ship``, from edge to edge, whatever is on them:
+    those of a grid over the setup area, every ``setup_scan_step_mm`` from its corner and along its far sides."""
+    area, radius = state.play_area, m.squadron_base.radius_mm
+    step = fleet_rules(state.ruleset).setup_scan_step_mm
+    around = ship.bounding_radius + reach + radius
+    rows = _grid(area.setup_y0 + radius, area.setup_y1 - radius, step, ship.pose.y, around)
+    for x in _grid(area.setup_x0 + radius, area.setup_x1 - radius, step, ship.pose.x, around):
+        for y in rows:
+            # From centre to centre first: it is quick, and settles it for most of the places.
+            if not beyond + radius <= math.hypot(x - ship.pose.x, y - ship.pose.y) <= around + m.epsilon_mm:
+                continue
+            distance = component_distance(PlacedSquadron.at((x, y), m), ship)
+            if beyond <= distance <= reach + m.epsilon_mm:
+                yield distance, x, y
+
+
+def _grid(low: float, high: float, step: float, centre: float, around: float) -> list[float]:
+    """``low``, every ``step`` from it, and ``high``: those within ``around`` of ``centre``."""
+    if high < low:
+        return []
+    first = max(0, math.ceil((centre - around - low) / step))
+    last = math.floor((min(high, centre + around) - low) / step)
+    places = [low + step * i for i in range(first, last + 1)]
+    return [*places, high] if abs(high - centre) <= around else places
 
 
 def _check_turn(state: SetupState, player: int, piece: str) -> None:
@@ -418,17 +565,17 @@ def auto_place(state: SetupState, player: int, seed: int, *, names: Names | None
     """``state`` with the rest of ``player``'s turn at random legal places: the second squadron of a turn begun with
     one, else their next ship, else two squadrons (or their last one), near ships that can command squadrons.
 
-    The same state and seed give the same places. ``LobbyError`` when it is not ``player``'s turn, or no room is found;
-    a ship is then called by its name in ``names`` (None when no ship has one).
+    The same state and seed give the same places. ``LobbyError`` when it is not ``player``'s turn, or no room is found
+    for the ship, which is then called by its name in ``names`` (None when no ship has one).
     """
     _check_turn(state, player, SHIP if state._ships_left(player) else SQUADRON)
     m = load_measurements()
     rng = random.Random(f"{seed}:auto:{sum(len(side) for side in (*state.placed, *state.placed_squadrons))}")
     if SHIP not in state.may_place:
-        left_in_turn = _squadrons_in_a_turn(state) - state.turn_squadrons
-        for _ in range(min(left_in_turn, len(state.unplaced_squadrons(player)))):
+        while True:
             state = _with_squadron(state, player, _random_squadron(state, player, rng, m))
-        return state
+            if state.turn != player or not state.turn_squadrons:
+                return state
     taken = [component for _, component in _taken(state, m, names)]
     try:
         placement, _ = random_ship_placement(_ship_to_place(state, player), player, state.play_area, rng, m, taken)
@@ -439,18 +586,21 @@ def auto_place(state: SetupState, player: int, seed: int, *, names: Names | None
 
 
 def _random_squadron(state: SetupState, player: int, rng: random.Random, m: Measurements) -> SquadronPlacement:
-    """A random legal place for ``player``'s next squadron in fleet order: near a ship with a squadron value if there
-    is one with room, else near any of their ships; ``LobbyError`` when there is no room."""
+    """A random legal place for ``player``'s next squadron in fleet order: near a ship with a squadron value if one is
+    found there, else near any of their ships. When random tries find none, the first that the scan finds: there is
+    one, as the turn would not offer a squadron otherwise."""
     card_id = state.unplaced_squadrons(player)[0]
     taken = [component for _, component in _taken(state, m, None)]
     ships = [(load_ship_card(p.card_id).squadron, _placed_ship(p, m)) for p in state.placed[player]]
-    for near in ([ship for value, ship in ships if value], [ship for _, ship in ships]):
+    everywhere, carriers = [ship for _, ship in ships], [ship for value, ship in ships if value]
+    for near in (carriers, everywhere) if len(carriers) < len(everywhere) else (everywhere,):
         try:
             (placement,), _ = random_squadron_placements([card_id], player, state.play_area, rng, m, near, taken)
         except ValueError:
             continue
         return placement
-    raise LobbyError(NO_ROOM_NEAR_SHIPS.format(name=load_squadron_card(card_id).name))
+    _, x, y = next(_legal_places(state, m, everywhere))
+    return SquadronPlacement(card_id, x, y)
 
 
 def to_scenario(state: SetupState) -> Scenario:

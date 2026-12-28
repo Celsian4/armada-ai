@@ -170,6 +170,8 @@ ALWAYS_EMPTY: dict[str, str] = {
                                          "and the attack is over before a browser is sent another view",
     "game: view.scene.attack.prevented_criticals": "only a contain token fills it, and no ship of the examples' "
                                                    "fleets has one",
+    "setup: setup.left_out_squadrons[]": "a squadron is left out only when the whole setup area is full, which no "
+                                         "fleet the rules allow fills",
 }
 HEADER = ("// Made by tests/web/test_fixtures.py from the real server: do not edit. To make it again:\n"
           f"//   {WRITE_ENV}=1 .venv/bin/pytest -q tests/web/test_fixtures.py\n")

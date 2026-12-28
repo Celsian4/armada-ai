@@ -784,7 +784,7 @@ class Hub:
         added to a ready host begins it as well as a ``ready``), place a bot's fleet when it is its turn, and
         start the game when everything is placed.
 
-        If the table cannot be laid or a bot finds no place, the lobby goes back to fleet building
+        If the table cannot be laid or a bot finds no place for a ship, the lobby goes back to fleet building
         (people are no longer ready, and the seed is drawn again), which is saved, and ``_BackToFleets`` says
         why; a fault of the server's is logged.
         """

@@ -947,17 +947,39 @@ def test_a_table_in_the_middle_of_a_pair_of_squadrons_is_read_back(cfg, store):
     assert place_squadron(loaded.setup, player, pair[1].card_id, pair[1].x, pair[1].y).to_place == 1 - player
 
 
+# A lobby in setup and its table, as their files were written before there were squadrons. Never made anew from
+# ``to_storage``.
+OLD_LOBBY_FILE = """{"passcode": "HVUEN8",
+ "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core",
+              "features": {"contain_token": true, "damage_effects": true, "flotillas": true, "salvo_token": true,
+                           "scatter_token": true, "squadrons": true}, "move_seconds": null},
+ "seats": [{"name": "Carter", "token": "a-host-token", "bot": null, "faction": "Galactic Empire",
+            "fleet": ["arquitens-class-command-cruiser", "arquitens-class-command-cruiser"], "names": ["Hand", ""],
+            "ready": true},
+           {"name": "Sam", "token": "a-guest-token", "bot": null, "faction": "Rebel Alliance",
+            "fleet": ["cr90-corvette-a"], "names": [""], "ready": true}],
+ "stage": "setup", "host_token": "a-host-token", "seed": 8744744311366254845}"""
+OLD_SETUP_FILE = """{"ruleset": "amg-1.6.0",
+ "play_area": {"name": "core", "width_mm": 914.4, "depth_mm": 914.4,
+               "setup_x0": 0.0, "setup_x1": 914.4, "setup_y0": 0.0, "setup_y1": 914.4},
+ "obstacles": [{"name": "station", "pose": [571.25, 326.5, 3.97]}],
+ "fleets": [["arquitens-class-command-cruiser", "arquitens-class-command-cruiser"], ["cr90-corvette-a"]],
+ "placed": [[{"card": "arquitens-class-command-cruiser", "pose": [43.0, 35.500001, 1.5707963267948966], "speed": 1}],
+            []],
+ "first_player": 0}"""
+
+
 def test_a_lobby_and_a_table_saved_before_there_were_squadrons_load(cfg, store):
-    lobby, setup = _setup_lobby(cfg)
-    _save(store, lobby, setup)
-    folder = _folder(store, lobby)
-    saved = json.loads((folder / LOBBY_FILE).read_text())
-    for seat in saved["seats"]:
-        del seat["squadrons"]
-    (folder / LOBBY_FILE).write_text(json.dumps(saved))
-    table = json.loads((folder / SETUP_FILE).read_text())
-    for key in ("squadrons", "placed_squadrons", "turn", "turn_squadrons"):
-        del table[key]
-    (folder / SETUP_FILE).write_text(json.dumps(table))
+    folder = store.root / "HVUEN8"
+    folder.mkdir(parents=True)
+    (folder / LOBBY_FILE).write_text(OLD_LOBBY_FILE)
+    (folder / SETUP_FILE).write_text(OLD_SETUP_FILE)
     loaded = _only(store)
-    assert loaded.problem is None and (loaded.lobby, loaded.setup) == (lobby, setup)
+    assert loaded.problem is None and loaded.lobby.stage is Stage.SETUP
+    assert [(seat.fleet, seat.names, seat.squadrons) for seat in loaded.lobby.seats] == [
+        (("arquitens-class-command-cruiser",) * 2, ("Hand", ""), ()), (("cr90-corvette-a",), ("",), ())]
+    setup = loaded.setup
+    assert (setup.to_place, setup.may_place, setup.squadrons) == (1, ("ship",), ((), ()))
+    assert [len(fleet) for fleet in setup.placed] == [1, 0]
+    _save(store, loaded.lobby, setup)  # and written as such files are now, it is the same
+    assert (_only(store).lobby, _only(store).setup) == (loaded.lobby, setup)

@@ -157,7 +157,8 @@ def new_hub(cfg, tmp_path, executor, **kw) -> Hub:
 
 def settings(cfg) -> dict:
     """A game of ships alone. The battle log and the summary do not know squadrons yet, so a game with them cannot be
-    played to its end here; the tests of squadrons, which stop before that, take ``with_squadrons``."""
+    played to its end here; the tests of squadrons, which stop before that, take ``with_squadrons``. Task 15 of the
+    squadrons plan turns them on here: the summary and the battle log must take squadrons first."""
     return {"ruleset": cfg.default_ruleset, "points_limit": cfg.points_presets[0],
             "play_area": cfg.play_area_presets[0], "features": {"squadrons": False}}
 
@@ -1946,6 +1947,27 @@ def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
         assert lobby["seats"][GUEST_SEAT]["squadrons"] and not lobby["seats"][HOST_SEAT]["squadrons"]
         state = hub.room(passcode).game.state
         assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == lobby["seats"][GUEST_SEAT]["squadrons"]
+
+    asyncio.run(go())
+
+
+def test_a_bot_with_more_squadrons_than_its_ship_has_room_for_finishes_setup(cfg, tmp_path, pool):
+    """It gets the rule a person gets, and the lobby does not go back to fleet building."""
+    async def go():
+        hub = new_hub(cfg, tmp_path, pool)
+        largest = {**with_squadrons(cfg), "points_limit": cfg.points_max}
+        passcode, token, client = await person_and_bot(hub, cfg, start=False, settings_=largest)
+        seat = hub._entries[passcode].lobby.seats[GUEST_SEAT]
+        seat.fleet, seat.names = ("hammerhead-torpedo-corvette",), ("",)
+        seat.squadrons = ("z-95-headhunter-squadron",) * 47  # more than random places leave room for round one ship
+        await hub.handle(passcode, token, {"type": "ready", "ready": True})
+        while hub.room(passcode) is None:
+            assert not client.of("error"), client.last("error")
+            assert client.last("setup")["setup"]["to_place"] == HOST_SEAT
+            await hub.handle(passcode, token, {"type": "auto_place"})
+        state = hub.room(passcode).game.state
+        assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == list(seat.squadrons)
+        await hub.shutdown()
 
     asyncio.run(go())
 

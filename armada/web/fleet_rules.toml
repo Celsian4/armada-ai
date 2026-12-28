@@ -15,6 +15,10 @@ squadron_share = [1, 3]             # the most of the point limit they may cost:
 points_per_ace = 100                # one unique squadron with defense tokens for every so many points of the limit
 unique_squadrons = true             # each unique squadron once, and one unique squadron of an irregular type
 squadrons_per_setup_turn = 2        # a turn of setup places so many squadrons, or one ship
+# Whether a squadron in setup has a legal place, and where the nearest free one is, is looked for on a grid over the
+# setup area whose places are so many mm apart (a squadron's base is 34.6 mm wide). Smaller finds tighter gaps, but
+# takes longer: half the step, four times as long.
+setup_scan_step_mm = 2
 bot_squadron_share = 0.25           # the part of the point limit that a bot's ships leave for its squadrons
 
 # The squadrons of a bot, by side: it goes round the list, taking each card that still fits in the points left. Each

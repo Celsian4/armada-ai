@@ -338,7 +338,8 @@ const fixture: ServerMessageOf<'setup'> = {
         "type": "tie-fighter",
         "owner": 0,
         "x": 789.9042080488687,
-        "y": 165.6444149324439
+        "y": 165.6444149324439,
+        "nearest_free": false
       },
       {
         "card_id": "tie-bomber-squadron",
@@ -346,7 +347,8 @@ const fixture: ServerMessageOf<'setup'> = {
         "type": "tie-bomber",
         "owner": 0,
         "x": 751.0256949193522,
-        "y": 151.4435265180316
+        "y": 151.4435265180316,
+        "nearest_free": false
       }
     ],
     "may_place": ["ship", "squadron"],
@@ -358,6 +360,7 @@ const fixture: ServerMessageOf<'setup'> = {
       ["tie-fighter-squadron", "tie-bomber-squadron"],
       ["x-wing-squadron", "y-wing-squadron", "a-wing-squadron"]
     ],
+    "left_out_squadrons": [[], []],
     "done": false
   }
 }

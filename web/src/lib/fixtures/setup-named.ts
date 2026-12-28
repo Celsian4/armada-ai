@@ -536,6 +536,7 @@ const fixture: ServerMessageOf<'setup'> = {
     "unplaced": [[], ["nebulon-b-escort-frigate"]],
     "unplaced_names": [[], ["Redemption"]],
     "unplaced_squadrons": [[], []],
+    "left_out_squadrons": [[], []],
     "done": false
   }
 }

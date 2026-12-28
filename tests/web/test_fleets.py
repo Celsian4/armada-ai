@@ -456,7 +456,8 @@ def test_a_bot_whose_ships_need_every_point_gets_them(rules):
 @pytest.mark.parametrize("line", [
     "squadron_share = [3, 1]", "squadron_share = [1]", "squadron_share = [1, 0]", "squadron_share = [true, 3]",
     "squadron_share = 0.3", "points_per_ace = 0", "points_per_ace = true", "squadrons_per_setup_turn = 0",
-    "unique_squadrons = 1",
+    "unique_squadrons = 1", "setup_scan_step_mm = 0", "setup_scan_step_mm = -2", "setup_scan_step_mm = nan",
+    "setup_scan_step_mm = inf", "setup_scan_step_mm = true", 'setup_scan_step_mm = "2"',
     "bot_squadron_share = 1.0", "bot_squadron_share = -0.1", "bot_squadron_share = nan", "bot_squadron_share = true",
     'bot_squadrons = ["tie-fighter-squadron"]', 'bot_squadrons = { "Galactic Empire" = ["tie-fighter-squadron"] }',
 ])

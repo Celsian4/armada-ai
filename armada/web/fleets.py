@@ -168,6 +168,7 @@ class FleetRules:
     points_per_ace: int  # one unique squadron with defense tokens for every so many points of the limit
     unique_squadrons: bool  # a unique squadron once in a fleet, and one unique squadron of an irregular type
     squadrons_per_setup_turn: int  # squadrons placed in one turn of setup, in place of one ship
+    setup_scan_step_mm: float  # how far apart the places are where setup looks for room for a squadron
     bot_squadron_share: float  # the part of the point limit a bot's ships leave for its squadrons
     bot_squadrons: Mapping[str, tuple[str, ...]] = field(hash=False)  # by side: the cards a bot takes, in turn
     # From the ruleset's scoring, not from the rules file: False when a fleet of only flotillas is destroyed.
@@ -214,13 +215,17 @@ def _rules_from(table: dict[str, Any], name: str) -> FleetRules:
             raise ValueError(f"fleet rules [{name}]: {key} must be a whole number, 1 or more")
     if type(table["unique_squadrons"]) is not bool:
         raise ValueError(f"fleet rules [{name}]: unique_squadrons must be true or false")
+    step = table["setup_scan_step_mm"]
+    if type(step) not in (int, float) or not 0 < step < math.inf:
+        raise ValueError(f"fleet rules [{name}]: setup_scan_step_mm must be a number above 0")
     bot_share = table["bot_squadron_share"]
     if type(bot_share) not in (int, float) or not 0 <= bot_share < 1:
         raise ValueError(f"fleet rules [{name}]: bot_squadron_share must be a number from 0 up to, but not, 1")
     return FleetRules(one_faction=table["one_faction"], factions=tuple(factions), max_flotillas=most,
                       squadron_share=(share[0], share[1]), points_per_ace=table["points_per_ace"],
                       unique_squadrons=table["unique_squadrons"],
-                      squadrons_per_setup_turn=table["squadrons_per_setup_turn"], bot_squadron_share=bot_share,
+                      squadrons_per_setup_turn=table["squadrons_per_setup_turn"], setup_scan_step_mm=step,
+                      bot_squadron_share=bot_share,
                       bot_squadrons=_bot_squadrons(table["bot_squadrons"], factions, f"fleet rules [{name}]"))
 
 

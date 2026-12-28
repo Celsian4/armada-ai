@@ -1,7 +1,8 @@
 /**
  * The shapes of everything the server sends and takes. The server is the truth: these mirror
  * armada/web/app.py (HTTP), armada/web/hub.py (live messages), `Lobby.to_json`, `SetupState.to_json`,
- * `CardInfo.to_json`, `SquadronInfo.to_json`, `GameRoom.view` with `game_scene`, `moves.preview`/`course_limits` and `stats.summary`.
+ * `CardInfo.to_json`, `SquadronInfo.to_json`, `GameRoom.view` with `game_scene`, `moves.preview`/`course_limits`
+ * and `stats.summary`.
  *
  * Hidden information: the server sends each player only what their side may see. Where the other
  * side's information is hidden the field is `null` or absent (an opponent's `dials`, a concealed
@@ -342,6 +343,11 @@ export interface SetupSquadron {
   /** The centre of its base. */
   x: number
   y: number
+  /**
+   * The server put it here itself: there was no place left within `squadron_reach_mm` of its player's ships, and this
+   * was the free one nearest to them.
+   */
+  nearest_free: boolean
 }
 
 /** The ship to place next: enough to draw its ghost and offer its speeds. */
@@ -394,6 +400,8 @@ export interface SetupView {
   unplaced_names: string[][]
   /** Card ids of the squadrons still to place, per player; they go down in any order. */
   unplaced_squadrons: string[][]
+  /** Card ids of the squadrons that are not in the game, per player: the setup area had no free place for them. */
+  left_out_squadrons: string[][]
   /** How far a squadron may start from a ship of its player's, from edge of base to edge of base. */
   squadron_reach_mm: number
   /** The radius of a squadron's base. */

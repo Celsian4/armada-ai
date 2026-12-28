@@ -862,18 +862,28 @@ def test_a_bot_has_squadrons_when_the_game_has(settings, cfg, rng, rules, bot_na
         assert (bot.fleet, bot.squadrons) == (auto_fleet(faction, limit, rules), ())
 
 
+# A lobby as it was stored before a seat had squadrons. Never made anew from ``to_storage``.
+OLD_LOBBY = """{"passcode": "HVUEN8",
+ "settings": {"ruleset": "amg-1.6.0", "points_limit": 180, "play_area": "core",
+              "features": {"contain_token": true, "damage_effects": true, "flotillas": true, "salvo_token": true,
+                           "scatter_token": true, "squadrons": true}, "move_seconds": null},
+ "seats": [{"name": "Carter", "token": "a-host-token", "bot": null, "faction": "Galactic Empire",
+            "fleet": ["victory-ii-class-star-destroyer"], "names": ["Relentless"], "ready": false},
+           {"name": "Sam", "token": "a-guest-token", "bot": null, "faction": "Rebel Alliance",
+            "fleet": ["cr90-corvette-a"], "names": [""], "ready": true}],
+ "stage": "fleets", "host_token": "a-host-token", "seed": 8744744311366254845}"""
+
+
 def test_squadrons_are_stored_and_a_lobby_saved_before_them_has_none(settings, cfg, rng, rules):
     lobby, host, _guest = _two_players(settings, cfg, rng)
     set_fleet(lobby, host, rules.factions[0], [VICTORY], cfg, names=["Relentless"], squadrons=[TIE, TIE])
-    data = json.loads(json.dumps(lobby.to_storage()))
-    assert Lobby.from_storage(data) == lobby
-    for seat in data["seats"]:
-        del seat["squadrons"]
-    old = Lobby.from_storage(data)
+    assert Lobby.from_storage(json.loads(json.dumps(lobby.to_storage()))) == lobby
+    old = Lobby.from_storage(json.loads(OLD_LOBBY))
     assert [seat.squadrons for seat in old.seats] == [(), ()]
     assert (old.seats[HOST_SEAT].fleet, old.seats[HOST_SEAT].names) == ((VICTORY,), ("Relentless",))
-    set_ready(old, host, True)
-    assert old.seats[HOST_SEAT].ready
+    assert (old.passcode, old.stage, old.settings.points_limit) == ("HVUEN8", Stage.FLEETS, 180)
+    set_ready(old, "a-host-token", True)
+    assert old.seats[HOST_SEAT].ready and old.stage is Stage.SETUP
 
 
 def test_squadrons_do_not_move_the_ships_names(settings, cfg, rng, rules):
