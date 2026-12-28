@@ -1,7 +1,8 @@
 # Squadrons: design
 
 Date: 2026-12-26. Status: approved by Carter on 2026-12-26 ("I approve the squadron design; write the build plan");
-nothing is built yet. A fresh reader has checked it against the code and the Rules Reference. Size: a project (full
+built on this branch, with the 43 cards of section 5. The second batch, the 63 aces with abilities of their own, is not
+built. A fresh reader has checked it against the code and the Rules Reference. Size: a project (full
 design). Build plan: `docs/superpowers/plans/2026-12-26-squadrons.md`.
 
 **Which squadrons come first:** all regular squadrons, aces later (43 cards, section 5), approved with this design. The

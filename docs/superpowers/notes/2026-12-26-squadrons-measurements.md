@@ -180,7 +180,7 @@ taken, and what they threaten to do. We tried half and double of each, against t
 | 1 / 0.5 | +18.6 (43.2) | +18.5 (11.1) | +18.6 |
 | 1 / 2 | +10.9 (30.5) | −37.5 (28.1) | −13.3 |
 
-The start and the chosen value once more with other dice, 16 games each:
+**Hard**, the start and the chosen value once more with other dice, 16 games each:
 
 | Damage / threat | First 16 | Second 16 | All 32 |
 | --- | --- | --- | --- |
@@ -305,3 +305,80 @@ The ladder with squadrons is not a check. Two of its pairings take a quarter of 
   each other. The tests with their enforced limits passed.
 - In the test set squadrons are placed after everything else, so ships and obstacles stand where they would without
   them.
+
+## 4. What was built, and what it cannot do (2026-12-28)
+
+**In short: squadrons are in the whole game, from building a fleet to the replay, for people and for the computer
+players. The aces with special abilities are not, and the computer players' squadron play is a first version.**
+
+### What was built
+
+- **43 squadron cards in four factions:** 17 each for the Empire and the Rebels, 5 for the Separatists, 4 for the
+  Republic. These are all the squadrons whose card has no text of its own.
+- **The 17 keywords** on them. One, Strategic, does nothing yet: it moves objective tokens, and there are no
+  objectives.
+- **The rules around them:** squadrons that hold each other engaged, attacks between ships and squadrons in both
+  directions, ships that move over squadrons, the station that repairs them, and raid tokens, which block a ship's
+  command.
+- **The Squadron command and the Squadron phase.** The phase was empty before and the command did nothing.
+- **Computer players at every level** bring squadrons and play them.
+- **The website:** choosing squadrons for a fleet, placing them in setup, moving and attacking with them on the table,
+  the replay, and the summary with squadrons lost and points from squadrons.
+- **The move timer:** a turn of the Squadron phase counts like a ship's turn. When the time runs out, the squadrons of
+  that turn count as activated, but do not move or attack, and the game goes on.
+- **A switch when a game is made.** It is on. With it off, a game has ships only and plays as before.
+- **The two ways to play for developers**, the plain page and the text version, know squadrons too.
+
+### What the computer players do not do well
+
+- **They do not plan squadrons ahead**, and ships do not strike together with them. When a computer player looks ahead,
+  it stops where the Squadron phase begins.
+- **The squadron play is better than chance, but not by much:** 37.6 points ahead of squadrons moved at random
+  (standard error 17.1). Its values are first guesses. So is how much the threat of squadrons counts for Hard (double).
+- **The beginner is not measurably better** than the rule-of-thumb player when there are squadrons: 8.9 points ahead,
+  with a standard error of 18.1.
+- **Hard lost one ship over the table's edge** in its 16 games against Medium with squadrons. The cause is in how ships
+  fly: a damage card came after the ship's course was set. Our check knows this one loss and fails on any other. A fix
+  would change games with ships only as well, so it is left for a change of its own (part 3 has the details).
+
+### Rules and measurements to know about
+
+- **Two sizes are not measured from real pieces:** the squadron's base (34.6 mm, from a picture) and the range ruler's
+  bands. Squadrons depend on the short distances more than anything so far. Correcting them later is a small change of
+  data, but the replays of games that used the old values then stop working.
+- **A squadron cannot leave the table on purpose.** The rules allow it, and destroy the squadron. Here it is refused.
+
+### Setup
+
+- **Setup can always be finished.** If a squadron has no legal place, the server puts it at the nearest free one. If
+  nothing is free at all, the squadron is left out of the game.
+- **If a ship has no room, both players go back to building fleets**, with a sentence that says why. So a player can
+  force a new start by crowding their own zone on purpose, and has by then seen the other fleet.
+- **When the server places the very last piece, the game starts at once.** The note about where that piece went is then
+  never shown.
+- **On your own turn, a click or tap on a placed squadron sets the spot there**, which is then shown as not allowed.
+  The list of fleets tells you which squadron it is. A click or tap on a placed ship names the ship. While the other
+  player places, both are named.
+
+### On the website
+
+- **On a phone, squadrons are small in setup**, about 13 pixels wide. Some drawings are hard to tell apart at that
+  size: X-wing, E-wing and ARC-170; Y-wing and BTL-B; TIE bomber and TIE Advanced; A-wing and Belbullab. This is why
+  the lists, and what appears when you point at or tap a squadron, name its type in words.
+- **Touch was tried in one browser only**, Chromium, the basis of Chrome. It was not tried in Safari on an iPhone.
+- **A damage card that does nothing now says which switch is off**, in games with ships only too. It is the one
+  sentence that changed in those games.
+- **The page works out for itself how far a Squadron command reaches** when it draws it; the server does not send it.
+  If that rule ever changes, both places must be changed. What is allowed is always decided by the server.
+
+### Found by the games in a real browser
+
+- **In setup, a click on a placed ship did not name it**, although the help under the table says so. The ghost of the
+  piece being placed follows the mouse and lay in between. This was so with ships only too, before squadrons. It is
+  mended.
+
+### What the second batch needs
+
+- **The 63 aces have text of their own**, and each needs its own piece of rules. The place for them is prepared, but it
+  is a design of its own.
+- **Objectives must come before Strategic does anything.**

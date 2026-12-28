@@ -68,9 +68,14 @@ ARMADA_ENFORCE_BENCH=1 .venv/bin/pytest tests/bots/test_bot_benchmarks.py --benc
 One scenario says little about a bot, and there the better fleet or side can decide a match. A test set is a list of
 match-ups in `armada/data/bots/benchmarks.toml`; `--benchmark NAME` plays each one twice on the same seed with the seats
 swapped (`--games` and `--scenario` are then ignored) and adds the paired margin: the average over the match-ups of the
-first seat's margin from both sides, with its standard error, and in how many match-ups it came out ahead. The set
-`mixed` holds the core learning game and generated 400 point match-ups on the standard table, with ships of every size
-and faction.
+first seat's margin from both sides, with its standard error, and in how many match-ups it came out ahead. There are two
+sets, and `--benchmark` takes the name of either:
+
+- `mixed`: nine match-ups with ships only, the core learning game and generated 400 point match-ups on the standard table,
+  with ships of every size and faction.
+- `squadrons`: eight match-ups of 400 points on the standard table in which each side spends 110 to 121 points on
+  squadrons. Between them they use all 43 squadron cards, and every faction plays four times. How the levels measured on
+  it: [docs/superpowers/notes/2026-12-26-squadrons-measurements.md](docs/superpowers/notes/2026-12-26-squadrons-measurements.md).
 
 ### Staying on the table
 
@@ -156,6 +161,60 @@ Four feature switches came with the larger catalog, all on by default (see *Feat
 Under `tournament-2025` a fleet may also hold at most two flotillas, and a player whose ships are all flotillas has
 lost.
 
+## Squadrons
+
+There are 43 squadron cards, for the same four sides: the regular squadrons, and the unique ones without a text of their
+own. A fleet may spend a third of its points on them. They are placed in setup two at a time near a ship, activated in the
+Squadron phase (two in a turn, each moves or attacks) or by a ship's Squadron command (each may do both), hold enemy
+squadrons near them engaged, and have 17 keywords. The keyword Assault brings raid tokens, which block a ship's command.
+Every bot level plays them, by the same rules of thumb. Rulings:
+[docs/reference/rules-notes/squadrons.md](docs/reference/rules-notes/squadrons.md).
+
+The feature switch `squadrons` is on by default; `--without squadrons`, or the checkbox for a new game on the website and
+the display, plays with ships only. To try them without the website:
+
+```bash
+python -m armada.seats.runner --scenario core_squadrons --seats terminal beginner   # the learning game with squadrons
+python -m armada.display --scenario core_squadrons
+```
+
+A squadron may go to any legal spot; what the game lists are suggestions.
+
+- **Website:** drag the squadron's ghost, click or tap a spot on the table, or use the arrows, and confirm.
+- **Terminal:** answer with a suggestion's number, or type the spot's x and y in mm (`300 450`). A spot that is not
+  allowed is refused with the reason, and you are asked again.
+- **Display:** click a suggested spot on the table or its button, or type x and y in the side panel and press the button
+  beside them. A refusal says why there too.
+
+A squadron is data, as a ship is:
+
+- **Card:** `armada/data/squadron_cards/<faction>/<card id>.json`. Every field is needed. How each value was checked is in
+  [docs/reference/squadron-card-check.md](docs/reference/squadron-card-check.md).
+- **Drawing:** our own, in `web/src/lib/art/squadrons.ts`, one for each `type`; cards of one type share it.
+- **Keywords:** named and explained in `armada/data/squadron_keywords.toml`; what they do is an entry `[keyword.<name>]` in
+  `armada/rulesets/builtin/amg-1.6.0/squadrons.toml`.
+
+To add a squadron:
+
+1. Write its card file, with keywords that exist. A new keyword needs both of the entries just named.
+2. For a new `type`, add the drawing. Then remake the website's examples and check them, as for a ship (above).
+3. An ace with a text of its own also needs a rules entry for that text, and entries for cards do not exist yet: they come
+   with the second batch, the 63 aces. Until then a card file whose `text` is not empty is refused.
+
+Changing a card, a ruleset file, or the base size in `armada/data/measurements.toml` ends the replays of the saved games
+that used it. The settings:
+
+| Setting | File | What it does |
+|---|---|---|
+| `squadron_share`, `points_per_ace`, `unique_squadrons` | `armada/web/fleet_rules.toml` | What a fleet may hold. |
+| `squadrons_per_setup_turn` | the same | How many squadrons a turn of setup places. |
+| `setup_scan_step_mm`, `setup_scan_heading_deg` | the same | How closely setup looks for room when a table is crowded. |
+| `bot_squadron_share`, `bot_squadrons` | the same | The points a bot spends on squadrons, and on which. |
+| `fleet_max_squadrons` | `armada/web/web.toml` | A longer list is refused outright. |
+| `max_spots`, `ring_directions` and others | `armada/data/squadron_spots.toml` | Which spots are suggested. |
+| `[squadrons]` | `armada/data/bots/habits.toml` | How the bots play their squadrons. |
+| `squadron_damage`, `squadron_threat` | each bot level's file | What squadrons count for when a bot looks ahead. |
+
 ## Feature switches
 
 Optional rules (for example `damage_effects`, the printed effects of face-up damage cards) are switches that the
@@ -165,8 +224,9 @@ A scenario may pin a switch, and a flag that contradicts a pin is refused. The d
 checkbox per switch. Records keep the switches they were played with.
 
 Damage card effects (`damage_effects`) are on by default: a face-up damage card applies its printed effect. All 22 core
-cards are covered in `armada/rulesets/builtin/amg-1.6.0/damage_cards.toml`: 21 are entries, and Point-Defense Failure
-(which only affects attacks on squadrons) is written there as a comment until squadrons exist. To play without them, pass
+cards are covered in `armada/rulesets/builtin/amg-1.6.0/`: 21 in `damage_cards.toml`, and Point-Defense Failure (which only
+affects attacks on squadrons) in `squadron_damage_cards.toml`, which counts when `squadrons` is on too. To play without
+them, pass
 `--without damage_effects` (for example `python -m armada.seats.runner --without damage_effects`); with it off a
 face-up card only counts as damage, and the content hash matches the plain `amg-1.6.0` ruleset. The bot strength
 and benchmark tests are pinned to this switch being off, so their thresholds do not move when the effects change;
@@ -213,7 +273,7 @@ npm --prefix web run build               # or build the pages once; the Python s
 
 .venv/bin/pytest tests/web               # server tests
 npm --prefix web test                    # front end tests
-.venv/bin/pytest -m e2e tests/web_e2e    # whole games in a real browser, about 5 min (needs Playwright and Chromium)
+.venv/bin/pytest -m e2e tests/web_e2e    # whole games in a real browser, about 13 min (needs Playwright and Chromium)
 ```
 
 For players:
@@ -223,8 +283,9 @@ For players:
 - **Move timer:** chosen when a game is made, off by default. Each person's clock is full at the start of every turn (a
   ship's whole activation, or setting the dials) and runs only while the game waits for them. At zero the server answers
   for them for the rest of that turn, doing as little as the rules allow: no new attacks, no tokens, the straightest
-  course that stays on the table. Bots and placing ships have no clock, and all clocks stand still while nobody is
-  connected.
+  course that stays on the table. A turn of the Squadron phase (up to two squadrons) fills the clock as well; at zero its
+  squadrons are activated, but neither move nor attack. Bots and placing ships have no clock, and all clocks stand still
+  while nobody is connected.
 - **Damage card text:** point at, tap or Tab to a face-up damage card in the ship panel or the replay to read what it
   does. The text is the vendored card's; corrections go in `armada/web/damage_text.toml`.
 
