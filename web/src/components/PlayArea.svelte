@@ -608,6 +608,10 @@
   .can-pick-squadron [data-squadron],
   .touch {
     cursor: pointer;
+  }
+
+  /* The area alone: a ship or squadron under these rules would be hit on its lines only, not on its body. */
+  .touch {
     fill: none;
     stroke: transparent;
     pointer-events: stroke;

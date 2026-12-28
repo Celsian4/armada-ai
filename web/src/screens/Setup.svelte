@@ -33,7 +33,8 @@
   the table writes the names by the ships if the player wants that (at first only in a game without
   squadrons); a tap or click on a ship names it either way. The squadrons on the table are rows of buttons
   there, for either player: one that is chosen is outlined and named on the table, whoever's turn it is, and
-  the ghost stays where it is.
+  the ghost stays where it is. A click on a squadron on the table does the same only while the other player
+  places: on the player's own turn it sets the spot, as beside it.
 
   `auto_place` places what is left of one turn, the ship while one may go down and squadrons otherwise (the
   players still alternate). "Place all my ships automatically" (the whole fleet, when it has squadrons)
@@ -530,7 +531,7 @@
           nameAlways={(ship) => !artFor(ship)}
           selected={picked}
           onship={(_ship, key) => pick(key)}
-          onsquadron={pick}
+          onsquadron={myTurn ? undefined : pick}
           onhover={follow}
           onpoint={setSpot}
           onkeydown={keyed}
@@ -576,7 +577,8 @@
             On your turn: click or tap the table to set the spot. With the table selected, the arrow keys move the
             {#if withSquadrons}
               ship or squadron, Q and E turn a ship and Enter places it; hold Shift for small steps. A click or tap on
-              a placed ship or squadron names it, and so does a squadron's button in the list of fleets.
+              a placed ship names it. A squadron is named by its button in the list of fleets, and while the other
+              player's turn lasts by a click or tap on it too.
             {:else}
               ship, Q and E turn it and Enter places it; hold Shift for small steps. A click or tap on a placed ship
               names it.
@@ -755,7 +757,7 @@
               {#snippet drawing()}
                 <ShipSilhouette card={{ kind: 'squadron', type: one.type, faction: seat.faction }} />
               {/snippet}
-              <span class="name">{one.title}</span>{' '}
+              <span><span class="visually-hidden">{who}:</span>{' '}<span class="name">{one.title}</span></span>{' '}
               <span class="state">{SQUADRON_STATE_WORDS[one.nearest_free ? 'nearest' : 'placed']}</span>
             </PieceButton>
           </li>

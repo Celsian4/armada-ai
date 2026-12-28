@@ -662,6 +662,29 @@ describe('squadrons on the table', () => {
     expect(all(both.container, '[data-squadron-label]').every((one) => one.classList.contains('on-rim'))).toBe(true)
   })
 
+  it('gives what makes the touch area to that area alone, so that ships and squadrons are hit on their whole body', async () => {
+    const { container } = render(PlayArea, {
+      area: GAME.play_area, ships: GAME.ships, squadrons: GAME.squadrons, onship: vi.fn(), onsquadron: vi.fn(),
+    })
+    for (const piece of all(container, '[data-ship], [data-squadron]')) {
+      for (const one of [piece, ...piece.querySelectorAll('*')]) {
+        expect(one.classList.contains('touch')).toBe(false)
+        expect(one.getAttribute('pointer-events') ?? (one as SVGElement).style.pointerEvents).toBe('')
+      }
+    }
+    // jsdom applies no component's rules: read them.
+    const files = import.meta.glob('./PlayArea.svelte', { query: '?raw', import: 'default', eager: true })
+    const css = String(files['./PlayArea.svelte']).split('<style>')[1].replaceAll(/\/\*[^]*?\*\//g, '')
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+      selectors: selector.split(',').map((one) => one.trim()),
+      declared: [...body.matchAll(/([\w-]+)\s*:/g)].map(([, property]) => property),
+    }))
+    const pieces = rules.filter(({ selectors }) => selectors.some((one) => /\[data-(ship|squadron)\]/.test(one)))
+    expect(pieces.map(({ declared }) => declared)).toEqual([['cursor']])
+    const areas = rules.filter(({ selectors, declared }) => selectors.includes('.touch') && declared.includes('pointer-events'))
+    expect(areas.map(({ selectors }) => selectors)).toEqual([['.touch']])
+  })
+
   it('never cuts the number of a squadron short, which tells it from the others of its card', () => {
     const one = { ...GAME.squadrons[0], title: `${GAME.squadrons[0].name} 2` }
     const { container } = render(PlayArea, { area: GAME.play_area, squadrons: [one], selected: one.uid })

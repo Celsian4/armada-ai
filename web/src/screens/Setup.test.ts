@@ -965,7 +965,7 @@ describe('squadrons in setup', () => {
     const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
     expect(rows('Your squadrons')).toEqual(TRAY.map((card) => `1 × ${NAMES[card]} Waiting`))
     expect(rows("Ada's squadrons")).toEqual([
-      ...SQUADRONS.squadrons.map(({ name }) => `${name} Placed`),
+      ...SQUADRONS.squadrons.map(({ name }) => `Ada: ${name} Placed`),
       ...SQUADRONS.unplaced_squadrons[1 - you].map((card) => `1 × ${NAMES[card]} Waiting`),
     ])
     const mineAll = SQUADRONS.ships.filter((ship) => ship.owner === you).length + SQUADRONS.unplaced[you].length + TRAY.length
@@ -996,7 +996,7 @@ describe('squadrons in setup', () => {
         `There was no room left near your ships for ${one.name}, so the server placed it as near as it fits.`,
     )
     const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
-    expect(rows('Your squadrons')[0]).toBe(`${one.name} Placed as near as it fits`)
+    expect(rows('Your squadrons')[0]).toBe(`You: ${one.name} Placed as near as it fits`)
     expect(rows("Ada's squadrons")).toContain(`2 × ${NAMES['tie-bomber-squadron']} Not in this game`)
   })
 
@@ -1036,7 +1036,7 @@ describe('squadrons in setup', () => {
       const last = table.squadrons.at(-1)!
       return { ...table, squadrons: [...table.squadrons, { ...last, x: last.x + 3 * RADIUS }] }
     }
-    const row = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(`^${name} Placed`) })
+    const row = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(`^(You|Ada): ${name} Placed`) })
     const pressed = () => [...document.querySelectorAll('.fleets [aria-pressed="true"]')].map((one) => words(one.querySelector('.name')!))
     const named = () => [...document.querySelectorAll('[data-squadron-label].named')].map((one) => words(one).replace(/^.*?: /, ''))
     const marked = () => [...document.querySelectorAll('circle[data-selected]')].map((one) => [Number(one.getAttribute('cx')), Number(one.getAttribute('cy'))])
@@ -1064,10 +1064,13 @@ describe('squadrons in setup', () => {
       expect(sent()).toEqual([])
     })
 
-    it('mark the squadron that is clicked on the table', async () => {
-      const { container } = await begin(twoOfMine())
-      await fireEvent.click([...container.querySelectorAll('[data-squadron]')].at(-1)!, over(500, 500))
-      expect(pressed()).toEqual([`${NAMES[TRAY[0]]} 2`])
+    it('mark the squadron that is clicked on the table while the other player places', async () => {
+      const { container } = await begin({ ...twoOfMine(), to_place: 1 - you })
+      const token = [...container.querySelectorAll('[data-squadron]')].at(-1)!
+      await fireEvent.click(token, over(500, 500))
+      expect([pressed(), named()]).toEqual([[`${NAMES[TRAY[0]]} 2`], [`${NAMES[TRAY[0]]} 2`]])
+      await fireEvent.click(token, over(500, 500)) // once more lets go
+      expect([pressed(), named()]).toEqual([[], []])
     })
 
     it('in one column bring the table into view, where the squadron is', async () => {
@@ -1099,16 +1102,20 @@ describe('squadrons in setup', () => {
     expect(words(region)).toMatch(/too far from your ships/)
   })
 
-  it('names a squadron on the table that is clicked, without sending the ghost there', async () => {
+  it('on my own turn takes a click on a placed squadron as a spot, like any other: the rows name it', async () => {
     const { container } = await begin()
     await take(TRAY[0])
-    const before = spot()
-    const token = container.querySelector('[data-squadron]')!
-    await fireEvent.click(token, over(500, 500))
-    expect(container.querySelector('[data-squadron-label].named')!.textContent).toContain(SQUADRONS.squadrons[0].name)
-    expect(spot()).toEqual(before)
-    await fireEvent.click(token, over(500, 500))
-    expect(container.querySelector('[data-squadron-label].named')).toBeNull()
+    const [one] = SQUADRONS.squadrons
+    await fireEvent.click(container.querySelector('[data-squadron]')!, over(one.x, one.y))
+    expect(spot().x).toBeCloseTo(one.x, 6)
+    expect(spot().y).toBeCloseTo(one.y, 6)
+    expect(document.querySelector('.fleets [aria-pressed="true"]')).toBeNull()
+    expect(container.querySelector('circle[data-selected]')).toBeNull()
+    expect(container.querySelector('.can-pick-squadron')).toBeNull()
+    expect(words(screen.getByText(/With the table selected/))).toContain(
+      "A click or tap on a placed ship names it. A squadron is named by its button in the list of fleets, " +
+        "and while the other player's turn lasts by a click or tap on it too.",
+    )
   })
 
   it('works without the catalog: a squadron is then called by its card\'s id and drawn by its initials', async () => {
