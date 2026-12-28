@@ -18,6 +18,7 @@ from concurrent.futures import Executor, Future, ThreadPoolExecutor
 import pytest
 
 from armada.engine.records import record_ruleset
+from armada.rules.flow.squadron_activation import SQUADRON_ACTION, SQUADRON_MOVE
 from armada.rulesets.loader import list_features
 from armada.scenarios.scenario import scenario_from_text
 from armada.web import setup_stage, stats
@@ -26,6 +27,7 @@ from armada.web.fleets import auto_fleet, catalog, fleet_rules
 from armada.web import hub as hub_module
 from armada.web.hub import (BOT_FAULT, SECONDS_PER_MINUTE, SERVER_FAULT, TOO_MANY_ATTEMPTS, TOO_MANY_GAMES, Hub,
                             HubError, NotFound, RateLimited)
+from armada.web.inaction import inaction
 from armada.web.lobby import GUEST_SEAT, HOST_SEAT, SQUADRONS_OFF, LobbyError, Stage
 from armada.web.room import ALREADY_ANSWERED, NOT_YOUR_DECISION, GameRoom
 from armada.web.store import LOBBY_FILE, RECORD_FILE, SUMMARY_FILE, Store
@@ -79,6 +81,11 @@ NOT_MESSAGES = [
     {"type": "course", "clicks": [[0]], "side": None, "answered": 0},
     {"type": "preview"}, {"type": "preview", "clicks": 3, "side": None},
     {"type": "preview", "clicks": [0], "side": None},
+    {"type": "spot"}, {"type": "spot", "x": 1, "y": 2}, {"type": "spot", "x": 1, "answered": 0},
+    {"type": "spot", "x": [1], "y": 2, "answered": 0}, {"type": "spot", "x": 1, "y": 2, "answered": True},
+    {"type": "spot", "x": 1, "y": 2, "answered": 0},  # well formed, but there is no game yet
+    {"type": "preview_spot"}, {"type": "preview_spot", "x": 1}, {"type": "preview_spot", "x": "1", "y": 2},
+    {"type": "preview_spot", "x": 1, "y": 2},
     {"type": "rematch"},  # well formed, but no game is over
 ]
 
@@ -1941,6 +1948,88 @@ def test_a_bot_places_its_squadrons_and_plays_them(cfg, tmp_path, pool):
         assert lobby["seats"][GUEST_SEAT]["squadrons"] and not lobby["seats"][HOST_SEAT]["squadrons"]
         state = hub.room(passcode).game.state
         assert [s.card_id for s in state.squadrons if s.owner == GUEST_SEAT] == lobby["seats"][GUEST_SEAT]["squadrons"]
+
+    asyncio.run(go())
+
+
+async def _asked_for_a_spot(hub: Hub, cfg) -> tuple[str, list[str], list[Client]]:
+    """Two people whose game with squadrons, in which they did as little as they could (random courses could leave the
+    table and end it), now asks one of them where a squadron goes."""
+    passcode, tokens, clients = await two_people_with_squadrons(hub, cfg)
+    while (room := hub.room(passcode)) is None:
+        await hub.handle(passcode, tokens[clients[0].last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    while (asked := room.game.current()).kind != SQUADRON_MOVE:
+        payloads = [option.payload for option in asked.options]
+        little = ("move",) if asked.kind == SQUADRON_ACTION else inaction(room.game, asked, cfg.timeout_dial)
+        await hub.handle(passcode, tokens[asked.player],
+                         {"type": "answer", "option": payloads.index(little), "answered": room.answered})
+    return passcode, tokens, clients
+
+
+async def _answer_at_random(hub: Hub, passcode: str, tokens: list[str], pick: random.Random) -> None:
+    room = hub.room(passcode)
+    await hub.handle(passcode, tokens[room.waiting_on],
+                     {"type": "answer", "option": pick.randrange(len(options(room.view(room.waiting_on)))),
+                      "answered": room.answered})
+
+
+def test_a_free_spot_survives_a_restart_and_is_in_both_players_replays(cfg, tmp_path, pool):
+    async def go():
+        pick = random.Random(SEED)
+        hub = new_hub(cfg, tmp_path, pool)
+        passcode, tokens, clients = await _asked_for_a_spot(hub, cfg)
+        room = hub.room(passcode)
+        me, now, other = room.waiting_on, room.answered, clients[1 - room.waiting_on]
+        asked = clients[me].last("game")["view"]["scene"]["pending"]
+        squadron = next(s for s in room.view(me)["scene"]["squadrons"] if s["uid"] == asked["spot"]["squadron"])
+        point = {"x": squadron["centre"][0] + 0.1, "y": squadron["centre"][1] + 0.2}
+
+        # what a spot would do is told to the one who asks, with the point it is about; the other player may not ask
+        for client in clients:
+            client.clear()
+        for x, legal in ((point["x"], True), (0, False)):
+            await hub.handle(passcode, tokens[me], {"type": "preview_spot", "x": x, "y": point["y"]})
+            told = clients[me].last("preview_spot")
+            assert (told["x"], told["y"], told["result"]["legal"]) == (x, point["y"], legal)
+        assert is_sentence(told["result"]["reason"])
+        assert [m["type"] for m in clients[me].messages] == ["preview_spot"] * 2 and not other.messages
+        await refused_quietly(hub, passcode, tokens[1 - me], other, clients[me], {"type": "preview_spot", **point})
+
+        async def refused(seat: int, message: dict) -> None:
+            await refused_quietly(hub, passcode, tokens[seat], clients[seat], clients[1 - seat], message)
+
+        no_numbers = (float("nan"), float("inf"), float("-inf"), 10**400, "1", True, None, [1], {})
+        for axis in ("x", "y"):
+            for value in (*no_numbers, 1e308, -1e308):
+                await refused(me, {"type": "spot", **point, axis: value, "answered": now})
+            for value in no_numbers:
+                await refused(me, {"type": "preview_spot", **point, axis: value})
+        for answered in (now - 1, now + 1, -1):
+            await refused(me, {"type": "spot", **point, "answered": answered})
+        await refused(1 - me, {"type": "spot", **point, "answered": now})
+        assert room.answered == now
+        assert Store(tmp_path / "data").load_all()[0][0].room.answered == now
+
+        await hub.handle(passcode, tokens[me], {"type": "spot", **point, "answered": now})
+        assert room.game.state.history[now] == ("spot", point["x"], point["y"])
+        after = room.answered
+        await refused(me, {"type": "spot", **point, "answered": now})
+        assert room.answered == after
+        await hub.shutdown()
+
+        again = new_hub(cfg, tmp_path, pool)  # the server starts again over the same files
+        await again.start()
+        room = again.room(passcode)
+        assert room.answered == after
+        assert next(s for s in room.view(me)["scene"]["squadrons"]
+                    if s["uid"] == squadron["uid"])["centre"] == list(point.values())
+        while not room.over:
+            await _answer_at_random(again, passcode, tokens, pick)
+        for seat in PLAYERS:
+            replay = json.loads(gzip.decompress(await again.replay(passcode, tokens[seat])))
+            step = replay["steps"][now + 1]
+            assert replay["you"] == seat and step["answer"] is None and step["spot"] == list(point.values())
+            assert [line["to"] for line in step["log"] if line["kind"] == "squadron_moved"] == [list(point.values())]
 
     asyncio.run(go())
 

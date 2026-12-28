@@ -12,16 +12,17 @@ Client messages (``type`` and its fields)::
     set_bot {seat, bot, faction}   fleet {faction, cards, names?, squadrons?}   ready {ready}
     remove_player {seat}   place {x, y, heading_deg, speed}   place_squadron {card, x, y}   auto_place {}
     answer {option, answered}   course {clicks, side, answered}   preview {clicks, side}
-    rematch {}
+    spot {x, y, answered}   preview_spot {x, y}   rematch {}
 
 ``cards`` are the fleet's ships and ``squadrons`` its squadrons; left out, it has none.
 ``names`` is one name for each of ``cards`` ("" for an unnamed ship); left out, no ship has one. The names are
 the lobby's: the setup table, the game's room, its summary and its replay are given them.
+``spot`` puts the squadron the player is asked about at a point, in mm; ``preview_spot`` asks what that would do.
 
 Server messages::
 
     lobby {lobby}   setup {setup}   game {view, clock}   summary {summary}   ended {message}   (the state)
-    thinking {player}   preview {clicks, side, result}   error {message}
+    thinking {player}   preview {clicks, side, result}   preview_spot {x, y, result}   error {message}
 
 What a connection is sent as state depends on the stage: ``lobby`` while seats and fleets are open; ``setup``
 during setup; ``game`` while playing; ``game`` then ``summary`` when finished; ``ended`` when an update ended the
@@ -220,12 +221,14 @@ _SHAPES: dict[str, dict[str, tuple[Callable[[object], bool], str]]] = {
     "course": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing"),
                "answered": (_is_whole, "a whole number")},
     "preview": {"clicks": (_is_list, "a list"), "side": (_is_side, "text or nothing")},
+    "spot": {"x": (_is_number, "a number"), "y": (_is_number, "a number"), "answered": (_is_whole, "a whole number")},
+    "preview_spot": {"x": (_is_number, "a number"), "y": (_is_number, "a number")},
     "rematch": {},
 }
 # (type, field): what a message may leave out; every other field must be there.
 _OPTIONAL = {("fleet", "names"), ("fleet", "squadrons")}
-_GAME_ANSWERS = ("answer", "course")  # they change the game, not the lobby
-_READ_ONLY = ("preview",)
+_GAME_ANSWERS = ("answer", "course", "spot")  # they change the game, not the lobby
+_READ_ONLY = ("preview", "preview_spot")
 
 
 class _BadMessage(Exception):
@@ -751,6 +754,14 @@ class Hub:
         """The answer names the setting it is about (as asked), so a browser that has asked again since knows."""
         result = self._game(entry).preview(player, clicks, side)
         return {"type": "preview", "clicks": clicks, "side": side, "result": result}
+
+    def _on_spot(self, entry: _Entry, player: int, token: str, *, x: Any, y: Any, answered: Any) -> None:
+        self._game(entry).answer_spot(player, x, y, answered)
+
+    def _on_preview_spot(self, entry: _Entry, player: int, token: str, *, x: Any, y: Any) -> dict[str, Any]:
+        """The answer names the point it is about, as asked: a browser may have asked about another one since."""
+        result = self._game(entry).preview_spot(player, x, y)
+        return {"type": "preview_spot", "x": x, "y": y, "result": result}
 
     def _on_rematch(self, entry: _Entry, player: int, token: str) -> None:
         """Back to fleet building with the same settings, seats, fleets (squadrons too) and ship names, and a new seed

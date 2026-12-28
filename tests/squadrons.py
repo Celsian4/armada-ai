@@ -73,17 +73,23 @@ def _scatter(scenario: Scenario, sizes: tuple[int, ...], rng: random.Random,
     return replace(scenario, squadrons=tuple(sides))
 
 
-def table_game(ships, squadrons, *steps, features=None, obstacles=(), dials=None, tokens=None) -> Game:
-    """A game with these ``steps`` to run, first one first; by default the Squadron phase and nothing after it.
-
-    ``ships`` are (owner, card, pose) and ``squadrons`` (owner, card, centre). Uids: ships by owner, then squadrons by
-    owner, each in the order given. ``features`` are the switches of the ruleset that are not as they come. ``dials``
-    and ``tokens`` give ships, by uid, the command dials and command tokens they have."""
+def table_scenario(ships, squadrons, obstacles=()) -> Scenario:
+    """The learning game's table with these ``ships``, (owner, card, pose), at speed 1, and ``squadrons``, (owner, card,
+    centre). Uids: ships by owner, then squadrons by owner, each in the order given."""
     fleets = tuple(tuple(ShipPlacement(card, pose, 1) for owner, card, pose in ships if owner == side)
                    for side in (0, 1))
     sides = tuple(tuple(SquadronPlacement(card, *centre) for owner, card, centre in squadrons if owner == side)
                   for side in (0, 1))
-    scenario = replace(load_scenario("core_learn"), fleets=fleets, squadrons=sides, obstacles=tuple(obstacles))
+    return replace(load_scenario("core_learn"), fleets=fleets, squadrons=sides, obstacles=tuple(obstacles))
+
+
+def table_game(ships, squadrons, *steps, features=None, obstacles=(), dials=None, tokens=None) -> Game:
+    """A game with these ``steps`` to run, first one first; by default the Squadron phase and nothing after it.
+
+    ``ships``, ``squadrons`` and ``obstacles`` are those of ``table_scenario``, the uids too. ``features`` are the
+    switches of the ruleset that are not as they come. ``dials`` and ``tokens`` give ships, by uid, the command dials
+    and command tokens they have."""
+    scenario = table_scenario(ships, squadrons, obstacles)
     game = new_game(load_ruleset("amg-1.6.0", features=features), scenario, 1)
     game.state.stack = list(reversed(steps or [enter(game.ctx, "squadron_phase")]))
     for uid, given in (dials or {}).items():
@@ -146,3 +152,22 @@ def every_card_scenario(half: int) -> Scenario:
     ``half`` 0 and 1 hold every squadron card once. (A side has cards of two factions, which no real fleet may.)"""
     cards = squadron_ids()[half::2]
     return crowd_cards(load_scenario("core_learn"), (cards[::2], cards[1::2]), random.Random(half))
+
+
+def crowded_corner_scenario() -> Scenario:
+    """Ship 0 (player 0's, at speed 3) flies straight into a corner of the table that enemy squadrons fill, over the
+    one TIE fighter (player 0's, uid 2) that stands where it ends. Neither the ship nor what touches it has room for the
+    TIE: only the nearest free place is legal for it. Ship 1 is player 1's, far off."""
+    m = load_measurements()
+    radius, speed = m.squadron_base.radius_mm, 3
+    end = Pose(35.5 + 1.0, 21.5 + 1.0, math.pi)
+    start = before(SMALL, end, speed)
+    there, here = PlacedShip(shape(SMALL), end), PlacedShip(shape(SMALL), start)
+    under, apart = (36.0, 22.0), 2 * radius + 0.5
+    rows = [(radius + 0.1 + apart * i, radius + 0.1 + apart * j) for i in range(8) for j in range(6)]
+    crowd = [p for p in rows if not any(components_overlap(PlacedSquadron.at(p, m), base, m.epsilon_mm)
+                                        for base in (there, here))]
+    return replace(load_scenario("core_learn"), obstacles=(),
+                   fleets=((ShipPlacement(SMALL, start, speed),), (ShipPlacement(SMALL, FAR[2], 1),)),
+                   squadrons=((SquadronPlacement("tie-fighter-squadron", *under),),
+                              tuple(SquadronPlacement("x-wing-squadron", *p) for p in crowd)))

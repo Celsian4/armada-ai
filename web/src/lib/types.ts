@@ -892,6 +892,21 @@ export interface CoursePreview {
   refused: boolean
 }
 
+/**
+ * What a spot would do for the squadron being moved or placed (`GameRoom.preview_spot`), for the player asked only.
+ *
+ * Not legal: `reason` says why, as a whole sentence to show as it is (the one a refused `spot` gets), and the lists
+ * are empty.
+ */
+export interface SpotPreviewResult {
+  legal: boolean
+  reason: string | null
+  /** The uids of the enemy squadrons it would be engaged with there. */
+  engages: number[]
+  /** The uids of the enemy squadrons and ships it could attack from there, if it attacked next. */
+  attacks: number[]
+}
+
 // ---- summary ----
 
 export interface UnitDamage {
@@ -960,6 +975,8 @@ export type ServerMessage =
   | { type: 'thinking'; player: PlayerIndex }
   /** The answer to a `preview`, naming the setting asked about. */
   | { type: 'preview'; clicks: number[]; side: string | null; result: PreviewResult }
+  /** The answer to a `preview_spot`, naming the spot asked about. */
+  | { type: 'preview_spot'; x: number; y: number; result: SpotPreviewResult }
   | { type: 'error'; message: string }
 
 /** The server message of one `type`. */
@@ -982,7 +999,10 @@ export type ClientMessage =
   | { type: 'auto_place' }
   | { type: 'answer'; option: number; answered: number }
   | { type: 'course'; clicks: number[]; side: string | null; answered: number }
+  /** Where the squadron asked about goes, when `pending.open`: the centre of its base, anywhere legal. */
+  | { type: 'spot'; x: number; y: number; answered: number }
   | { type: 'preview'; clicks: number[]; side: string | null }
+  | { type: 'preview_spot'; x: number; y: number }
   | { type: 'rematch' }
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
@@ -1020,7 +1040,8 @@ export interface OpenReplayScene extends Omit<ReplayScene, 'ships'> {
 /**
  * What was answered to reach a step of a replay: the `index` of the option chosen among the
  * `pending.options` of the step before (its `open` scene's; its `scene`'s too, unless the decision
- * was hidden from the reader). Null for the first step and after a chance step. (Both are
+ * was hidden from the reader). Null for the first step, after a chance step, and when the answer was a
+ * free spot (the step's `spot`). (The first two are
  * in the example tests/web/test_replay_route.py makes, `testing/replay.ts`; the examples of
  * tests/web/test_fixtures.py are of the live messages.)
  */
@@ -1032,6 +1053,8 @@ export interface ReplayStep {
   /** The same step with nothing hidden, shown when the reader asks (the game is over). */
   open: OpenReplayScene
   answer: ReplayAnswer
+  /** The free spot a squadron was sent to by this step's answer; null when the answer was a listed option. */
+  spot: Point | null
   /**
    * The log lines this step added, for the player who asked: the ones the live table gave them for the same
    * step. The first step holds the opening lines; all the steps' lines together are that player's whole log.

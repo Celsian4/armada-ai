@@ -5,10 +5,12 @@ A room holds the true game and never hands it out to a browser. ``view(player)``
 identity of face-down damage cards and the deck order are not in it. Its ``log`` is the player's own too
 (``armada.view.log``): every line is read off two successive observations of that player, so a reloaded room,
 which applies the record's answers again, tells the same log. Legality is the engine's: an answer is the
-index of an offered option, a course is looked up among the offered courses, and everything else is refused with
-a ``RoomError`` whose message is a whole sentence for the player, capital and full stop included (the page
-shows it as it is). The values of ``answer``, ``answer_course`` and ``preview`` come from a browser, so any value
-of any type is either accepted or refused with a ``RoomError``.
+index of an offered option, a course is looked up among the offered courses, a spot for a squadron is judged by the
+step that asks for one, and everything else is refused with a ``RoomError`` whose message is a whole sentence for the
+player, capital and full stop included (the page shows it as it is). The values of ``answer``, ``answer_course``,
+``answer_spot`` and the previews come from a browser, so any value of any type is either accepted or refused with a
+``RoomError``. A browser writes 400.0 as 400, so a spot's whole numbers are made floats here: the rules and the record
+know only floats.
 
 The names players gave their ships are the lobby's, by uid: the game and its record know nothing of them, so whoever
 makes a room gives it the names (``names``), also when it is made again from a record.
@@ -42,6 +44,7 @@ With that, ``bot_move`` (which may take long) is safe to call from a worker thre
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Collection, Hashable, Mapping, Sequence
 from typing import Any
@@ -54,10 +57,12 @@ from armada.engine.steps import Chance, Decision
 from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
+from armada.rules.spots import (LEAVES_NO_ROOM, NOT_A_SPOT, NOT_TOUCHING, OFF_TABLE, OVERLAPS_SHIP, OVERLAPS_SQUADRON,
+                                TOO_FAR, Spot, spot_payload)
 from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
-from armada.view import moves
+from armada.view import moves, spots
 from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import CourseEntry, game_scene
 from armada.web.inaction import inaction
@@ -79,6 +84,18 @@ COURSE_REFUSALS = {
     moves.BEYOND_CHART: "That course turns further than the ship's speed chart allows.",
     moves.TOOL_OVERLAPS: "The maneuver tool would overlap the ship's final position on this side.",
     moves.NOT_OFFERED: "That is not a course this ship can take.",
+}
+NO_SPOT_ASKED = "You are not being asked where to put a squadron."
+# Why a spot is refused, by the reason the rules give for it.
+SPOT_REFUSALS = {
+    NOT_A_SPOT: "A spot is two numbers, the place on the table of the middle of the squadron's base.",
+    OFF_TABLE: "The whole of the squadron's base must be on the table.",
+    TOO_FAR: "That is farther than the squadron can move.",
+    OVERLAPS_SHIP: "The squadron's base would overlap a ship there.",
+    OVERLAPS_SQUADRON: "The squadron's base would overlap another squadron there.",
+    NOT_TOUCHING: "The squadron must touch the ship that moved over it or, with no room there, a squadron beside that "
+                  "ship; with no room there either, only the nearest free place will do.",
+    LEAVES_NO_ROOM: "There the squadron would take the room beside the ship that another one still needs.",
 }
 
 SCENARIO_NAME = "the room's scenario"  # names the scenario text in errors about it
@@ -262,6 +279,30 @@ class GameRoom:
             result["reason"] = COURSE_REFUSALS.get(result["reason"], COURSE_REFUSALS[moves.NOT_OFFERED])
         return result
 
+    def answer_spot(self, player: int, x: float, y: float, expected_answers: int) -> None:
+        """``player`` puts the squadron they are asked about at (x, y), a suggested spot or any other legal one;
+        refused with the reason when it is not legal."""
+        decision = self._decision_of(player, expected_answers)
+        if not decision.open:
+            raise RoomError(NO_SPOT_ASKED)
+        spot = _spot(x, y)
+        reason = spots.preview_spot(self._game, *spot)["reason"]
+        if reason is not None:
+            raise RoomError(SPOT_REFUSALS[reason])
+        self._answer(spot_payload(spot))
+
+    def preview_spot(self, player: int, x: float, y: float) -> dict[str, Any]:
+        """``spots.preview_spot`` of a spot, for the player who is being asked for one; changes nothing. Its
+        ``reason``, when the spot is not legal, is the whole sentence a refused answer of that spot gets."""
+        self._check_player(player)
+        asked = self._game.current()
+        if not isinstance(asked, Decision) or not asked.open or asked.player != player:
+            raise RoomError(NO_SPOT_ASKED)
+        result = spots.preview_spot(self._game, *_spot(x, y))
+        if result["reason"] is not None:
+            result["reason"] = SPOT_REFUSALS[result["reason"]]
+        return result
+
     def bot_move(self) -> None:
         """Ask the bot whose decision is pending and apply its answer.
 
@@ -374,6 +415,20 @@ class GameRoom:
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _spot(x: Any, y: Any) -> Spot:
+    """The spot (x, y) as the rules take it, when both are finite numbers (JSON's: true and false are none); else
+    RoomError."""
+    if all(type(value) in (int, float) for value in (x, y)):
+        try:
+            spot = float(x), float(y)
+        except OverflowError:  # a whole number no float can hold
+            pass
+        else:
+            if all(map(math.isfinite, spot)):
+                return spot
+    raise RoomError(SPOT_REFUSALS[NOT_A_SPOT])
 
 
 def _course(clicks: Any, side: Any) -> list[int]:

@@ -127,6 +127,8 @@ TYPES = {
     "preview-legal": "ServerMessageOf<'preview'>",
     "preview-illegal": "ServerMessageOf<'preview'>",  # not legal, but the tool can be drawn
     "preview-undrawable": "ServerMessageOf<'preview'>",  # not legal, and nothing to draw
+    "preview-spot-legal": "ServerMessageOf<'preview_spot'>",  # it engages an enemy there, and could attack one
+    "preview-spot-illegal": "ServerMessageOf<'preview_spot'>",
     "thinking": "ServerMessageOf<'thinking'>",
     "error": "ServerMessageOf<'error'>",
     "ended": "ServerMessageOf<'ended'>",  # removed by the host
@@ -137,7 +139,8 @@ TYPES = {
     "finished-unreplayable": "ServerMessage[]",
 }
 HTTP_EXAMPLES = {"options": "options", "options-plain-bot": "options", "catalog": "catalog"}  # name -> what it answers
-MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "error"}  # the hub's list
+MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "preview", "preview_spot",
+                 "error"}  # the hub's list
 
 # Every field types.ts types as ``| null``, by where it is in a message of a kind (or in an HTTP answer): each
 # must be seen both null and with a value somewhere in the examples. "[]" is any item of a list.
@@ -178,6 +181,7 @@ NULLABLE = {
     "preview: result.option_index",
     "preview: result.planned",
     "preview: result.actual",
+    "preview_spot: result.reason",
 }
 # Objects whose keys are names (rulesets, cards): their values are one place, like the items of a list.
 BY_NAME = (("catalog", "damage_cards"), ("catalog", "damage_cards", "[]"))
@@ -656,13 +660,31 @@ def _eager(decision: Any, pick: random.Random) -> int:
     return pick.randrange(len(payloads))
 
 
+async def _spot_previews(hub: Hub, passcode: str, token: str, browser: Browser) -> dict[str, dict[str, Any]]:
+    """The previews of the move ``browser`` is looking at: of a suggested spot from which the squadron engages an
+    enemy and could attack one, when there is such a spot, and of the spot of another squadron, which is not free."""
+    scene = browser.last("game")["view"]["scene"]
+
+    async def preview(x: float, y: float) -> dict[str, Any]:
+        await hub.handle(passcode, token, {"type": "preview_spot", "x": x, "y": y})
+        return browser.last("preview_spot")
+
+    for option in scene["pending"]["options"]:
+        legal = await preview(option["x"], option["y"])
+        if legal["result"]["engages"] and legal["result"]["attacks"]:
+            taken = next(s for s in scene["squadrons"] if s["uid"] in legal["result"]["engages"])
+            return {"preview-spot-legal": legal, "preview-spot-illegal": await preview(*taken["centre"])}
+    return {}
+
+
 async def _flying(play: Play) -> None:
     """Whole games with squadrons, played until each decision of ``FLYING_DECISIONS`` has come up, a squadron has been
-    attacked by another with a defense token to spend, and a game in which squadrons were lost has ended: the view of the
-    player deciding each time, and the summary. ``play.hub`` is a hub of its own, seeded with ``FLYING_SEED``."""
+    attacked by another with a defense token to spend, a squadron could move to where it engages an enemy, and a game
+    in which squadrons were lost has ended: the view of the player deciding each time, the previews of that move, and
+    the summary. ``play.hub`` is a hub of its own, seeded with ``FLYING_SEED``."""
     hub, made = play.hub, play.made
     pick = random.Random(FLYING_SEED)
-    wanted = {*FLYING_DECISIONS.values(), "game-squadron-attack", "summary-squadrons"}
+    wanted = {*FLYING_DECISIONS.values(), "game-squadron-attack", "summary-squadrons", "preview-spot-legal"}
     for _ in range(FLYING_GAMES):
         passcode, held, browsers = await _two_people_ready(play, fleets=FLYING_FLEETS)
         while (room := hub.room(passcode)) is None:
@@ -675,6 +697,8 @@ async def _flying(play: Play) -> None:
             attack = mine["view"]["scene"]["attack"]
             if decision.kind == SPEND_DEFENSE_TOKEN and attack["attacking_zone"] is attack["defending_zone"] is None:
                 made.setdefault("game-squadron-attack", mine)
+            if decision.kind == SQUADRON_MOVE and "preview-spot-legal" not in made:
+                made.update(await _spot_previews(hub, passcode, held[player], browsers[player]))
             await hub.handle(passcode, held[player], {"type": "answer", "option": _eager(decision, pick),
                                                       "answered": room.answered})
         summary = browsers[HOST_SEAT].last("summary")
@@ -1027,7 +1051,7 @@ def test_what_types_ts_rules_out_is_never_sent(served):
 
 def test_everything_a_player_is_told_is_a_whole_sentence(served):
     told = [message["message"] for message in served.messages if message["type"] in ("error", "ended")]
-    reasons = [message["result"]["reason"] for message in served.messages if message["type"] == "preview"]
+    reasons = [message["result"]["reason"] for message in served.messages if message["type"].startswith("preview")]
     assert len({reason for reason in reasons if reason is not None}) > 1  # why a course will not do, more than one way
     told += [reason for reason in reasons if reason is not None]
     assert told and all(is_sentence(text) for text in told), [text for text in told if not is_sentence(text)]

@@ -1078,6 +1078,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": null,
+      "spot": null,
       "log": [{"kind": "round_started", "round": 1, "phase": "command"}, {"kind": "phase_started", "round": 1, "phase": "command"}]
     },
     {
@@ -2151,6 +2152,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 0, "command": "repair"}]
     },
     {
@@ -3219,6 +3221,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 1, "command": "repair"}]
     },
     {
@@ -4287,6 +4290,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 2,
+      "spot": null,
       "log": [{"kind": "dial_set", "round": 1, "phase": "command", "ship": 2}]
     },
     {
@@ -5360,6 +5364,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 6,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",
@@ -6497,6 +6502,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": null,
+      "spot": null,
       "log": [
         {
           "kind": "dice_rolled",
@@ -7577,6 +7583,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 3,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",
@@ -8648,6 +8655,7 @@ const fixture: Replay = {
         "squadrons": []
       },
       "answer": 8,
+      "spot": null,
       "log": [
         {
           "kind": "ship_moved",

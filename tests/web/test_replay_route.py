@@ -139,7 +139,7 @@ def test_replay_refused_while_playing(cfg, playing):
 def test_replay_scene_count_equals_answers_plus_one(finished, answer):
     assert finished.record.result is not None and finished.record.answers
     assert len(answer["steps"]) == len(finished.record.answers) + 1
-    assert all(set(step) == {"scene", "open", "answer", "log"} for step in answer["steps"])
+    assert all(set(step) == {"scene", "open", "answer", "spot", "log"} for step in answer["steps"])
     assert answer["you"] == HOST_SEAT and answer["seats"] == list(finished.record.seats)
     result = finished.record.result
     for view in ("scene", "open"):

@@ -69,6 +69,11 @@ const MESSAGES: [name: string, message: ServerMessage, store: (c: Connection) =>
   ['summary', fixtures.summary, (c) => c.summary, fixtures.summary.summary],
   ['summarySquadrons', fixtures.summarySquadrons, (c) => c.summary, fixtures.summarySquadrons.summary],
 ]
+/** Messages the connection has no store for yet: it lets them pass. */
+const PASSING: [string, ServerMessage][] = [
+  ['previewSpotLegal', fixtures.previewSpotLegal],
+  ['previewSpotIllegal', fixtures.previewSpotIllegal],
+]
 const HTTP: { options: Options; optionsPlainBot: Options; catalog: Catalog } = {
   options: fixtures.options,
   optionsPlainBot: fixtures.optionsPlainBot,
@@ -82,15 +87,16 @@ afterEach(removeFakeSocket)
 
 describe('what the real server sends', () => {
   it('every example is used here', () => {
-    const used = [...MESSAGES.map(([name]) => name), ...Object.keys(HTTP), ...Object.keys(SEQUENCES)]
+    const used = [...[...MESSAGES, ...PASSING].map(([name]) => name), ...Object.keys(HTTP), ...Object.keys(SEQUENCES)]
     expect(used.sort()).toEqual(Object.keys(fixtures).sort())
   })
 
   it('there is an example of every kind of server message', () => {
     const kinds: Record<ServerMessage['type'], true> = {
-      lobby: true, setup: true, game: true, summary: true, ended: true, thinking: true, preview: true, error: true,
+      lobby: true, setup: true, game: true, summary: true, ended: true, thinking: true, preview: true, preview_spot: true,
+      error: true,
     }
-    expect([...new Set(MESSAGES.map(([, message]) => message.type))].sort()).toEqual(Object.keys(kinds).sort())
+    expect([...new Set([...MESSAGES, ...PASSING].map(([, message]) => message.type))].sort()).toEqual(Object.keys(kinds).sort())
   })
 
   it.each(MESSAGES)('%s lands in its store, as it was sent', (_name, message, store, held) => {

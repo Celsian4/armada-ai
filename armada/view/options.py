@@ -4,10 +4,11 @@ The engine's option payloads are small values whose meaning comes from the step 
 (``("ship", 3)``, ``("zone", "front")``, ``("course", (1, 0), "left")``), or a bare value whose meaning is the
 decision's kind (``2`` is a speed for ``change_speed`` and a die of the pool for a ``block_choice`` of
 ``attack_die``). One tag has two meanings: ``("token", 0)`` is a defense token, and ``("token", "repair")`` of
-``clear_raid_tokens`` a command token. ``option_fields`` names what the payload refers to: a ``kind`` and the fields ``FIELDS_BY_KIND``
-lists for it. A payload this module has no meaning for is ``{"kind": "value"}``: the scene sends every option's
-``payload`` as it is beside these fields, so nothing is lost, and nothing is guessed at. The two choices of the damage cards Comm Noise and Crew Panic, and
-those of a command and of one's own defense token, are left so on purpose: their labels and prompts say what they are.
+``clear_raid_tokens`` a command token. ``option_fields`` names what the payload refers to: a ``kind`` and the fields
+``FIELDS_BY_KIND`` lists for it. A payload this module has no meaning for is ``{"kind": "value"}``: the scene sends
+every option's ``payload`` as it is beside these fields, so nothing is lost, and nothing is guessed at. The two choices
+of the damage cards Comm Noise and Crew Panic, and those of a command and of one's own defense token, are left so on
+purpose: their labels and prompts say what they are.
 
 Nothing here reads the game: a payload is part of the decision, which its player may see in full.
 """

@@ -2,11 +2,11 @@
 
 The engine's own event log (``GameState.events``) holds only what the rules need remembered (dials, damage
 cards, destroyed ships, reshuffles, raid tokens, and what squadrons do and suffer). A page that tells the battle wants
-more: attacks, dice, tokens, shields, moves. Those are not added to the engine's log (that would change the engine's state for the sake of a page):
-they are read off here, from two successive observations of one player. ``changes(ctx, before, after)`` compares
-what that player could see before a step and after it, and tells the difference as log lines. So a log holds
-nothing its reader could not have seen on the table, and it is the same whenever the same answers are applied
-again (a room loaded from its record tells the same log).
+more: attacks, dice, tokens, shields, moves. Those are not added to the engine's log (that would change the engine's
+state for the sake of a page): they are read off here, from two successive observations of one player.
+``changes(ctx, before, after)`` compares what that player could see before a step and after it, and tells the
+difference as log lines. So a log holds nothing its reader could not have seen on the table, and it is the same
+whenever the same answers are applied again (a room loaded from its record tells the same log).
 
 One kind of line is not read off the game, because the game does not know of it: that a player's time ran out
 (``time_ran_out``). Whoever keeps the time tells it with ``PublicLog.note``, just before the first answer given for
