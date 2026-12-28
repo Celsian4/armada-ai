@@ -137,7 +137,7 @@
     zoomButtons?: boolean
     /** `modifier`: the wheel zooms only with Ctrl or Cmd held (a page that itself scrolls); `plain`: the wheel alone. */
     wheel?: 'plain' | 'modifier'
-    /** The chosen ship (a game ship's `uid`; a setup ship's place in `ships`) or squadron (its `uid`): outlined and named. */
+    /** The chosen ship (its `uid`; a setup ship's place in `ships`) or squadron (its `uid`): outlined and named. */
     selected?: number | null
     /**
      * A click or tap on a ship: the ship's alone, not also the table's (`onpoint`). `point` is where
@@ -203,10 +203,10 @@
 
   /**
    * Where the label of a ship (or a squadron) goes, by its middle and the outline of its base: on the
-   * side of its base that is away from the nearest edge of the table as the viewer sees it. A ship in the lower half of the screen has its label over its
-   * base, one in the upper half under it; a ship within `TABLE_LABEL_ROOM` of the left or right
-   * edge has its label run from the ship's middle away from that edge. (No more than that: two
-   * ships side by side may still write over each other's names.)
+   * side of its base that is away from the nearest edge of the table as the viewer sees it. A ship in the
+   * lower half of the screen has its label over its base, one in the upper half under it; a ship within
+   * `TABLE_LABEL_ROOM` of the left or right edge has its label run from the ship's middle away from
+   * that edge. (No more than that: two ships side by side may still write over each other's names.)
    */
   function labelPlace(middle: Point, base: Point[]): LabelPlace {
     const [x, y] = toSvg(view, middle)
@@ -245,7 +245,8 @@
     squadrons.map((squadron) => {
       const { uid, centre: [x, y], radius } = squadron
       const at = labelPlace([x, y], [[x, y - radius], [x, y + radius]])
-      return { squadron, at, named: uid === selected || uid === pointed }
+      const words = shipLabel({ name: squadron.name, given_name: null, class_title: squadron.title })
+      return { squadron, at, named: uid === selected || uid === pointed, ...words }
     }),
   )
 
@@ -370,7 +371,10 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions (a control with keys of its own when `application`: in the tab order when `focusable`, keys only while it has focus; otherwise a plain group that takes neither focus nor keys) -->
 <div
   {@attach gesturesOn}
-  class={['play-area', { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship, 'can-pick-squadron': onsquadron }]}
+  class={[
+    'play-area',
+    { pointer: reportsPointer, zoomable, 'zoomed-in': zoomedIn, 'can-pick': onship, 'can-pick-squadron': onsquadron },
+  ]}
   role={isApplication ? 'application' : 'group'}
   aria-label={label}
   aria-describedby={describedby}
@@ -411,10 +415,12 @@
 
       {#if touchAreas}
         {#each squadrons as { uid, centre } (uid)}
-          <!-- A dot whose line is as wide as a finger needs, a length of the screen at every zoom; under the ships, which so keep their own taps. -->
+          <!-- A line without length: its round ends make a disc as wide as a finger needs, a length of the screen at
+               every zoom. (The line of a dot-sized circle takes taps only along its outer edge.) Under the ships, which
+               so keep their own taps. -->
           <!-- svelte-ignore a11y_click_events_have_key_events (a pointer's shortcut, as for the ships) -->
-          <circle class="touch" data-touch={uid} role="presentation" cx={centre[0]} cy={centre[1]} r="0.01"
-            stroke-width={TOUCH_TARGET_PX} onclick={(event) => areaClicked(event, uid)} />
+          <path class="touch" data-touch={uid} role="presentation" d="M{centre[0]} {centre[1]}h0"
+            stroke-width={TOUCH_TARGET_PX} stroke-linecap="round" onclick={(event) => areaClicked(event, uid)} />
         {/each}
       {/if}
 
@@ -441,7 +447,8 @@
       {/each}
 
       {#each squadrons as { uid, owner, type, centre, radius, hull, max_hull, activated } (uid)}
-        <!-- svelte-ignore a11y_click_events_have_key_events (a pointer's shortcut: the screen that passes `onsquadron` offers the same choice as real controls) -->
+        <!-- A pointer's shortcut: the screen that passes `onsquadron` offers the same choice as real controls. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <g
           data-squadron={uid}
           role="presentation"
@@ -484,7 +491,7 @@
       </span>
     {/each}
 
-    {#each squadronNames as { squadron, at, named } (squadron.uid)}
+    {#each squadronNames as { squadron, at, named, name, number } (squadron.uid)}
       <span
         class={['chip', 'ship-name', 'squadron-name', at.side, `align-${at.align}`, { named, 'on-rim': !named }]}
         data-squadron-label={squadron.uid}
@@ -493,9 +500,12 @@
       >
         <SideMark player={squadron.owner} tone={toneOf(squadron.owner)} />
         {#if players[squadron.owner]}<span class="visually-hidden">{players[squadron.owner].name}:</span>{/if}
-        <span class={['name', { 'visually-hidden': !named }]}>{squadron.title}</span>
+        <span class={['name', { 'visually-hidden': !named }]}>{name}</span>
+        {#if number}<span class={['number', { 'visually-hidden': !named }]} data-ship-number>{' '}{number}</span>{/if}
         {#if squadron.hull !== undefined}
-          <span class="visually-hidden">, hull {squadron.hull} of {squadron.max_hull}{squadron.activated ? ', activated' : ''}</span>
+          <span class="visually-hidden"
+            >, hull {squadron.hull} of {squadron.max_hull}{squadron.activated ? ', activated' : ''}</span
+          >
         {/if}
       </span>
     {/each}
@@ -598,12 +608,8 @@
   .can-pick-squadron [data-squadron],
   .touch {
     cursor: pointer;
-  }
-
-  .touch {
     fill: none;
     stroke: transparent;
-    stroke-linecap: round;
     pointer-events: stroke;
     vector-effect: non-scaling-stroke;
   }
@@ -731,7 +737,7 @@
     --shift-x: -100%;
   }
 
-  /* An owner's mark alone, among squadrons, lies on the edge of its base: beside it, it would cover the next squadron. */
+  /* An owner's mark alone, among squadrons, lies on the edge of its base: beside it, it would cover the next one. */
   .ship-name.on-rim {
     --shift-x: -50%;
     --shift-y: -50%;
@@ -740,7 +746,7 @@
     background: none;
   }
 
-  /* A squadron's base is hardly wider on a phone than a ship's mark: its own is smaller, so the drawing stays in sight. */
+  /* On a phone a squadron's base is hardly wider than a ship's mark: its own is smaller, so the drawing shows. */
   .squadron-name.on-rim {
     --side-mark-size: var(--squadron-mark-size);
   }

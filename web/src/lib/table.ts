@@ -57,9 +57,6 @@ export interface TableView {
   matrix: Matrix
 }
 
-/** A game has two seats. */
-const PLAYERS = 2
-
 /** The player whose edge is at the bottom when the viewer is not a player (and before a seat is known). */
 const DEFAULT_VIEWER: PlayerIndex = 0
 
@@ -176,7 +173,7 @@ export function poseOf(ship: SetupShip | SceneShip): TablePose {
 }
 
 /** What the table draws of a squadron: a squadron of the game scene is one as it was sent. */
-export type TableSquadron = Pick<SceneSquadron, 'uid' | 'owner' | 'type' | 'title' | 'centre' | 'radius'> &
+export type TableSquadron = Pick<SceneSquadron, 'uid' | 'owner' | 'type' | 'name' | 'title' | 'centre' | 'radius'> &
   Partial<Pick<SceneSquadron, 'hull' | 'max_hull' | 'activated'>>
 
 /**
@@ -184,12 +181,12 @@ export type TableSquadron = Pick<SceneSquadron, 'uid' | 'owner' | 'type' | 'titl
  * ship's (its place in the list), by its place among its owner's squadrons, so that it keeps it as others are placed.
  */
 export function placedSquadrons(
-  setup: Pick<SetupView, 'squadrons' | 'squadron_radius_mm'>,
+  setup: Pick<SetupView, 'squadrons' | 'squadron_radius_mm' | 'unplaced_squadrons'>,
 ): (TableSquadron & Pick<SetupView['squadrons'][number], 'card_id' | 'nearest_free'>)[] {
-  const counts: number[] = Array(PLAYERS).fill(0)
+  const counts = setup.unplaced_squadrons.map(() => 0) // one for each player
   return setup.squadrons.map(({ card_id, name, type, owner, x, y, nearest_free }) => ({
-    uid: -1 - owner - PLAYERS * counts[owner]++,
-    owner, card_id, type, title: name, centre: [x, y], radius: setup.squadron_radius_mm, nearest_free,
+    uid: -1 - owner - counts.length * counts[owner]++,
+    owner, card_id, type, name, title: name, centre: [x, y], radius: setup.squadron_radius_mm, nearest_free,
   }))
 }
 
@@ -282,7 +279,7 @@ export function sidesAt(polygon: Polygon, distance: number): [Point, Point][] {
   })
 }
 
-/** The line `distance` from a convex polygon, all around it, as an SVG path: its sides moved out and an arc at each corner. */
+/** The line `distance` from a convex polygon, all around it, as an SVG path: sides moved out, arcs at the corners. */
 export function outlineAround(polygon: Polygon, distance: number): string {
   const sides = sidesAt(polygon, distance)
   const area = polygon.reduce((sum, [x, y], index) => {

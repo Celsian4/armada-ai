@@ -706,6 +706,48 @@ describe('Setup', () => {
     expect(TEXT.notSent).not.toBe('')
   })
 
+  describe('without squadrons reads as it did before there were any', () => {
+    const read = () => document.querySelector('.setup')!.textContent!.replace(/\s+/g, ' ')
+    const noSquadronWords = () => {
+      expect(read()).not.toMatch(/squadron/i)
+      for (const one of document.querySelectorAll('.setup [aria-label], .setup [title]')) {
+        expect(`${one.getAttribute('aria-label')} ${one.getAttribute('title')}`).not.toMatch(/squadron/i)
+      }
+    }
+
+    it('in its help', async () => {
+      await setupScreen({ catalog: true })
+      expect(read()).toContain(
+        'On your turn: click or tap the table to set the spot. With the table selected, the arrow keys move the ship, ' +
+          'Q and E turn it and Enter places it; hold Shift for small steps. A click or tap on a placed ship names it. ' +
+          "A ship's place is read out in millimetres",
+      )
+      expect(read()).not.toContain('If you find no place for a ship')
+      noSquadronWords()
+    })
+
+    it('when all my ships are down and the other player\'s are not', async () => {
+      await setupScreen({ table: { ...turnOf(1), unplaced: [[], TABLE.unplaced[1]] } })
+      expect(screen.getByRole('heading', { name: 'All your ships are placed' })).toBeTruthy()
+      noSquadronWords()
+    })
+
+    it('when placing automatically gets no answer', async () => {
+      vi.useFakeTimers()
+      try {
+        await setupScreen()
+        await press('Place all my ships automatically')
+        await vi.advanceTimersByTimeAsync(SEND_PENDING_MS)
+        expect(read()).toContain(
+          'No answer came from the game server, so placing automatically has stopped. If the ship does not appear, try again.',
+        )
+        noSquadronWords()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('waits for the table before drawing one', async () => {
     const { container } = await setupScreen({ table: null })
     expect(container.querySelector('svg.table')).toBeNull()
@@ -923,7 +965,7 @@ describe('squadrons in setup', () => {
     const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
     expect(rows('Your squadrons')).toEqual(TRAY.map((card) => `1 × ${NAMES[card]} Waiting`))
     expect(rows("Ada's squadrons")).toEqual([
-      ...SQUADRONS.squadrons.map(({ name }) => `1 × ${name} Placed`),
+      ...SQUADRONS.squadrons.map(({ name }) => `${name} Placed`),
       ...SQUADRONS.unplaced_squadrons[1 - you].map((card) => `1 × ${NAMES[card]} Waiting`),
     ])
     const mineAll = SQUADRONS.ships.filter((ship) => ship.owner === you).length + SQUADRONS.unplaced[you].length + TRAY.length
@@ -954,7 +996,7 @@ describe('squadrons in setup', () => {
         `There was no room left near your ships for ${one.name}, so the server placed it as near as it fits.`,
     )
     const rows = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(words)
-    expect(rows('Your squadrons')[0]).toBe(`1 × ${one.name} Placed as near as it fits`)
+    expect(rows('Your squadrons')[0]).toBe(`${one.name} Placed as near as it fits`)
     expect(rows("Ada's squadrons")).toContain(`2 × ${NAMES['tie-bomber-squadron']} Not in this game`)
   })
 
@@ -985,6 +1027,76 @@ describe('squadrons in setup', () => {
     await tell({ ...alone, to_place: 1 - you, unplaced_squadrons: SQUADRONS.unplaced_squadrons.map((cards, player) => (player === you ? [] : cards)) })
     expect(screen.queryByRole('button', { name: 'Stop placing automatically' })).toBeNull()
     expect(sent()).toHaveLength(2)
+  })
+
+  describe('the rows of the placed squadrons', () => {
+    /** Two of one card for me beside the server's own: mine are numbered. */
+    const twoOfMine = (): SetupView => {
+      const table = begunPair()
+      const last = table.squadrons.at(-1)!
+      return { ...table, squadrons: [...table.squadrons, { ...last, x: last.x + 3 * RADIUS }] }
+    }
+    const row = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(`^${name} Placed`) })
+    const pressed = () => [...document.querySelectorAll('.fleets [aria-pressed="true"]')].map((one) => words(one.querySelector('.name')!))
+    const named = () => [...document.querySelectorAll('[data-squadron-label].named')].map((one) => words(one).replace(/^.*?: /, ''))
+    const marked = () => [...document.querySelectorAll('circle[data-selected]')].map((one) => [Number(one.getAttribute('cx')), Number(one.getAttribute('cy'))])
+
+    it('name and highlight any squadron, either player\'s, and leave the ghost and its spot as they were', async () => {
+      const table = twoOfMine()
+      await begin(table)
+      await press('Move left') // the spot is set
+      const before = spot()
+      const mine = NAMES[TRAY[0]]
+      const [first, second] = table.squadrons.slice(-2)
+      for (const [name, { x, y }] of [[`${mine} 1`, first], [`${mine} 2`, second], [table.squadrons[0].name, table.squadrons[0]]] as const) {
+        row(name).focus()
+        expect(document.activeElement).toBe(row(name))
+        await fireEvent.click(row(name)) // what a browser makes of Enter and Space too
+        expect(pressed()).toEqual([name])
+        expect(named()).toEqual([name])
+        expect(marked()).toEqual([[x, y]])
+        expect(document.activeElement).toBe(row(name))
+      }
+      await fireEvent.click(row(table.squadrons[0].name)) // once more lets go
+      expect([pressed(), named(), marked()]).toEqual([[], [], []])
+      expect(spot()).toEqual(before)
+      expect(off(button('Place squadron'))).toBe(false)
+      expect(sent()).toEqual([])
+    })
+
+    it('mark the squadron that is clicked on the table', async () => {
+      const { container } = await begin(twoOfMine())
+      await fireEvent.click([...container.querySelectorAll('[data-squadron]')].at(-1)!, over(500, 500))
+      expect(pressed()).toEqual([`${NAMES[TRAY[0]]} 2`])
+    })
+
+    it('in one column bring the table into view, where the squadron is', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TABLE_ONE_COLUMN_QUERY }))
+      const scrolled = vi.fn()
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled(this.className) }
+      try {
+        await begin()
+        const [one] = SQUADRONS.squadrons
+        await fireEvent.click(row(one.name))
+        expect(scrolled).toHaveBeenCalledTimes(1)
+        expect(scrolled.mock.calls[0][0]).toContain('table-column')
+        await fireEvent.click(row(one.name)) // letting go moves nothing
+        expect(scrolled).toHaveBeenCalledTimes(1)
+      } finally {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+      }
+    })
+  })
+
+  it('tells who steers with the keys why the ghost may not stand there, in a polite live region that is there before', async () => {
+    await begin()
+    await take(TRAY[0])
+    const region = document.querySelector('.side [data-fault]')!
+    expect(region.getAttribute('aria-live')).toBe('polite')
+    expect(words(region)).toBe('')
+    await fireEvent.click(table(), over(SQUADRONS.play_area.width_mm / 2, 200))
+    expect(document.querySelector('.side [data-fault]')).toBe(region)
+    expect(words(region)).toMatch(/too far from your ships/)
   })
 
   it('names a squadron on the table that is clicked, without sending the ghost there', async () => {

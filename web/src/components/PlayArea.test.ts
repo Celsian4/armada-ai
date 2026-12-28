@@ -662,6 +662,13 @@ describe('squadrons on the table', () => {
     expect(all(both.container, '[data-squadron-label]').every((one) => one.classList.contains('on-rim'))).toBe(true)
   })
 
+  it('never cuts the number of a squadron short, which tells it from the others of its card', () => {
+    const one = { ...GAME.squadrons[0], title: `${GAME.squadrons[0].name} 2` }
+    const { container } = render(PlayArea, { area: GAME.play_area, squadrons: [one], selected: one.uid })
+    expect(text(label(container, one.uid).querySelector('.name')!)).toBe(one.name)
+    expect(text(label(container, one.uid).querySelector('[data-ship-number]')!)).toBe('2')
+  })
+
   it('tells a screen reader whose each is, its hull and whether it has activated; its name is in sight when pointed at or chosen', async () => {
     const [first, second] = GAME.squadrons.map((squadron, index) => ({ ...squadron, activated: index === 0 }))
     const players = [{ name: 'You', tone: 'empire' as const }, { name: 'Grace', tone: 'rebels' as const }]
@@ -709,6 +716,11 @@ describe('squadrons on the table', () => {
     const areas = all(container, '[data-touch]')
     expect(areas).toHaveLength(squadrons.length)
     for (const area of areas) expect(area.getAttribute('stroke-width')).toBe(String(TOUCH_TARGET_PX)) // a screen length
+    // A line without length whose round ends make the disc: a browser takes taps on a dot-sized circle's line only
+    // along its outer edge (seen in Chromium).
+    expect(areas.map((area) => [area.getAttribute('d'), area.getAttribute('stroke-linecap')])).toEqual(
+      squadrons.map(({ centre: [x, y] }) => [`M${x} ${y}h0`, 'round']),
+    )
     expect(areas[0].compareDocumentPosition(container.querySelector('[data-ship]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     // Beside the first squadron's base, on the area of the second: the first is nearer.

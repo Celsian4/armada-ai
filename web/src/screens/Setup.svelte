@@ -30,8 +30,10 @@
 
   Which ship is which: a ship is called by the name its player gave it, or else by its card's. The side
   column lists both fleets ship by ship (placed, next, waiting; a named ship with its class), and
-  the table writes the names by the ships if the player wants that (at first only in a game without squadrons); a tap or click on a
-  ship names it either way.
+  the table writes the names by the ships if the player wants that (at first only in a game without
+  squadrons); a tap or click on a ship names it either way. The squadrons on the table are rows of buttons
+  there, for either player: one that is chosen is outlined and named on the table, whoever's turn it is, and
+  the ghost stays where it is.
 
   `auto_place` places what is left of one turn, the ship while one may go down and squadrons otherwise (the
   players still alternate). "Place all my ships automatically" (the whole fleet, when it has squadrons)
@@ -44,12 +46,14 @@
 <script lang="ts">
   import { untrack } from 'svelte'
 
+  import PieceButton from '../components/PieceButton.svelte'
   import PlayArea from '../components/PlayArea.svelte'
   import SetupTray from '../components/SetupTray.svelte'
+  import ShipSilhouette from '../components/ShipSilhouette.svelte'
   import ShipToken from '../components/ShipToken.svelte'
   import SideMark from '../components/SideMark.svelte'
   import SquadronToken from '../components/SquadronToken.svelte'
-  import { SETUP_KEYS, SETUP_STEPS, SIDE_TONES, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
+  import { REDUCED_MOTION_QUERY, SETUP_KEYS, SETUP_STEPS, SIDE_TONES, TABLE_ONE_COLUMN_QUERY, TEXT } from '../config'
   import { api } from '../lib/api'
   import { artFor } from '../lib/art'
   import type { Connection } from '../lib/connection'
@@ -184,7 +188,8 @@
     table.squadrons.find((one) => one.card_id === cardId)?.type ?? squadronCard(cardId)?.type ?? cardId
 
   /** Cards with how many there are of each, in the order they come. */
-  const counted = (cards: string[]) => [...new Set(cards)].map((card) => ({ card, count: cards.filter((one) => one === card).length }))
+  const counted = (cards: string[]) =>
+    [...new Set(cards)].map((card) => ({ card, count: cards.filter((one) => one === card).length }))
 
   /** A player's squadrons: those on the table, those still to come, and those the table had no place for. */
   function squadronsOf(table: SetupView, player: number): SquadronRow[] {
@@ -195,8 +200,26 @@
       ['waiting', table.unplaced_squadrons[player] ?? []],
       ['left_out', table.left_out_squadrons[player] ?? []],
     ]
-    return cards.flatMap(([state, ids]) => counted(ids).map((one) => ({ ...one, name: squadronName(table, one.card), state })))
+    return cards.flatMap(([state, ids]) =>
+      counted(ids).map((one) => ({ ...one, name: squadronName(table, one.card), state })),
+    )
   }
+
+  /** The squadrons on the table, each by a name of its own: a player's several of one card are numbered. */
+  const onTable = $derived.by(() => {
+    if (!$setup) return []
+    const all = placedSquadrons($setup)
+    const titles = new Map(
+      seats.flatMap((_, player) => {
+        const theirs = all.filter((one) => one.owner === player)
+        const names = classTitles(theirs.map((one) => one.title))
+        return theirs.map((one, index) => [one.uid, names[index]] as const)
+      }),
+    )
+    return all.map((one) => ({ ...one, title: titles.get(one.uid) ?? one.title }))
+  })
+
+  const isOffTable = ({ state }: SquadronRow) => state === 'waiting' || state === 'left_out'
 
   /** How much of a fleet is on the table, ships and squadrons together. */
   function progress(ships: FleetShip[], squadrons: SquadronRow[]): string {
@@ -221,10 +244,17 @@
       const ships = player === me ? 'your ships' : owned(seatName(seat), 'ships')
       return [
         ...(near.names
-          ? [`There was no room left near ${ships} for ${near.names}, so the server placed ${near.one ? 'it as near as it fits' : 'them as near as they fit'}.`]
+          ? [
+              `There was no room left near ${ships} for ${near.names}, ` +
+                `so the server placed ${near.one ? 'it as near as it fits' : 'them as near as they fit'}.`,
+            ]
           : []),
         ...(out.names
-          ? [`There was no free place left for ${player === me ? `your ${out.names}` : `${out.names} of ${seatName(seat)}`}: ${out.one ? 'it is' : 'they are'} not in this game.`]
+          ? [
+              'There was no free place left for ' +
+                `${player === me ? `your ${out.names}` : `${out.names} of ${seatName(seat)}`}: ` +
+                `${out.one ? 'it is' : 'they are'} not in this game.`,
+            ]
           : []),
       ]
     })
@@ -251,8 +281,8 @@
   /** The ship I place next, on this turn or my next one. */
   const mine = $derived($setup && me !== null ? fleetOf($setup, me).find((ship) => ship.state === 'next') : undefined)
 
-  // ---- the ghost: where the next piece would go. Until it is steered, a ship's is in the middle of my zone, facing the
-  // other side, and a squadron's beside one of my ships ----
+  // ---- the ghost: where the next piece would go. Until it is steered, a ship's is in the middle of my zone, facing
+  // the other side, and a squadron's beside one of my ships ----
   interface Steered extends TablePose {
     /** Which piece this is the ghost of: a new ship or squadron starts afresh. */
     piece: string
@@ -264,7 +294,9 @@
   const view = $derived($setup ? tableView($setup.play_area, me) : null)
   /** Another card of the tray keeps the spot: only the squadron that goes there is another. */
   const pieceKey = $derived(
-    flying ? `squadron ${$setup?.squadrons.filter((one) => one.owner === me).length}` : next ? `ship ${next.index}` : '',
+    flying
+      ? `squadron ${$setup?.squadrons.filter((one) => one.owner === me).length}`
+      : next ? `ship ${next.index}` : '',
   )
   const myZone = $derived($setup && me !== null ? ($setup.zones[me] ?? null) : null)
   const start = $derived.by((): TablePose | null => {
@@ -281,7 +313,9 @@
     if (!myTurn || !start) return null
     return steered?.piece === pieceKey ? steered : { ...start, pinned: false }
   })
-  const ghostBase = $derived(ghost && next && !flying ? baseAt(ghost, next.base_mm.width_mm, next.base_mm.length_mm) : null)
+  const ghostBase = $derived(
+    ghost && next && !flying ? baseAt(ghost, next.base_mm.width_mm, next.base_mm.length_mm) : null,
+  )
   /** Why the ghost is not where it may stand, in words; null when it is. */
   const fault = $derived.by((): string | null => {
     if (!$setup || !ghost || me === null) return null
@@ -289,7 +323,9 @@
       const found = spotFault($setup, me, [ghost.x, ghost.y])
       return found && faultWords(found)
     }
-    return ghostBase && myZone && !withinBounds(ghostBase, myZone) ? 'Part of the ship is outside your deployment zone.' : null
+    return ghostBase && myZone && !withinBounds(ghostBase, myZone)
+      ? 'Part of the ship is outside your deployment zone.'
+      : null
   })
   const outside = $derived(fault !== null)
   function faultWords(found: SpotFault): string {
@@ -310,7 +346,8 @@
   }
   const setSpot = (point: Point) => steer({ x: point[0], y: point[1] })
   /** Anticlockwise is to the left, as both players see the table. */
-  const turn = (degrees: number) => ghost && !flying && steer({ headingDeg: wrapDegrees(ghost.headingDeg + degrees) })
+  const canTurn = $derived(ghost !== null && !flying)
+  const turn = (degrees: number) => ghost && canTurn && steer({ headingDeg: wrapDegrees(ghost.headingDeg + degrees) })
   /** A step as the player sees the table: to their right and up their screen. */
   function nudge(right: number, up: number): void {
     if (!ghost || !view) return
@@ -345,7 +382,8 @@
   // ---- ship names on the table ----
   /** Whether anyone has squadrons in this game: they stand close to the ships, where the names would cover them. */
   const withSquadrons = $derived(
-    $setup !== null && [$setup.squadrons, ...$setup.unplaced_squadrons, ...$setup.left_out_squadrons].some((some) => some.length > 0),
+    $setup !== null &&
+      [$setup.squadrons, ...$setup.unplaced_squadrons, ...$setup.left_out_squadrons].some((some) => some.length > 0),
   )
   /** What the player chose; null until then: names in sight, unless there are squadrons. */
   let namesWanted = $state<boolean | null>(null)
@@ -353,6 +391,14 @@
   /** A placed ship (its place in the table's list) or squadron the player tapped or clicked: outlined and named. */
   let picked = $state<number | null>(null)
   const pick = (key: number) => (picked = picked === key ? null : key)
+  let tableColumn = $state<HTMLElement>()
+
+  /** A squadron chosen by its row. In one column the table is out of sight from there: it is brought into view. */
+  function find(uid: number): void {
+    pick(uid)
+    if (picked === null || !narrow.matches) return
+    tableColumn?.scrollIntoView?.({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' })
+  }
 
   // ---- speed: one of the speeds the server allows this ship ----
   let speedWanted = $state('')
@@ -435,6 +481,7 @@
 
   // ---- the layout: one column in a window as narrow as the game table's one-column layout ----
   const narrow = mediaQuery(TABLE_ONE_COLUMN_QUERY)
+  const calm = mediaQuery(REDUCED_MOTION_QUERY)
 </script>
 
 <div
@@ -454,17 +501,19 @@
   <!-- The one place a refusal is announced; it is written again beside "Place ship", without a second announcement. -->
   {#if $lastError}<p class="refusal" role="alert">{$lastError}</p>{/if}
   {#if outbox.notSent}<p class="refusal" role="alert">{TEXT.notSent}</p>{/if}
-  <p class="room" role="status" aria-label="Squadrons without room">{roomNotes.join(' ')}</p>
+  {#if withSquadrons}
+    <p class="room" role="status" aria-label="Squadrons without room">{roomNotes.join(' ')}</p>
+  {/if}
 
   <div class="layout">
-    <div class="table-column">
+    <div class="table-column" bind:this={tableColumn}>
       {#if $setup}
         <PlayArea
           area={$setup.play_area}
           viewer={me}
           obstacles={$setup.obstacles}
           ships={$setup.ships}
-          squadrons={placedSquadrons($setup)}
+          squadrons={onTable}
           zones={$setup.zones}
           highlightZone={myTurn && !flying ? me : null}
           {players}
@@ -494,7 +543,13 @@
                 {/each}
               </g>
               <g data-ghost={outside ? 'outside' : 'inside'}>
-                <SquadronToken type={flying.type} centre={[ghost.x, ghost.y]} radius={$setup.squadron_radius_mm} ghost {outside} />
+                <SquadronToken
+                  type={flying.type}
+                  centre={[ghost.x, ghost.y]}
+                  radius={$setup.squadron_radius_mm}
+                  ghost
+                  {outside}
+                />
               </g>
             {:else if ghost && ghostBase && next}
               <g data-ghost={outside ? 'outside' : 'inside'}>
@@ -519,8 +574,13 @@
           </label>
           <p class="muted small" id="setup-help">
             On your turn: click or tap the table to set the spot. With the table selected, the arrow keys move the
-            ship or squadron, Q and E turn a ship and Enter places it; hold Shift for small steps. A click or tap on a
-            placed ship or squadron names it.
+            {#if withSquadrons}
+              ship or squadron, Q and E turn a ship and Enter places it; hold Shift for small steps. A click or tap on
+              a placed ship or squadron names it, and so does a squadron's button in the list of fleets.
+            {:else}
+              ship, Q and E turn it and Enter places it; hold Shift for small steps. A click or tap on a placed ship
+              names it.
+            {/if}
             <span id="setup-frame">
               A ship's place is read out in millimetres from the left corner of your edge, as you see the table; a
               heading of {HEADING_UP_DEG}° faces the other player.
@@ -536,7 +596,9 @@
           <div class="rows" data-waiting={!myTurn}>
             <div>
               <h2 class="ship">
-                {forSquadron ? (flying?.name ?? 'Your squadrons') : (mine?.name ?? 'Everything you have is placed')}
+                {forSquadron
+                  ? (flying?.name ?? 'Your squadrons')
+                  : (mine?.name ?? (withSquadrons ? 'Everything you have is placed' : 'All your ships are placed'))}
               </h2>
               {#if !forSquadron && mine?.klass}<p class="muted small">{mine.klass}</p>{/if}
             </div>
@@ -571,8 +633,12 @@
 
             <div class="steering">
               <div class="rotates" role="group" aria-label="Heading">
-                <Button size="small" aria-disabled={!ghost || flying !== null} onclick={() => turn(SETUP_STEPS.rotateDeg)}>Rotate left</Button>
-                <Button size="small" aria-disabled={!ghost || flying !== null} onclick={() => turn(-SETUP_STEPS.rotateDeg)}>Rotate right</Button>
+                <Button size="small" aria-disabled={!canTurn} onclick={() => turn(SETUP_STEPS.rotateDeg)}>
+                  Rotate left
+                </Button>
+                <Button size="small" aria-disabled={!canTurn} onclick={() => turn(-SETUP_STEPS.rotateDeg)}>
+                  Rotate right
+                </Button>
               </div>
               <div class="moves" role="group" aria-label="Move">
                 {#each MOVES as move (move.name)}
@@ -594,11 +660,13 @@
             {#if seen}
               <p class="small" data-pose aria-describedby="setup-frame">
                 <span class="muted">At</span>
-                <span class="number">{whole(seen.right)}, {whole(seen.up)} mm</span>{#if !flying}<span class="muted">, heading</span>
-                <span class="number">{whole(seen.headingDeg)}°</span>{/if}
+                <span class="number">{whole(seen.right)}, {whole(seen.up)} mm</span
+                >{#if !flying}<span class="muted">, heading</span>
+                  <span class="number">{whole(seen.headingDeg)}°</span>{/if}
               </p>
             {/if}
-            {#if fault}<p class="small warning">{fault}</p>{/if}
+            <!-- Always in the page, so that a screen reader hears it while the player steers with the keys. -->
+            <p class="small warning" data-fault aria-live="polite">{fault}</p>
             {#if ghost && !ghost.pinned}
               <p class="small" id="setup-spot">
                 Set the spot first: click or tap the table, or move the {piece} with the arrow keys or the Move buttons.
@@ -624,18 +692,22 @@
           <div class="turning">
             <Button size="small" aria-disabled={!canAsk} onclick={autoOne}>{autoOneWords}</Button>
             <Button size="small" aria-disabled={!autoAll && !connected} onclick={() => (autoAll || connected) && toggleAutoAll()}>
-              {autoAll ? 'Stop placing automatically' : tray.length ? 'Place my whole fleet automatically' : 'Place all my ships automatically'}
+              {#if autoAll}Stop placing automatically
+              {:else if tray.length}Place my whole fleet automatically
+              {:else}Place all my ships automatically{/if}
             </Button>
           </div>
           <p class="muted small note" role="status">
             {#if autoAll}
-              {tray.length ? 'Placing your fleet automatically, turn by turn.' : 'Placing your ships automatically, one each turn.'}
+              {tray.length
+                ? 'Placing your fleet automatically, turn by turn.'
+                : 'Placing your ships automatically, one each turn.'}
             {:else if autoStalled}
-              No answer came from the game server, so placing automatically has stopped. If nothing new
-              appears on the table, try again.
+              No answer came from the game server, so placing automatically has stopped.
+              If {withSquadrons ? 'nothing new appears on the table' : 'the ship does not appear'}, try again.
             {/if}
           </p>
-          {#if shipsLeft > 0}<p class="muted small note">{TEXT.noPlaceForShip}</p>{/if}
+          {#if withSquadrons && shipsLeft > 0}<p class="muted small note">{TEXT.noPlaceForShip}</p>{/if}
         </Panel>
       {/if}
 
@@ -643,7 +715,9 @@
         <Panel title="Fleets">
           <ul class="fleets" aria-label="Fleets">
             {#each seats as seat, index (index)}
-              {@render fleetRow(seat, index, index === me ? 'You' : seatName(seat), fleetOf($setup, index), squadronsOf($setup, index))}
+              {@render fleetRow(
+                seat, index, index === me ? 'You' : seatName(seat), fleetOf($setup, index), squadronsOf($setup, index),
+              )}
             {/each}
           </ul>
         </Panel>
@@ -674,8 +748,19 @@
       {/each}
     </ol>
     {#if squadrons.length}
-      <ul class="ships small" aria-label={index === me ? 'Your squadrons' : `${who}'s squadrons`}>
-        {#each squadrons as row (`${row.state} ${row.card}`)}
+      <ul class="ships squadrons small" aria-label={index === me ? 'Your squadrons' : `${who}'s squadrons`}>
+        {#each onTable.filter((one) => one.owner === index) as one (one.uid)}
+          <li class="on-table">
+            <PieceButton pressed={picked === one.uid} onclick={() => find(one.uid)}>
+              {#snippet drawing()}
+                <ShipSilhouette card={{ kind: 'squadron', type: one.type, faction: seat.faction }} />
+              {/snippet}
+              <span class="name">{one.title}</span>{' '}
+              <span class="state">{SQUADRON_STATE_WORDS[one.nearest_free ? 'nearest' : 'placed']}</span>
+            </PieceButton>
+          </li>
+        {/each}
+        {#each squadrons.filter(isOffTable) as row (`${row.state} ${row.card}`)}
           <li class="ship-{row.state}">
             <span class="ship-name"><span class="number">{row.count} ×</span> {row.name}</span>
             <span class="state">{SQUADRON_STATE_WORDS[row.state]}</span>
@@ -897,6 +982,11 @@
     color: var(--color-alert);
   }
 
+  /* As `.room`: with nothing to say it takes no row. */
+  .warning:empty {
+    position: absolute;
+  }
+
   .fleets {
     display: grid;
     gap: var(--space-2);
@@ -919,6 +1009,15 @@
     list-style: none;
   }
 
+  /* The squadrons on the table side by side where there is room, as in the tray; the others a line each. */
+  .squadrons {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tray-piece-min)), 1fr));
+  }
+
+  .squadrons li:not(.on-table) {
+    grid-column: 1 / -1;
+  }
+
   .ships li {
     display: flex;
     justify-content: space-between;
@@ -932,7 +1031,6 @@
     letter-spacing: var(--tracking-label);
   }
 
-  .ship-nearest .state,
   .ship-left_out .state {
     color: var(--color-text);
     text-align: right;

@@ -169,6 +169,31 @@ describe('Fleets', () => {
     expect(screen.queryByRole('tablist')).toBeNull()
   })
 
+  describe('without squadrons reads as it did before there were any', () => {
+    const NO_SQUADRONS = { ...CATALOG, cards: SHIP_CARDS }
+    const featured = (on: boolean) => {
+      const state = asHost(mine(EMPIRE, [DESTROYER]))
+      return { ...state, settings: { ...state.settings, features: { squadrons: on } } }
+    }
+    it.each([
+      ['the switch is off', featured(false), CATALOG],
+      ['no squadron cards are on offer', featured(true), NO_SQUADRONS],
+    ])('when %s', async (_why, state, catalog) => {
+      await fleets(state, { catalog })
+      expect(screen.getByRole('region', { name: 'Your fleet and the ships you can add' })).toBeTruthy()
+      expect(screen.getByText('Their ships stay hidden until both fleets are ready.')).toBeTruthy()
+      expect(screen.queryByRole('tab')).toBeNull()
+      // But for what a ship's card has always said: its Squadron value and its dice against squadrons.
+      const read = document.body.textContent!.replace(/\s+/g, ' ').replaceAll(/Squadron ?\d|Against squadrons/g, '')
+      expect(read).not.toMatch(/squadron/i)
+    })
+
+    it('while it asks for the cards', async () => {
+      await fleets(featured(false), { offer: new Promise(() => undefined) })
+      expect(screen.getByText('Asking the game server which ships can be played…')).toBeTruthy()
+    })
+  })
+
   it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {
     await fleets(asHost(mine(REPUBLIC, [])), { catalog: FOUR })
     const list = screen.getByRole('list', { name: `Ships of the ${REPUBLIC}` })

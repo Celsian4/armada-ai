@@ -352,12 +352,16 @@ export const TEXT = {
   switchOff: 'Off',
   /** What a game without a move timer has, beside the words "Move timer". */
   moveTimerOff: 'Off',
-  /** Setup: why the tray's squadrons cannot be taken now, whatever the reason (no ship down yet, no room, only one left). */
+  /** Setup: why the tray's squadrons cannot be taken now, whatever the reason (no ship yet, no room, only one left). */
   squadronsWait: 'Your squadrons wait for now: place this ship first.',
-  /** Setup: a ship is only ever refused by hand; it is the server's own search that finds the last place, or that there is none. */
+  /**
+   * Setup, in a game with squadrons, which take up a ship's room: a ship is only ever refused by hand; it is the
+   * server's own search that finds the last place, or that there is none.
+   */
   noPlaceForShip:
-    'If you find no place for a ship, let the server search your whole zone. When there is none, both players go back to their fleets.',
-  /** Why a face-up damage card does nothing, said with its text: a switch it needs is off (a card may need several)... */
+    'If you find no place for a ship, let the server search your whole zone. ' +
+    'When there is none, both players go back to their fleets.',
+  /** Why a face-up damage card does nothing, said with its text: a switch it needs is off (it may need several)... */
   damageEffectsOff: 'This card does nothing in this game: a rules option it needs is switched off.',
   /** ...or the rules give it no effect at all, whatever the switches. */
   cardNotYet: 'This card has no effect in the game yet.',

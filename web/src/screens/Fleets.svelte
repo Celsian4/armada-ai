@@ -34,7 +34,9 @@
   import { SEND_PENDING_MS, SIDE_TONES, SQUADRONS_FEATURE, TEXT, sideColour } from '../config'
   import { api } from '../lib/api'
   import type { Connection } from '../lib/connection'
-  import { botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, squadronPoints, titled } from '../lib/format'
+  import {
+    botLabel, factionName, moveTimerText, playAreaLabel, sentenceOf, squadronPoints, titled,
+  } from '../lib/format'
   import { sender } from '../lib/sender.svelte'
   import { leave } from '../lib/session'
   import type { CardInfo, Catalog, LobbySeat, Options, SquadronCardInfo } from '../lib/types'
@@ -45,7 +47,7 @@
   let { connection }: { connection: Connection } = $props()
   const id = $props.id()
   const { lobby, lastError, status } = $derived(connection)
-  /** Why the game is back at the fleets, when a setup that could not be finished brought it here (lib/connection.ts). */
+  /** Why the game is back at the fleets, when a setup that could not be finished brought it here (connection.ts). */
   const broughtBack = untrack(() => $lastError)
 
   // ---- what the server offers (the cards, the sides, the names of rules and bots) ----
@@ -69,6 +71,8 @@
   const cards = $derived(offered?.catalog.cards ?? [])
   const cardsById = $derived(new Map(cards.map((card) => [card.id, card])))
   const hasSquadrons = $derived($lobby?.settings.features[SQUADRONS_FEATURE] ?? false)
+  /** Whether there are squadrons to choose from; until the cards have come, whether there may be. */
+  const offersSquadrons = $derived(hasSquadrons && (!offered || cards.some((card) => card.kind === 'squadron')))
 
   // ---- the seats ----
   const me = $derived($lobby?.seats.find((seat) => seat.is_you) ?? null)
@@ -106,7 +110,9 @@
     cards: string
     names: string
   }
-  const asText = (faction: string, ships: readonly Pick<FleetShip, 'card' | 'name'>[], flown: readonly string[]): FleetText => ({
+  const asText = (
+    faction: string, ships: readonly Pick<FleetShip, 'card' | 'name'>[], flown: readonly string[],
+  ): FleetText => ({
     cards: JSON.stringify([faction, ships.map((ship) => ship.card), flown]),
     names: JSON.stringify(ships.map((ship) => ship.name)),
   })
@@ -227,14 +233,15 @@
   ] as const
   type Kind = CardInfo['kind']
   let tab = $state<Kind>('ship')
-  const kind = $derived<Kind>(hasSquadrons ? tab : 'ship')
+  const kind = $derived<Kind>(offersSquadrons ? tab : 'ship')
   let tabList = $state<HTMLElement>()
 
   /** The keys of a tab list: the arrows (and Home, End) move the choice and the focus with it. */
   async function tabKeyed(event: KeyboardEvent): Promise<void> {
     const at = TABS.findIndex((one) => one.kind === kind)
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
-    const to = step ? (at + step + TABS.length) % TABS.length : event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : null
+    const end = { Home: 0, End: TABS.length - 1 }[event.key] ?? null
+    const to = step ? (at + step + TABS.length) % TABS.length : end
     if (to === null) return
     event.preventDefault()
     tab = TABS[to].kind
@@ -255,7 +262,7 @@
     return [...by].map(([key, cards]) => ({ key, cards }))
   })
   const countOf = (card: CardInfo) =>
-    card.kind === 'ship' ? fleet.filter((ship) => ship.card === card.id).length : squadrons.filter((id) => id === card.id).length
+    (card.kind === 'ship' ? fleet.map((ship) => ship.card) : squadrons).filter((id) => id === card.id).length
   /** Whether the fleet has all it may hold of a card: a unique squadron is there once. The server checks the rest. */
   const isFull = (card: CardInfo) =>
     card.kind === 'squadron' && card.unique && (rules?.unique_squadrons ?? false) && countOf(card) > 0
@@ -452,7 +459,11 @@
 
   {#if $lobby && me}
     <div class="columns">
-      <section class="build" aria-label="Your fleet and what you can add to it" bind:this={build}>
+      <section
+        class="build"
+        aria-label="Your fleet and {offersSquadrons ? 'what you can add to it' : 'the ships you can add'}"
+        bind:this={build}
+      >
         {#if rules}
           <div class="sides" role="group" aria-label="Your side" tabindex="-1" bind:this={sides}>
             <span class="muted" aria-hidden="true">Your side</span>
@@ -472,7 +483,10 @@
 
           {#if switchingTo !== null}
             <div class="confirm" role="group" aria-label="Switch side" aria-describedby="{id}-switch" tabindex="-1" bind:this={question}>
-              <p id="{id}-switch">Switching to the {sideName(switchingTo)} empties your fleet: its {squadrons.length ? 'ships and squadrons' : 'ships'} cannot fight for the other side.</p>
+              <p id="{id}-switch">
+                Switching to the {sideName(switchingTo)} empties your fleet: its
+                {squadrons.length ? 'ships and squadrons' : 'ships'} cannot fight for the other side.
+              </p>
               <div class="actions">
                 <Button variant="primary" disabled={!connected} onclick={switchSide}>Switch to the {sideName(switchingTo)}</Button>
                 <Button data-keep onclick={closeQuestion}>Keep my fleet</Button>
@@ -483,15 +497,15 @@
           <p class="error">{offerError}</p>
           <div><Button size="small" onclick={askOffer}>Try again</Button></div>
         {:else}
-          <p class="muted">Asking the game server which cards can be played…</p>
+          <p class="muted">Asking the game server which {offersSquadrons ? 'cards' : 'ships'} can be played…</p>
         {/if}
 
         <PointsBar {points} limit={$lobby.settings.points_limit} />
 
         {#if rules && side === ''}
-          <p class="muted">Choose a side to see its {hasSquadrons ? 'ships and squadrons' : 'ships'}.</p>
+          <p class="muted">Choose a side to see its {offersSquadrons ? 'ships and squadrons' : 'ships'}.</p>
         {:else if rules}
-          {#if hasSquadrons}
+          {#if offersSquadrons}
             <div class="tabs" role="tablist" aria-label="What to add" bind:this={tabList}>
               {#each TABS as { kind: of, name } (of)}
                 <button
@@ -537,17 +551,29 @@
                         <span class="about">
                           <span class="name">{card.name}</span>
                           {#if card.kind === 'ship'}
-                            <span class="muted small">{titled(card.size)} {card.kind}{card.flotilla ? ' · Flotilla' : ''} · {card.points} points</span>
-                            <span class="muted small">Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering {card.engineering}</span>
+                            <span class="muted small">
+                              {titled(card.size)} {card.kind}{card.flotilla ? ' · Flotilla' : ''} · {card.points} points
+                            </span>
+                            <span class="muted small">
+                              Hull {card.hull} · Command {card.command} · Squadron {card.squadron} · Engineering
+                              {card.engineering}
+                            </span>
                           {:else}
-                            <span class="muted small">Squadron{card.unique ? ' · Unique' : ''} · {card.points} points</span>
-                            <span class="muted small">Speed {card.speed} · Hull {card.hull}{card.keywords.length ? ' · ' : ''}{keywordNames(card)}</span>
+                            <span class="muted small">
+                              Squadron{card.unique ? ' · Unique' : ''} · {card.points} points
+                            </span>
+                            <span class="muted small">
+                              Speed {card.speed} · Hull {card.hull}
+                              {#if card.keywords.length}· {keywordNames(card)}{/if}
+                            </span>
                           {/if}
                           {#if isFull(card)}<span class="small">Unique: one is the most a fleet may hold.</span>{/if}
                         </span>
                       </button>
                       <div class="count">
-                        <span class="number held">{countOf(card)}{' '}<span class="visually-hidden">in your fleet</span></span>
+                        <span class="number held"
+                          >{countOf(card)}{' '}<span class="visually-hidden">in your fleet</span></span
+                        >
                         <Button
                           size="small"
                           disabled={!connected || countOf(card) === 0}
@@ -555,7 +581,12 @@
                         >
                           <span>Remove <span class="visually-hidden">one {card.name}</span></span>
                         </Button>
-                        <Button size="small" variant="primary" disabled={!connected || isFull(card)} onclick={(event) => add(card, event.currentTarget.parentElement)}>
+                        <Button
+                          size="small"
+                          variant="primary"
+                          disabled={!connected || isFull(card)}
+                          onclick={(event) => add(card, event.currentTarget.parentElement)}
+                        >
                           <span>Add <span class="visually-hidden">{card.name}</span> to fleet</span>
                         </Button>
                       </div>
@@ -591,7 +622,12 @@
                   <li class="squadrons">
                     <span class="listed-name"><span class="number">{line.count} ×</span> {line.name}</span>
                     {#if line.points !== null}<span class="muted number">{line.points} points</span>{/if}
-                    <Button size="small" disabled={!connected} data-remove onclick={() => removeSquadron(line.id, index)}>
+                    <Button
+                      size="small"
+                      disabled={!connected}
+                      data-remove
+                      onclick={() => removeSquadron(line.id, index)}
+                    >
                       <span>Remove one <span class="visually-hidden">{line.name} from your fleet</span></span>
                     </Button>
                   </li>
@@ -599,7 +635,9 @@
               </ul>
               {#if !hasSquadrons}
                 <p class="error">{TEXT.squadronsOff}</p>
-                <div><Button size="small" disabled={!connected} onclick={removeSquadrons}>Take out all squadrons</Button></div>
+                <div>
+                  <Button size="small" disabled={!connected} onclick={removeSquadrons}>Take out all squadrons</Button>
+                </div>
               {/if}
             {/if}
           </div>
@@ -628,7 +666,9 @@
                     Building a fleet: {fleetSize(other)} so far
                   {/if}
                 </p>
-                <p class="muted small">Their fleet stays hidden until both fleets are ready.</p>
+                <p class="muted small">
+                  Their {offersSquadrons ? 'fleet stays' : 'ships stay'} hidden until both fleets are ready.
+                </p>
                 {#if $lobby.is_host}
                   <div><RemovePlayer seat={otherIndex} name={seatName(other)} disabled={!connected || outbox.pending} send={outbox.send} /></div>
                 {/if}
