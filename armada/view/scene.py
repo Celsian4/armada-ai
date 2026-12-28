@@ -113,7 +113,7 @@ def game_scene(game: Game, view: View, course: CourseEntry | None = None, *, tab
     }
     if table:
         out.update(rules=_rules(ctx), measures=_measures(ctx),
-                   attack=None if attack is None else _attack(facts, ctx, attack), squadrons=_squadrons(facts, ctx))
+                   attack=None if attack is None else _attack(facts, ctx, attack), squadrons=squadron_rows(facts, ctx))
     return out
 
 
@@ -161,7 +161,7 @@ def _numbers(cards: Mapping[str, Any],
     return out
 
 
-def _squadrons(facts: GameState | Observation, ctx: EngineContext) -> list[dict[str, Any]]:
+def squadron_rows(facts: GameState | Observation, ctx: EngineContext) -> list[dict[str, Any]]:
     """Every squadron of the game, those destroyed too. A squadron a ship moved over, which waits to be placed, is off
     the table: it engages nobody."""
     numbers, off_table = _numbers(ctx.squadron_cards, facts.squadrons), waiting(facts.stack)

@@ -44,7 +44,6 @@ With that, ``bot_move`` (which may take long) is safe to call from a worker thre
 
 from __future__ import annotations
 
-import math
 import random
 from collections.abc import Collection, Hashable, Mapping, Sequence
 from typing import Any
@@ -58,14 +57,14 @@ from armada.rules.compiler import CompiledRuleset
 from armada.rules.flow.maneuver import COURSE
 from armada.rules.flow.ship_phase import ACTIVATE_SHIP
 from armada.rules.flow.squadron_phase import ACTIVATE_SQUADRON
-from armada.rules.spots import (LEAVES_NO_ROOM, NOT_A_SPOT, NOT_TOUCHING, OFF_TABLE, OVERLAPS_SHIP, OVERLAPS_SQUADRON,
-                                TOO_FAR, Spot, spot_payload)
+from armada.rules.spots import Spot, spot_payload
 from armada.scenarios.scenario import Scenario, scenario_from_text
 from armada.seats.base import Seat
 from armada.seats.registry import HUMAN, make_seat
 from armada.view import moves, spots
 from armada.view.log import TIME_RAN_OUT, PublicLog
 from armada.view.scene import CourseEntry, game_scene
+from armada.view.spots import SPOT_REFUSALS
 from armada.web.inaction import inaction
 
 # Every refusal is a whole sentence: the page shows it as it is.
@@ -87,17 +86,6 @@ COURSE_REFUSALS = {
     moves.NOT_OFFERED: "That is not a course this ship can take.",
 }
 NO_SPOT_ASKED = "You are not being asked where to put a squadron."
-# Why a spot is refused, by the reason the rules give for it.
-SPOT_REFUSALS = {
-    NOT_A_SPOT: "A spot is two numbers, the place on the table of the middle of the squadron's base.",
-    OFF_TABLE: "The whole of the squadron's base must be on the table.",
-    TOO_FAR: "That is farther than the squadron can move.",
-    OVERLAPS_SHIP: "The squadron's base would overlap a ship there.",
-    OVERLAPS_SQUADRON: "The squadron's base would overlap another squadron there.",
-    NOT_TOUCHING: "The squadron must touch the ship that moved over it or, with no room there, a squadron beside that "
-                  "ship; with no room there either, only the nearest free place will do.",
-    LEAVES_NO_ROOM: "There the squadron would take the room beside the ship that another one still needs.",
-}
 
 SCENARIO_NAME = "the room's scenario"  # names the scenario text in errors about it
 
@@ -426,17 +414,11 @@ def _is_int(value: Any) -> bool:
 
 
 def _spot(x: Any, y: Any) -> Spot:
-    """The spot (x, y) as the rules take it, when both are finite numbers (JSON's: true and false are none); else
-    RoomError."""
-    if all(type(value) in (int, float) for value in (x, y)):
-        try:
-            spot = float(x), float(y)
-        except OverflowError:  # a whole number no float can hold
-            pass
-        else:
-            if all(map(math.isfinite, spot)):
-                return spot
-    raise RoomError(SPOT_REFUSALS[NOT_A_SPOT])
+    """``spots.as_spot`` of (x, y), refused as the room refuses."""
+    try:
+        return spots.as_spot(x, y)
+    except ValueError as e:
+        raise RoomError(SPOT_REFUSALS[str(e)]) from None
 
 
 def _course(clicks: Any, side: Any) -> list[int]:

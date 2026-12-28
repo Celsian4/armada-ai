@@ -11,8 +11,8 @@ from armada.engine.setup import build_context, new_game, pass_tokens
 from armada.engine.state import DeckState
 from armada.engine.steps import Chance
 from armada.geometry.overlap import components_overlap, in_deployment_zone, inside_play_area
-from armada.geometry.primitives import Pose
-from armada.geometry.shapes import Obstacle, PlacedShip
+from armada.geometry.primitives import Pose, point_polygon_distance
+from armada.geometry.shapes import Obstacle, PlacedShip, PlacedSquadron
 from armada.rules import registry
 from armada.rules.attack import ROLL, DealCards
 from armada.rules.compiler import load_ruleset
@@ -52,8 +52,16 @@ def test_core_learn_loads():
     assert s.obstacles and all(name in obstacles for name, _ in s.obstacles)
 
 
-def test_core_learn_is_legal(stub_flow):
-    s = load_scenario("core_learn")
+def test_core_squadrons_is_the_learning_game_with_squadrons():
+    s = load_scenario("core_squadrons")
+    assert replace(s, squadrons=((), ())) == load_scenario("core_learn")
+    assert [{q.card_id for q in side} for side in s.squadrons] == [
+        {"tie-fighter-squadron"}, {"x-wing-squadron"}]
+
+
+@pytest.mark.parametrize("name", ["core_learn", "core_squadrons"])
+def test_the_built_in_scenarios_are_legal(stub_flow, name):
+    s = load_scenario(name)
     m = load_measurements()
     ctx = build_context(load_ruleset(BASE), [p.card_id for f in s.fleets for p in f], s.play_area)
     ships = [(owner, p, PlacedShip(ctx.shapes[p.card_id], p.pose)) for owner, fleet in enumerate(s.fleets)
@@ -66,7 +74,14 @@ def test_core_learn_is_legal(stub_flow):
         assert in_deployment_zone(placed, s.play_area, owner, m)
     for o in obstacles:
         assert inside_play_area(o, s.play_area, m.epsilon_mm)
-    parts = [placed for _, _, placed in ships] + obstacles
+    squadrons = [PlacedSquadron.at((q.x, q.y), m) for side in s.squadrons for q in side]
+    for owner, side in enumerate(s.squadrons):
+        own = [placed.base for player, _, placed in ships if player == owner]
+        for q in side:
+            assert inside_play_area(PlacedSquadron.at((q.x, q.y), m), s.play_area, m.epsilon_mm)
+            near = min(point_polygon_distance((q.x, q.y), base) for base in own) - m.squadron_base.radius_mm
+            assert near <= m.distance.band_end_mm[1], "a squadron starts within distance 2 of a ship of its own"
+    parts = [placed for _, _, placed in ships] + obstacles + squadrons
     for i, a in enumerate(parts):
         for b in parts[i + 1:]:
             assert not components_overlap(a, b, m.epsilon_mm), (a, b)
