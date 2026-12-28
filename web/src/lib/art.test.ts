@@ -15,8 +15,9 @@ const EXPECTED = [
   'munificent', 'hardcell', 'recusant',
 ]
 const HULLS = Object.keys(ART)
+const SHIP_CARDS = catalog.cards.filter((card) => card.kind === 'ship')
 /** The hulls whose card is two small ships on one base. */
-const FLOTILLAS = [...new Set(catalog.cards.filter(({ flotilla }) => flotilla).map(({ art }) => art))]
+const FLOTILLAS = [...new Set(SHIP_CARDS.filter(({ flotilla }) => flotilla).map(({ art }) => art))]
 /** Every type of squadron there is a card for (`type` in armada/data/squadron_cards/). */
 const SQUADRONS = [
   'tie-fighter', 'tie-interceptor', 'tie-bomber', 'tie-advanced', 'tie-defender', 'tie-phantom', 'aggressor',
@@ -122,9 +123,8 @@ describe('artFor', () => {
   })
 
   it('has a drawing for every art name the catalog uses, and the catalog uses every drawing', () => {
-    const ships = catalog.cards.filter(({ kind }) => kind === 'ship')
-    for (const card of ships) expect(artFor(card), `${card.id} (${card.art})`).not.toBeNull()
-    expect([...new Set(ships.map(({ art }) => art))].sort()).toEqual([...HULLS].sort())
+    for (const card of SHIP_CARDS) expect(artFor(card), `${card.id} (${card.art})`).not.toBeNull()
+    expect([...new Set(SHIP_CARDS.map(({ art }) => art))].sort()).toEqual([...HULLS].sort())
   })
 
   it('has exactly the drawings of the expected hulls', () => {

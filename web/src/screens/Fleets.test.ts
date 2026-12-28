@@ -12,7 +12,8 @@ import Fleets from './Fleets.svelte'
 const SEAT = { passcode: 'ABC234', token: 'secret-token' }
 const RULESET = OPTIONS.default_ruleset
 const [EMPIRE, REBELS] = CATALOG.fleet_rules[RULESET].factions
-const of = (faction: string): CardInfo[] => CATALOG.cards.filter((card) => card.faction === faction)
+const SHIP_CARDS = CATALOG.cards.filter((card) => card.kind === 'ship')
+const of = (faction: string): CardInfo[] => SHIP_CARDS.filter((card) => card.faction === faction)
 const DESTROYER = of(EMPIRE)[0]
 const CORVETTE = of(REBELS)[0]
 const LIMIT = DESTROYER.points * 2 + 1
@@ -20,8 +21,8 @@ const LIMIT = DESTROYER.points * 2 + 1
 const CARD_ID = DESTROYER.id
 
 const person = (name: string, isYou: boolean, more: Partial<LobbySeat> = {}): LobbySeat => ({
-  taken: true, name, is_you: isYou, host: false, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
-  ...(isYou ? { fleet: [] } : {}),
+  taken: true, name, is_you: isYou, host: false, is_bot: false, bot: null, faction: '', ready: false, ships: 0, squadron_count: 0, points: 0,
+  ...(isYou ? { fleet: [], squadrons: [] } : {}),
   ...more,
 })
 const mine = (faction: string, fleet: CardInfo[], more: Partial<LobbySeat> = {}): LobbySeat =>
@@ -153,9 +154,19 @@ describe('Fleets', () => {
   ]
   const FOUR: Catalog = {
     cards: HULLS,
-    fleet_rules: { [RULESET]: { one_faction: true, factions: [EMPIRE, REBELS, REPUBLIC, 'Separatist Alliance'], max_flotillas: 2 } },
+    fleet_rules: {
+      [RULESET]: { ...CATALOG.fleet_rules[RULESET], factions: [EMPIRE, REBELS, REPUBLIC, 'Separatist Alliance'], max_flotillas: 2 },
+    },
     damage_cards: {},
   }
+
+  it('offers the ships of a side alone: the catalog\'s squadrons are not among them', async () => {
+    await fleets(asHost(mine(REPUBLIC, [])))
+    const list = screen.getByRole('list', { name: `Ships of the ${REPUBLIC}` })
+    expect(within(list).getAllByRole('button', { name: /to fleet$/ })).toHaveLength(of(REPUBLIC).length)
+    const squadron = CATALOG.cards.find((card) => card.kind === 'squadron' && card.faction === REPUBLIC)!
+    expect(screen.queryByText(squadron.name)).toBeNull()
+  })
 
   it('groups a side\'s cards under their hull, each addable, and shows only that side', async () => {
     await fleets(asHost(mine(REPUBLIC, [])), { catalog: FOUR })

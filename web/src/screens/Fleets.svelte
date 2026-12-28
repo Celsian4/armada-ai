@@ -58,7 +58,9 @@
 
   const options = $derived(offered?.options ?? null)
   const rules = $derived(($lobby && offered?.catalog.fleet_rules[$lobby.settings.ruleset]) || null)
-  const cardsById = $derived(new Map((offered?.catalog.cards ?? []).map((card) => [card.id, card])))
+  /** The catalog holds squadrons too, which this screen does not offer yet. */
+  const shipCards = $derived((offered?.catalog.cards ?? []).filter((card) => card.kind === 'ship'))
+  const cardsById = $derived(new Map(shipCards.map((card) => [card.id, card])))
 
   // ---- the seats ----
   const me = $derived($lobby?.seats.find((seat) => seat.is_you) ?? null)
@@ -206,7 +208,7 @@
 
   // ---- the catalog and the fleet ----
   const shown = $derived(
-    (offered?.catalog.cards ?? []).filter((card) => side !== '' && (!rules?.one_faction || card.faction === side)),
+    shipCards.filter((card) => side !== '' && (!rules?.one_faction || card.faction === side)),
   )
   /** The shown cards by hull, the hulls and their cards in the catalog's order. */
   const hulls = $derived.by(() => {

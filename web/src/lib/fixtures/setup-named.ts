@@ -529,8 +529,13 @@ const fixture: ServerMessageOf<'setup'> = {
       },
       "given_name": "Redemption"
     },
+    "squadrons": [],
+    "may_place": ["ship"],
+    "squadron_reach_mm": 124.5,
+    "squadron_radius_mm": 17.3,
     "unplaced": [[], ["nebulon-b-escort-frigate"]],
     "unplaced_names": [[], ["Redemption"]],
+    "unplaced_squadrons": [[], []],
     "done": false
   }
 }

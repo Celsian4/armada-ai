@@ -22,7 +22,7 @@ const SCREEN = { a: 0.5, b: 0, c: 0, d: 0.5, e: 40, f: 100 }
 const at = (right: number, down: number) => ({ clientX: SCREEN.e + right * SCREEN.a, clientY: SCREEN.f + down * SCREEN.d })
 
 const person = (name: string, isYou: boolean, faction: string, host = false): LobbySeat => ({
-  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction, ready: true, ships: 2, points: 100,
+  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction, ready: true, ships: 2, squadron_count: 0, points: 100,
 })
 /** The lobby of a game in setup, seen from seat `you`. */
 function lobbyOf(you: number, seats?: LobbySeat[]): LobbyState {

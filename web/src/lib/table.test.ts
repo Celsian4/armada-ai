@@ -23,6 +23,7 @@ import {
 import type { Point } from './types'
 
 const SETUP = setupMessage.setup
+const SHIP_CARDS = catalog.cards.filter((card) => card.kind === 'ship')
 const AREA = SETUP.play_area
 const W = AREA.width_mm
 const D = AREA.depth_mm
@@ -131,7 +132,7 @@ describe('shapes', () => {
 
   it("builds a base where the server's own outline of the ship is", () => {
     const placed = SETUP.ships[0]
-    const [width, length] = catalog.cards.find((card) => card.id === placed.card_id)!.base_mm
+    const [width, length] = SHIP_CARDS.find((card) => card.id === placed.card_id)!.base_mm
     const mine = baseAt(poseOf(placed), width, length)
     for (const corner of placed.base) {
       expect(mine.some(([x, y]) => Math.hypot(x - corner[0], y - corner[1]) < 1e-6)).toBe(true)
@@ -141,7 +142,7 @@ describe('shapes', () => {
 
   it("measures a base along and across its ship's heading", () => {
     for (const ship of [...SETUP.ships, ...gameDecision.view.scene.ships]) {
-      const [width, length] = catalog.cards.find((card) => card.id === ship.card_id)!.base_mm
+      const [width, length] = SHIP_CARDS.find((card) => card.id === ship.card_id)!.base_mm
       const size = baseSize(ship.base, poseOf(ship).headingDeg)
       expect(size.width).toBeCloseTo(width, 6)
       expect(size.length).toBeCloseTo(length, 6)

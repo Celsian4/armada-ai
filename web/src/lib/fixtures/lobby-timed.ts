@@ -32,8 +32,10 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Galactic Empire",
         "ready": true,
         "ships": 2,
+        "squadron_count": 0,
         "points": 170,
         "fleet": ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
+        "squadrons": [],
         "names": ["", ""]
       },
       {
@@ -46,8 +48,10 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Rebel Alliance",
         "ready": true,
         "ships": 2,
-        "points": 174,
-        "fleet": ["starhawk-class-battleship-mark-ii", "gr-75-combat-retrofits"],
+        "squadron_count": 4,
+        "points": 180,
+        "fleet": ["mc80-assault-cruiser", "gr-75-medium-transports"],
+        "squadrons": ["x-wing-squadron", "y-wing-squadron", "a-wing-squadron", "b-wing-squadron"],
         "names": ["", ""]
       }
     ],

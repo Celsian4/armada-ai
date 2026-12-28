@@ -1,7 +1,7 @@
 /**
  * The shapes of everything the server sends and takes. The server is the truth: these mirror
  * armada/web/app.py (HTTP), armada/web/hub.py (live messages), `Lobby.to_json`, `SetupState.to_json`,
- * `CardInfo.to_json`, `GameRoom.view` with `game_scene`, `moves.preview`/`course_limits` and `stats.summary`.
+ * `CardInfo.to_json`, `SquadronInfo.to_json`, `GameRoom.view` with `game_scene`, `moves.preview`/`course_limits` and `stats.summary`.
  *
  * Hidden information: the server sends each player only what their side may see. Where the other
  * side's information is hidden the field is `null` or absent (an opponent's `dials`, a concealed
@@ -121,11 +121,11 @@ export interface Options {
   passcode_alphabet: string
 }
 
-/** One card a fleet can hold (`CardInfo.to_json`). */
+/** One ship card a fleet can hold (`CardInfo.to_json`). */
 export interface CardInfo {
   id: string
   name: string
-  kind: 'ship' | 'squadron'
+  kind: 'ship'
   faction: string
   points: number
   size: string
@@ -151,16 +151,60 @@ export interface CardInfo {
   dice_colors: string[]
 }
 
+/** A keyword of a squadron card. */
+export interface SquadronKeyword {
+  /** The rules' name for it (`ai_battery`). */
+  name: string
+  title: string
+  /** The number printed with it; null for a keyword without one. */
+  value: number | null
+  /** What it does, in the game's own words. */
+  help: string
+  /** False while the keyword has no effect in this game; the help says why. */
+  works: boolean
+}
+
+/** One squadron card a fleet can hold, in a game with squadrons (`SquadronInfo.to_json`). */
+export interface SquadronCardInfo {
+  id: string
+  name: string
+  kind: 'squadron'
+  faction: string
+  /** Which cards count as the same type of squadron; its drawing too. */
+  type: string
+  /** A fleet may hold it once. */
+  unique: boolean
+  /** One model on a single peg. */
+  irregular: boolean
+  speed: number
+  hull: number
+  /** How many dice of each colour, in `dice_colors` order. */
+  anti_squadron: number[]
+  /** How many dice of each colour against ships, in `dice_colors` order. */
+  battery: number[]
+  defense_tokens: string[]
+  keywords: SquadronKeyword[]
+  points: number
+  dice_colors: string[]
+}
+
 export interface FleetRules {
   one_faction: boolean
   factions: string[]
   /** The most flotillas a fleet may hold; 0: no limit. */
   max_flotillas: number
+  /** The most of the point limit squadrons may cost, as a fraction `[part, whole]`, rounded up to a point. */
+  squadron_share: [number, number]
+  /** One unique squadron with defense tokens for every so many points of the limit, rounded down. */
+  points_per_ace: number
+  /** Whether a unique squadron may be in a fleet once, and one unique squadron of an irregular type. */
+  unique_squadrons: boolean
 }
 
 /** `GET /api/catalog`. */
 export interface Catalog {
-  cards: CardInfo[]
+  /** The ships, then the squadrons, whatever a game's `squadrons` switch says. */
+  cards: (CardInfo | SquadronCardInfo)[]
   /** By ruleset id. */
   fleet_rules: Record<string, FleetRules>
   /** By ruleset id, then by the name a scene's `faceup` calls the card. */
@@ -224,9 +268,14 @@ export interface LobbySeat {
   ready: boolean
   /** Number of ship cards in the fleet (known even when the fleet itself is hidden). */
   ships: number
+  /** Number of squadron cards in the fleet, known as `ships` is. */
+  squadron_count: number
+  /** What the ships and squadrons cost. */
   points: number
-  /** Card ids. Absent for the opponent's seat while fleets are being built. */
+  /** The ships' card ids. Absent for the opponent's seat while fleets are being built. */
   fleet?: string[]
+  /** The squadrons' card ids. Absent when `fleet` is. */
+  squadrons?: string[]
   /** The ships' names, one for each card of `fleet`, empty for an unnamed ship. Absent when `fleet` is. */
   names?: string[]
 }
@@ -283,6 +332,18 @@ export interface SetupShip extends ShipGeometry {
   speed: number
 }
 
+/** A squadron on the table during setup. */
+export interface SetupSquadron {
+  card_id: string
+  name: string
+  /** The type of squadron, which its drawing goes by. */
+  type: string
+  owner: PlayerIndex
+  /** The centre of its base. */
+  x: number
+  y: number
+}
+
 /** The ship to place next: enough to draw its ghost and offer its speeds. */
 export interface SetupNext {
   player: PlayerIndex
@@ -315,18 +376,28 @@ export interface SetupView {
   zones: Polygon[]
   obstacles: ObstacleShape[]
   ships: SetupShip[]
+  squadrons: SetupSquadron[]
   first_player: PlayerIndex
   /**
-   * Whose turn it is to place a ship. Null, with `next`, only when every ship is down and the game
+   * Whose turn it is to place a ship or squadrons. Null only when everything is down and the game
    * could not be started (a fault of the server's, told with an `error` message): otherwise the
-   * game begins with the last ship and no further `setup` message comes.
+   * game begins with the last piece and no further `setup` message comes.
    */
   to_place: PlayerIndex | null
+  /** What that player may put down now: one of them or either; empty when `to_place` is null. */
+  may_place: ('ship' | 'squadron')[]
+  /** The ship `to_place` may put down now; null when `may_place` has no `ship`. */
   next: SetupNext | null
   /** Card ids still to place, per player. */
   unplaced: string[][]
   /** The names of those ships, per player in the same order, empty for an unnamed ship. */
   unplaced_names: string[][]
+  /** Card ids of the squadrons still to place, per player; they go down in any order. */
+  unplaced_squadrons: string[][]
+  /** How far a squadron may start from a ship of its player's, from edge of base to edge of base. */
+  squadron_reach_mm: number
+  /** The radius of a squadron's base. */
+  squadron_radius_mm: number
   done: boolean
 }
 
@@ -799,12 +870,18 @@ export type ServerMessageOf<T extends ServerMessage['type']> = Extract<ServerMes
 
 export type ClientMessage =
   | { type: 'set_bot'; seat: PlayerIndex; bot: string; faction: string }
-  /** `names`: one for each card, empty for an unnamed ship; left out, no ship has a name. */
-  | { type: 'fleet'; faction: string; cards: string[]; names?: string[] }
+  /**
+   * `cards`: the ships. `names`: one for each ship, empty for an unnamed one; left out, no ship has a
+   * name. `squadrons`: left out, the fleet has none.
+   */
+  | { type: 'fleet'; faction: string; cards: string[]; names?: string[]; squadrons?: string[] }
   | { type: 'ready'; ready: boolean }
   /** Host only. */
   | { type: 'remove_player'; seat: PlayerIndex }
   | { type: 'place'; x: number; y: number; heading_deg: number; speed: number }
+  /** One of your squadrons, with the centre of its base at `(x, y)`. */
+  | { type: 'place_squadron'; card: string; x: number; y: number }
+  /** The rest of your turn: a ship, or squadrons. */
   | { type: 'auto_place' }
   | { type: 'answer'; option: number; answered: number }
   | { type: 'course'; clicks: number[]; side: string | null; answered: number }

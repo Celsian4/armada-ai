@@ -551,8 +551,13 @@ const fixture: ServerMessageOf<'setup'> = {
     "first_player": 0,
     "to_place": null,
     "next": null,
+    "squadrons": [],
+    "may_place": [],
+    "squadron_reach_mm": 124.5,
+    "squadron_radius_mm": 17.3,
     "unplaced": [[], []],
     "unplaced_names": [[], []],
+    "unplaced_squadrons": [[], []],
     "done": true
   }
 }

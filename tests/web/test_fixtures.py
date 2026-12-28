@@ -69,6 +69,9 @@ FLEETS = (("victory-ii-class-star-destroyer",) * 2, ("nebulon-b-escort-frigate",
 # The names of those ships by seat, in the games of the examples with named ships (``_game_that_cannot_start`` and
 # ``_face_up_card``); in every other game no ship has one: the front end's tests call the ships by their classes.
 SHIP_NAMES = (("", "Relentless"), ("", "", "Redemption"))
+# By seat, the ships and the squadrons of the example with squadrons (``setup-squadrons``).
+SQUADRON_FLEETS = ((["victory-ii-class-star-destroyer"], ["tie-fighter-squadron", "tie-bomber-squadron"] * 2),
+                   (["nebulon-b-escort-frigate"] * 2, ["x-wing-squadron", "y-wing-squadron", "a-wing-squadron"]))
 PLAYERS = (HOST_SEAT, GUEST_SEAT)
 NAMES = ("Ada", "Grace")
 LINE_CHARS = 110  # a list or object that fits in this many characters is written on one line
@@ -88,6 +91,7 @@ TYPES = {
     "lobby-ended-by-update": "ServerMessageOf<'lobby'>",
     "setup": "ServerMessageOf<'setup'>",
     "setup-named": "ServerMessageOf<'setup'>",  # ships with names, among them the one to place next
+    "setup-squadrons": "ServerMessageOf<'setup'>",  # some squadrons are on the table and some still to come
     "setup-done": "ServerMessageOf<'setup'>",  # every ship placed, but the game could not be started
     "game-decision": "ServerMessageOf<'game'>",  # your own, about one ship
     "game-fleet-decision": "ServerMessageOf<'game'>",  # your own, about no ship in particular
@@ -126,6 +130,7 @@ MESSAGE_KINDS = {"lobby", "setup", "game", "summary", "ended", "thinking", "prev
 # Every field types.ts types as ``| null``, by where it is in a message of a kind (or in an HTTP answer): each
 # must be seen both null and with a value somewhere in the examples. "[]" is any item of a list.
 NULLABLE = {
+    "catalog: cards[].keywords[].value",
     "options: defaults.bot_style",
     "lobby: lobby.settings.move_seconds",
     "lobby: lobby.seats[].bot",
@@ -665,6 +670,23 @@ async def _game_that_cannot_start(play: Play) -> None:
     assert shown["done"] and shown["next"] is None and shown["to_place"] is None and hub.room(passcode) is None
 
 
+async def _squadrons(play: Play) -> None:
+    """Fleets with squadrons, put down automatically until the first squadrons are on the table."""
+    hub, cfg = play.hub, play.cfg
+    seat = await hub.create(_settings(cfg), NAMES[HOST_SEAT])
+    passcode = seat["passcode"]
+    held = [seat["token"], (await hub.join(passcode, NAMES[GUEST_SEAT], "a visitor"))["token"]]
+    play.tokens.update(held)
+    browser = await play.connected(passcode, held[HOST_SEAT])
+    for player, (ships, squadrons) in enumerate(SQUADRON_FLEETS):
+        await hub.handle(passcode, held[player], {**_fleet(cfg, player), "cards": ships, "squadrons": squadrons})
+        await hub.handle(passcode, held[player], {"type": "ready", "ready": True})
+    while not browser.last("setup")["setup"]["squadrons"]:
+        await hub.handle(passcode, held[browser.last("setup")["setup"]["to_place"]], {"type": "auto_place"})
+    play.made["setup-squadrons"] = browser.last("setup")
+    assert all(browser.last("setup")["setup"]["unplaced_squadrons"])
+
+
 def _rules_changed(folder: Path, passcode: str) -> None:
     """The saved game of ``passcode`` as an update of the rules leaves it: made under rules that are no more."""
     path = folder / passcode / RECORD_FILE
@@ -706,7 +728,8 @@ def _from_server(cfg: WebConfig, folder: Path) -> Served:
             await _removed(play)
             await _face_up_card(play)
             await _game_that_cannot_start(play)
-            await _attacks(play)  # the last games played, so the examples made before keep their values
+            await _attacks(play)
+            await _squadrons(play)  # the last game made, so the examples made before keep their values
             await play.hub.shutdown()
 
             play.hub = Hub(cfg, Store(folder / "hub-damage"), executor, rng=random.Random(DAMAGE_CHOICE_SEED))

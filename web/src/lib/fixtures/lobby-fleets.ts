@@ -32,12 +32,14 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "Galactic Empire",
         "ready": false,
         "ships": 3,
+        "squadron_count": 0,
         "points": 255,
         "fleet": [
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer",
           "victory-ii-class-star-destroyer"
         ],
+        "squadrons": [],
         "names": ["", "", ""]
       },
       {
@@ -50,6 +52,7 @@ const fixture: ServerMessageOf<'lobby'> = {
         "faction": "",
         "ready": false,
         "ships": 0,
+        "squadron_count": 0,
         "points": 0
       }
     ],

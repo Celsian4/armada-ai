@@ -236,11 +236,16 @@ const fixture: ServerMessageOf<'setup'> = {
       },
       "given_name": null
     },
+    "squadrons": [],
+    "may_place": ["ship"],
+    "squadron_reach_mm": 124.5,
+    "squadron_radius_mm": 17.3,
     "unplaced": [
       ["victory-ii-class-star-destroyer", "victory-ii-class-star-destroyer"],
       ["nebulon-b-escort-frigate", "nebulon-b-escort-frigate"]
     ],
     "unplaced_names": [["", ""], ["", ""]],
+    "unplaced_squadrons": [[], []],
     "done": false
   }
 }

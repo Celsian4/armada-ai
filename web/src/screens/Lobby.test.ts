@@ -15,7 +15,7 @@ const FACTIONS = OPTIONS.factions[OPTIONS.default_ruleset]
 const [DRIFTER, CADET] = OPTIONS.bots
 
 const person = (name: string, isYou: boolean, host = false): LobbySeat => ({
-  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction: '', ready: false, ships: 0, points: 0,
+  taken: true, name, is_you: isYou, host, is_bot: false, bot: null, faction: '', ready: false, ships: 0, squadron_count: 0, points: 0,
 })
 const empty: LobbySeat = { ...person('', false), taken: false }
 const bot = (name: string): LobbySeat => ({ ...person(name, false), is_bot: true, bot: name, faction: FACTIONS[0].id, ready: true })

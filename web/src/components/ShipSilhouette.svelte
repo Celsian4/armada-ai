@@ -12,7 +12,7 @@
   import type { CardInfo } from '../lib/types'
 
   interface Props {
-    card: Pick<CardInfo, 'id' | 'name' | 'kind' | 'faction' | 'base_mm' | 'art'>
+    card: Pick<CardInfo, 'id' | 'name' | 'faction' | 'base_mm' | 'art'> & { kind: 'ship' | 'squadron' }
     /** Which of the theme's scales to draw at. */
     size?: 'row' | 'card'
   }

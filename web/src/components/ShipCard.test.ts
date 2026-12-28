@@ -10,7 +10,7 @@ import PointsBar from './PointsBar.svelte'
 import ShipCard from './ShipCard.svelte'
 import ShipSilhouette from './ShipSilhouette.svelte'
 
-const CARDS = catalog.cards
+const CARDS = catalog.cards.filter((card) => card.kind === 'ship')
 const card = (id: string): CardInfo => {
   const found = CARDS.find((c) => c.id === id)
   if (!found) throw new Error(`the catalog fixture has no ${id}`)
