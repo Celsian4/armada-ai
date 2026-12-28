@@ -6,6 +6,7 @@ import pytest
 
 from armada.rulesets.data import damage_deck_spec
 from armada.rules.compiler import load_ruleset
+from armada.rulesets.loader import list_features
 from armada.web.damage_text import damage_cards, load_overrides
 
 RULESETS = ("amg-1.6.0", "tournament-2025")
@@ -29,7 +30,18 @@ def test_text_is_the_card_s_own_but_for_the_brackets_and_the_misprint():
 @pytest.mark.parametrize("ruleset", RULESETS)
 def test_what_each_card_does_is_read_from_the_rules(ruleset):
     cards = damage_cards(ruleset)
-    assert all(card["works"] is True and card["switch"] == "damage_effects" for card in cards.values())
+    assert all(card["works"] is True for card in cards.values())
+    # one card is about attacks on squadrons: without either switch it does nothing
+    both = cards.pop("point_defense_failure")["switches"]
+    assert len(both) == 2 and set(both) == {"damage_effects", "squadrons"}
+    assert all(card["switches"] == ["damage_effects"] for card in cards.values())
+
+
+def test_the_switches_of_a_card_are_those_without_which_the_rules_have_no_entry_for_it():
+    for slug, card in damage_cards("amg-1.6.0").items():
+        for feature in list_features("amg-1.6.0"):
+            entries = load_ruleset("amg-1.6.0", features={feature.name: False}).entries
+            assert (f"damage_card.{slug}" not in entries) == (feature.name in card["switches"])
 
 
 def test_an_override_for_a_card_that_is_not_in_the_deck_is_refused(tmp_path):

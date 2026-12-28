@@ -137,7 +137,7 @@
           <ul class="chips" aria-labelledby="{id}-damage">
             {#each ship.faceup as card, index (index)}
               {const info = $derived(cards?.[card] ?? null)}
-              <DamageCard name={sentence(plain(card))} card={info} on={features[info?.switch ?? ''] !== false} />
+              <DamageCard name={sentence(plain(card))} card={info} on={(info?.switches ?? []).every((name) => features[name] !== false)} />
             {/each}
             {#if ship.facedown_count}<li class="chip hurt">{ship.facedown_count} face down</li>{/if}
           </ul>

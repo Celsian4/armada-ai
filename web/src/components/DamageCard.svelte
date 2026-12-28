@@ -25,7 +25,7 @@
     /** What the chip says. */
     name: string
     card: DamageCardInfo | null
-    /** Whether the switch that takes this card's effect away (`card.switch`) is on in this game. */
+    /** Whether every switch this card's effect needs (`card.switches`) is on in this game. */
     on: boolean
   }
 

@@ -9,7 +9,7 @@ import DamageCard from './DamageCard.svelte'
 const CARD: DamageCardInfo = {
   title: 'Loose Rivets',
   text: 'Your ship rattles.',
-  switch: 'damage_effects',
+  switches: ['damage_effects'],
   works: true,
 }
 const show = (card: DamageCardInfo | null = CARD, on = true) => render(DamageCard, { name: 'Loose rivets', card, on })

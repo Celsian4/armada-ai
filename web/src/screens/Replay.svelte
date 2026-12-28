@@ -348,7 +348,7 @@
               <ul aria-labelledby="{uid}-damage-{ship.uid}">
                 {#each ship.faceup as card, at (at)}
                   {const info = $derived(cards?.[card] ?? null)}
-                  <DamageCard name={sentence(plain(card))} card={info} on={settings?.features[info?.switch ?? ''] !== false} />
+                  <DamageCard name={sentence(plain(card))} card={info} on={(info?.switches ?? []).every((name) => settings?.features[name] !== false)} />
                 {/each}
               </ul>
             </div>
