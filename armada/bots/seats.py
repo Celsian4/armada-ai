@@ -80,6 +80,21 @@ def habit_seat(*, seed: int, player: int) -> HabitSeat:
     return HabitSeat(seed * 2 + player)
 
 
+class HabitRandomSquadronsSeat(HabitSeat):
+    """The habit bot, but every decision about squadrons (``about_squadrons``) is drawn at random from its options. A
+    yardstick: what the habit bot wins against it is what its squadron rules are worth."""
+
+    def choose(self, obs: Observation, decision: Decision) -> Hashable:
+        if about_squadrons(obs, decision):
+            return self.rng.choice(decision.options).payload
+        return super().choose(obs, decision)
+
+
+def habit_random_squadrons_seat(*, seed: int, player: int) -> HabitRandomSquadronsSeat:
+    """Registry factory; seeded like the runner's seats (``seed * 2 + player``)."""
+    return HabitRandomSquadronsSeat(seed * 2 + player)
+
+
 def _random_option(game: Game, decision: Decision, cfg: HabitConfig, rng: random.Random) -> Hashable:
     return rng.choice(decision.options).payload
 

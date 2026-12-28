@@ -57,13 +57,14 @@ class Keyword:
 
 @dataclass(frozen=True)
 class SpotSettings:
-    """How spots are suggested (``squadron_spots.toml`` says what each value trades off)."""
+    """How spots are suggested, and where a squadron may be deployed (``squadron_spots.toml`` explains each value)."""
 
     max_spots: int
     ring_directions: int
     contact_gap_mm: float
     search_angles_deg: tuple[float, ...]
     placement_step_mm: float
+    deployment_distance: int  # the distance band of a friendly ship within which a squadron is placed at setup
 
 
 # What each file holds, by key: the fields of the class but the id or name, which the file's or table's name gives.
@@ -74,7 +75,7 @@ _CARD_KEYS = {
 _KEYWORD_KEYS = {"title": str, "numbered": bool, "help": str, "works": bool}
 _SPOT_KEYS = {
     "max_spots": int, "ring_directions": int, "contact_gap_mm": float, "search_angles_deg": list,
-    "placement_step_mm": float,
+    "placement_step_mm": float, "deployment_distance": int,
 }
 
 
@@ -148,6 +149,7 @@ def squadron_spots() -> SpotSettings:
     _check_keys(raw, _SPOT_KEYS, where)
     _check_least(raw, "max_spots", 1, where)
     _check_least(raw, "ring_directions", 0, where)
+    _check_least(raw, "deployment_distance", 1, where)
     for key in ("contact_gap_mm", "placement_step_mm"):
         if not 0 < raw[key] < math.inf:
             raise ValueError(f"{where}: {key!r} must be a number above 0, got {raw[key]}")

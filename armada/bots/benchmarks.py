@@ -1,7 +1,8 @@
 """Named test sets for the arena: lists of match-ups from ``armada/data/bots/benchmarks.toml``.
 
 An entry is a scenario by name, or a recipe for a generated one (ruleset, play area, fleets, obstacles, placement
-seed). A recipe always gives the same scenario, so a set is the same every run.
+seed, and the squadrons of each fleet if they have any). A recipe always gives the same scenario, so a set is the same
+every run.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 
 from armada.bots.profiles import BOTS_DIR
 from armada.data.config import PlayArea, load_measurements, playable_ship_ids
+from armada.data.squadrons import squadron_ids
 from armada.rulesets.loader import RulesetError, list_features
 from armada.scenarios.random_scenario import random_scenario
 from armada.scenarios.scenario import Scenario, load_scenario
@@ -20,6 +22,7 @@ from armada.scenarios.scenario import Scenario, load_scenario
 BENCHMARKS_FILE = BOTS_DIR / "benchmarks.toml"
 NAMED_KEYS = frozenset({"label", "scenario"})
 RECIPE_KEYS = frozenset({"label", "ruleset", "play_area", "fleets", "obstacles", "placement_seed"})
+SQUADRONS = "squadrons"  # the one key a recipe may leave out: the squadron cards of each fleet
 
 
 @dataclass(frozen=True)
@@ -48,10 +51,12 @@ def load_benchmark(name: str) -> tuple[Matchup, ...]:
 
 
 def _scenario(entry: dict[str, Any]) -> Scenario | str:
-    keys = NAMED_KEYS if "scenario" in entry else RECIPE_KEYS
-    if set(entry) != keys:
-        raise ValueError(f"needs exactly the keys {sorted(keys)}, got {sorted(entry)}")
-    if "scenario" in entry:
+    named = "scenario" in entry
+    keys, optional = (NAMED_KEYS, set()) if named else (RECIPE_KEYS, {SQUADRONS})
+    if set(entry) - optional != keys:
+        may = f" (and it may have {sorted(optional)})" if optional else ""
+        raise ValueError(f"needs exactly the keys {sorted(keys)}{may}, got {sorted(entry)}")
+    if named:
         load_scenario(entry["scenario"])  # refuse a missing or broken file now, not in the middle of a run
         return entry["scenario"]
     return _generate(entry)
@@ -67,5 +72,8 @@ def _generate(recipe: dict[str, Any]) -> Scenario:
         raise ValueError("a fleet needs at least one ship")
     if unknown := sorted({card for fleet in fleets for card in fleet} - set(playable_ship_ids())):
         raise ValueError(f"unknown ship cards: {', '.join(unknown)}")
+    squadrons = tuple(tuple(side) for side in recipe.get(SQUADRONS, ((), ())))
+    if unknown := sorted({card for side in squadrons for card in side} - set(squadron_ids())):
+        raise ValueError(f"unknown squadron cards: {', '.join(unknown)}")
     return random_scenario(recipe["ruleset"], fleets, PlayArea.from_preset(m, recipe["play_area"]),
-                           random.Random(recipe["placement_seed"]), recipe["obstacles"])
+                           random.Random(recipe["placement_seed"]), recipe["obstacles"], squadrons)

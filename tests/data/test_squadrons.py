@@ -279,6 +279,7 @@ def test_spot_settings():
     ("contact_gap_mm = 0.0", "'contact_gap_mm' must be a number above 0"),
     ("placement_step_mm = inf", "'placement_step_mm' must be a number above 0"),
     ("placement_step_mm = -1.0", "'placement_step_mm' must be a number above 0"),
+    ("deployment_distance = 0", "'deployment_distance' must be 1 or more"),
     ("search_angles_deg = [30.0, 20.0]", "'search_angles_deg'"),
     ("search_angles_deg = [0.0]", "'search_angles_deg'"),
     ("search_angles_deg = [190.0]", "'search_angles_deg'"),

@@ -72,5 +72,10 @@ default_play_area = "standard"
 default_bot = "beginner"
 default_bot_style = "neutral"       # a play style of default_bot by its own name; "" for a bot without styles
 # one for every bot in seats.toml, offered or not: saved games name them
-bot_labels = { random = "Random", habit = "Habit", beginner = "Beginner", medium = "Medium", hard = "Hard" }
+bot_labels.random = "Random"
+bot_labels.habit = "Habit"
+bot_labels.beginner = "Beginner"
+bot_labels.medium = "Medium"
+bot_labels.hard = "Hard"
+bot_labels.habit_random_squadrons = "Habit (random squadrons)"
 play_area_labels = { core = "Core set", standard = "Standard" }              # one for every play_area_presets name

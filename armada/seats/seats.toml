@@ -9,3 +9,5 @@ habit = "armada.bots.seats:habit_seat"
 beginner = { factory = "armada.bots.seats:beginner_seat", styles = "armada.bots.styles:style_choices" }
 medium = "armada.bots.seats:medium_seat"
 hard = "armada.bots.seats:hard_seat"
+# Not for people: the habit bot with its squadron decisions at random, to measure the habit bot's squadron play against.
+habit_random_squadrons = "armada.bots.seats:habit_random_squadrons_seat"

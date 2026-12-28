@@ -1,6 +1,7 @@
 # How spots are suggested to a squadron that moves, or that is placed beside a ship that moved over it
 # (armada/rules/spots.py). They are what a bot chooses from and what a page can offer. They do not decide what is legal:
-# a person may answer with any legal spot. So this file is no part of a ruleset or of a game record.
+# a person may answer with any legal spot. So this file is no part of a ruleset or of a game record. (The last value is
+# a rule of the setup. A record starts after it, so it is not among the measurements, which a record is held to.)
 
 # The most spots suggested at once. More give a bot better moves to find; each one costs it time to weigh.
 max_spots = 24
@@ -24,3 +25,6 @@ search_angles_deg = [20.0, 40.0, 60.0, 90.0, 120.0, 150.0, 180.0]
 # where to stand, and each spot tried is checked for the room it leaves the others. Every opening is tried at both its
 # ends too, so a small one is not missed. About half a base; the small ship's round gives 17 or so.
 placement_step_mm = 20.0
+
+# Setup: a squadron is placed within this distance band of a friendly ship (RRG Setup).
+deployment_distance = 2
